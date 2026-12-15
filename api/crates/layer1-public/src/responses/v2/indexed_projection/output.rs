@@ -71,17 +71,39 @@ async fn message_projection(
     Ok(projection)
 }
 
+async fn current_tool(
+    source: &mut AgentOutputObservation<'_>,
+    change: &AgentOutputChange,
+    original: &AgentToolOutputState,
+) -> Result<AgentToolOutputState, AgentReadError> {
+    let tool = source.tool(&original.call_id).await?;
+    if tool.start_sequence != original.start_sequence || tool.item_ordinal != change.item_ordinal {
+        return Err(corrupt());
+    }
+    Ok(tool)
+}
+
+pub(super) async fn validate_tool_change(
+    source: &mut AgentOutputObservation<'_>,
+    change: &AgentOutputChange,
+    tool: &AgentToolOutputState,
+) -> Result<(), AgentReadError> {
+    if tool.start_sequence == change.source_sequence {
+        let current = current_tool(source, change, tool).await?;
+        if current != *tool {
+            source.tool_points(&current).await?;
+        }
+    }
+    source.tool_points(tool).await?;
+    Ok(())
+}
+
 pub(in crate::responses) async fn current_item(
     source: &mut AgentOutputObservation<'_>,
     change: &AgentOutputChange,
 ) -> Result<V2OutputItem, AgentReadError> {
     let mut projection = if let Some(original) = &change.tool {
-        let tool = source.tool(&original.call_id).await?;
-        if tool.start_sequence != original.start_sequence
-            || tool.item_ordinal != change.item_ordinal
-        {
-            return Err(corrupt());
-        }
+        let tool = current_tool(source, change, original).await?;
         tool_projection(source, &tool).await?
     } else if change.after.text.deltas > change.before.text.deltas {
         let ordinal = change.message_ordinal.ok_or_else(corrupt)?;
@@ -126,7 +148,7 @@ pub(in crate::responses) async fn change_events(
     let includes_tools = source.includes_tool_output();
     let mut projection = if let Some(tool) = &change.tool {
         if !includes_tools {
-            source.tool_points(tool).await?;
+            validate_tool_change(source, change, tool).await?;
             return Ok(Vec::new());
         }
         let mut projection = tool_projection(source, tool).await?;

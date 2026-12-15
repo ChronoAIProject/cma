@@ -77,31 +77,34 @@ async fn response_pages(
     reader: &str,
     changes: usize,
     head: u64,
-    hidden: bool,
 ) -> Vec<Value> {
     let mut items = Vec::new();
     let path = format!("{path}/output");
     let mut next = path.clone();
-    for ordinal in 0..changes {
+    let mut previous = 0;
+    for _ in 0..=changes {
         let page = read(router, &next, reader).await;
         let data = page["data"].as_array().unwrap();
         assert!(data.len() <= 1);
-        if hidden && ordinal == 0 {
-            assert!(data.is_empty());
-        }
         assert!(serde_json::to_vec(data).unwrap().len() <= OUTPUT_PAGE_BYTES);
         assert_eq!(page["through"], head);
+        assert_eq!(page["response_id"], path.split('/').nth(4).unwrap());
         items.extend(data.iter().cloned());
-        assert_eq!(page["has_more"], ordinal + 1 < changes);
-        if ordinal + 1 < changes {
-            let cursor = format!("indexed:{}", ordinal + 1);
-            assert_eq!(page["next_after"], cursor);
-            next = format!("{path}?after={cursor}");
-        } else {
-            assert!(page["next_after"].is_null());
+        let more = page["has_more"].as_bool().unwrap();
+        assert_eq!(more, !page["next_after"].is_null());
+        if !more {
+            return items;
         }
+        if reader != "owner-a" {
+            assert!(!data.is_empty(), "a continuation requires an output item");
+        }
+        let cursor = page["next_after"].as_str().unwrap();
+        let ordinal: u64 = cursor.strip_prefix("indexed:").unwrap().parse().unwrap();
+        assert!(ordinal > previous);
+        previous = ordinal;
+        next = format!("{path}?after={cursor}");
     }
-    items
+    panic!("output pages did not terminate");
 }
 
 async fn replay(router: &Router, path: &str, reader: &str) -> Vec<Value> {
@@ -176,6 +179,17 @@ async fn indexed_response_pages_and_replay_follow_the_reader_view() {
             f.store.clone(),
             &f.agent,
         );
+        let mut subscriber = reads
+            .authorize_event_stream(&context("owner-a"), None, &f.agent.id)
+            .await
+            .unwrap();
+        let _subscription = observation_scope(custody.clone(), async {
+            reads
+                .observe_output_stream(&mut subscriber)
+                .unwrap()
+                .unwrap()
+        })
+        .await;
         let mut observed = state;
         observed.reads = reads;
         let observed = crate::responses::v2::router(observed);
@@ -204,23 +218,18 @@ async fn indexed_response_pages_and_replay_follow_the_reader_view() {
                     } else {
                         assert_eq!(response["metadata"], json!({}));
                     }
-                    let pages = response_pages(
-                        &observed,
-                        &path,
-                        reader,
-                        3,
-                        f.agent.conversation.last_seq,
-                        !owner,
-                    )
-                    .await;
+                    let pages =
+                        response_pages(&observed, &path, reader, 3, f.agent.conversation.last_seq)
+                            .await;
                     assert_eq!(&pages, output);
                 }
             }
         })
         .await;
         for reader in order {
-            let full = replay(&indexed, &event_path, reader).await;
-            let resumed = replay(&indexed, &format!("{event_path}?starting_after=1"), reader).await;
+            let full = replay(&observed, &event_path, reader).await;
+            let resumed =
+                replay(&observed, &format!("{event_path}?starting_after=1"), reader).await;
             assert_eq!(resumed, full[2..]);
             if reader == "owner-a" {
                 assert_eq!(full.last().unwrap()["type"], "response.completed");
@@ -295,16 +304,11 @@ async fn indexed_response_without_a_message_keeps_its_terminal_event() {
     let response = read(&indexed, &path, "reader").await;
     assert_eq!(response, read(&ordinary, &path, "reader").await);
     assert_eq!(response["output"], json!([]));
-    assert!(response_pages(
-        &indexed,
-        &path,
-        "reader",
-        2,
-        f.agent.conversation.last_seq,
-        true
-    )
-    .await
-    .is_empty());
+    assert!(
+        response_pages(&indexed, &path, "reader", 2, f.agent.conversation.last_seq,)
+            .await
+            .is_empty()
+    );
     let frames = replay(&indexed, &format!("{path}/events"), "reader").await;
     shared_events(&frames, false);
     assert_eq!(frames.len(), 3);
@@ -327,6 +331,115 @@ async fn indexed_output_checks_a_tool_point_for_each_reader_view() {
     for reader in ["owner-a", "reader"] {
         let (status, body) = read_json(&indexed, Method::GET, &path, reader, None).await;
         assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn indexed_pages_and_replay_advance_between_messages() {
+    const SECOND: &str = "second fixture answer";
+    let mut kinds = beginning();
+    for (group, answer) in [Some(ANSWER), Some(SECOND), None].into_iter().enumerate() {
+        for n in 0..24 {
+            let call = format!("{CALL}-{group}-{n}");
+            kinds.extend([tool(&call, "running"), update(&call, "completed")]);
+        }
+        if let Some(answer) = answer {
+            kinds.push(message(answer));
+        }
+    }
+    kinds.push(AgentLogKind::TurnCompleted { turn_sequence: 4 });
+    let f = make_bound(kinds).await;
+    let (state, receipt) = state(&f).await;
+    accept_organization(&f).await;
+    let ordinary = ordinary_router(&state, &f);
+    let indexed = crate::responses::v2::router(state);
+    let path = format!(
+        "/api/v2/responses/{}",
+        receipt.response_id.unwrap().as_str()
+    );
+    for order in [["reader", "owner-a"], ["owner-a", "reader"]] {
+        for reader in order {
+            let response = read(&indexed, &path, reader).await;
+            assert_eq!(response, read(&ordinary, &path, reader).await);
+            let before = f.source.counts.probes.load(Ordering::SeqCst);
+            let items = response_pages(
+                &indexed,
+                &path,
+                reader,
+                f.source.data.changes.len(),
+                f.agent.conversation.last_seq,
+            )
+            .await;
+            assert_eq!(Some(&items), response["output"].as_array());
+            if reader == "reader" {
+                assert_eq!(items.len(), 2);
+                assert!(f.source.counts.probes.load(Ordering::SeqCst) - before < 32);
+                let events_path = format!("{path}/events");
+                let frames = replay(&indexed, &events_path, reader).await;
+                assert_eq!(frames, replay(&ordinary, &events_path, reader).await);
+                assert_eq!(frames.last().unwrap()["type"], "response.completed");
+                assert_eq!(frames[7]["type"], "response.output_item.done");
+                let resumed =
+                    replay(&indexed, &format!("{events_path}?starting_after=7"), reader).await;
+                assert_eq!(resumed, frames[8..]);
+                assert_eq!(
+                    resumed
+                        .iter()
+                        .filter(|frame| frame["type"] == "response.output_text.done")
+                        .map(|frame| frame["text"].as_str().unwrap())
+                        .collect::<Vec<_>>(),
+                    [SECOND]
+                );
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn indexed_pages_check_the_current_tool_for_each_reader_view() {
+    for (invalid_ordinal, order) in [
+        (false, ["reader", "owner-a"]),
+        (true, ["owner-a", "reader"]),
+    ] {
+        let mut kinds = beginning();
+        kinds.extend([
+            tool(CALL, "running"),
+            update(CALL, "completed"),
+            message(ANSWER),
+            output(CALL, OUTPUT),
+            AgentLogKind::TurnCompleted { turn_sequence: 4 },
+        ]);
+        let mut f = make_bound(kinds).await;
+        f.mutate(|data| {
+            let last_change = data.changes.last().unwrap().source_sequence;
+            let current = data.tools.get_mut(CALL).unwrap();
+            assert!(current.output_sequence.unwrap() > last_change);
+            if invalid_ordinal {
+                current.item_ordinal += 1;
+            } else {
+                current.output_sequence = Some(last_change);
+            }
+        });
+        let (state, receipt) = state(&f).await;
+        accept_organization(&f).await;
+        let indexed = crate::responses::v2::router(state);
+        let path = format!(
+            "/api/v2/responses/{}",
+            receipt.response_id.unwrap().as_str()
+        );
+        for reader in order {
+            for suffix in ["/output", ""] {
+                let (status, body) = read_json(
+                    &indexed,
+                    Method::GET,
+                    &format!("{path}{suffix}"),
+                    reader,
+                    None,
+                )
+                .await;
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+            }
+        }
     }
 }
 
@@ -361,7 +474,8 @@ async fn indexed_text_replay_keeps_message_positions_across_tool_changes() {
     )
     .await;
     assert_eq!(hidden["data"], json!([]));
-    assert_eq!(hidden["next_after"], "indexed:3");
+    assert_eq!(hidden["has_more"], false);
+    assert!(hidden["next_after"].is_null());
     let event_path = format!("{path}/events");
     let frames = replay(&indexed, &event_path, "reader").await;
     shared_events(&frames, true);
