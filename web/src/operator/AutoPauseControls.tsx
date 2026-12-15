@@ -105,6 +105,8 @@ export function AutoPauseControls({
       <p>Use saved settings to check up to 25 Sandboxes per batch.</p>
       <div className="operator-actions">
         <Button
+          variant="outline"
+          size="sm"
           ref={previewButtonRef}
           disabled={disabled || busy}
           onClick={() => void run(false, undefined, 'preview')}
@@ -113,6 +115,8 @@ export function AutoPauseControls({
         </Button>
         {preview?.next == null ? null : (
           <Button
+            variant="outline"
+            size="sm"
             ref={nextPreviewButtonRef}
             disabled={disabled || busy}
             onClick={() => void run(false, preview.next ?? undefined, 'nextPreview')}
@@ -120,11 +124,19 @@ export function AutoPauseControls({
             {(preview.failed ?? 0) > 0 ? 'Retry preview batch' : 'Preview next batch'}
           </Button>
         )}
-        <Button ref={pauseButtonRef} disabled={disabled || busy} onClick={() => setConfirm({})}>
+        <Button
+          variant="outline"
+          size="sm"
+          ref={pauseButtonRef}
+          disabled={disabled || busy}
+          onClick={() => setConfirm({})}
+        >
           Pause idle now
         </Button>
         {paused?.next == null ? null : (
           <Button
+            variant="outline"
+            size="sm"
             disabled={disabled || busy}
             onClick={() => setConfirm({ cursor: paused.next ?? undefined })}
           >
@@ -133,20 +145,27 @@ export function AutoPauseControls({
         )}
       </div>
       {confirm === undefined ? null : (
-        <div>
+        <div className="operator-confirm">
           <p>
             Pause eligible Sandboxes in this batch? This bypasses enablement grace only. Active
             work, the idle threshold, and Always on exceptions are rechecked.
           </p>
           <div className="operator-actions">
             <Button
+              variant="primary"
+              size="sm"
               ref={confirmButtonRef}
               disabled={disabled || busy}
               onClick={() => void run(true, confirm.cursor, 'pause')}
             >
               Confirm pause batch
             </Button>
-            <Button disabled={busy} onClick={() => setConfirm(undefined)}>
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={busy}
+              onClick={() => setConfirm(undefined)}
+            >
               Cancel
             </Button>
           </div>
