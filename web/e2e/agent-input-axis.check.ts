@@ -4,7 +4,7 @@ import { LocalAgentV2 } from './agent-v2.fixture';
 
 for (const colorScheme of ['light', 'dark'] as const) {
   test.describe(`LOCAL ${colorScheme} Agent input axis`, () => {
-    test('queue, outcome and funding notice match both Composer edges', async ({
+    test('input cards align with the Composer and have equal spacing', async ({
       page,
       baseURL,
     }, info) => {
@@ -100,9 +100,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
           .fill('Summarize the results');
         await page.getByRole('button', { name: 'Send message', exact: true }).click();
         const input = page.locator('.agent-surface__input');
-        await expect(input.getByRole('region', { name: 'Message status' })).toContainText(
-          'Needs review',
-        );
+        const outcome = input.getByRole('region', { name: 'Message status' });
+        const refresh = outcome.getByRole('button', { name: 'Refresh status', exact: true });
+        await expect(outcome).toContainText('Needs review');
         await expect(input.getByRole('region', { name: 'Queued messages' })).toContainText(
           'Review the final draft',
         );
@@ -142,6 +142,18 @@ for (const colorScheme of ['light', 'dark'] as const) {
             contentType: 'application/json',
           });
           const { composer, stack, stackWidth, siblings } = dimensions;
+          const [funding, status, queue] = siblings;
+          if (!funding || !status || !queue) throw new Error('Expected all three input siblings');
+          const gaps = [
+            status.top - funding.bottom,
+            queue.top - status.bottom,
+            composer.top - queue.bottom,
+          ];
+          expect.soft(gaps, `${label} adjacent card gaps`).toEqual([8, 8, 8]);
+          await expect(refresh).toBeInViewport({ ratio: 1 });
+          await expect
+            .soft(refresh, `${label} shared Refresh status button`)
+            .toContainClass('button button--outline button--sm', { timeout: 500 });
           const gutter = Math.max(24, (stackWidth - 768) / 2);
           expect
             .soft(composer.left - stack.left, `${label} Composer left gutter`)
