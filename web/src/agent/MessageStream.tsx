@@ -1,13 +1,15 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useRetainedOutput, type RetainedOutputAccess } from './useRetainedOutput';
-import { Fragment, useMemo, useState } from 'react';
+import { Fragment, useId, useMemo, useRef, useState } from 'react';
 import type { ReactNode, Ref } from 'react';
 import type { TaskAcceptance } from '@cma/client';
 import type { ApprovalDecision } from './controller';
 import type { ConversationState } from './conversation';
 import { StreamEntry, type ReplyFooterMode } from './StreamEntry';
 import { createStreamTimeline } from './streamTimeline';
-import { ToolCallGroup } from './ToolCallRows';
+import { ToolCallDialog, ToolCallGroup } from './ToolCallRows';
+import type { ToolCall } from './model';
+import { toolOutcome } from './toolStatus';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { AgentViewPosition } from './viewPosition';
 import { useConversationScroll } from './useConversationScroll';
@@ -122,6 +124,29 @@ export function MessageStream({
   );
   const [projectTimeline] = useState(createStreamTimeline);
   const retained = useRetainedOutput(retainedOutput, conversation);
+  const [selectedTool, setSelectedTool] = useState<Pick<ToolCall, 'id' | 'runId'>>();
+  const detailsTriggerId = useId();
+  const detailsReturnTarget = useRef<HTMLElement | null>(null);
+  const detailsTool = selectedTool
+    ? retained.conversation.toolCalls.find(
+        (tool) =>
+          tool.id === selectedTool.id &&
+          tool.runId === selectedTool.runId &&
+          toolOutcome(tool, activeRunId) !== 'running',
+      )
+    : undefined;
+  if (selectedTool && !detailsTool) setSelectedTool(undefined);
+  const toolDetails = useMemo(
+    () => ({
+      selectedId: detailsTool?.id,
+      triggerId: detailsTriggerId,
+      onOpen: (tool: ToolCall) => {
+        detailsReturnTarget.current = null;
+        setSelectedTool({ id: tool.id, runId: tool.runId });
+      },
+    }),
+    [detailsTool?.id, detailsTriggerId],
+  );
   const { items, continued } = projectTimeline(retained.conversation);
   const waitingForApproval = currentExternalApproval(conversation) !== undefined;
   const liveNotices = conversation.recovery.filter((notice) => notice.clearsOn !== undefined);
@@ -172,6 +197,7 @@ export function MessageStream({
                     }
               }
               activeRunId={activeRunId}
+              details={toolDetails}
             />
           ) : (
             <Fragment key={messageStreamKey(entry)}>
@@ -296,6 +322,16 @@ export function MessageStream({
         {children}
         <div ref={endRef} />
       </Transcript>
+      {detailsTool ? (
+        <ToolCallDialog
+          tool={detailsTool}
+          onClose={() => {
+            detailsReturnTarget.current = document.getElementById(detailsTriggerId);
+            setSelectedTool(undefined);
+          }}
+          getReturnFocus={() => detailsReturnTarget.current}
+        />
+      ) : null}
       {historyOnly ? null : (
         <ActiveThinking
           conversation={conversation}
