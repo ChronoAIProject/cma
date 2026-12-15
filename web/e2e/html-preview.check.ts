@@ -200,6 +200,7 @@ for (const [theme, width] of [
         .poll(() => background.evaluate((node) => !!node.closest('[inert], [aria-hidden="true"]')))
         .toBe(true);
       await frame.getByRole('heading').click();
+      await expect(dialog.getByTitle(title + entry.name)).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(expand).toBeFocused();
       await expand.press('Enter');
