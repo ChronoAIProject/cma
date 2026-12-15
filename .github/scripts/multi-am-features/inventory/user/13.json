@@ -3,9 +3,9 @@
     "id": "cma-user.browser.observe",
     "role": "user",
     "feature": "Observe the Agent browser and release the observer",
-    "entry_point": "Agent → Screen → browser view",
+    "entry_point": "Desktop Agent → Screen → browser view",
     "steps": [
-      "Open browser observation",
+      "Open Screen for a Desktop Agent with current browser activity and history permission",
       "Watch URL/title and current frame",
       "Close the panel or change Agent"
     ],
@@ -45,9 +45,9 @@
     "id": "cma-user.browser.control",
     "role": "user",
     "feature": "Take browser control, type/click and return to Agent",
-    "entry_point": "Browser view → Take control / Type text / Return to Agent",
+    "entry_point": "Desktop Agent → Screen → Take control / Type text / Return to Agent",
     "steps": [
-      "Request browser control under an allowed policy",
+      "Request control for the current browser activity in a Desktop Sandbox with control permission",
       "Perform harmless click, key, scroll and text input",
       "Return control",
       "Recover an uncertain operation locally using its original identity"

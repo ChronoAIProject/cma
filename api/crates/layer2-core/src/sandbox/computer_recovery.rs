@@ -4,6 +4,9 @@ use sha2::{Digest, Sha256};
 
 use super::EnvironmentAvailability as Availability;
 
+pub(in crate::sandbox) const DESKTOP_REQUIREMENT: &str =
+    "Live screen and browser controls require a Desktop Sandbox. Start or switch to a Desktop Sandbox.";
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Screen {
@@ -101,6 +104,8 @@ pub struct ComputerRecoveryPlan {
     pub screen: Screen,
     pub control: State,
     pub enable: State,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub desktop_requirement: Option<&'static str>,
     pub actions: Vec<RecoveryAction>,
 }
 
@@ -117,7 +122,19 @@ pub(in crate::sandbox) struct Facts<'a> {
 }
 
 impl Facts<'_> {
-    pub fn actions(self) -> (Screen, State, State, Vec<RecoveryAction>) {
+    pub fn actions(self, desktop_sandbox: bool) -> (Screen, State, State, Vec<RecoveryAction>) {
+        if !desktop_sandbox {
+            let actions = (self.owner && self.manual)
+                .then(|| Action::ManualReview.describe())
+                .into_iter()
+                .collect();
+            return (
+                Screen::None,
+                State::Unavailable,
+                State::Unavailable,
+                actions,
+            );
+        }
         let browser_ready = self.live && self.incarnation.is_some();
         let browser_visible = browser_ready && self.browser == Some(Availability::Available);
         let screen = if browser_visible {

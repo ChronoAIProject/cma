@@ -69,6 +69,10 @@ fn plan_text(
     let mut text = String::from(
         "This plan is scoped to the Agent owner. Browser Screen and Agent Browser tools are independent. The owner's current tab and permissions should agree with the action before use.\n",
     );
+    if let Some(requirement) = plan.desktop_requirement {
+        text.push_str(requirement);
+        text.push('\n');
+    }
     for action in &plan.actions {
         if matches!(
             action.kind,

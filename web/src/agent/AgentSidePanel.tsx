@@ -35,6 +35,7 @@ import {
   useComputerFullscreen,
   type ComputerFullscreenFallback,
 } from './environment/useComputerFullscreen';
+import { normalizePanel } from './useAgentPanel';
 import { agentInitialized } from './modelReadiness';
 
 export type AgentPanel = 'files' | 'activity' | 'browser' | undefined;
@@ -44,7 +45,7 @@ export function AgentSidePanel({
   agentId,
   shared,
   detail,
-  panel,
+  panel: requested,
   onClose,
   onAccessChanged,
   beginFileDownload,
@@ -82,8 +83,8 @@ export function AgentSidePanel({
   readonly onPrepareComputerReview?: PrepareComputerReview;
 }) {
   const client = useCmaClient();
-  const filesOpen = panel === 'files';
-  const computerOpen = panel !== undefined;
+  const desktop = !shared && detail?.id === agentId && detail.desktop === true;
+  const computerOpen = requested !== undefined;
   const computerRef = useRef<HTMLElement>(null);
   const [connectionRevision, reconnect] = useState(0);
   const fullscreen = useComputerFullscreen(computerRef, fullscreenFallback);
@@ -108,7 +109,7 @@ export function AgentSidePanel({
     computerOpen && !lifecycleHeld,
     subject,
     runtimeVersion,
-    !shared && onPrepareComputerReview !== undefined,
+    desktop && onPrepareComputerReview !== undefined,
     observation?.scope.authEpoch,
   );
   const lifecycleNotice = lifecycleHeld ? (
@@ -128,11 +129,6 @@ export function AgentSidePanel({
     observedReadiness.current = readiness;
     reloadEnvironment();
   }, [readiness, reloadEnvironment]);
-  const [errorPanel, setErrorPanel] = useState(panel);
-  if (errorPanel !== panel) {
-    setErrorPanel(panel);
-    fullscreen.clearScreenError();
-  }
   const currentObservation =
     observation?.scope.client === client &&
     observation.scope.subject === subject &&
@@ -149,11 +145,21 @@ export function AgentSidePanel({
   const terminalAvailable = operations?.toolCalls.some((tool) => tool.kind === 'execute') === true;
   const historyLoaded =
     !historyLoading && (conversation !== undefined || observed?.historyLoaded === true);
-  const operationsUnavailable = historyLoaded && panel === 'activity' && !terminalAvailable;
-  // Keep the Screen fallback consistent with the guarded route update while Operations disappears.
+  const operationsUnavailable = historyLoaded && requested === 'activity' && !terminalAvailable;
+  const panel = operationsUnavailable
+    ? desktop
+      ? 'browser'
+      : 'files'
+    : normalizePanel(requested, desktop);
+  const filesOpen = panel === 'files';
+  const [errorPanel, setErrorPanel] = useState(panel);
+  if (errorPanel !== panel) {
+    setErrorPanel(panel);
+    fullscreen.clearScreenError();
+  }
   useEffect(() => {
-    if (operationsUnavailable) onSelect?.('browser', 'activity');
-  }, [operationsUnavailable, onSelect]);
+    if (panel !== requested) onSelect?.(panel, requested);
+  }, [panel, requested, onSelect]);
   const lastScreen = [...(operations?.toolCalls ?? [])]
     .reverse()
     .map(screenApplication)
@@ -295,16 +301,16 @@ export function AgentSidePanel({
       }}
     >
       <Tabs<'browser' | 'activity' | 'files'>
-        selected={computerOpen ? (operationsUnavailable ? 'browser' : panel) : null}
+        selected={panel ?? null}
         onSelect={(tab) => {
           // The mounted tab list can choose a default while the computer is closed.
-          if (computerOpen) onSelect?.(tab);
+          if (computerOpen) onSelect?.(normalizePanel(tab, desktop));
         }}
       >
         <header className="agent-computer__header">
           <h2 className="sr-only">Agent computer</h2>
           <TabList className="agent-computer__tabs" label="Agent computer views">
-            <Tab id="browser">Screen</Tab>
+            {desktop && <Tab id="browser">Screen</Tab>}
             {terminalAvailable || (panel === 'activity' && !historyLoaded) ? (
               <Tab id="activity">Operations</Tab>
             ) : null}
@@ -440,39 +446,41 @@ export function AgentSidePanel({
             />
           )}
         </TabPanel>
-        <TabPanel
-          id="browser"
-          className="agent-computer__page agent-computer__screen"
-          hidden={panel !== 'browser'}
-          keepMounted
-        >
-          {lifecycleNotice}
-          <ComputerScreen
-            onPrepareComputerReview={onPrepareComputerReview}
-            authEpoch={currentObservation?.scope.authEpoch}
-            onReturnToConversation={onReturnToConversation}
-            agentId={agentId}
-            detail={detail}
-            shared={shared}
-            active={panel === 'browser'}
-            environment={environment}
-            lifecycleHeld={lifecycleHeld}
-            runtimeVersion={
-              resourceAvailability?.state === 'live'
-                ? resourceAvailability.runtimeVersion
-                : undefined
-            }
-            subject={subject}
-            lastScreen={lastScreen}
-            connectionRevision={connectionRevision}
-            running={running}
-            runId={operations?.activeRunId}
-            controlsReady={controlsReady}
-            mayViewHistory={!shared || authorized?.capabilities.includes('view_history') === true}
-            onStopForControl={onStopForControl}
-            onClose={onClose}
-          />
-        </TabPanel>
+        {desktop && (
+          <TabPanel
+            id="browser"
+            className="agent-computer__page agent-computer__screen"
+            hidden={panel !== 'browser'}
+            keepMounted
+          >
+            {lifecycleNotice}
+            <ComputerScreen
+              onPrepareComputerReview={onPrepareComputerReview}
+              authEpoch={currentObservation?.scope.authEpoch}
+              onReturnToConversation={onReturnToConversation}
+              agentId={agentId}
+              detail={detail}
+              shared={shared}
+              active={panel === 'browser'}
+              environment={environment}
+              lifecycleHeld={lifecycleHeld}
+              runtimeVersion={
+                resourceAvailability?.state === 'live'
+                  ? resourceAvailability.runtimeVersion
+                  : undefined
+              }
+              subject={subject}
+              lastScreen={lastScreen}
+              connectionRevision={connectionRevision}
+              running={running}
+              runId={operations?.activeRunId}
+              controlsReady={controlsReady}
+              mayViewHistory={!shared || authorized?.capabilities.includes('view_history') === true}
+              onStopForControl={onStopForControl}
+              onClose={onClose}
+            />
+          </TabPanel>
+        )}
       </Tabs>
     </aside>
   );

@@ -5,10 +5,13 @@ import { notesPath, previewBoundary } from './deliverable-preview-fixtures';
 const agentPath = '/agents/agt_contract';
 const fileApi = '/api/v1/agents/agt_contract/files';
 
-function filesPanel(page: Page) {
+function filesPanel(page: Page, desktop = false) {
   const computer = page.getByRole('complementary', { name: 'Agent computer' });
   return {
-    show: page.getByRole('button', { name: 'Show Agent computer', exact: true }),
+    show: page.getByRole('button', {
+      name: desktop ? 'Show Agent computer' : 'Show Agent files',
+      exact: true,
+    }),
     close: computer.getByRole('button', { name: 'Close computer', exact: true }),
     files: computer.getByRole('tab', { name: 'Files', exact: true }),
     screen: computer.getByRole('tab', { name: 'Screen', exact: true }),
@@ -19,8 +22,8 @@ function filesPanel(page: Page) {
   };
 }
 
-async function openNotes(page: Page) {
-  const panel = filesPanel(page);
+async function openNotes(page: Page, desktop = false) {
+  const panel = filesPanel(page, desktop);
   if (!(await panel.computer.isVisible())) await panel.show.click();
   await panel.files.click();
   await panel.note.click();
@@ -82,10 +85,11 @@ for (const width of [1440, 390]) {
         page.getByRole('list', { name: 'Attachments' }).getByText('Ready', { exact: true }),
       ).toBeVisible();
       const computer = page.getByRole('complementary', { name: 'Agent computer' });
-      const showComputer = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+      const showComputer = filesPanel(page).show;
       const closeComputer = computer.getByRole('button', { name: 'Close computer', exact: true });
       const files = computer.getByRole('tab', { name: 'Files', exact: true });
       if (!(await computer.isVisible())) await showComputer.click();
+      await expect(computer.getByRole('tab', { name: 'Screen', exact: true })).toHaveCount(0);
       await files.click();
       await computer.getByRole('button', { name: 'notes.txt', exact: true }).click();
       const editor = computer.getByRole('textbox', { name: 'Contents of notes.txt' });
@@ -302,10 +306,11 @@ test('keeps the saved editor across Screen and a compact layout after closing', 
   page,
   baseURL,
 }) => {
-  const { control } = await previewBoundary(page, baseURL!);
+  const { boundary, control } = await previewBoundary(page, baseURL!);
+  boundary.agent = { ...boundary.agent, desktop: true };
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto(agentPath);
-  const panel = await openNotes(page);
+  const panel = await openNotes(page, true);
   await panel.editor.fill('Confirmed through layout change');
   const original = await panel.editor.elementHandle();
   await panel.save.click();

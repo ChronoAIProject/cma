@@ -256,7 +256,11 @@ export function ActiveAgentSurface(
           requestPending={commandPending}
           historyIncomplete={state.historyLoading === true || !controlReady}
           filesOpen={filesOpen}
-          onFilesOpenChange={accessUncertain ? undefined : onFilesOpenChange}
+          onFilesOpenChange={
+            detail.id === agentId && detail.desktop === true && !accessUncertain
+              ? onFilesOpenChange
+              : undefined
+          }
           onOpenFiles={canReadFiles ? onOpenFiles : undefined}
           onOpenTerminal={showTerminal ? computerObservation?.openOperations : undefined}
           title={agentDisplayTitle(detail)}
