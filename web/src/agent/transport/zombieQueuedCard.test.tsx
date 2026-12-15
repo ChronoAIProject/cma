@@ -19,7 +19,10 @@ beforeEach(() => {
   sessionStorage.clear();
   vi.useFakeTimers();
 });
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
 const advance = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 
 const identityChanged = () => false;
@@ -114,6 +117,86 @@ function acceptedInput() {
   h.session.recordAcceptedInput({ commandId: 'cmd_1', responseId: 'resp_1' }, priorInput.content);
   return h;
 }
+
+function expectNoUnknownCard(queue: QueuedInputsControl) {
+  const { outcomes } = queuePresentation(withoutPriorBinding(conversation), [], queue);
+  render(<QueuedInputOutcomes items={outcomes} onRefresh={queue.refresh} />);
+  expect(screen.queryByText(queuedOutcomeText.unknown)).toBeNull();
+}
+
+it.each(['before', 'after'])(
+  'retains an answered input committed %s the initial authorization completes',
+  async (timing) => {
+    const h = acceptedInput();
+    const authorization = deferred<string>();
+    h.currentUser.mockReturnValue(authorization.promise);
+    h.command.mockImplementation(async () => unavailable(503));
+    const unbound = withoutPriorBinding(conversation).messages;
+    const hook = renderHook(
+      ({ messages }) => useQueuedInputs(h.session, true, true, '0', identityChanged, 1, messages),
+      { initialProps: { messages: unbound } },
+    );
+    await advance();
+    expect(h.currentUser).toHaveBeenCalled();
+    expect(h.list).not.toHaveBeenCalled();
+    if (timing === 'after') {
+      await act(async () => authorization.resolve('alice'));
+      await advance();
+      expect(h.command).toHaveBeenCalledOnce();
+    }
+    hook.rerender({ messages: conversation.messages });
+    hook.rerender({ messages: unbound });
+    if (timing === 'before') await act(async () => authorization.resolve('alice'));
+    await advance();
+    expect(h.command).toHaveBeenCalledExactlyOnceWith(1);
+    expectNoUnknownCard(hook.result.current);
+    expect(h.journal.queuedInputs.observations().get('cmd_1')).toMatchObject({
+      responseId: 'resp_1',
+      delivered: true,
+    });
+  },
+);
+
+it.each(['pending', 'settled'])(
+  'retains verified execution on snapshot replacement with a %s sibling lookup',
+  async (timing) => {
+    const h = acceptedInput();
+    h.session.recordAcceptedInput({ commandId: 'cmd_2', responseId: 'resp_2' }, 'Follow-up');
+    const sibling = deferred<Response>();
+    h.command.mockImplementation(async (id) => (id === 1 ? json(success) : sibling.promise));
+    const observe = vi.spyOn(QueuedCommandTracker.prototype, 'observe');
+    const unbound = withoutPriorBinding(conversation).messages.slice(0, 2);
+    const hook = renderHook(
+      ({ session }) => useQueuedInputs(session, true, true, '0', identityChanged, 2, unbound),
+      { initialProps: { session: h.session } },
+    );
+    await advance();
+    expect(h.command).toHaveBeenCalledTimes(2);
+    const [tracker] = observe.mock.contexts;
+    if (!(tracker instanceof QueuedCommandTracker)) throw new Error('Missing queue tracker');
+    expect(tracker.snapshot().outcomes).toContainEqual(
+      expect.objectContaining({ commandId: 'cmd_1', responseId: 'resp_1', kind: 'completed' }),
+    );
+    if (timing === 'settled') {
+      await act(async () => sibling.resolve(unavailable(503)));
+      await advance();
+    }
+    h.command.mockImplementation(async (id) =>
+      id === 1 ? unavailable(503) : json(status(2, 'completed')),
+    );
+    hook.rerender({ session: h.session.forSnapshotRefresh() });
+    if (timing === 'pending') {
+      expect(observe.mock.calls[0]?.[0].aborted).toBe(true);
+      await act(async () => sibling.resolve(unavailable(503)));
+    }
+    await advance();
+    expect(hook.result.current.outcomes).toContainEqual(
+      expect.objectContaining({ commandId: 'cmd_2', kind: 'completed' }),
+    );
+    expectNoUnknownCard(hook.result.current);
+    expect(h.command.mock.calls.filter(([id]) => id === 1)).toHaveLength(1);
+  },
+);
 
 it('keeps an executed and answered input out of queue notices after a transient poll failure', async () => {
   const h = acceptedInput();

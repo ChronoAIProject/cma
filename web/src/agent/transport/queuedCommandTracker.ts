@@ -14,6 +14,7 @@ import { pendingRemovals, type PendingRemoval } from './queuedRemoval';
 import {
   mergeQueueOutcome,
   queueAttention,
+  queueObservation,
   quietOutcome,
   type ManagedQueuedCommand,
 } from './queuedInputJournal';
@@ -90,37 +91,37 @@ export class QueuedCommandTracker {
     return status.receipt.response_id;
   }
 
-  private seed() {
+  private seed(source: 'observation' | 'transcript' = 'observation') {
+    const transcriptOnly = source === 'transcript';
+    const retain = (commandId: string, responseId?: string, input?: string) => {
+      if (!transcriptOnly || (responseId !== undefined && this.transcript(commandId, responseId)))
+        return this.retain(commandId, responseId, input);
+    };
     let removals: PendingRemoval[] = [];
     try {
       for (const proof of this.session.journal.queuedInputs.observations().values()) {
-        const entry = this.retain(proof.commandId, proof.responseId);
+        const entry = retain(proof.commandId, proof.responseId);
+        if (!entry || transcriptOnly) continue;
         if (proof.delivered) this.markDelivered(entry);
         if (proof.outcome)
           entry.outcome = mergeQueueOutcome(entry.outcome, proof.outcome, entry.delivered);
       }
       const last = this.session.journal.read();
       if (last?.state === 'accepted')
-        this.retain(last.receipt.commandId, last.receipt.responseId, last.input);
-      const interruption = this.session.journal.interruption.read();
-      if (interruption?.receipt)
-        this.retain(
-          interruption.receipt.commandId,
-          interruption.receipt.responseId,
-          interruption.body.text,
-        );
+        retain(last.receipt.commandId, last.receipt.responseId, last.input);
+      const interrupt = this.session.journal.interruption.read();
+      if (interrupt?.receipt)
+        retain(interrupt.receipt.commandId, interrupt.receipt.responseId, interrupt.body.text);
       const intents = this.session.journal.queuedInputs.read();
-      for (const intent of intents)
-        this.retain(intent.commandId, intent.responseId, intent.original);
+      for (const intent of intents) retain(intent.commandId, intent.responseId, intent.original);
       removals = pendingRemovals(this.session, intents);
-      for (const intent of removals) this.retain(intent.commandId, intent.responseId, intent.input);
-      this.storageError = undefined;
+      for (const intent of removals) retain(intent.commandId, intent.responseId, intent.input);
+      if (!transcriptOnly) this.storageError = undefined;
     } catch {
       this.storageError = 'Queued message recovery is unavailable. Your messages are retained.';
     }
     for (const { receipt, input } of this.session.knownInputs())
-      this.retain(receipt.commandId, receipt.responseId, input);
-    for (const entry of this.known.values()) this.matchTranscript(entry);
+      retain(receipt.commandId, receipt.responseId, input);
     return removals;
   }
 
@@ -130,10 +131,10 @@ export class QueuedCommandTracker {
   ) {
     this.binding = binding;
     this.transcript = recordedQueueInputs(messages, binding);
-    let changed = false;
-    for (const entry of this.known.values()) changed = this.matchTranscript(entry) || changed;
-    if (changed) this.remember();
-    return changed;
+    if (messages.length) this.seed('transcript');
+    const delivered = [...this.known.values()].filter((entry) => this.matchTranscript(entry));
+    if (delivered.length) this.remember({ entries: delivered });
+    return delivered.length > 0;
   }
 
   private matchTranscript(entry: KnownCommand) {
@@ -171,15 +172,13 @@ export class QueuedCommandTracker {
     return outcome;
   }
 
-  private remember(retirements: readonly ManagedQueuedCommand[] = []) {
+  private remember({
+    entries = [...this.known.values()],
+    retirements,
+  }: { entries?: readonly KnownCommand[]; retirements?: readonly ManagedQueuedCommand[] } = {}) {
     try {
       const retired = this.session.journal.queuedInputs.remember(
-        [...this.known.values()].map(({ commandId, responseId, delivered, outcome }) => ({
-          commandId,
-          responseId,
-          delivered,
-          outcome: outcome.kind !== 'unknown' ? outcome : undefined,
-        })),
+        entries.map(queueObservation),
         retirements,
       );
       if (retired.size) this.generation += 1;
@@ -271,6 +270,7 @@ export class QueuedCommandTracker {
     await this.session.authorize(signal);
     if (!isCurrent()) return;
     const removals = this.seed();
+    for (const entry of this.known.values()) this.matchTranscript(entry);
     for (const intent of removals) {
       const entry = this.known.get(intent.commandId);
       if (
@@ -365,7 +365,6 @@ export class QueuedCommandTracker {
     this.remember();
     await this.reconcile(signal, identityChanged, removals, resolved, isCurrent, discoveryProof);
     signal.throwIfAborted();
-    if (isCurrent()) this.remember();
     return this.schedule(removals);
   }
 
@@ -383,7 +382,7 @@ export class QueuedCommandTracker {
           !pinned.has(entry.commandId) &&
           this.binding?.commandId !== entry.commandId,
       );
-      this.remember(eligible);
+      this.remember({ retirements: eligible });
     } catch {
       this.storageError = 'Queued message recovery is unavailable. Your messages are retained.';
     }
@@ -443,6 +442,7 @@ export class QueuedCommandTracker {
           if (!isCurrent()) return;
           if (entry.revision !== revision || entry.mutating) continue;
           const outcome = this.update(entry, status, entry.present ? entry.row : undefined);
+          this.remember({ entries: [entry] });
           entry.retryingRemoval = false;
           if (outcome?.terminal || status.delivery === 'execution_observed') {
             for (const intent of removals)

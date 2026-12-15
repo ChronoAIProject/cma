@@ -58,7 +58,7 @@ export function useQueuedInputs(
     binding,
     onIdentityChange,
   );
-  const { epoch } = useResourceAuthority();
+  const { epoch, session: authority } = useResourceAuthority();
   const tracker = useMemo(
     () => session && new QueuedCommandTracker(session, epoch),
     [session, epoch],
@@ -117,10 +117,11 @@ export function useQueuedInputs(
       setStored({ lifetime, view: lifetime.tracker.snapshot() });
   }, [lifetime]);
   useLayoutEffect(() => {
+    if (authority?.aborted) return;
     const committed = scope.current;
     if (committed.lifetime?.tracker.observeTranscript(committed.messages, committed.binding))
       publish();
-  }, [lifetime, messages, binding, publish]);
+  }, [authority, lifetime, messages, binding, publish]);
 
   useEffect(() => {
     errors.current.clear();

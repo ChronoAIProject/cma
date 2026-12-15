@@ -9,6 +9,20 @@ export interface ManagedQueuedCommand {
   readonly outcome?: Outcome;
 }
 
+export function queueObservation({
+  commandId,
+  responseId,
+  delivered,
+  outcome,
+}: ManagedQueuedCommand): ManagedQueuedCommand {
+  return {
+    commandId,
+    responseId,
+    delivered,
+    outcome: outcome?.kind === 'unknown' ? undefined : outcome,
+  };
+}
+
 export function quietOutcome(outcome: Outcome | undefined) {
   return (
     outcome?.terminal &&
