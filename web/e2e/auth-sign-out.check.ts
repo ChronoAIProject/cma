@@ -161,8 +161,12 @@ test('LOCAL sign-out hides protected views in sibling tabs and fences late ident
       gateway.getByRole('treeitem', { name: new RegExp(`^${teamChannel.definition.name}`) }),
     ];
     for (const view of protectedViews) await expect(view).toBeVisible();
+    await agent.bringToFront();
     holdIdentity = true;
-    await agent.evaluate(() => window.dispatchEvent(new Event('online')));
+    await agent.evaluate(() => {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+    });
     await expect.poll(() => heldRequest !== undefined).toBe(true);
     const lateIdentity = Promise.race([
       agent.waitForEvent('requestfailed', (request) => request === heldRequest),

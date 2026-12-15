@@ -457,8 +457,12 @@ test('LOCAL storage failure still signs out live tabs and masks restored tabs un
     const readCancelled = reader.waitForEvent('requestfailed', {
       predicate: (request) => new URL(request.url()).pathname === '/api/v1/sandboxes',
     });
+    await sibling.bringToFront();
     holdSession = true;
-    await sibling.evaluate(() => window.dispatchEvent(new Event('online')));
+    await sibling.evaluate(() => {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
+    });
     await expect.poll(() => heldIdentity !== undefined).toBe(true);
     const lateIdentity = Promise.race([
       sibling.waitForEvent('requestfailed', (request) => request === heldIdentity),

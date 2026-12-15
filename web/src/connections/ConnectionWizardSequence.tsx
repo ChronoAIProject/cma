@@ -14,6 +14,7 @@ import { ConnectionWizardContent } from './ConnectionWizardContent';
 import {
   connectionClient,
   connectionUrl,
+  isTerminalConnectionFailure,
   subscriptionService,
   type ConnectionClient,
   type ConnectionReport,
@@ -24,8 +25,6 @@ import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
 import { rememberSameTabReturn } from './sameTabReturn';
 import { POLL_MS, type useConnectionRetry } from './connectionRetry';
 import type { WizardProps } from './ConnectionWizard.types';
-import './Connections.css';
-
 export function ConnectionWizardSequence({
   retryFloor,
   target,
@@ -40,7 +39,7 @@ export function ConnectionWizardSequence({
   openWhileChecking = false,
   onDialogOpen,
   dialogTitle = 'Connect required services',
-  description = 'Connect the accounts this sandbox needs. CMA verifies each connection automatically, then continues opening your Sandbox.',
+  description = 'Connect the accounts this Sandbox needs. CMA verifies each connection automatically, then continues opening your Sandbox.',
   client = connectionClient,
 }: WizardProps & {
   readonly openWhileChecking?: boolean;
@@ -73,6 +72,7 @@ export function ConnectionWizardSequence({
   const busy = startSession.isPending || authorizeService.isPending;
   const [blocked, setBlocked] = useState(false);
   const [error, setError] = useState<string>();
+  const [terminalError, setTerminalError] = useState(false);
   const [done, setDone] = useState(false);
   const popup = useRef<Window | null>(null);
   const live = useRef(false);
@@ -87,7 +87,6 @@ export function ConnectionWizardSequence({
   const cancelled = useRef(false);
   const recovery = useRef<AbortController | null>(null);
   const recoveryPopup = useRef<Window | null>(null);
-
   const persist = (value: StartedConnection | undefined) => {
     attempt.current = value;
     if (live.current) setHandoff(value);
@@ -200,7 +199,7 @@ export function ConnectionWizardSequence({
     popup.current = null;
   };
   useEffect(() => {
-    if (!canCheck) return;
+    if (!canCheck || terminalError) return;
     live.current = true;
     generation.current += 1;
     cancelled.current = false;
@@ -213,7 +212,9 @@ export function ConnectionWizardSequence({
     let saved = savedConnection(key, recoveryEnabled);
     let verifyImmediately = false;
     const showFailure = (cause: unknown) => {
-      if (recoveryEnabled) setReport(undefined);
+      const terminal = isTerminalConnectionFailure(cause);
+      if (terminal || recoveryEnabled) setReport(undefined);
+      setTerminalError(terminal);
       retryFloor.record(cause);
       setError(
         cause instanceof Error
@@ -270,9 +271,9 @@ export function ConnectionWizardSequence({
             return;
           }
         }
-        // A sign-in started while this read was in flight; verify that exact intent next.
         if (starting.current) return;
         setError(undefined);
+        setTerminalError(false);
         setReport(result);
         const current = attempt.current ?? intentRecovery.pending;
         if (current !== undefined) {
@@ -345,6 +346,7 @@ export function ConnectionWizardSequence({
         identity,
       ],
       retry: retryFloor,
+      terminal: isTerminalConnectionFailure,
       active: () => attempt.current ?? intentRecovery.pending,
       held: () => recovery.current !== null,
       check,
@@ -377,7 +379,7 @@ export function ConnectionWizardSequence({
     };
     // The serialized target makes this lifecycle independent of parent renders.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [identity, canCheck, readRuntime, retryFloor]);
+  }, [identity, canCheck, readRuntime, retryFloor, terminalError]);
   const connect = () => {
     if (busy || starting.current || recovery.current !== null || report === undefined) return;
     cancelled.current = false;
@@ -476,6 +478,7 @@ export function ConnectionWizardSequence({
         sameTabUrl,
         continueInSameTab,
         error,
+        terminalError,
         done,
         forceSubscription,
         description,

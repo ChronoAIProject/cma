@@ -139,6 +139,7 @@ export function ShareRecipientSearch<Person extends Identity>({
                 <li key={person.subject}>
                   {identity(person, single ? undefined : 'Selected person')}
                   <Button
+                    variant="danger"
                     size="sm"
                     disabled={disabled}
                     aria-label={`Remove ${person.display_name?.trim() || 'person'}`}

@@ -258,7 +258,7 @@ describe('minimal review', () => {
     const changed = vi.fn();
     const actor = userEvent.setup();
     showReview(client, record, changed, PUBLIC_PREVIEW);
-    await screen.findByRole('heading', { name: 'Connected services' });
+    await screen.findByRole('heading', { name: 'NyxID services' });
     const headings = screen.getAllByRole('heading', { level: 3 }).map((node) => node.textContent);
     expect(headings).toContain('Install software');
     expect(headings).toContain('Model subscription');

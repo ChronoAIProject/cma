@@ -57,6 +57,7 @@ export function RecordControls({
   return (
     <div className="operator-actions">
       <ActionButton
+        variant="outline"
         action={refresh}
         ref={refreshRef}
         size="sm"
@@ -92,6 +93,7 @@ function PageButton({
   const unavailable = navigate === undefined;
   return (
     <Button
+      variant="outline"
       size="sm"
       aria-label={label}
       title={label}

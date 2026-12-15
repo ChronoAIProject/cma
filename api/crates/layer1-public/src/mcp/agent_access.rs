@@ -16,6 +16,7 @@ use layer2_core::sandbox::agent_access_tool::{
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+mod catalog;
 mod computer_recovery;
 mod deliverables;
 mod diagnostics;
@@ -94,6 +95,7 @@ pub fn agent_platform_tools_router(
         documents.is_some(),
         deliverables.is_some(),
         computer_recovery.is_some(),
+        admission.supports_catalog_lookup(),
     );
     Router::new()
         .route("/api/v1/agent-tools", post(invoke))

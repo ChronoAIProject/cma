@@ -21,7 +21,7 @@
   align-items: center;
   gap: 12px;
   max-height: min(240px, 40dvh);
-  padding: 16px max(24px, calc((100% - 768px) / 2));
+  padding: 16px var(--agent-reading-gutter);
   overflow-y: auto;
   border-top: 1px solid var(--dsw-alias-border-l2);
 }

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import { expect, test, type Locator } from '@playwright/test';
-import { attachmentMarker } from '../src/agent/attachments';
+import { attachmentMarker, splitAttachmentMessage } from '../src/agent/attachments';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 
 const agent = 'agt_contract';
@@ -12,6 +13,77 @@ const png = Buffer.from(
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aD1sAAAAASUVORK5CYII=',
   'base64',
 );
+
+test('LOCAL sends a paper attachment to an existing Agent with its exact path and metadata', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  const name = 'synthetic-paper.pdf';
+  const mediaType = 'application/pdf';
+  const encoded = await readFile(
+    new URL('./fixtures/synthetic-paper.pdf.base64', import.meta.url),
+    'utf8',
+  );
+  const bytes = Buffer.from(encoded, 'base64');
+  const digest = '2641c07f967d8872c26a86b29968e828573fcd3a170f63149087502432426ffa';
+  const storedPath = `/home/attachments/${agent}/${attachmentId}/${name}`;
+  let uploads = 0;
+
+  try {
+    await fixture.route(page, baseURL!);
+    await page.route(`**/api/v1/agents/${agent}/attachments?*`, async (route) => {
+      const request = route.request();
+      expect(request.method()).toBe('POST');
+      expect(new URL(request.url()).searchParams.get('name')).toBe(name);
+      expect(request.headers()['content-type']).toBe(mediaType);
+      expect(request.headers()['idempotency-key']).toBeTruthy();
+      const body = request.postDataBuffer() ?? Buffer.alloc(0);
+      expect(body).toEqual(bytes);
+      expect(createHash('sha256').update(body).digest('hex')).toBe(digest);
+      uploads++;
+      await route.fulfill({
+        status: 201,
+        json: {
+          id: attachmentId,
+          agent_id: agent,
+          name,
+          path: storedPath,
+          size_bytes: bytes.length,
+          media_type: mediaType,
+          sha256: digest,
+        },
+      });
+    });
+
+    await page.goto(`/agents/${agent}`);
+    const input = page.getByRole('textbox', { name: 'Message', exact: true });
+    await input.fill('Read the attached paper and its appendix.');
+    await page.getByLabel('Choose attachments', { exact: true }).setInputFiles({
+      name,
+      mimeType: mediaType,
+      buffer: bytes,
+    });
+    const draft = page.getByRole('list', { name: 'Attachments', exact: true });
+    await expect(draft).toContainText('Ready');
+    await expect(draft.getByText(name, { exact: true })).toBeVisible();
+    expect(fixture.writes).toEqual([]);
+
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect.poll(() => fixture.writes.length).toBe(1);
+    const sent = fixture.writes[0]?.body.input;
+    if (typeof sent !== 'string') throw new Error('Missing the sent attachment message');
+    expect(splitAttachmentMessage(sent)).toEqual({
+      text: 'Read the attached paper and its appendix.',
+      files: [{ name, path: storedPath, size_bytes: bytes.length, media_type: mediaType }],
+    });
+    expect(uploads).toBe(1);
+    expect(fixture.errors).toEqual([]);
+    expect(fixture.boundary.unexpected).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
 
 async function loaded(image: Locator) {
   await expect(image).toBeVisible();

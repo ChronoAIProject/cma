@@ -35,6 +35,23 @@
   flex-basis: 100%;
   margin: 0;
 }
+.operator-filter-submit {
+  min-height: 44px;
+}
+.operator-confirm {
+  margin-top: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 12px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.operator-confirm > p {
+  margin: 0 0 12px;
+}
+.operator-spend-action,
+.operator-list-add {
+  margin-top: 12px;
+}
 .operator-field {
   display: grid;
   min-width: 0;

@@ -75,6 +75,85 @@ it('aborts an imperative caller without aborting an identical outstanding subscr
   runtime.queryClient.clear();
 });
 
+it.each(['before', 'during', 'after'] as const)(
+  'shares a lifecycle cadence read with focus %s it in an available tab',
+  async (when) => {
+    const runtime = createReadRuntime();
+    let complete!: (result: ReadResult<string>) => void;
+    const read = vi
+      .fn<ReadDescriptor<string>['read']>()
+      .mockResolvedValueOnce({ value: 'initial' })
+      .mockImplementationOnce(
+        () =>
+          new Promise((resolve) => {
+            complete = resolve;
+          }),
+      )
+      .mockResolvedValue({ value: 'updated' });
+    const observer = watchRead(
+      runtime,
+      {
+        ...descriptor(read),
+        resourceClass: 'lifecycle',
+        activity: 'idle',
+        pendingActivity: () => undefined,
+      },
+      vi.fn(),
+    );
+    try {
+      await tick(59_999);
+      if (when === 'before') window.dispatchEvent(new Event('focus'));
+      await tick(1);
+      expect(read).toHaveBeenCalledTimes(2);
+      if (when === 'during') window.dispatchEvent(new Event('focus'));
+      await tick(100);
+      expect(read.mock.calls[1]![0].aborted).toBe(false);
+      complete({ value: 'updated' });
+      await tick();
+      if (when === 'after') window.dispatchEvent(new Event('focus'));
+      await tick(100);
+      expect(read).toHaveBeenCalledTimes(2);
+    } finally {
+      observer.dispose();
+      runtime.queryClient.clear();
+    }
+  },
+);
+
+it('renews a cancelled cadence read when a hidden tab returns', async () => {
+  const runtime = createReadRuntime();
+  const read = vi
+    .fn<ReadDescriptor<string>['read']>()
+    .mockResolvedValueOnce({ value: 'initial' })
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValue({ value: 'updated' });
+  const observer = watchRead(
+    runtime,
+    {
+      ...descriptor(read),
+      resourceClass: 'lifecycle',
+      activity: 'idle',
+      pendingActivity: () => undefined,
+    },
+    vi.fn(),
+  );
+  try {
+    await tick(60_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    focusManager.setFocused(false);
+    expect(read.mock.calls[1]![0].aborted).toBe(true);
+    await tick(1_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    focusManager.setFocused(true);
+    await tick();
+    expect(read).toHaveBeenCalledTimes(3);
+    expect(observer.getSnapshot()).toMatchObject({ kind: 'ready', result: { value: 'updated' } });
+  } finally {
+    observer.dispose();
+    runtime.queryClient.clear();
+  }
+});
+
 it('rechecks a refused parent only on an admitted explicit retry', async () => {
   const runtime = createReadRuntime();
   const refusal = new ApiError(403, 'Denied', undefined, undefined, 5000);

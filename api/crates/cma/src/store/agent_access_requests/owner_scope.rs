@@ -137,6 +137,8 @@ impl MongoSandboxStore {
                 body_sha256,
                 scope_mode: mode,
                 expected_scope_revision: Some(scope_revision),
+                catalog_bindings: None,
+                conversation_sequence: None,
                 phase: AgentAccessPhase::Connecting,
                 decision: Some(AgentAccessDecision::Approved {
                     command_key_hash: key_hash.clone(),

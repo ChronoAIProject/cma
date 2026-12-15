@@ -19,7 +19,7 @@ export function BotStatus({ bot }: { readonly bot: Bot }) {
           ))}
         </ol>
       )}
-      {bot.failure === null ? null : <Alert tone="error">{bot.failure}</Alert>}
+      {!bot.failure?.trim() ? null : <Alert tone="error">{bot.failure}</Alert>}
     </AsyncStatus>
   );
 }

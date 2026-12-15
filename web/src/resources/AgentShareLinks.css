@@ -1,10 +1,12 @@
 .agent-share {
   display: grid;
-  gap: 20px;
+  flex: none;
+  gap: 12px;
+  padding-bottom: 6px;
 }
 .agent-share__form {
   display: grid;
-  gap: 12px;
+  gap: 10px;
 }
 .agent-share__form label {
   display: grid;
@@ -19,7 +21,7 @@
 }
 .agent-share__links {
   display: grid;
-  gap: 12px;
+  gap: 8px;
 }
 .agent-share__links h3 {
   margin: 0;
@@ -50,6 +52,12 @@
 .agent-share__copy > button {
   flex: none;
   white-space: nowrap;
+}
+.agent-share__link-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
 }
 .agent-share__revoke {
   display: flex;

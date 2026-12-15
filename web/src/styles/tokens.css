@@ -201,6 +201,8 @@ body {
   --space-12: 48px;
   --space-16: 64px;
 
+  --agent-reading-gutter: max(var(--space-6), calc((100% - 768px) / 2));
+
   --control-h-sm: 30px;
   --control-h: 32px;
   --control-h-md: 36px;

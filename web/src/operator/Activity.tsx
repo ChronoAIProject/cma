@@ -229,7 +229,12 @@ export function Activity({
             onChange={(event) => setBefore(event.target.value)}
           />
         </label>
-        <Button type="submit" icon={<IconSearchOutline16 />}>
+        <Button
+          type="submit"
+          variant="primary"
+          placement="operator-filter-submit"
+          icon={<IconSearchOutline16 />}
+        >
           Apply filters
         </Button>
         {rangeError === undefined ? null : (

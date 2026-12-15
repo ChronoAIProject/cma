@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import {
   connectionClient,
   isConnectionReport,
@@ -25,37 +25,39 @@ export function useScopeConnections(
     [agentId, signature],
   );
   const authority = useResourceAuthority();
-  const scope = useMemo(
-    () => ({ target, owner, enabled, epoch: authority.epoch }),
-    [target, owner, enabled, authority.epoch],
-  );
-  const [confirmed, setConfirmed] = useState<{ scope: typeof scope; report: ConnectionReport }>();
-  const local = confirmed?.scope === scope ? confirmed.report : undefined;
   const authorized =
     enabled &&
     authority.enabled &&
     !!owner &&
     (authority.subject === undefined || authority.subject === owner);
-  const { state, reload } = useResourceQuery(connectionClient, {
+  const scope = useMemo(
+    () => ({ target, owner, authorized, epoch: authority.epoch, session: authority.session }),
+    [target, owner, authorized, authority.epoch, authority.session],
+  );
+  const currentScope = useRef<typeof scope>(undefined);
+  useLayoutEffect(() => {
+    currentScope.current = scope;
+    return () => {
+      currentScope.current = undefined;
+    };
+  }, [scope]);
+  const { state, reload, withdrawAndReload } = useResourceQuery(connectionClient, {
     key: ['service-connections', agentId, owner ?? null, signature],
     resourceClass: 'operation',
     retryWhen: (error) => error.isRetryable && error.retryAfterMs !== undefined,
-    read:
-      authorized && !local
-        ? async (signal) => {
-            const report = await connectionClient.check(target, undefined, signal);
-            signal.throwIfAborted();
-            if (!isConnectionReport(report))
-              throw new Error('Service connections could not be verified.');
-            if (report.owner !== owner)
-              throw new Error('Your CMA account changed. Open the Agent again.');
-            return { value: report };
-          }
-        : undefined,
+    read: authorized
+      ? async (signal) => {
+          const report = await connectionClient.check(target, undefined, signal);
+          signal.throwIfAborted();
+          if (!isConnectionReport(report))
+            throw new Error('Service connections could not be verified.');
+          if (report.owner !== owner)
+            throw new Error('Your CMA account changed. Open the Agent again.');
+          return { value: report };
+        }
+      : undefined,
   });
-  const report = authorized
-    ? (local ?? (state.status === 'ready' ? state.value : undefined))
-    : undefined;
+  const report = authorized && state.status === 'ready' ? state.value : undefined;
   const needsConnection = report?.ready === false;
   useEffect(() => {
     if (needsConnection)
@@ -63,10 +65,6 @@ export function useScopeConnections(
         if (focused) reload();
       });
   }, [needsConnection, reload]);
-  const retry = useCallback(() => {
-    if (local) setConfirmed(undefined);
-    else reload();
-  }, [local, reload]);
   return {
     target,
     ready: report?.ready === true,
@@ -74,10 +72,18 @@ export function useScopeConnections(
     needsConnection,
     missingServices: report?.services.filter((service) => service.state !== 'satisfied'),
     error: state.status === 'error' ? state.message : undefined,
-    retry,
+    retry: reload,
     connected: (report: ConnectionReport) => {
-      if (authorized && isConnectionReport(report) && report.owner === owner && report.ready)
-        setConfirmed({ scope, report });
+      if (
+        currentScope.current === scope &&
+        authorized &&
+        !scope.session?.aborted &&
+        isConnectionReport(report) &&
+        report.owner === owner &&
+        report.ready
+      ) {
+        withdrawAndReload();
+      }
     },
   };
 }
