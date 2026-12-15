@@ -84,6 +84,7 @@ server {""" + web_server.replace("listen 8080;", "listen 8081;").replace(
         config += """
 server {
     listen 18080;
+    access_log off;
     default_type application/json;
     location = /ready {
         if ($http_authorization != "") { return 401; }
@@ -120,6 +121,11 @@ server {
     }
     location = /auth/session {
         return 401 '{"code":"authentication_required"}';
+    }
+    location = /auth/login {
+        add_header X-Fixture-Target $request_uri always;
+        add_header X-Fixture-Referer $http_referer always;
+        return 204;
     }
     location = /api/v1/sandboxes {
         add_header X-Fixture-Origin agent-manager always;
@@ -224,6 +230,75 @@ server {
         self.assertEqual(response[1]["cache-control"], "no-store")
         self.assertNotIn("location", response[1])
         self.assertEqual(response[2], json.dumps(READY).encode())
+
+    def test_access_log_redacts_prefill_and_return_target(self):
+        cases = [
+            (
+                "/agent-manager?prefill=fixture-prefill-value",
+                "/agent-manager?prefill=[redacted]",
+            ),
+            (
+                "/auth/login?return_to=%2Fagent-manager%3Fprefill%3Dfixture-nested-value",
+                "/auth/login?return_to=[redacted]",
+            ),
+            (
+                "/auth/login?return_to=fixture-return-value&prefill=fixture-second-prefill"
+                "&prefill=fixture-repeat-prefill",
+                "/auth/login?prefill=[redacted]&return_to=[redacted]",
+            ),
+            (
+                "/auth/login?%72eturn%5Fto=fixture-encoded-return&%70refill=fixture-encoded-prefill",
+                "/auth/login?prefill=[redacted]&return_to=[redacted]",
+            ),
+            ("/agent-manager?tab=tools", "/agent-manager?tab=tools"),
+        ]
+        referer = "https://fixture.example/agent-manager?prefill=fixture-referer-value"
+        for path, _ in cases:
+            status, headers, _ = self.request("GET", path, headers={"Referer": referer})
+            if path.startswith("/auth/login?"):
+                self.assertEqual(status, 204)
+                self.assertEqual(headers.get("x-fixture-target"), path)
+            else:
+                self.assertEqual(status, 200)
+
+        access_log = docker("logs", self.container)
+        for marker in (
+            "fixture-prefill-value",
+            "fixture-nested-value",
+            "fixture-return-value",
+            "fixture-second-prefill",
+            "fixture-repeat-prefill",
+            "fixture-encoded-return",
+            "fixture-encoded-prefill",
+            "fixture-referer-value",
+        ):
+            self.assertFalse(marker in access_log, "Protected query value appeared in access logs")
+        for _, target in cases:
+            self.assertIn(f'"GET {target} HTTP/1.1"', access_log)
+        self.assertIn('"https://fixture.example/agent-manager"', access_log)
+
+    def test_proxy_strips_referer_query(self):
+        path = "/auth/login?return_to=%2Fagent-manager"
+        referer = "https://fixture.example/agent-manager"
+        status, headers, _ = self.request("GET", path, headers={"Referer": referer + "?prefill=sample"})
+        self.assertEqual(status, 204)
+        self.assertEqual(headers.get("x-fixture-target"), path)
+        self.assertEqual(headers.get("x-fixture-referer"), referer)
+
+    def test_refused_upstream_logs_safe_diagnostics(self):
+        port = int(docker("port", self.container, "8081/tcp").rsplit(":", 1)[1])
+        path = "/api/agent-manager/v1/sandboxes"
+        query = "?prefill=fixture-refused-prefill&return_to=fixture-refused-return"
+        headers = {"Referer": "https://fixture.example/agent-manager?prefill=fixture-refused-referer"}
+        self.assertEqual(self.request("GET", path + query, headers=headers, port=port)[0], 503)
+        logs = subprocess.run(["docker", "logs", self.container], capture_output=True, text=True,
+                              check=True, timeout=10)
+        for stream in (logs.stdout, logs.stderr):
+            self.assertFalse(any(marker in stream for marker in (
+                "fixture-refused-prefill", "fixture-refused-return", "fixture-refused-referer",
+            )), "Protected value appeared in proxy diagnostics")
+        self.assertIn(f'"GET {path}?prefill=[redacted]&return_to=[redacted] HTTP/1.1" 503', logs.stdout)
+        self.assertIn("upstream_status=502", logs.stdout)
 
     def test_web_prestop_withdraws_readiness_while_proxy_stream_completes(self):
         status, headers, body = self.get("/web-readyz")

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   connectionClient,
   isConnectionReport,
@@ -7,6 +7,7 @@ import {
 } from '../connections/client';
 import { observeRead } from './transport/readObserver';
 import { readRetryDelay } from './transport/readRetry';
+import { useResourceAuthority } from '../data/resourceQuery';
 
 /** Complete optional external sign-in before the owner's final scope approval. */
 export function useScopeConnections(
@@ -24,31 +25,48 @@ export function useScopeConnections(
     }),
     [agentId, signature],
   );
-  const scope = useMemo(() => ({ target, owner, enabled }), [target, owner, enabled]);
+  const { subject, epoch, session, enabled: authorized } = useResourceAuthority();
+  const active = enabled && authorized && !!owner && (subject === undefined || subject === owner);
+  const scope = useMemo(
+    () => ({ target, owner, active, epoch, session }),
+    [target, owner, active, epoch, session],
+  );
   const [result, setResult] = useState<{
     scope: object;
     report?: ConnectionReport;
     error?: string;
   }>();
   const observer = useRef<ReturnType<typeof observeRead> | undefined>(undefined);
+  const currentReview = useRef<{ scope: typeof scope } | undefined>(undefined);
+  useLayoutEffect(() => {
+    currentReview.current = { scope };
+    return () => {
+      currentReview.current = undefined;
+    };
+  }, [scope]);
   useEffect(() => {
-    if (!enabled || !owner) return;
+    if (!scope.active || scope.session?.aborted) return;
     const access = observeRead(
-      async (signal) => {
+      async (observerSignal) => {
+        const signal = scope.session
+          ? AbortSignal.any([observerSignal, scope.session])
+          : observerSignal;
+        const review = currentReview.current;
+        if (signal.aborted || review?.scope !== scope) return;
         setResult(undefined);
         try {
-          const report = await connectionClient.check(target, undefined, signal);
+          const report = await connectionClient.check(scope.target, undefined, signal);
           if (signal.aborted) return;
+          if (currentReview.current !== review) return { cooldown: 0 };
           if (!isConnectionReport(report))
             throw new Error('Service connections could not be verified.');
-          if (report.owner !== owner)
+          if (report.owner !== scope.owner)
             throw new Error('Your CMA account changed. Open the Agent again.');
           setResult({ scope, report });
-          // Connections may be completed outside this tab. Recheck on focus or
-          // an explicit retry without polling while the owner is away.
-          return report.ready ? undefined : { cooldown: 0 };
+          return { cooldown: 0 };
         } catch (cause) {
           if (signal.aborted) return;
+          if (currentReview.current !== review) return { cooldown: 0 };
           setResult({
             scope,
             error:
@@ -64,20 +82,28 @@ export function useScopeConnections(
       observer.current = undefined;
       access.dispose();
     };
-  }, [enabled, owner, target, scope]);
+  }, [scope]);
   const current = result?.scope === scope ? result : undefined;
   return {
     target,
-    ready: enabled && current?.report?.ready === true,
-    checking: enabled && !!owner && current === undefined,
+    ready: active && !session?.aborted && current?.report?.ready === true,
+    checking: active && current === undefined,
     needsConnection: current?.report?.ready === false,
     missingServices: current?.report?.services.filter((service) => service.state !== 'satisfied'),
     error: current?.error,
     retry: () => observer.current?.refresh(),
     connected: (report: ConnectionReport) => {
-      if (isConnectionReport(report) && report.owner === owner && report.ready) {
-        observer.current?.dispose();
-        setResult({ scope, report });
+      if (
+        currentReview.current?.scope === scope &&
+        scope.active &&
+        !scope.session?.aborted &&
+        isConnectionReport(report) &&
+        report.owner === scope.owner &&
+        report.ready
+      ) {
+        currentReview.current = { scope };
+        setResult(undefined);
+        observer.current?.refresh();
       }
     },
   };

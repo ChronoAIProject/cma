@@ -8,6 +8,19 @@ import { observeAccessRequests } from '../../agent/accessRequestObservation';
 import { useAgentDetailRequest } from '../agentDetails/request';
 import { useResourceAuthority } from '../resourceQuery';
 
+const progress = {
+  pending: 0,
+  connecting: 1,
+  applying: 2,
+  succeeded: 3,
+  denied: 3,
+  failed: 3,
+} satisfies Record<AgentAccessRequest['status'], number>;
+
+function currentRequest(previous: AgentAccessRequest | undefined, observed: AgentAccessRequest) {
+  return previous && progress[previous.status] > progress[observed.status] ? previous : observed;
+}
+
 export function useAccessRequests(
   agentId: string,
   owner: string | undefined,
@@ -40,7 +53,18 @@ export function useAccessRequests(
         scope.read('access-requests', intent, (signal) =>
           accessRequests.list(scope.agentId, signal),
         ),
-      publish: (requests) => setState({ scope, requests }),
+      publish: (requests) =>
+        setState((previous) => {
+          const retained = new Map(
+            previous?.scope === scope
+              ? previous.requests.map((request) => [request.id, request])
+              : [],
+          );
+          return {
+            scope,
+            requests: requests.map((request) => currentRequest(retained.get(request.id), request)),
+          };
+        }),
       failed: (cause) => {
         if (scope.session?.aborted) return;
         const refused = cause instanceof AgentAccessError && [401, 403, 404].includes(cause.status);
@@ -74,7 +98,7 @@ export function useAccessRequests(
           ? {
               ...previous,
               requests: previous.requests.map((request) =>
-                request.id === value.id ? value : request,
+                request.id === value.id ? currentRequest(request, value) : request,
               ),
             }
           : previous,
