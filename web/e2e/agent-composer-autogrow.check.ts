@@ -157,6 +157,8 @@ for (const viewport of ['layout', 'visual'] as const) {
       await page.goto('/agents/agt_contract');
       const field = page.getByRole('textbox', { name: 'Message', exact: true });
       await expect(field).toBeEnabled();
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      await page.evaluate(() => document.fonts.ready.then(() => undefined));
       await field.focus();
       const { width } = await bounds(field);
       const setHeight = async (height: number) => {
@@ -177,6 +179,12 @@ for (const viewport of ['layout', 'visual'] as const) {
       await expect(field).toHaveCSS('height', '44px');
       const draft = 'Line one\nLine two\nLine three\nLine four';
       await field.fill(draft);
+      await page.evaluate(
+        () =>
+          new Promise<void>((resolve) =>
+            requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+          ),
+      );
       for (const [viewportHeight, editorHeight] of [
         [844, '114px'],
         [440, '44px'],
