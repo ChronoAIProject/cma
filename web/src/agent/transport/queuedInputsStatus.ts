@@ -85,12 +85,17 @@ export function useQueuedInputs(
     scope.current = { lifetime, messages, binding };
   }, [lifetime, activeTurn, messages, binding]);
   const readRuntime = useReadRuntime();
-  const schedule = useRef<(reason: 'user' | 'mutation' | 'event') => void>(undefined);
+  const schedule =
+    useRef<(reason: 'user' | 'mutation' | 'event', retry?: boolean) => void>(undefined);
   const refreshQueue = useCallback(() => schedule.current?.('mutation'), []);
-  const refresh = useCallback(() => {
-    schedule.current?.('user');
-    setReviewRevision((revision) => revision + 1);
-  }, [setReviewRevision]);
+  const refresh = useCallback(
+    (retry = false) => {
+      schedule.current?.('user', retry);
+      setReviewRevision((revision) => revision + 1);
+    },
+    [setReviewRevision],
+  );
+  const refreshStatus = useCallback(() => refresh(), [refresh]);
   const observed = useRef({
     tracker,
     lifetime,
@@ -238,9 +243,10 @@ export function useQueuedInputs(
         setStored({ lifetime, view });
       },
     );
-    const refresh: NonNullable<typeof schedule.current> = (reason) => {
+    const refresh: NonNullable<typeof schedule.current> = (reason, retry) => {
       if (reason === 'user' && discoveryPending) return;
-      if (reason !== 'event') tracker.refresh(reason === 'user');
+      if (reason !== 'event')
+        tracker.refresh(reason === 'mutation' ? 'background' : retry ? 'retry' : 'user');
       if (reason === 'mutation' && awaitingInitialList) return;
       discoveryPending = true;
       observer.refresh(reason);
@@ -389,7 +395,7 @@ export function useQueuedInputs(
         actions.current.delete(item.responseId);
         bump();
         if (confirmed) refreshQueue();
-        else refresh();
+        else refresh(true);
       }
     }
   };
@@ -449,6 +455,6 @@ export function useQueuedInputs(
     edit: (item, input) => mutate(item, 'edit', input),
     remove: (item) => mutate(item, 'remove'),
     recover: (item) => mutate(item, 'recover'),
-    refresh,
+    refresh: refreshStatus,
   };
 }

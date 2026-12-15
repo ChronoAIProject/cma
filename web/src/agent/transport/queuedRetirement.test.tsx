@@ -91,6 +91,64 @@ it('keeps legacy IDs, Send and interruption proof scoped through access toggles 
   expect(() => h.journal.queuedInputs.managedCommands()).toThrow();
 });
 
+it('saves a unique recorded delivery for a legacy command before the first lookup', async () => {
+  const h = reconciliationHarness();
+  h.journal.queuedInputs.remember(['cmd_1', 'cmd_2']);
+  sessionStorage.setItem(managedKey(), JSON.stringify(['cmd_1', 'cmd_2']));
+  h.command.mockImplementation(async () => unavailable(503));
+  const tracker = new QueuedCommandTracker(h.session, 0);
+  tracker.observeTranscript([
+    recorded(1),
+    recorded(2),
+    { ...recorded(2), id: 'event:3', responseId: 'resp_other' },
+  ]);
+  tracker.observeTranscript([]);
+  await tracker.observe(new AbortController().signal, () => false, identityChanged);
+  expect(tracker.snapshot().outcomes).toEqual([]);
+  expect(h.journal.queuedInputs.observations().get('cmd_1')).toMatchObject({
+    ...receipt(1),
+    delivered: true,
+  });
+  expect(h.journal.queuedInputs.observations().get('cmd_2')).toEqual({ commandId: 'cmd_2' });
+  fetchCount(h, 1, 2);
+});
+
+it('rechecks a restored review and accepts a completed command', async () => {
+  const h = reconciliationHarness();
+  h.journal.queuedInputs.remember([
+    { ...receipt(1), outcome: { kind: 'review', terminal: false } },
+  ]);
+  h.command.mockImplementation(async () => json(status(1, 'completed')));
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '0', identityChanged));
+  await advance();
+  expect(h.command).toHaveBeenCalledExactlyOnceWith(1);
+  expect(hook.result.current.outcomes).toMatchObject([{ kind: 'completed', terminal: true }]);
+  expect(h.journal.queuedInputs.observations().get('cmd_1')?.outcome?.kind).toBe('completed');
+});
+
+it('parks a failed review check until the next explicit refresh', async () => {
+  const h = reconciliationHarness();
+  h.journal.queuedInputs.remember([
+    { ...receipt(1), outcome: { kind: 'review', terminal: false } },
+  ]);
+  h.command.mockImplementation(async () => unavailable(503));
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '0', identityChanged));
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(h.command).toHaveBeenCalledExactlyOnceWith(1);
+  expect(hook.result.current.outcomes).toMatchObject([{ kind: 'review', terminal: false }]);
+
+  act(() => hook.result.current.refresh());
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(h.command.mock.calls).toEqual([[1], [1]]);
+  expect(hook.result.current.outcomes).toMatchObject([{ kind: 'review', terminal: false }]);
+
+  h.command.mockImplementation(async () => json(status(1, 'completed')));
+  act(() => hook.result.current.refresh());
+  await advance();
+  expect(h.command.mock.calls).toEqual([[1], [1], [1]]);
+  expect(hook.result.current.outcomes).toMatchObject([{ kind: 'completed', terminal: true }]);
+});
+
 it('settles only the current exact removal and preserves recovery for replaced requests and failed storage', async () => {
   const h = reconciliationHarness();
   const journal = h.journal.queuedInputs;

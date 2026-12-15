@@ -32,6 +32,7 @@ interface KnownCommand {
   failures: number;
   delivered?: true;
   reading?: boolean;
+  checkReview?: boolean;
   retryingRemoval?: boolean;
 }
 const queueError = 'The message queue could not be refreshed. Your messages are retained.';
@@ -93,18 +94,26 @@ export class QueuedCommandTracker {
 
   private seed(source: 'observation' | 'transcript' = 'observation') {
     const transcriptOnly = source === 'transcript';
+    const paired = new Set<string>();
     const retain = (commandId: string, responseId?: string, input?: string) => {
-      if (!transcriptOnly || (responseId !== undefined && this.transcript(commandId, responseId)))
+      if (transcriptOnly && responseId !== undefined) paired.add(commandId);
+      if (!transcriptOnly || this.transcript(commandId, responseId))
         return this.retain(commandId, responseId, input);
     };
     let removals: PendingRemoval[] = [];
+    let legacy: string[] = [];
     try {
-      for (const proof of this.session.journal.queuedInputs.observations().values()) {
+      const observations = this.session.journal.queuedInputs.observations();
+      for (const proof of observations.values()) {
+        if (transcriptOnly && proof.responseId === undefined) continue;
         const entry = retain(proof.commandId, proof.responseId);
         if (!entry || transcriptOnly) continue;
         if (proof.delivered) this.markDelivered(entry);
-        if (proof.outcome)
+        if (proof.outcome) {
+          if (entry.outcome.kind === 'unknown' && proof.outcome.kind === 'review')
+            entry.checkReview = true;
           entry.outcome = mergeQueueOutcome(entry.outcome, proof.outcome, entry.delivered);
+        }
       }
       const last = this.session.journal.read();
       if (last?.state === 'accepted')
@@ -116,12 +125,18 @@ export class QueuedCommandTracker {
       for (const intent of intents) retain(intent.commandId, intent.responseId, intent.original);
       removals = pendingRemovals(this.session, intents);
       for (const intent of removals) retain(intent.commandId, intent.responseId, intent.input);
-      if (!transcriptOnly) this.storageError = undefined;
+      if (transcriptOnly)
+        legacy = [...observations.values()]
+          .filter((proof) => proof.responseId === undefined)
+          .map((proof) => proof.commandId);
+      else this.storageError = undefined;
     } catch {
       this.storageError = 'Queued message recovery is unavailable. Your messages are retained.';
     }
     for (const { receipt, input } of this.session.knownInputs())
       retain(receipt.commandId, receipt.responseId, input);
+    // A cancellation or other retained receipt can identify the pair even in a legacy journal.
+    for (const commandId of legacy) if (!paired.has(commandId)) retain(commandId);
     return removals;
   }
 
@@ -130,7 +145,20 @@ export class QueuedCommandTracker {
     binding?: ConversationState['responseBinding'],
   ) {
     this.binding = binding;
-    this.transcript = recordedQueueInputs(messages, binding);
+    const matchInput = recordedQueueInputs(messages, binding);
+    this.transcript = (commandId, responseId) => {
+      const match = matchInput(commandId, responseId);
+      if (!match || responseId !== undefined) return match;
+      const ambiguous = messages.some(
+        (message) =>
+          message !== match.message &&
+          message.commandId === commandId &&
+          message.role === 'user' &&
+          message.status === 'complete' &&
+          !message.liveOnly,
+      );
+      return ambiguous ? undefined : match;
+    };
     if (messages.length) this.seed('transcript');
     const delivered = [...this.known.values()].filter((entry) => this.matchTranscript(entry));
     if (delivered.length) this.remember({ entries: delivered });
@@ -219,10 +247,17 @@ export class QueuedCommandTracker {
     };
   }
 
-  refresh(allowCompatibilityRetry = false) {
+  refresh(mode: 'background' | 'user' | 'retry' = 'background') {
     this.refreshRevision += 1;
     this.discoveryPollAt = 0;
-    if (allowCompatibilityRetry && this.discoveryFailures === 0) this.discoveryRetryAt = 0;
+    if (mode !== 'background' && this.discoveryFailures === 0) this.discoveryRetryAt = 0;
+    if (mode === 'user') {
+      for (const entry of this.known.values()) {
+        if (entry.outcome.kind !== 'review' || entry.reading) continue;
+        entry.checkReview = true;
+        entry.due = 0;
+      }
+    }
   }
   get retryAt() {
     return Math.max(this.discoveryRetryAt, this.throttleUntil);
@@ -431,6 +466,7 @@ export class QueuedCommandTracker {
         if (this.known.get(entry.commandId) !== entry || !this.needsRead(entry, removals)) continue;
         const revision = entry.revision;
         entry.reading = true;
+        entry.checkReview = false;
         try {
           if (!admitted) await this.session.authorize(signal);
           admitted = false;
@@ -488,12 +524,12 @@ export class QueuedCommandTracker {
   }
 
   private needsRead(entry: KnownCommand, removals: readonly PendingRemoval[]) {
+    if (entry.mutating || entry.reading) return false;
+    if (entry.outcome.kind === 'review' && !entry.retryingRemoval)
+      return entry.checkReview === true && !entry.outcome.terminal;
     return (
-      !entry.mutating &&
-      !entry.reading &&
-      (entry.outcome.kind !== 'review' || entry.retryingRemoval) &&
-      ((!entry.present && !entry.outcome.terminal) ||
-        removals.some((intent) => intent.commandId === entry.commandId))
+      (!entry.present && !entry.outcome.terminal) ||
+      removals.some((intent) => intent.commandId === entry.commandId)
     );
   }
 }
