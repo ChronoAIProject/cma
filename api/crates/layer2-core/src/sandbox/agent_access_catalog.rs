@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -32,6 +32,7 @@ pub struct CatalogBinding {
 pub struct RequestableCatalog {
     entries: Vec<RequestableService>,
     slug_collisions: BTreeSet<String>,
+    owner_connections: Option<BTreeMap<String, ServiceId>>,
 }
 
 #[async_trait::async_trait]
@@ -104,11 +105,17 @@ impl RequestableCatalog {
         Ok(Self {
             entries,
             slug_collisions: BTreeSet::new(),
+            owner_connections: None,
         })
     }
 
-    pub fn with_slug_collisions(mut self, collisions: BTreeSet<String>) -> Self {
+    pub fn with_owner_connections(
+        mut self,
+        collisions: BTreeSet<String>,
+        connections: BTreeMap<String, ServiceId>,
+    ) -> Self {
         self.slug_collisions = collisions;
+        self.owner_connections = Some(connections);
         self
     }
 
@@ -159,6 +166,29 @@ impl RequestableCatalog {
         Ok(())
     }
 
+    pub fn connection_checks(
+        &self,
+        bindings: &[CatalogBinding],
+        services: &[ServiceId],
+    ) -> Option<Vec<ServiceId>> {
+        let connections = self.owner_connections.as_ref()?;
+        let mut checks = BTreeSet::new();
+        for service in services {
+            let check = match bindings.iter().find(|binding| &binding.slug == service) {
+                Some(binding) => connections.get(&binding.catalog_id)?,
+                None => service,
+            };
+            checks.insert(check.clone());
+        }
+        Some(checks.into_iter().collect())
+    }
+
+    fn connection_present(&self, catalog_id: &str) -> bool {
+        self.owner_connections
+            .as_ref()
+            .is_none_or(|connections| connections.contains_key(catalog_id))
+    }
+
     pub fn lookup(
         &self,
         selector: &CatalogLookup,
@@ -170,7 +200,9 @@ impl RequestableCatalog {
             SearchItem {
                 service: service.clone(),
                 requestable,
-                granted: requestable && effective.iter().any(|id| id.as_str() == service.slug),
+                granted: requestable
+                    && self.connection_present(&service.catalog_id)
+                    && effective.iter().any(|id| id.as_str() == service.slug),
             }
         };
         match selector {

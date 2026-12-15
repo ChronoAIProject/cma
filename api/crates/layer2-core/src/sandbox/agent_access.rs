@@ -72,7 +72,9 @@ pub enum AgentAccessError {
     CatalogUnlisted,
     #[error("the service listing changed before access was approved")]
     CatalogChanged,
-    #[error("A personal service already uses this name. Rename or remove it before granting access to the official service.")]
+    #[error(
+        "Remove the conflicting personal service before granting access to the official service."
+    )]
     CatalogSlugCollision,
     #[error("the requestable service catalog is temporarily unavailable")]
     CatalogUnavailable,

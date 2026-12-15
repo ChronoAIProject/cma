@@ -5,7 +5,7 @@ use layer2_core::sandbox::agent_access_catalog::{
     RequestableCatalog, RequestableService, MAX_CATALOG_ROWS,
 };
 
-use super::super::bounded_user_services;
+use super::super::{bounded_user_services, selected_catalog_service, valid_provider_id};
 use super::*;
 
 const OWNER_CATALOG_PATH: &str = "/api/v1/catalog";
@@ -123,7 +123,24 @@ impl NyxidServiceConnectionBroker {
                 "Catalog services have conflicting owner service bindings"
             );
         }
-        Ok(catalog.with_slug_collisions(collisions))
+        let connections = catalog
+            .entries()
+            .iter()
+            .filter_map(|entry| {
+                let mut canonical = user_services.iter().filter(|row| {
+                    row.slug == entry.slug
+                        && row.catalog_service_id.as_deref() == Some(entry.catalog_id.as_str())
+                });
+                let row = match (canonical.next(), canonical.next()) {
+                    (Some(row), None) => row,
+                    (Some(_), Some(_)) => return None,
+                    _ => selected_catalog_service(&entry.catalog_id, &user_services)?,
+                };
+                valid_provider_id(&row.id)
+                    .then(|| (entry.catalog_id.clone(), ServiceId::new(&row.id)))
+            })
+            .collect();
+        Ok(catalog.with_owner_connections(collisions, connections))
     }
 }
 

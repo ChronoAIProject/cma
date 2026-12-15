@@ -113,7 +113,8 @@ async fn no_auth_service_is_listed_and_requestable() {
 fn colliding_user_services(catalog_id: &str) -> Value {
     json!([
         {"id":"fixture-personal","slug":"lean4human","catalog_service_id":null,"is_active":true},
-        {"id":"fixture-official","slug":"lean4human-2","catalog_service_id":catalog_id,"is_active":true}
+        {"id":"fixture-official","slug":"lean4human-2","catalog_service_id":catalog_id,
+            "catalog_service_slug":"lean4human","source":"catalog","auto_connected":true,"is_active":true}
     ])
 }
 
@@ -128,6 +129,7 @@ async fn listed_catalog(
     use layer2_core::trigger_domain::ServiceConnectionBroker;
 
     let metadata = service_rows(catalog_id);
+    let details = user_services.clone();
     let app = Router::new()
         .route("/api/v1/catalog", get(catalog))
         .route(
@@ -140,9 +142,15 @@ async fn listed_catalog(
         )
         .route(
             "/api/v1/keys/{id}",
-            get(|Path(id): Path<String>| async move {
-                Json(json!({"id":id,"slug":"lean4human","is_active":true,
-                "status":"active","connected":true,"credential_missing":false}))
+            get(move |Path(id): Path<String>| async move {
+                let row = details
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| row["id"] == id)
+                    .ok_or(StatusCode::NOT_FOUND)?;
+                Ok::<_, StatusCode>(Json(json!({"id":id,"slug":row["slug"],"is_active":true,
+                    "status":"active","connected":true,"credential_missing":false})))
             }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -188,10 +196,11 @@ async fn catalog_collision_refuses_a_new_binding_with_owner_guidance() {
     let catalog_id = "fixture-catalog-id";
     let (catalog, _) = listed_catalog(catalog_id, colliding_user_services(catalog_id)).await;
     assert_eq!(
-        catalog.bind_missing(&[ServiceId::new("lean4human")], &[])
+        catalog
+            .bind_missing(&[ServiceId::new("lean4human")], &[])
             .expect_err("a catalog binding cannot authorize the personal service")
             .to_string(),
-        "A personal service already uses this name. Rename or remove it before granting access to the official service."
+        "Remove the conflicting personal service before granting access to the official service."
     );
 }
 
@@ -221,12 +230,15 @@ async fn catalog_collision_refuses_a_previously_admitted_binding() {
     );
     assert_eq!(colliding.verify_bindings(&[]), Ok(()));
     assert_eq!(
-        colliding.verify_bindings(&bindings)
+        colliding
+            .verify_bindings(&bindings)
             .expect_err("approval and the worker must refuse the admitted binding")
             .to_string(),
-        "A personal service already uses this name. Rename or remove it before granting access to the official service."
+        "Remove the conflicting personal service before granting access to the official service."
     );
 }
+
+mod recovery;
 
 fn join(entries: Value, metadata: Value) -> Result<RequestableCatalog, ServiceConnectionError> {
     join_catalog(
