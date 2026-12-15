@@ -31,6 +31,7 @@ import { currentExternalApproval } from './externalApproval';
 import { TurnRetryAction } from './TurnRetryAction';
 import { turnStatus, type TurnAvailability } from './turnPresentation';
 import type { StopDisplay } from './transport/stopPresentation';
+import { waitingForRecordedOutput } from './liveRecovery';
 
 interface MessageStreamProps {
   readonly retained?: boolean;
@@ -124,6 +125,12 @@ export function MessageStream({
   const { items, continued } = projectTimeline(retained.conversation);
   const waitingForApproval = currentExternalApproval(conversation) !== undefined;
   const liveNotices = conversation.recovery.filter((notice) => notice.clearsOn !== undefined);
+  const waitingForUnverifiedReply =
+    activeRunId !== undefined &&
+    !liveNotices.some((notice) => notice.runId === activeRunId) &&
+    conversation.messages.some(
+      (message) => message.runId === activeRunId && message.livePrefixUnverified,
+    );
   const verdictOnPlan =
     taskAcceptance !== undefined &&
     items.some(
@@ -232,6 +239,13 @@ export function MessageStream({
               key={notice.id}
             />
           ))}
+          {waitingForUnverifiedReply ? (
+            <AsyncStatus
+              className="message__delivery"
+              kind="refresh"
+              message={waitingForRecordedOutput}
+            />
+          ) : null}
         </div>
         {optimisticMessages?.map((message) => {
           const presentation = presentUserMessage(message.content);
