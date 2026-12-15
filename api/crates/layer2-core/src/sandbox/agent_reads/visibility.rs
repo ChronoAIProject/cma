@@ -67,7 +67,11 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         | FirstMessageChanged { .. }
         | RuntimeMetadataChanged { .. }
         | ConfigOptionsSet { .. }
-        | AvailableCommandsSet { .. } => None,
+        | AvailableCommandsSet { .. }
+        | ToolCallStarted { .. }
+        | ToolCallUpdated { .. }
+        | ToolOutputReported { .. }
+        | ToolExitCodeReported { .. } => None,
         TurnStarted {
             turn_sequence,
             model,
@@ -97,10 +101,6 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         | TurnCompleted { .. }
         | TurnFailed { .. }
         | TurnInterrupted { .. }
-        | ToolCallStarted { .. }
-        | ToolCallUpdated { .. }
-        | ToolOutputReported { .. }
-        | ToolExitCodeReported { .. }
         | ApprovalResolved { .. }
         | ExternalApprovalRequested { .. }
         | ExternalApprovalResolved { .. }
