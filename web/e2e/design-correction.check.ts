@@ -55,8 +55,7 @@ for (const width of [1440, 390]) {
     await browser(page, true);
     try {
       await page.goto('/agents/agt_contract');
-      await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
-      await page.getByRole('tab', { name: 'Operations' }).click();
+      await page.getByRole('button', { name: 'Terminal output', exact: true }).click();
       const output = page.locator('[data-tab-panel="activity"]');
       for (const number of [1, 2, 3])
         await expect(output.getByText(`Recorded output ${number}`, { exact: true })).toBeVisible();

@@ -6,6 +6,7 @@ import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import type { TaskHomeProps } from './TaskHome.types';
 export type { TaskHomeProps } from './TaskHome.types';
 import { Button } from '../ui/Button';
+import { Alert } from '../ui/Alert';
 import { taskSubmission, submitTaskOnShortcut, taskTemplateForSubmission } from './taskSubmission';
 import { useTaskCreationSupport } from './useTaskCreationSupport';
 import { useTaskTemplateAvailability } from './TaskTemplateFields';
@@ -122,6 +123,7 @@ function TaskHomeContent({
   const canCreate = Boolean(viewerId && (workspaceId || sandboxId || canCreateSandbox));
   const machineIncludedAvailable = Boolean(viewerId && !contextual && canCreateSandbox);
   const lifecycle = useLifecycleIntent(client, viewerId, workspaceId, sandboxId);
+  const accountBlocked = lifecycle.failure?.kind === 'account';
   const { intent, operation } = lifecycle;
   const connections = useConnectionGate(!!viewerId, client, undefined, !!intent?.body.repository);
   const preparationDraft = usePreparationDraft(
@@ -309,7 +311,7 @@ function TaskHomeContent({
               input={input}
               validation={validation?.message}
               errorId={errorId}
-              disabled={submissionDisabled}
+              disabled={submissionDisabled || accountBlocked}
               capacity={
                 !contextual ? (
                   <SandboxCapacityPanel
@@ -394,7 +396,7 @@ function TaskHomeContent({
         motion={{ client, viewerId, authEpoch: home?.authEpoch, visible: home?.visible }}
         connectionRequired={Boolean(lifecycle.connection)}
         draft={preparationDraft}
-        intent={intent}
+        intent={accountBlocked ? undefined : intent}
         operation={operation}
         failure={failure}
         pending={lifecycle.pending}
@@ -494,7 +496,33 @@ function TaskHomeContent({
           {draft.error}
         </p>
       ) : null}
-      {failure && !intent ? (
+      {accountBlocked ? (
+        <Alert
+          tone="warning"
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={
+                intent
+                  ? lifecycle.pending || lifecycle.blocked
+                  : submissionDisabled || !submission.text.trim()
+              }
+              onClick={() => {
+                if (intent) void lifecycle.submit();
+                else form.current?.requestSubmit();
+              }}
+            >
+              Try again
+            </Button>
+          }
+        >
+          <p>{failure}</p>
+          {intent?.body.initial_message ? (
+            <p className="task-submitted__literal">{intent.body.initial_message}</p>
+          ) : null}
+        </Alert>
+      ) : failure && !intent ? (
         <TaskCreationFailure message={failure} restoreFocus={lifecycle.failure?.kind === 'quota'} />
       ) : null}
       {connections.error ? (

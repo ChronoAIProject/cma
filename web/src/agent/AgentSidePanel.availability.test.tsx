@@ -30,20 +30,19 @@ it('reads screen permissions only when the screen is visible and rechecks on ret
   view.rerender(panel(client, 'activity'));
   await act(async () => {});
   expect(read).not.toHaveBeenCalled();
-  view.rerender(panel(client, 'browser'));
+  view.rerender(panel(client, 'browser', false, { desktop: true }));
   await waitFor(() => expect(read).toHaveBeenCalledOnce());
   view.rerender(panel(client, 'files'));
   fireEvent.focus(window);
   await act(async () => {});
   expect(read).toHaveBeenCalledOnce();
-  view.rerender(panel(client, 'browser'));
+  view.rerender(panel(client, 'browser', false, { desktop: true }));
   await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
 });
 
 it.each([
   ['files', 'Checking file access…'],
   ['activity', 'Checking operation availability…'],
-  ['browser', 'Checking screen availability…'],
 ] as const)('gives %s one specific pending state', async (tab, message) => {
   const fileClient = files(() => new Promise(() => {}));
   render(panel(agentClient({ files: fileClient }), tab));
@@ -51,27 +50,6 @@ it.each([
   expect(currentTab().getByText(message)).toBeVisible();
   expect(currentTab().queryByText(/private runtime state|Authorized Sandbox files/)).toBeNull();
   expect(fileClient.list).not.toHaveBeenCalled();
-});
-
-it('explains an unavailable live screen without claiming the Agent is paused or enabling it', async () => {
-  const fileClient = files(async () => ({
-    ...environment,
-    browser: { ...unavailable, state: 'temporarily_unavailable', reason: 'browser_paused' },
-  }));
-  const browser = { read: vi.fn(), release: vi.fn(), configure: vi.fn() };
-  render(panel(agentClient({ files: fileClient, browser }), 'browser'));
-  await act(async () => {});
-  expect(
-    currentTab().getByText(
-      'No live screen is available right now. You can continue reading this conversation.',
-    ),
-  ).toBeVisible();
-  expect(currentTab().queryByText(/paused/i)).toBeNull();
-  fireEvent.click(currentTab().getByRole('button', { name: 'Check again' }));
-  await act(async () => {});
-  expect(fileClient.environment).toHaveBeenCalledTimes(2);
-  expect(browser.configure).not.toHaveBeenCalled();
-  expect(browser.read).not.toHaveBeenCalled();
 });
 
 it.each(['files', 'activity'] as const)(
@@ -219,49 +197,46 @@ it('checks shared file authority before reporting environment capability state',
   ).not.toBeInTheDocument();
   expect(fileClient.list).not.toHaveBeenCalled();
 });
-it.each(['loading', 'failed', 'missing-detail', 'unsupported'] as const)(
-  'distinguishes unknown desktop/environment from a confirmed unsupported browser: %s',
-  async (mode) => {
-    const read = vi.fn(async () => {
-      if (mode === 'loading') return new Promise<AgentEnvironment>(() => {});
-      if (mode === 'failed') throw new ApiError(429, 'Busy', undefined, undefined, 20_000);
-      return environment;
-    });
-    const client = agentClient({ files: { environment: read } as never });
-    const view = render(
-      <CmaClientProvider client={client}>
-        <AgentSidePanel
-          agentId="agt_1"
-          shared={false}
-          panel="browser"
-          detail={mode === 'missing-detail' ? undefined : { ...AGENT_DETAIL, desktop: false }}
-          onClose={vi.fn()}
-          onAccessChanged={vi.fn()}
-        />
-      </CmaClientProvider>,
-    );
-    await act(async () => {});
-    if (mode === 'unsupported')
-      expect(
-        currentTab().getByText('Live screen is not supported by this environment.'),
-      ).toBeVisible();
-    else {
-      expect(
-        screen.queryByText('Live screen is not supported by this environment.'),
-      ).not.toBeInTheDocument();
-      expect(
-        currentTab().getByText(
-          mode === 'loading'
-            ? 'Checking screen availability…'
-            : mode === 'missing-detail'
-              ? 'Checking Agent desktop availability…'
-              : 'We couldn’t check screen availability.',
-        ),
-      ).toBeVisible();
-    }
-    view.unmount();
-  },
-);
+it.each([
+  ['missing', undefined],
+  ['omitted', AGENT_DETAIL],
+  ['false', { ...AGENT_DETAIL, desktop: false }],
+  ['wrong Agent', { ...AGENT_DETAIL, id: 'other-agent', desktop: true }],
+] as const)('withdraws Screen with %s Desktop detail', async (_, detail) => {
+  const fileClient = files(async () => ({
+    ...environment,
+    runtime_incarnation: 'boot-one',
+    files: available,
+    browser: available,
+  }));
+  const browser = { read: vi.fn(), release: vi.fn(), configure: vi.fn() };
+  const client = agentClient({
+    files: fileClient,
+    browser,
+    taskExperience: taskExperience('owner', true),
+  });
+  render(
+    <CmaClientProvider client={client}>
+      <AgentSidePanel
+        agentId="agt_1"
+        viewerId="owner"
+        shared={false}
+        panel="browser"
+        detail={detail}
+        onClose={vi.fn()}
+        onAccessChanged={vi.fn()}
+      />
+    </CmaClientProvider>,
+  );
+  expect(screen.getByRole('tab', { name: 'Files' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.queryByRole('tab', { name: 'Screen', hidden: true })).toBeNull();
+  expect(
+    screen.queryByRole('button', { name: /Enable browser|Reconnect|Take control/ }),
+  ).toBeNull();
+  await waitFor(() => expect(fileClient.list).toHaveBeenCalledOnce());
+  expect(browser.read).not.toHaveBeenCalled();
+  expect(browser.configure).not.toHaveBeenCalled();
+});
 
 it('recovers all views on the existing visible 30-second refresh without enabling the browser', async () => {
   vi.useFakeTimers();
@@ -296,22 +271,17 @@ it('recovers all views on the existing visible 30-second refresh without enablin
       }),
     } as never,
   });
-  const view = render(panel(client));
+  const view = render(panel(client, 'activity'));
   await act(async () => {});
-  for (const tab of ['files', 'activity', 'browser'] as const) {
-    view.rerender(panel(client, tab));
-    const subject = tab === 'files' ? 'file' : tab === 'activity' ? 'operation' : 'screen';
-    expect(currentTab().getByText(`We couldn’t check ${subject} availability.`)).toBeVisible();
-  }
+  expect(currentTab().getByText('We couldn’t check operation availability.')).toBeVisible();
   await act(() => vi.advanceTimersByTimeAsync(29_999));
   expect(fileClient.environment).toHaveBeenCalledTimes(1);
   expect(fileClient.list).not.toHaveBeenCalled();
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(fileClient.environment).toHaveBeenCalledTimes(2);
-  expect(currentTab().getByText('Live screen is not enabled')).toBeVisible();
-  expect(currentTab().getByRole('button', { name: 'Enable browser' })).toBeEnabled();
+  expect(screen.queryByRole('tab', { name: 'Screen' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Enable browser' })).toBeNull();
   expect(fileClient.list).not.toHaveBeenCalled();
-  view.rerender(panel(client, 'activity'));
   expect(currentTab().getByText('capability-proof', { exact: true })).toBeVisible();
   view.rerender(panel(client));
   await act(async () => {});

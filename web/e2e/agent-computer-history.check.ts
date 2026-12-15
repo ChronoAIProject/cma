@@ -52,7 +52,7 @@ test('LOCAL output-only updates retain command scrollback and explicit missing o
       route.fulfill({ json: { path: '', entries: [] } }),
     );
     await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await page.getByRole('button', { name: 'Terminal output', exact: true }).click();
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
     await computer.getByRole('tab', { name: 'Operations' }).click();
     const partial = computer.getByRole('article', {
@@ -153,7 +153,7 @@ test('LOCAL ten thousand operation turns keep complete scrollback while assistan
       route.fulfill({ json: { path: '', entries: [] } }),
     );
     await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+    await page.getByRole('button', { name: 'Terminal output', exact: true }).click();
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
     await computer.getByRole('tab', { name: 'Operations' }).click();
     await expect(

@@ -19,6 +19,7 @@ export interface AgentSurfaceProps {
   /** Last confirmed setup from Task Home while this exact Agent is opening. */
   readonly openingSetupOperation?: AgentLifecycleOperationView;
   readonly accessUncertain?: boolean;
+  readonly recheckingDeliveries?: boolean;
   /** Current personal access was checked for this exact Agent before mounting. */
   readonly accessAuthorized?: boolean;
   readonly keepSettings?: boolean;

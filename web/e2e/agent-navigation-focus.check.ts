@@ -31,7 +31,7 @@ for (const width of [390, 1440]) {
     await page.goto(path);
     await expect(page).toHaveTitle(`${title} · CMA`);
 
-    await page.getByRole('button', { name: 'Show Agent computer', exact: true }).press('Enter');
+    await page.getByRole('button', { name: 'Show Agent files', exact: true }).press('Enter');
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
     const files = computer.getByRole('tab', { name: 'Files', exact: true });
     await files.press('Enter');
@@ -205,7 +205,7 @@ for (const width of [390, 1600]) {
       await layout(page, width, theme);
       await page.goto('/agents/agt_contract');
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
-      await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+      await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
       const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
       await computer.getByRole('tab', { name: 'Files', exact: true }).click();
       const alert = computer
