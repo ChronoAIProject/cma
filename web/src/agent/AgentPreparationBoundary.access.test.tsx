@@ -1,5 +1,5 @@
 import '../test/connectedAccounts';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
 import { lifecycleRecoveryKey } from '../create/lifecycleIntentStorage';
@@ -147,6 +147,36 @@ it.each(['idle', 'loading'] as const)(
     expect(ActiveAgentSurface).not.toHaveBeenCalled();
   },
 );
+
+it('preserves open setup details and summary focus when the Agent detail arrives', () => {
+  const h = fixture();
+  const view = render(
+    h.draw({
+      accessAuthorized: false,
+      controller: controller({ status: 'loading' }),
+      openingSetupOperation: {
+        id: 'setup-one',
+        agent_id: detail.id,
+        status: 'running',
+        phase: 'agent_startup',
+        events: [],
+      },
+    }),
+  );
+  const summary = screen.getByText('Setup details');
+  const details = summary.closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  summary.focus();
+  expect(summary).toHaveFocus();
+
+  view.rerender(h.draw());
+  expect(screen.getByRole('heading', { name: detail.title })).toBeVisible();
+  expect(screen.getByText('Setup details')).toBe(summary);
+  expect(details).toHaveAttribute('open');
+  expect(summary).toHaveFocus();
+  expect(screen.getByRole('region', { name: 'Recorded setup progress' })).toBeVisible();
+});
 
 it('keeps checking through detail reloads after first seeing a starting Agent without a task receipt', () => {
   const h = fixture();

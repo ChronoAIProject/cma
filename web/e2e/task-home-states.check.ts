@@ -235,7 +235,8 @@ for (const theme of ['light', 'dark']) {
       await capture('submitted-preparing-details');
       await summary.press('Enter');
       await expect(details).toHaveJSProperty('open', false);
-      await expect(progress).toBeVisible();
+      await expect(progress).toBeHidden();
+      await expect(summary).toBeFocused();
       expect(writes).toBe(1);
       outcome = 'uncertain';
       await reset();
