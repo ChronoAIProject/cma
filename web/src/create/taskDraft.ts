@@ -24,7 +24,7 @@ export { taskDraftStorageKey, legacyTaskDraftStorageKey } from './taskDraftStora
 
 const saveError =
   'Your task could not be saved. Copy your text and restore browser session storage before starting a task.';
-const discarded = new Set<
+const draftUpdated = new Set<
   (key: string, body: AgentLifecycleCreateInput, revision: string | undefined) => void
 >();
 const mountedDrafts = new Map<string, number>();
@@ -63,26 +63,49 @@ function seedTaskDraft(saved: ReturnType<typeof readTaskDraft>, prefill: string 
   }
 }
 
+function updateSubmittedTaskDraft(
+  owner: string,
+  body: AgentLifecycleCreateInput,
+  revision: string | undefined,
+  update: (draft: TaskDraft) => TaskDraft,
+) {
+  if (body.initial_message === undefined) return;
+  const store = openTaskDraftStore(owner, body.workspace_id, body.sandbox_id);
+  const saved = store.read();
+  if (saved.error) throw new Error(saved.error);
+  if (saved.draft.revision !== revision || !matchesTaskDraft(saved.draft, body)) return;
+  store.save(update(saved.draft));
+  for (const notify of draftUpdated) notify(store.key, body, revision);
+}
+
+function reviseTaskDraft(draft: TaskDraft): TaskDraft {
+  return { ...draft, revision: crypto.randomUUID() };
+}
+
+export function renewSubmittedTaskDraft(
+  owner: string,
+  body: AgentLifecycleCreateInput,
+  revision: string | undefined,
+) {
+  updateSubmittedTaskDraft(owner, body, revision, reviseTaskDraft);
+}
+
 export function discardSubmittedTaskDraft(
   owner: string,
   body: AgentLifecycleCreateInput,
   revision?: string,
   reason: 'completed' | 'discarded' = 'completed',
 ) {
-  if (body.initial_message === undefined || (reason === 'completed' && revision === undefined))
-    return;
+  if (reason === 'completed' && revision === undefined) return;
   try {
-    const store = openTaskDraftStore(owner, body.workspace_id, body.sandbox_id);
-    const saved = store.read();
-    if (saved.error) throw new Error(saved.error);
-    if (saved.draft.revision !== revision || !matchesTaskDraft(saved.draft, body)) return;
-    const remaining = remainingTaskDraft(saved.draft);
-    store.save(
-      reason === 'discarded'
-        ? { ...remaining, repositoryUrl: '', repositoryRef: '', machineIncluded: false }
-        : remaining,
-    );
-    for (const notify of discarded) notify(store.key, body, saved.draft.revision);
+    updateSubmittedTaskDraft(owner, body, revision, (draft) => {
+      const remaining = remainingTaskDraft(draft);
+      if (remaining === emptyTaskDraft) return remaining;
+      const revised = reviseTaskDraft(remaining);
+      return reason === 'discarded'
+        ? { ...revised, repositoryUrl: '', repositoryRef: '', machineIncluded: false }
+        : revised;
+    });
   } catch (error) {
     if (reason === 'discarded') throw error;
     // Draft cleanup must never block access to the successfully created Agent.
@@ -122,7 +145,12 @@ export function useTaskDraft(
   useEffect(() => {
     if (initial.error || !initial.store.needsSave) return;
     try {
-      const saved = initial.store.save(current.current);
+      const draft = current.current;
+      const saved = initial.store.save(
+        draft === emptyTaskDraft || draft.revision ? draft : reviseTaskDraft(draft),
+      );
+      current.current = saved.draft;
+      setDraft(saved.draft);
       setRecoverable(saved.recoverable);
     } catch {
       setError(saveError);
@@ -146,9 +174,9 @@ export function useTaskDraft(
       setRecoverable(saved.recoverable);
       setError(saved.error);
     };
-    discarded.add(notify);
+    draftUpdated.add(notify);
     return () => {
-      discarded.delete(notify);
+      draftUpdated.delete(notify);
     };
   }, [initial, key]);
   const persist = (value: TaskDraft) => {
@@ -173,13 +201,12 @@ export function useTaskDraft(
     }
   };
   const change = (value: TaskDraft) => {
-    const edited = { ...value, revision: crypto.randomUUID() };
+    const edited = reviseTaskDraft(value);
     current.current = edited;
     setDraft(edited);
     persist(edited);
   };
-  const switchDraft = (value: TaskDraft) =>
-    Boolean(persist({ ...value, revision: crypto.randomUUID() }));
+  const switchDraft = (value: TaskDraft) => Boolean(persist(reviseTaskDraft(value)));
   return {
     ...draft,
     recoverable,
@@ -232,7 +259,7 @@ export function useTaskDraft(
     persist: (template = current.current.template) => {
       const currentDraft = current.current;
       const submittedDraft = template ? keepTaskTemplate(currentDraft, template) : currentDraft;
-      return persist({ ...submittedDraft, revision: crypto.randomUUID() });
+      return persist(submittedDraft.revision ? submittedDraft : reviseTaskDraft(submittedDraft));
     },
     change: (text: string) => {
       change({ ...current.current, text });
