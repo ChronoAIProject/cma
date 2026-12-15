@@ -8,8 +8,7 @@ import { canOpenOperations } from './operator/capabilities';
 import { AgentViewPositions } from './agent/viewPosition';
 import { useAgentDraft } from './agent/draft';
 import { AgentSidePanel } from './agent/AgentSidePanel';
-import { useAgentPanel } from './agent/useAgentPanel';
-import { useConsoleComputerObservation, prepareComputerReview } from './ConsoleComputer';
+import { prepareComputerReview, useConsoleComputer } from './ConsoleComputer';
 import { affectsCurrentAgent, affectsCurrentDetail } from './agent/resourceChange';
 import { useAgentController } from './agent/controller';
 import type { ConsoleProps } from './ConsoleTypes';
@@ -130,16 +129,10 @@ export function ConsoleContent({
     shared === undefined && personalAgentId === selectedAgent && ready?.detail.id === selectedAgent
       ? ready?.detail
       : undefined;
-  const { panel, setPanel, ...panels } = useAgentPanel(
-    user.id,
-    selectedAgent,
+  const { panel, setPanel, computerObservation, ...panels } = useConsoleComputer(
+    { client, subject: user.id, agentId: selectedAgent, authEpoch },
     surfaceRef,
     panelDetail?.desktop === true && !accessUncertain,
-  );
-  const computerObservation = useConsoleComputerObservation(
-    { client, subject: user.id, agentId: selectedAgent, authEpoch },
-    setPanel,
-    panels.openOperations,
   );
   const historyIncomplete = ready?.historyLoading || Boolean(ready?.historyUnavailable);
   useConsoleDraftAccess(user.id, access, agent.state, draft.recoveryBlocked);
