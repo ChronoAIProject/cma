@@ -8,6 +8,7 @@ import { routePath, type AppRoute } from '../routing/routes';
 import { Alert } from '../ui/Alert';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline16 } from '../ui/icons';
 import { RiskConfirmation } from '../ui/RiskConfirmation';
 import { SkeletonRows } from '../ui/Skeleton';
 import { BotStatus, BotTestResult } from './BotStatus';
@@ -110,7 +111,17 @@ export function BotDetail({
               </Badge>
             )
           }
-          actions={<Button onClick={current.reload}>Refresh status</Button>}
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              icon={<IconRefreshOutline16 />}
+              aria-label="Refresh status"
+              onClick={current.reload}
+            >
+              Refresh
+            </Button>
+          }
         />
       </div>
       <div className="bots__body">
@@ -151,13 +162,19 @@ export function BotDetail({
               </dd>
             </dl>
             {bot.connection_ref ? (
-              <div>
-                <h2>Event Gateway connection</h2>
+              <section className="bots__section">
+                <div className="bots__section-header">
+                  <h2>Event Gateway connection</h2>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onNavigate({ kind: 'event_gateway' })}
+                  >
+                    Open Event Gateway
+                  </Button>
+                </div>
                 <p>The Gateway manages the channel connection and message delivery.</p>
-                <Button onClick={() => onNavigate({ kind: 'event_gateway' })}>
-                  Open Event Gateway
-                </Button>
-              </div>
+              </section>
             ) : bot.channel === null ? null : (
               <div>
                 <h2>Callback URL</h2>
@@ -168,24 +185,35 @@ export function BotDetail({
             <BotTestResult result={bot.last_test} />
             <div className="bots__actions">
               <Button
+                variant="outline"
+                size="sm"
                 disabled={!available || bot.state !== 'active'}
                 onClick={() => void run('test')}
               >
                 Run synthetic test
               </Button>
               <Button
+                variant="outline"
+                size="sm"
                 disabled={!available || !['active', 'disabled'].includes(bot.state)}
                 onClick={() => void run(bot.state === 'disabled' ? 'enable' : 'disable')}
               >
                 {bot.state === 'disabled' ? 'Enable consumer' : 'Disable consumer'}
               </Button>
               <Button
+                variant="outline"
+                size="sm"
                 disabled={!available || !['active', 'disabled'].includes(bot.state)}
                 onClick={() => setConfirm('rotateKeys')}
               >
                 Rotate keys
               </Button>
-              <Button variant="danger" disabled={!available} onClick={() => setConfirm('delete')}>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={!available}
+                onClick={() => setConfirm('delete')}
+              >
                 Delete consumer
               </Button>
             </div>
@@ -207,16 +235,26 @@ export function BotDetail({
               </AsyncStatus>
             )}
             {confirm !== 'rotateKeys' ? null : (
-              <div>
+              <div className="bots__confirm">
                 <p>
                   Replace this Bot’s access keys. CMA updates its connection before revoking the old
                   keys.
                 </p>
                 <div className="bots__actions">
-                  <Button disabled={busy} onClick={() => setConfirm(undefined)}>
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => setConfirm(undefined)}
+                  >
                     Cancel rotation
                   </Button>
-                  <Button disabled={!available} onClick={() => void run('rotateKeys')}>
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    disabled={!available}
+                    onClick={() => void run('rotateKeys')}
+                  >
                     Confirm key rotation
                   </Button>
                 </div>

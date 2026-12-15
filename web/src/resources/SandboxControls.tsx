@@ -47,17 +47,25 @@ export function SandboxControls({
         </p>
         {receipt && intent.message && <p>{intent.message}</p>}
         {terminal ? (
-          <Button onClick={control.dismiss}>Done</Button>
+          <div className="sandbox-controls__actions">
+            <Button variant="outline" size="sm" onClick={control.dismiss}>
+              Done
+            </Button>
+          </div>
         ) : (
           !receipt && (
-            <Button
-              disabled={
-                busy || !access.capabilities.includes(controlCapability(intent.body.command))
-              }
-              onClick={control.retry}
-            >
-              Retry Sandbox request
-            </Button>
+            <div className="sandbox-controls__actions">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={
+                  busy || !access.capabilities.includes(controlCapability(intent.body.command))
+                }
+                onClick={control.retry}
+              >
+                Retry Sandbox request
+              </Button>
+            </div>
           )
         )}
       </div>
@@ -72,10 +80,18 @@ export function SandboxControls({
   return (
     <div className="sandbox-controls" aria-label="Sandbox controls">
       <div className="sandbox-controls__actions">
-        {canPause && <Button onClick={() => control.start('pause')}>Pause Sandbox</Button>}
-        {canRevive && <Button onClick={() => control.start('revive')}>Resume Sandbox</Button>}
+        {canPause && (
+          <Button variant="outline" size="sm" onClick={() => control.start('pause')}>
+            Pause Sandbox
+          </Button>
+        )}
+        {canRevive && (
+          <Button variant="outline" size="sm" onClick={() => control.start('revive')}>
+            Resume Sandbox
+          </Button>
+        )}
         {canRemove && !confirm && (
-          <Button variant="danger" onClick={() => setConfirm(true)}>
+          <Button variant="danger" size="sm" onClick={() => setConfirm(true)}>
             Retire Sandbox
           </Button>
         )}
@@ -86,6 +102,7 @@ export function SandboxControls({
           <div className="sandbox-controls__actions">
             <Button
               variant="danger"
+              size="sm"
               onClick={() => {
                 setConfirm(false);
                 control.start('retire');
@@ -93,7 +110,9 @@ export function SandboxControls({
             >
               Confirm retirement
             </Button>
-            <Button onClick={() => setConfirm(false)}>Cancel</Button>
+            <Button variant="ghost" size="sm" onClick={() => setConfirm(false)}>
+              Cancel
+            </Button>
           </div>
         </div>
       )}

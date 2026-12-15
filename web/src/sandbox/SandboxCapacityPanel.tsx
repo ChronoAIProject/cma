@@ -84,7 +84,12 @@ export function SandboxCapacityPanel({
                 Check again
               </Button>
             ) : (
-              <Button size="sm" disabled={capacity.loading} onClick={() => void capacity.refresh()}>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={capacity.loading}
+                onClick={() => void capacity.refresh()}
+              >
                 Refresh Sandbox capacity
               </Button>
             )}
@@ -139,7 +144,12 @@ export function SandboxCapacityPanel({
         <Button variant="outline" size="sm" onClick={() => setManage(true)}>
           Manage environments
         </Button>
-        <Button size="sm" disabled={capacity.loading} onClick={() => void capacity.refresh()}>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={capacity.loading}
+          onClick={() => void capacity.refresh()}
+        >
           Refresh Sandbox capacity
         </Button>
         <DocsLink view="environments-and-capacity">Help with environments and capacity</DocsLink>
@@ -185,7 +195,9 @@ function EnvironmentInventory({
           <Button variant="outline" onClick={() => setRevision((value) => value + 1)}>
             Refresh environments
           </Button>
-          <Button onClick={onClose}>Done</Button>
+          <Button variant="primary" onClick={onClose}>
+            Done
+          </Button>
         </>
       }
       description="These are your Sandbox environments, including those with no Agents. Open an environment to review its contents and available actions, or create an Agent in an existing eligible environment."

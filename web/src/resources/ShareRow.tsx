@@ -67,6 +67,8 @@ export function ShareRow({
       ) : (
         <div className="resource-sharing__actions">
           <Button
+            variant="outline"
+            size="sm"
             disabled={busy || mode === share.mode}
             onClick={() =>
               void onCommand({
@@ -91,7 +93,7 @@ export function ShareRow({
           >
             Save access
           </Button>
-          <Button disabled={busy} onClick={() => setRevoke(true)}>
+          <Button variant="danger" size="sm" disabled={busy} onClick={() => setRevoke(true)}>
             Revoke
           </Button>
         </div>
