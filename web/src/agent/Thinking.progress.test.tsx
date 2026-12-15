@@ -103,6 +103,7 @@ it.each([
     'datetime',
     clockAt(3000),
   );
+  expect(screen.queryByText('No reasoning or tool details recorded yet.')).not.toBeInTheDocument();
   expect(state).toEqual(before);
   expect(state.activeRunId).toBe('1');
   expect(state.turnOutcomes?.['1']).toBeUndefined();
@@ -134,6 +135,21 @@ it('shows waiting on reload and uses only a newer nonblank delta to change phase
   view.rerender(<ActiveThinking conversation={reasoning} />);
   expect(activityLabel()).toHaveTextContent('Thinking');
   expect(fact('Current phase')).toHaveTextContent('Thinking');
+});
+
+it('keeps Responding as reply chunks arrive between elapsed clock ticks', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(clockAt(3000)));
+  let state = settledTool('completed');
+  const view = render(<ActiveThinking conversation={state} />);
+  expect(activityLabel()).toHaveTextContent(waiting);
+
+  for (const chunk of ['New', ' reply', ' continues']) {
+    advance(200);
+    state = delta(state, 3, 'text_delta', chunk, new Date().toISOString());
+    view.rerender(<ActiveThinking conversation={state} />);
+    expect(activityLabel()).toHaveTextContent('Responding');
+  }
 });
 
 it('expires a resumed reply at five minutes on first render and on return to the tab', () => {

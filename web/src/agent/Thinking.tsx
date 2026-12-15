@@ -154,7 +154,9 @@ export function Thinking({
             </dl>
           )}
           {text === '' && activities.length === 0 ? (
-            <p className="message__delivery">No reasoning or tool details recorded yet.</p>
+            phase !== 'Waiting for more activity' && (
+              <p className="message__delivery">No reasoning or tool details recorded yet.</p>
+            )
           ) : (
             <div className="thinking__body" ref={bodyRef}>
               {text === '' ? null : <div className="thinking__reasoning">{text}</div>}
