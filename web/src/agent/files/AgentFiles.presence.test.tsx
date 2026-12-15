@@ -131,12 +131,16 @@ it('guards reload and navigation while a closed Files save is pending or fails',
     act(() => requestNavigation({ url: '/agents/agent-two', state: null }, proceed));
   expect(reloadBlocked()).toBe(true);
   leave();
+  expect(
+    await screen.findByRole('dialog', { name: 'Leave before confirming the save?' }),
+  ).toBeVisible();
   await userEvent.click(await screen.findByRole('button', { name: 'Stay' }));
   expect(proceed).not.toHaveBeenCalled();
 
   await act(async () => receipt.reject(new Error('Write failed')));
   expect(reloadBlocked()).toBe(true);
   leave();
+  expect(await screen.findByRole('dialog', { name: 'Leave without saving?' })).toBeVisible();
   await userEvent.click(await screen.findByRole('button', { name: 'Stay' }));
   expect(proceed).not.toHaveBeenCalled();
   rerender(view());

@@ -38,7 +38,7 @@ import { useFileDownload } from './useFileDownload';
 import { useInitialFileListing } from './useInitialFileListing';
 import { useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
-import { useUnsavedFormNavigation } from '../../ui/forms/useUnsavedFormNavigation';
+import { useFileDraftNavigation } from './useFileDraftNavigation';
 import './AgentFiles.css';
 
 export function FileWorkspace({
@@ -156,7 +156,7 @@ export function FileWorkspace({
   useFileDeletePermission(canWrite, writeAllowed, confirm?.kind, setConfirm);
   const visibleConfirm = confirm?.kind === 'delete' && !canWrite ? undefined : confirm;
   const dirty = draft !== undefined && content !== undefined && draft !== textContent(content);
-  const { navigationPrompt } = useUnsavedFormNavigation(dirty || saveCommand.isPending);
+  const { navigationPrompt } = useFileDraftNavigation(dirty, saveCommand.isPending);
   const imageMime = selected && imageType(selected.name);
   const imageSource =
     largeImage ??
