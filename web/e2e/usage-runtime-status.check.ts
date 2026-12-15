@@ -318,8 +318,17 @@ test('LOCAL Operations Usage, Runtime Details, and stale snapshots share one lif
     'This is the last confirmed status. Refresh to check again.',
   );
 
-  // Operations Runtime details modal shares the exact same classification contract.
-  await page.getByRole('button', { name: 'Runtime details for Ops Parked Sandbox' }).click();
+  const runtimeDetails = parkedRow.getByRole('button', {
+    name: 'Runtime details for Ops Parked Sandbox',
+    exact: true,
+  });
+  await expect(runtimeDetails).toBeDisabled();
+  serveStaleView = false;
+  await page.getByRole('button', { name: 'Refresh usage', exact: true }).click();
+  await expect(updatingRow).toContainText('Updating environment');
+  await expect(parkedRow).toContainText('Update needs attention');
+  await expect(runtimeDetails).toBeEnabled();
+  await runtimeDetails.click();
   const runtimeModal = page.getByRole('dialog', { name: 'Sandbox details' });
   await expect(runtimeModal).toContainText('Update needs attention');
   await expect(runtimeModal).not.toContainText('Updating environment');
@@ -328,12 +337,6 @@ test('LOCAL Operations Usage, Runtime Details, and stale snapshots share one lif
   );
   await page.keyboard.press('Escape');
   await expect(runtimeModal).not.toBeVisible();
-
-  // Refreshing to a fresh authoritative report restores active Updating environment accurately.
-  serveStaleView = false;
-  await page.getByRole('button', { name: 'Refresh usage', exact: true }).click();
-  await expect(tableRow(page, 'Ops Updating Sandbox')).toContainText('Updating environment');
-  await expect(tableRow(page, 'Ops Parked Sandbox')).toContainText('Update needs attention');
 
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
