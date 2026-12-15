@@ -15,6 +15,7 @@ import { OwnerMessageStream } from './OwnerMessageStream';
 import { MessageStream } from './MessageStream';
 import { conversationFromTranscript } from './conversation';
 import { deferred } from './AgentSurface.optimistic.fixture';
+import { DeliverablePreviewFrame } from './DeliverablePreviewFrame';
 import { DeliverablePreviewContext } from './previewSelection';
 
 const item: AnswerDeliverable = {
@@ -141,6 +142,42 @@ it('keeps the same mounted owner delivery row while proof and metadata renew', a
   expect(screen.getByRole('list', { name: 'Answer deliverables' })).toBe(list);
   expect(within(list).getByRole('listitem')).toBe(row);
   expect(answerDeliverables).toHaveBeenCalledTimes(2);
+});
+
+it('keeps an open preview when another answer retries its delivery list', async () => {
+  const { draw, answerDeliverables, readAnswerDeliverable, downloadAnswerDeliverable } = setup();
+  const nextAnswer = { ...conversation.messages[0]!, id: 'event:9', runId: '2' };
+  const history = { ...conversation, messages: [...conversation.messages, nextAnswer] };
+  const retryRead = deferred<AnswerDeliverables>();
+  const nextList = vi
+    .fn()
+    .mockRejectedValueOnce(new ApiError(503, 'Unavailable'))
+    .mockReturnValueOnce(retryRead.promise);
+  answerDeliverables.mockImplementation(async (_agentId: string, answerId: string) =>
+    answerId === nextAnswer.id ? nextList() : result,
+  );
+  readAnswerDeliverable.mockResolvedValue({ ...result, item });
+  downloadAnswerDeliverable.mockResolvedValue(new TextEncoder().encode('abc'));
+  render(
+    <DeliverablePreviewFrame
+      onPreviewOpen={vi.fn()}
+      detailsOpen={false}
+      sidebar={null}
+      center={draw({ history })}
+    />,
+  );
+  const retry = await screen.findByRole('button', { name: 'Retry deliveries' });
+  fireEvent.click(await screen.findByRole('button', { name: 'Preview result.txt' }));
+  const preview = await screen.findByRole('complementary', { name: 'Deliverable preview' });
+  expect(
+    await within(preview).findByRole('textbox', { name: 'Contents of result.txt' }),
+  ).toHaveValue('abc');
+
+  fireEvent.click(retry);
+  await waitFor(() => expect(nextList).toHaveBeenCalledTimes(2));
+  expect(screen.getByRole('complementary', { name: 'Deliverable preview' })).toBe(preview);
+  await act(async () => retryRead.resolve({ ...result, answer_id: nextAnswer.id, items: [] }));
+  expect(screen.getByRole('complementary', { name: 'Deliverable preview' })).toBe(preview);
 });
 
 it('discards delivery state when the owner signs out or the shared proof is withdrawn', async () => {
@@ -306,6 +343,17 @@ it('leaves the paused controls inert and enables confirmation only for the renew
     required.task_id,
     expect.anything(),
   );
+
+  const verification = deferred<{ item: AnswerDeliverable }>();
+  readAnswerDeliverable.mockReturnValueOnce(verification.promise);
+  await waitFor(() => expect(screen.getByRole('button', retryName)).toBeEnabled());
+  await user.click(screen.getByRole('button', retryName));
+  await waitFor(() => expect(readAnswerDeliverable).toHaveBeenCalledOnce());
+  const preview = screen.getByRole('button', { name: 'Preview result.txt' });
+  expect(preview).toBeEnabled();
+  await user.click(preview);
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({ answerId: result.answer_id }));
+  await act(async () => verification.resolve({ item }));
 });
 
 it.each(['download', 'verify', 'confirm'] as const)(

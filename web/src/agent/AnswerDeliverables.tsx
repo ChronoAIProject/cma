@@ -14,10 +14,9 @@ import { useQuerySession } from '../data/queryIdentity';
 import { isTransientReadCancellation, useTransientRead } from '../data/transientRead';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { AnswerDeliveryContext, type AnswerDeliveryAccess } from './answerDeliveries';
-import { PressButton } from '../ui/Button';
+import { Button } from '../ui/Button';
 import { IconDownloadOutline16 } from '../ui/icons';
 import './AnswerDeliverables.css';
-import styles from './AnswerDeliverables.module.css';
 import { DeliverablePreviewContext } from './previewSelection';
 import { saveDelivery } from './saveDelivery';
 import { DocsLink } from '../services/DocsLink';
@@ -177,22 +176,17 @@ function DeliveryRow({
   });
   const acting = command.isPending && command.input?.lifetime === lifetime;
   const canRetry = item.status !== 'ready' || error !== undefined;
-  const actionAdmission = () => {
+  const currentAuthority = () => {
     const authority = committed.current;
-    if (
-      !access ||
-      !authority ||
-      authority.lifetime !== lifetime ||
-      authority.signal.aborted ||
-      (active.current !== undefined && !active.current.aborted)
-    )
+    if (!access || !authority || authority.lifetime !== lifetime || authority.signal.aborted)
       return;
     return { access, ...authority };
   };
   async function run(action: DeliveryAction) {
-    const admitted = actionAdmission();
+    const admitted = currentAuthority();
     if (
       !admitted ||
+      (active.current !== undefined && !active.current.aborted) ||
       (action.kind === 'download' && !canDownload) ||
       (action.kind === 'verify' && !canRetry) ||
       (action.kind === 'confirm' && (!canConfirm || action.taskId !== taskId))
@@ -228,8 +222,9 @@ function DeliveryRow({
       </span>
       <div className="answer-deliveries__detail">
         {preview ? (
-          <PressButton
-            placement={`answer-deliveries__name ${styles.name}`}
+          <button
+            type="button"
+            className="answer-deliveries__name"
             aria-label={`Preview ${item.reference.name}`}
             aria-pressed={
               access !== undefined &&
@@ -237,15 +232,20 @@ function DeliveryRow({
               preview.selected.answerId === answerId &&
               preview.selected.item.id === item.id
             }
-            isDisabled={!access}
-            onPress={({ target }) => {
-              const admitted = actionAdmission();
-              if (admitted && target instanceof HTMLElement)
-                preview.open({ access: admitted.access, answerId, item, trigger: target });
+            disabled={!access}
+            onClick={(event) => {
+              const authority = currentAuthority();
+              if (authority)
+                preview.open({
+                  access: authority.access,
+                  answerId,
+                  item,
+                  trigger: event.currentTarget,
+                });
             }}
           >
             {item.reference.name}
-          </PressButton>
+          </button>
         ) : (
           <span className="answer-deliveries__name">{item.reference.name}</span>
         )}
@@ -268,33 +268,33 @@ function DeliveryRow({
       </div>
       <div className="answer-deliveries__actions">
         {(access ? canConfirm : hadConfirmation) ? (
-          <PressButton
+          <Button
             size="sm"
-            isDisabled={acting || !canConfirm}
-            onPress={() => {
+            disabled={acting || !canConfirm}
+            onClick={() => {
               if (taskId) void run({ kind: 'confirm', taskId });
             }}
           >
             Verify required output
-          </PressButton>
+          </Button>
         ) : null}
-        <PressButton
+        <Button
           variant="outline"
           size="sm"
           aria-label={`Download ${item.reference.name}`}
           icon={<IconDownloadOutline16 />}
-          isDisabled={!access || acting || !canDownload}
-          onPress={() => void run({ kind: 'download' })}
+          disabled={!access || acting || !canDownload}
+          onClick={() => void run({ kind: 'download' })}
         />
         {canRetry ? (
-          <PressButton
+          <Button
             size="sm"
             aria-label={`Retry ${item.reference.name}`}
-            isDisabled={!access || acting}
-            onPress={() => void run({ kind: 'verify' })}
+            disabled={!access || acting}
+            onClick={() => void run({ kind: 'verify' })}
           >
             Retry
-          </PressButton>
+          </Button>
         ) : null}
       </div>
     </li>
@@ -323,21 +323,10 @@ export function AnswerDeliverables(props: AnswerDeliverablesProps) {
   const sourceId = 'kind' in scope ? scope.sourceId : resourceScopeId(scope.client);
   const basis = resourceScopeId(access?.authority);
   if (basis !== null && !session.ready) return null;
+  const { agentId, viewerId } = scope;
+  const key = JSON.stringify([agentId, viewerId, session.epoch, sourceId, basis, props.answerId]);
   return (
-    <ScopedDeliverables
-      {...props}
-      key={JSON.stringify([
-        scope.agentId,
-        scope.viewerId,
-        session.epoch,
-        sourceId,
-        basis,
-        props.answerId,
-      ])}
-      agentId={scope.agentId}
-      access={access}
-      session={session}
-    />
+    <ScopedDeliverables {...props} key={key} agentId={agentId} access={access} session={session} />
   );
 }
 
@@ -371,18 +360,24 @@ function ScopedDeliverables({
   const restorePosition = useRef<(() => void) | undefined>(undefined);
   const [settled, setSettled] = useState<ListRead>();
   const [retry, setRetry] = useState(0);
+  const liveAccess = session.ready ? access : undefined;
   const attempt = useMemo(
-    () => (access && session.ready ? { access, session: session.signal, retry } : undefined),
-    [access, session.ready, session.signal, retry],
+    () => (liveAccess ? { access: liveAccess, session: session.signal, retry } : undefined),
+    [liveAccess, session.signal, retry],
   );
   const committed = useRef<ListAttempt>(undefined);
   useLayoutEffect(() => {
     committed.current = attempt;
     return () => {
       committed.current = undefined;
-      if (attempt) invalidate?.(attempt.access);
     };
-  }, [attempt, invalidate]);
+  }, [attempt]);
+  useLayoutEffect(
+    () => () => {
+      if (liveAccess) invalidate?.(liveAccess, answerId);
+    },
+    [answerId, invalidate, liveAccess, session.signal],
+  );
 
   const loaded = settled?.kind === 'loaded' ? settled : undefined;
   const metadata = loaded?.metadata;
@@ -471,15 +466,15 @@ function ScopedDeliverables({
           {failed ? (
             <>
               Deliveries unavailable.{' '}
-              <PressButton
+              <Button
                 size="sm"
-                onPress={() => {
+                onClick={() => {
                   if (attempt && committed.current === attempt && !attempt.session?.aborted)
                     setRetry((value) => value + 1);
                 }}
               >
                 Retry deliveries
-              </PressButton>
+              </Button>
             </>
           ) : (
             'Checking answer deliveries…'
