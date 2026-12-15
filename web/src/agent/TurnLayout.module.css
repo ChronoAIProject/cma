@@ -157,7 +157,7 @@
 }
 
 @media (min-height: 441px) and (max-width: 390px) {
-  [data-system-text-size='large'] .composer textarea:placeholder-shown {
+  [data-system-text-size='large'] .composer textarea {
     min-block-size: calc(3lh + var(--space-4) + var(--space-1));
   }
 }
