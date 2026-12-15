@@ -68,6 +68,7 @@ impl Tracer for Provider {
             context: SpanContext::NONE,
             failed: false,
             succeeded: false,
+            command: command.is_some(),
             startup_progress: command.is_some() && crate::startup_timing::tracking_progress(),
         }
     }
@@ -117,17 +118,23 @@ struct MetadataSpan {
     context: SpanContext,
     failed: bool,
     succeeded: bool,
+    command: bool,
     startup_progress: bool,
 }
 impl MetadataSpan {
     fn complete(&mut self) {
+        if !std::mem::take(&mut self.command) {
+            return;
+        }
+        let elapsed = self.started.elapsed();
+        metrics::histogram!("cma_mongo_command_duration_seconds").record(elapsed.as_secs_f64());
         if let (Some(diagnostics), Some((connection, id))) =
             (&self.diagnostics, self.tracked.take())
         {
             diagnostics.finished(
                 connection,
                 id,
-                self.started.elapsed(),
+                elapsed,
                 None,
                 self.failed,
                 self.failed || self.succeeded,
