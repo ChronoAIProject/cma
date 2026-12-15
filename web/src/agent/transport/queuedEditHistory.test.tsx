@@ -105,6 +105,39 @@ const pendingEdit = {
   text: 'Saved edit',
 } as const;
 
+it('restores the highest confirmed queue revision from another tab after reload', async () => {
+  const h = reconciliationHarness();
+  h.session.recordAcceptedInput({ commandId: 'cmd_1', responseId: 'resp_1' }, 'Original message');
+  h.edit.mockResolvedValueOnce(editReceipt(1, 8, 'Saved edit'));
+  const intent = h.journal.queuedInputs.retain(pendingEdit);
+  await sendQueuedInputIntent(h.session, intent, new AbortController().signal);
+
+  h.setEntries([{ ...entry(1), command_revision: 10, text: 'Edit from another tab' }]);
+  const hook = renderHook(() => useQueuedInputs(h.session, true, false, '0', identity));
+  await advance();
+  expect(hook.result.current.items[0]?.input).toBe('Edit from another tab');
+
+  h.setEntries([{ ...entry(1), command_revision: 9, text: 'Older edit' }]);
+  act(() => hook.result.current.refresh());
+  await advance(2000);
+  expect(h.list.mock.calls.length).toBeGreaterThan(1);
+  hook.unmount();
+
+  h.setRows([]);
+  h.command.mockImplementation(async (id) => json(status(id, 'expired')));
+  const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+  const reloaded = new AgentV2Session(createClient({ fetch: h.fetch }), journal, 'alice', {
+    storage: sessionStorage,
+    currentUser: h.currentUser,
+  });
+  const restored = renderHook(() => useQueuedInputs(reloaded, true, false, '0', identity));
+  await advance();
+  expect(restored.result.current.outcomes[0]).toMatchObject({
+    kind: 'expired',
+    input: 'Edit from another tab',
+  });
+});
+
 it('keeps confirmed edits for expired commands and retires only the matching quiet pair', async () => {
   const h = reconciliationHarness();
   const journal = h.journal.queuedInputs;

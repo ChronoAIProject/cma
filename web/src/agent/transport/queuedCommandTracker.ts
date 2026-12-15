@@ -11,7 +11,7 @@ import {
 } from './queuedCommandOutcomes';
 import { rateLimitDelay, readRetryDelay } from './readRetry';
 import { pendingRemovals, type PendingRemoval } from './queuedRemoval';
-import { applyConfirmedQueueEdits, mergeQueueRow, type KnownCommand } from './queuedCommandText';
+import { applyConfirmedQueueEdits, confirmedQueueEdits, mergeQueueRow, type KnownCommand } from './queuedCommandText';
 import {
   mergeQueueOutcome,
   queueAttention,
@@ -169,6 +169,7 @@ export class QueuedCommandTracker {
       const retired = this.session.journal.queuedInputs.remember(
         entries.map(queueObservation),
         retirements,
+        confirmedQueueEdits(entries),
       );
       if (retired.size) this.generation += 1;
       for (const id of retired) {
@@ -200,6 +201,7 @@ export class QueuedCommandTracker {
     return {
       items,
       outcomes,
+      confirmedEdits: confirmedQueueEdits(this.known.values()),
       managedCommandIds: new Set(this.known.keys()),
       error:
         this.storageError ??

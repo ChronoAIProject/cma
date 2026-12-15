@@ -155,6 +155,16 @@ function parseConfirmed(value: unknown): ConfirmedQueuedEdit {
   throw new Error('Your saved queued edit could not be recovered.');
 }
 
+function keepLatestConfirmedEdit(
+  edits: Map<string, ConfirmedQueuedEdit>,
+  edit: ConfirmedQueuedEdit,
+) {
+  const saved = edits.get(edit.commandId);
+  if (saved && saved.responseId !== edit.responseId)
+    throw new Error('The saved edit belongs to a different response.');
+  if (!saved || edit.revision > saved.revision) edits.set(edit.commandId, edit);
+}
+
 function parse(value: unknown): QueuedInputIntent {
   if (value === null || typeof value !== 'object') throw new Error('Invalid queued request.');
   const row = value as Record<string, unknown>;
@@ -210,6 +220,7 @@ export class QueuedInputJournal {
   remember(
     observations: readonly (string | ManagedQueuedCommand)[],
     retirements: readonly ManagedQueuedCommand[] = [],
+    edits?: ReadonlyMap<string, ConfirmedQueuedEdit>,
   ): ReadonlySet<string> {
     const { source, records } = this.readManaged();
     for (const value of observations) {
@@ -242,10 +253,12 @@ export class QueuedInputJournal {
         retired.set(current.commandId, current.responseId);
       }
     }
-    if (retired.size) {
+    if (retired.size || edits?.size) {
       const confirmed = this.confirmedEdits();
       for (const [commandId, responseId] of retired)
         if (confirmed.get(commandId)?.responseId === responseId) confirmed.delete(commandId);
+      for (const [commandId, edit] of edits ?? [])
+        if (!retired.has(commandId)) keepLatestConfirmedEdit(confirmed, parseConfirmed(edit));
       this.saveConfirmedEdits(confirmed);
     }
     const serialized = JSON.stringify([...records.values()]);
@@ -331,13 +344,8 @@ export class QueuedInputJournal {
       )
         throw new Error('The queued edit receipt changed request identity or revision.');
       const edits = this.confirmedEdits();
-      const saved = edits.get(edit.commandId);
-      if (saved && saved.responseId !== edit.responseId)
-        throw new Error('The saved edit belongs to a different response.');
-      if (!saved || edit.revision > saved.revision) {
-        edits.set(edit.commandId, edit);
-        this.saveConfirmedEdits(edits);
-      }
+      keepLatestConfirmedEdit(edits, edit);
+      this.saveConfirmedEdits(edits);
     }
     this.storage.setItem(
       this.key,

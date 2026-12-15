@@ -58,3 +58,12 @@ export function applyConfirmedQueueEdits(
     if (!entry.row) entry.present = false;
   }
 }
+
+export function confirmedQueueEdits(entries: Iterable<KnownCommand>) {
+  const edits = new Map<string, ConfirmedQueuedEdit>();
+  for (const { commandId, responseId, inputRevision, input } of entries) {
+    if (responseId !== undefined && inputRevision !== undefined && input !== undefined)
+      edits.set(commandId, { commandId, responseId, revision: inputRevision, text: input });
+  }
+  return edits;
+}

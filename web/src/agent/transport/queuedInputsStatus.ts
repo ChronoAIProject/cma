@@ -2,7 +2,7 @@ import { isIdentityChanged } from './identity';
 import { rateLimitDelay } from './readRetry';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { AgentV2Session } from './client';
-import type { QueuedInputIntent } from './queuedInputJournal';
+import type { ConfirmedQueuedEdit, QueuedInputIntent } from './queuedInputJournal';
 import { queuedInputFeedback, sendQueuedInputIntent } from './queuedInputs';
 import { recoverQueuedCancellation } from './queuedCancellation';
 import { watchRecovery, useReadRuntime } from '../../data/readScheduler';
@@ -26,6 +26,7 @@ export interface QueuedInputRow {
 export interface QueuedInputsControl {
   readonly items: readonly QueuedInputRow[];
   readonly outcomes: readonly QueuedInputOutcome[];
+  readonly confirmedEdits?: ReadonlyMap<string, ConfirmedQueuedEdit>;
   readonly managedCommandIds: ReadonlySet<string>;
   readonly error?: string;
   readonly edit: (item: QueuedInputRow, input: string) => Promise<void>;
@@ -398,6 +399,7 @@ export function useQueuedInputs(
   const reviewedIds = new Set(reviews.map((item) => item.commandId));
   return {
     managedCommandIds: enabled ? (current?.managedCommandIds ?? new Set()) : new Set(),
+    confirmedEdits: enabled ? current?.confirmedEdits : undefined,
     outcomes: reviews.length
       ? [
           ...outcomes.filter((outcome) => !reviewedIds.has(outcome.commandId)),
