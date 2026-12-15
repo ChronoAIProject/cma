@@ -46,6 +46,7 @@ export function CopyCode({ text, label }: { readonly text: string; readonly labe
           )}
         </Presence>
         <Button
+          variant="ghost"
           size="sm"
           icon={<IconCopyOutline16 />}
           aria-label={`Copy ${label}`}
