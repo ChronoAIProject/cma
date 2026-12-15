@@ -47,12 +47,29 @@ for (const width of [390, 1600]) {
           }
           await route.fulfill({ status: snapshot.authenticated ? 200 : 401, json: snapshot });
         });
-        const requestCheck = () => page.evaluate(() => window.dispatchEvent(new Event('online')));
+        const requestCheck = async () => {
+          await context.setOffline(true);
+          await expect.poll(() => page.evaluate(() => navigator.onLine)).toBe(false);
+          await page.bringToFront();
+          await context.setOffline(false);
+        };
         const holdNextCheck = () => {
-          const started = latch<Request>();
           const released = latch<void>();
-          held = { started: started.open, released: released.ready };
-          return { started: started.ready, release: released.open };
+          let request: Request | undefined;
+          held = {
+            started: (started) => {
+              request = started;
+            },
+            released: released.ready,
+          };
+          return {
+            async started() {
+              await expect.poll(() => request?.method()).toBe('GET');
+              if (!request) throw new Error('The account renewal did not start.');
+              return request;
+            },
+            release: released.open,
+          };
         };
         const signIn = page
           .getByRole('main')
@@ -79,7 +96,7 @@ for (const width of [390, 1600]) {
         session = { ...signedIn, display_name: 'Renewed fixture account' };
         try {
           await requestCheck();
-          await renewal.started;
+          await renewal.started();
           await expect(composer).toHaveValue('Unsent work');
           await composer.fill('Editing during renewal');
         } finally {
@@ -122,7 +139,7 @@ for (const width of [390, 1600]) {
           const late = holdNextCheck();
           try {
             await requestCheck();
-            const heldRequest = await late.started;
+            const heldRequest = await late.started();
             const lateIdentity = Promise.race([
               page.waitForEvent('requestfailed', (request) => request === heldRequest),
               page.waitForEvent('requestfinished', (request) => request === heldRequest),
@@ -140,6 +157,8 @@ for (const width of [390, 1600]) {
             } else {
               expect((await settledIdentity.response())?.status()).toBe(200);
             }
+            await expect(signIn).toBeVisible();
+            await expect(composer).toHaveCount(0);
           } finally {
             late.release();
           }
