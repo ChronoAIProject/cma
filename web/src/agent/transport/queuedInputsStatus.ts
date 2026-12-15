@@ -79,11 +79,11 @@ export function useQueuedInputs(
   const actions = useRef(new Map<string, AbortController>());
   const errors = useRef(new Map<string, string>());
   const active = useRef(activeTurn);
-  const scope = useRef({ lifetime, messages });
+  const scope = useRef({ lifetime, messages, binding });
   useLayoutEffect(() => {
     active.current = activeTurn;
-    scope.current = { lifetime, messages };
-  }, [lifetime, activeTurn, messages]);
+    scope.current = { lifetime, messages, binding };
+  }, [lifetime, activeTurn, messages, binding]);
   const readRuntime = useReadRuntime();
   const schedule = useRef<(reason: 'user' | 'mutation' | 'event') => void>(undefined);
   const refreshQueue = useCallback(() => schedule.current?.('mutation'), []);
@@ -116,6 +116,11 @@ export function useQueuedInputs(
     if (lifetime && scope.current.lifetime === lifetime)
       setStored({ lifetime, view: lifetime.tracker.snapshot() });
   }, [lifetime]);
+  useLayoutEffect(() => {
+    const committed = scope.current;
+    if (committed.lifetime?.tracker.observeTranscript(committed.messages, committed.binding))
+      publish();
+  }, [lifetime, messages, binding, publish]);
 
   useEffect(() => {
     errors.current.clear();
@@ -174,15 +179,6 @@ export function useQueuedInputs(
             signal,
             () => active.current,
             identityChanged,
-            (commandId, responseId) =>
-              scope.current.messages?.some(
-                (message) =>
-                  message.role === 'user' &&
-                  message.status === 'complete' &&
-                  !message.liveOnly &&
-                  message.commandId === commandId &&
-                  message.responseId === responseId,
-              ) ?? false,
             (responseId) => resolved.push(responseId),
             current,
             {

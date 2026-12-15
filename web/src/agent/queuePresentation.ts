@@ -1,6 +1,42 @@
-import type { ConversationState } from './model';
+import type { ConversationMessage, ConversationState } from './model';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { QueuedInputsControl } from './transport/queuedInputsStatus';
+
+export function recordedQueueInputs(
+  messages: readonly ConversationMessage[],
+  binding: ConversationState['responseBinding'],
+) {
+  const inputs = new Map<string, ConversationMessage[]>();
+  for (const message of messages) {
+    if (
+      message.role !== 'user' ||
+      message.status !== 'complete' ||
+      message.liveOnly ||
+      message.commandId === undefined
+    )
+      continue;
+    const matches = inputs.get(message.commandId);
+    if (matches) matches.push(message);
+    else inputs.set(message.commandId, [message]);
+  }
+  return (commandId: string, responseId?: string) => {
+    const matches = inputs.get(commandId);
+    if (!matches) return;
+    const exact = matches.find(
+      (message) =>
+        message.responseId !== undefined &&
+        (responseId === undefined || message.responseId === responseId),
+    );
+    if (exact) return { kind: 'exact', message: exact } as const;
+    const input = matches.length === 1 ? matches[0] : undefined;
+    if (!input || input.responseId !== undefined) return;
+    if (binding?.commandId === commandId && binding.turnSequence.toString() === input.runId) {
+      if (responseId !== undefined && responseId !== binding.responseId) return;
+      return { kind: 'bound', responseId: binding.responseId, message: input } as const;
+    }
+    return { kind: 'command-only', message: input } as const;
+  };
+}
 
 /** Dispatch bookkeeping is not evidence that an idle Send waited behind another turn. */
 export function queuePresentation(
@@ -84,15 +120,15 @@ export function queuePresentation(
       outcome.kind !== 'delivered' &&
       !(outcome.kind === 'failed' && hasTurnResult(outcome.commandId, outcome.responseId)) &&
       (outcome.kind === 'review' ||
+        outcome.kind === 'uncertain' ||
         (outcome.terminal && outcome.kind !== 'completed') ||
         (!delivered.has(outcome.commandId) &&
           (outcome.commandId !== active || outcome.input === undefined) &&
-          (outcome.kind === 'uncertain' ||
-            (!direct.has(outcome.commandId) &&
-              (!accepted.has(outcome.commandId) ||
-                (outcome.kind === 'unknown' &&
-                  outcome.input !== undefined &&
-                  accepted.get(outcome.commandId)?.queued === true)))))),
+          !direct.has(outcome.commandId) &&
+          (!accepted.has(outcome.commandId) ||
+            (outcome.kind === 'unknown' &&
+              outcome.input !== undefined &&
+              accepted.get(outcome.commandId)?.queued === true)))),
   );
   const represented = new Set([...items, ...outcomes].map((entry) => entry.commandId));
   const visible = messages
