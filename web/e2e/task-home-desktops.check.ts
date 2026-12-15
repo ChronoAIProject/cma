@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
+import { emulateHidden } from './fe-auth-reads.fixture';
 import { checkHeldHomeReply, previewCases } from './task-home-reply-preview.fixture';
 
 type CapacityMeasurement = { cls: number; drift: number; anchors: string[] };
@@ -383,19 +384,19 @@ for (const width of [1440, 390]) {
     expect(await composer.boundingBox()).toEqual(before);
     expect(await entry.boundingBox()).toEqual(entryBefore);
     await expect(entry).toBeEnabled();
-    for (const event of ['focus', 'visibilitychange']) {
+    for (const admitted of [true, false]) {
       const count = policyReads.length;
-      await page.evaluate((name) => {
-        (name === 'focus' ? window : document).dispatchEvent(new Event(name, { bubbles: true }));
-      }, event);
+      await emulateHidden(page, true);
+      await emulateHidden(page, false);
       await expect.poll(() => policyReads.length).toBeGreaterThan(count);
       await expect(fallback).toHaveCount(0);
       await expect(entry).toHaveCount(1);
       await expect(home.getByRole('button', { name: 'Start task' })).toBeDisabled();
       expect(await composer.boundingBox()).toEqual(before);
-      await policyReads.at(-1)!(event === 'focus');
-      if (event === 'focus')
-        await expect(home.getByRole('button', { name: 'Start task' })).toBeEnabled();
+      const respond = policyReads.at(-1);
+      if (!respond) throw new Error('The foreground policy read was not recorded.');
+      await respond(admitted);
+      if (admitted) await expect(home.getByRole('button', { name: 'Start task' })).toBeEnabled();
     }
     await expect(fallback).toHaveCount(0);
     await expect(entry).toHaveCount(1);
