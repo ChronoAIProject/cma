@@ -6,9 +6,10 @@ import { ComputerLifecycleNotice } from './environment/ComputerLifecycleNotice';
 import { screenApplication } from './screenOperations';
 import { changedFiles, homeFilePath } from './fileChanges';
 import { agentWorkingDirectory } from './files/filePath';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { AgentDetail } from '../api/types';
 import { useCmaClient } from '../api/context';
+import { useFileSaveOwner } from '../data/agentFiles/save';
 import { useAgentAccess } from '../resources/agentAccess';
 import { FileExplorer } from './files/FileExplorer';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
@@ -234,6 +235,38 @@ export function AgentSidePanel({
   const mayWrite =
     (!shared || authorized?.capabilities.includes('operate_agent') === true) &&
     (features?.files.writable ?? (!client.files?.environment || environmentReady));
+  const withdrawSave = useFileSaveOwner()?.withdraw;
+  const saveAccessWithdrawn =
+    lifecycleHeld ||
+    (shared &&
+      access.state.status === 'ready' &&
+      !authorized?.capabilities.includes('operate_agent')) ||
+    (features !== undefined &&
+      (features.files.state !== 'available' || !features.files.writable)) ||
+    (environment.state.status === 'error' && !environment.state.transient);
+  useLayoutEffect(() => {
+    if (client.files)
+      withdrawSave?.(
+        {
+          client: client.files,
+          agentId,
+          viewerId: subject,
+          shared,
+          runtimeVersion,
+          incarnation: runtime?.incarnation,
+        },
+        saveAccessWithdrawn,
+      );
+  }, [
+    agentId,
+    client.files,
+    runtime?.incarnation,
+    runtimeVersion,
+    saveAccessWithdrawn,
+    shared,
+    subject,
+    withdrawSave,
+  ]);
   const fileAvailability = lifecycleNotice ?? (
     <FileAvailability
       shared={shared}
@@ -338,6 +371,11 @@ export function AgentSidePanel({
               panel
               embedded
               active={mayRead}
+              filesVisible={filesOpen}
+              retainSaveEditor={!saveAccessWithdrawn}
+              shared={shared}
+              runtimeVersion={runtimeVersion}
+              incarnation={runtime?.incarnation}
               preserveListing={preserveListing}
               client={client.files}
               agentId={agentId}

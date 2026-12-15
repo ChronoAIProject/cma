@@ -31,6 +31,8 @@ export const samples = [
   ],
 ] as const;
 
+export const notesPath = 'cma/project/.worktrees/agt_contract/notes.txt';
+
 export async function previewBoundary(
   page: Page,
   baseURL: string,
@@ -81,10 +83,16 @@ export async function previewBoundary(
     revoked: false,
     saveStarted: false,
     saved: false,
+    saveCount: 0,
+    saveAborts: 0,
+    commitBeforeResponse: false,
     releaseSave: () => {},
     requests: [] as string[],
   };
   page.once('close', () => control.releaseSave());
+  page.on('requestfailed', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/files')) control.saveAborts++;
+  });
   await page.route('**/api/v1/agents/agt_contract/answers/**', async (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname);
     control.requests.push(path);
@@ -103,13 +111,14 @@ export async function previewBoundary(
   let file = Buffer.from('Original notes');
   await page.route('**/api/v1/agents/agt_contract/files**', async (route) => {
     const url = new URL(route.request().url());
+    const path = url.searchParams.get('path') ?? '';
     if (url.pathname.endsWith('/tree'))
       return route.fulfill({
         json: {
-          path: '',
+          path,
           entries: [
             {
-              path: 'notes.txt',
+              path: path ? `${path}/notes.txt` : 'notes.txt',
               name: 'notes.txt',
               kind: 'file',
               size_bytes: file.length,
@@ -121,21 +130,35 @@ export async function previewBoundary(
     if (url.pathname.endsWith('/content'))
       return route.fulfill({
         json: {
-          path: 'notes.txt',
+          path,
           content_base64: file.toString('base64'),
           size_bytes: file.length,
           sha256: digest(file),
         },
       });
     if (route.request().method() === 'POST') {
+      const body: unknown = route.request().postDataJSON();
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        !('path' in body) ||
+        body.path !== notesPath ||
+        !('content_base64' in body) ||
+        typeof body.content_base64 !== 'string' ||
+        !('expected_sha256' in body) ||
+        body.expected_sha256 !== digest(file)
+      )
+        throw new Error('Invalid file save fixture request');
       control.saveStarted = true;
-      const body = route.request().postDataJSON() as { content_base64: string };
+      control.saveCount++;
+      const submitted = Buffer.from(body.content_base64, 'base64');
+      if (control.commitBeforeResponse) file = submitted;
       await new Promise<void>((resolve) => {
         control.releaseSave = resolve;
       });
-      file = Buffer.from(body.content_base64, 'base64');
+      file = submitted;
       await route.fulfill({
-        json: { path: 'notes.txt', size_bytes: file.length, sha256: digest(file) },
+        json: { path: body.path, size_bytes: file.length, sha256: digest(file) },
       });
       control.saved = true;
       return;

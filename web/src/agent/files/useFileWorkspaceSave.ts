@@ -1,0 +1,178 @@
+import { useEffect, useRef, useState, type RefObject } from 'react';
+import { AgentFileError, type AgentFileContent } from '../../api/agentFiles';
+import {
+  fileSaveConflict,
+  isFileSaveDenial,
+  unconfirmedFileSave,
+  useFileSaveRecord,
+  type FileSaveScope,
+} from '../../data/agentFiles/save';
+import { textContent } from './FilePreview';
+
+export function useFileWorkspaceSave({
+  scope,
+  active,
+  visible,
+  retainable,
+  writable,
+  path,
+  content,
+  draft,
+  mutation,
+  setContent,
+  setError,
+  setNotice,
+  failure,
+  listing: { directory, load, lifetime },
+}: {
+  readonly scope: FileSaveScope;
+  readonly active: boolean;
+  readonly visible: boolean;
+  readonly retainable: boolean;
+  readonly writable: boolean;
+  readonly path: string | undefined;
+  readonly content: AgentFileContent | undefined;
+  readonly draft: string | undefined;
+  readonly mutation: RefObject<boolean>;
+  readonly setContent: (next: AgentFileContent) => void;
+  readonly setError: (message?: string) => void;
+  readonly setNotice: (message?: string) => void;
+  readonly failure: (cause: unknown) => void;
+  readonly listing: {
+    readonly directory: string;
+    readonly lifetime: RefObject<AbortController | undefined>;
+    readonly load: (path: string, signal?: AbortSignal) => Promise<boolean>;
+  };
+}) {
+  const { owner, record, enabled } = useFileSaveRecord(scope, path, visible && active);
+  const pending = record?.kind === 'pending';
+  const [retained, setRetained] = useState(false);
+  const recoveredDigest = useRef<string | undefined>(undefined);
+  const applied = useRef<string | undefined>(undefined);
+  const sameFile = record !== undefined && record.input.path === path;
+  const hasEditor = sameFile && content !== undefined && draft !== undefined;
+  const canRetain = retainable && content !== undefined && draft !== undefined;
+  if (canRetain && hasEditor && pending && !retained) setRetained(true);
+  if (retained && (!canRetain || (active && visible && !pending))) setRetained(false);
+
+  useEffect(() => {
+    if (
+      !record ||
+      record.kind !== 'settled' ||
+      record.feedback === 'waiting' ||
+      !hasEditor ||
+      !enabled ||
+      applied.current === record.id
+    )
+      return;
+    applied.current = record.id;
+    const { outcome } = record;
+    if (outcome.kind === 'saved') {
+      if (record.input.originalDigest === (recoveredDigest.current ?? content?.sha256))
+        setContent(outcome.content);
+      recoveredDigest.current = undefined;
+      owner?.clear(scope, record.id);
+      if (record.feedback === 'inline') setNotice('File saved.');
+      const parent = outcome.content.path.split('/').slice(0, -1).join('/');
+      if (active && visible && parent === directory && lifetime.current)
+        void load(parent, lifetime.current.signal);
+    } else if (outcome.kind === 'rejected') {
+      const denied = isFileSaveDenial(outcome.error);
+      if (record.feedback === 'inline' || denied) failure(outcome.error);
+      if (denied) owner?.clear(scope, record.id);
+    } else if (record.feedback === 'inline') {
+      setError(unconfirmedFileSave);
+    }
+  }, [
+    active,
+    content?.sha256,
+    enabled,
+    failure,
+    hasEditor,
+    owner,
+    record,
+    directory,
+    lifetime,
+    load,
+    scope,
+    setContent,
+    setError,
+    setNotice,
+    visible,
+  ]);
+
+  function readDraft(value: AgentFileContent) {
+    const text = textContent(value);
+    if (!enabled) return text;
+    if (
+      record?.kind === 'pending' &&
+      record.input.path === value.path &&
+      record.input.originalDigest === value.sha256
+    )
+      return record.input.text;
+    if (
+      record?.kind !== 'settled' ||
+      record.input.path !== value.path ||
+      record.feedback === 'waiting'
+    )
+      return text;
+    if (
+      record.outcome.kind === 'saved' ||
+      record.input.text === text ||
+      (record.outcome.kind === 'rejected' && isFileSaveDenial(record.outcome.error))
+    ) {
+      owner?.clear(scope, record.id);
+      return text;
+    }
+    applied.current = record.id;
+    if (value.sha256 !== record.input.originalDigest) {
+      recoveredDigest.current = record.input.originalDigest;
+      failure(new AgentFileError(fileSaveConflict, 409, 'file_conflict'));
+    } else if (record.feedback === 'inline' && record.outcome.kind === 'rejected') {
+      failure(record.outcome.error);
+    }
+    return record.input.text;
+  }
+
+  function discard(filePath: string | undefined) {
+    recoveredDigest.current = undefined;
+    if (record?.kind === 'settled' && record.input.path === filePath)
+      owner?.clear(scope, record.id);
+  }
+
+  function save() {
+    if (
+      !enabled ||
+      !active ||
+      !visible ||
+      !writable ||
+      mutation.current ||
+      !path ||
+      !content ||
+      content.path !== path ||
+      draft === undefined ||
+      draft === textContent(content)
+    )
+      return;
+    if (
+      owner?.start(scope, {
+        path,
+        originalDigest: recoveredDigest.current ?? content.sha256,
+        text: draft,
+      })
+    ) {
+      setError(undefined);
+      setNotice(undefined);
+    }
+  }
+
+  return {
+    save,
+    readDraft,
+    discard,
+    pending,
+    pendingPath: pending ? record.input.path : undefined,
+    isPending: () => owner?.isPending(scope) ?? false,
+    retainEditor: canRetain && retained,
+  };
+}

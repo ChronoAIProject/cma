@@ -1,4 +1,5 @@
 import { createRequestCancellation } from '@cma/client';
+import type { FileSaveScope } from '../../data/agentFiles/save';
 import { useAgentFileCommand } from '../../data/agentFiles/commands';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { restoreOpenerFocus } from '../../ui/focus';
@@ -10,10 +11,9 @@ import { FileRoots } from './FilePaths';
 import { absoluteFilePath } from './filePath';
 import { homeFilePath } from '../fileChanges';
 import { ChangedFiles } from './ChangedFiles';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   PREVIEW_BYTES,
-  fileBase64,
   type AgentFileContent,
   type AgentFileEntry,
   type AgentFileError,
@@ -31,9 +31,11 @@ import { FileRail } from './FileRail';
 import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
 import { useFileCreation } from './useFileCreation';
 import { useFileDownload } from './useFileDownload';
+import { useFileDeletePermission } from './useFileDeletePermission';
 import { useInitialFileListing } from './useInitialFileListing';
 import { useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
+import { useFileWorkspaceSave } from './useFileWorkspaceSave';
 import './AgentFiles.css';
 
 export function FileWorkspace({
@@ -48,6 +50,9 @@ export function FileWorkspace({
   panel = false,
   embedded = false,
   active,
+  filesVisible = active,
+  retainSaveEditor = false,
+  saveScope,
   preserveListing = false,
   initialDirectory: suppliedDirectory,
   navigationMemory,
@@ -56,6 +61,7 @@ export function FileWorkspace({
 }: FileExplorerProps & {
   readonly active: boolean;
   readonly reads: ReturnType<typeof useAgentFileReads>;
+  readonly saveScope: FileSaveScope;
 }) {
   const knownDirectory =
     suppliedDirectory === undefined
@@ -79,8 +85,6 @@ export function FileWorkspace({
   const [imageView, setImageView] = useState<'inline' | 'expanded' | 'returned'>('inline');
   const [draft, setDraft] = useState<string>();
   const command = useAgentFileCommand();
-  const busy = command.isPending;
-  const downloading = busy && command.input?.download === true;
   const { recovery, dismissRecovery, upload } = useFileUpload(client, agentId, viewerId);
   const [notice, setNotice] = useState<string>();
   const { create, name, inputRef, setName, openCreation, clearCreation } = useFileCreation();
@@ -144,14 +148,8 @@ export function FileWorkspace({
   });
   const canWrite = active && !blocked;
   const writeAllowed = useRef(canWrite);
-  useLayoutEffect(() => {
-    writeAllowed.current = canWrite;
-    if (!canWrite && confirm?.kind === 'delete')
-      queueMicrotask(() => {
-        setConfirm((current) => (current?.kind === 'delete' ? undefined : current));
-      });
-  }, [canWrite, confirm?.kind]);
-  const visibleConfirm = confirm?.kind === 'delete' && !canWrite ? undefined : confirm;
+  useFileDeletePermission(canWrite, writeAllowed, confirm?.kind, setConfirm);
+
   const dirty = draft !== undefined && content !== undefined && draft !== textContent(content);
   const imageMime = selected && imageType(selected.name);
   const imageSource =
@@ -176,8 +174,27 @@ export function FileWorkspace({
     },
     [reads, markListingFailure, markListingSuccess],
   );
-  useInitialFileListing(
+  const saving = useFileWorkspaceSave({
+    scope: saveScope,
     active,
+    visible: filesVisible,
+    retainable: retainSaveEditor && !denied,
+    writable: canWrite,
+    path: selected?.path,
+    content,
+    draft,
+    mutation,
+    setContent,
+    setError,
+    setNotice,
+    failure,
+    listing: { directory, load, lifetime },
+  });
+  const busy = command.isPending || saving.pending;
+  const readActive = active && (filesVisible || !saving.retainEditor);
+  const downloading = command.isPending && command.input?.download === true;
+  useInitialFileListing(
+    readActive,
     preserveListing,
     initialRoot,
     navigationMemory,
@@ -185,22 +202,29 @@ export function FileWorkspace({
     cancelInitialListing,
   );
   useEffect(() => {
-    if (!active) return;
+    if (!readActive) return;
     const request = createRequestCancellation();
     lifetime.current = request;
     return () => {
       request.abort();
       cancelPreview();
     };
-  }, [load, active, initialRoot, navigationMemory, cancelPreview]);
-  useChangedDirectory(directory, changes, active, directories.has(directory), lifetime, load);
+  }, [load, readActive, initialRoot, navigationMemory, cancelPreview]);
+  useChangedDirectory(directory, changes, readActive, directories.has(directory), lifetime, load);
   const navigateDirectory = (path: string, root = false) =>
     navigate(path, root, lifetime.current?.signal, directories.has(path), load);
   const guardDraft = (action: () => void) => {
-    if (mutation.current) return;
+    if (mutation.current || saving.isPending() || !active) return;
     touch();
     if (dirty)
-      setConfirm({ kind: 'discard', text: 'Discard the unsaved changes to this file?', action });
+      setConfirm({
+        kind: 'discard',
+        text: 'Discard the unsaved changes to this file?',
+        action: () => {
+          saving.discard(selected?.path);
+          action();
+        },
+      });
     else action();
   };
   const openFile = async (file: AgentFileEntry, opener?: HTMLButtonElement) => {
@@ -223,17 +247,23 @@ export function FileWorkspace({
       if (revision === previewRevision.current) {
         markRuntimeReady();
         setContent(value);
-        if (!mime) setDraft(textContent(value));
+        if (!mime) setDraft(saving.readDraft(value));
       }
     } catch (cause) {
       if (revision === previewRevision.current) failure(cause);
     }
   };
-  const selectFile = (file: AgentFileEntry, opener?: HTMLButtonElement) =>
-    guardDraft(() => void openFile(file, opener));
+  const selectFile = (file: AgentFileEntry, opener?: HTMLButtonElement) => {
+    if (saving.pendingPath === file.path && !selected && !mutation.current) {
+      void openFile(file, opener);
+    } else {
+      guardDraft(() => void openFile(file, opener));
+    }
+  };
   const run = async (action: (signal: AbortSignal) => Promise<void>, download = false) => {
     const signal = lifetime.current?.signal;
-    if (!active || mutation.current || !signal || signal.aborted || denied) return;
+    if (!active || mutation.current || saving.isPending() || !signal || signal.aborted || denied)
+      return;
     mutation.current = true;
     setError(undefined);
     try {
@@ -244,31 +274,6 @@ export function FileWorkspace({
       mutation.current = false;
     }
   };
-  const save = () => {
-    if (blocked || !selected || !content || draft === undefined || !dirty) return;
-    const pending = { file: selected, original: content, draft };
-    void run(async (signal) => {
-      const encoded = fileBase64(new TextEncoder().encode(pending.draft));
-      const saved = await client.write(
-        agentId,
-        {
-          path: pending.file.path,
-          content_base64: encoded,
-          expected_sha256: pending.original.sha256,
-        },
-        { signal },
-      );
-      if (signal.aborted) return;
-      setContent({
-        ...pending.original,
-        sha256: saved.sha256!,
-        size_bytes: saved.size_bytes!,
-        content_base64: encoded,
-      });
-      setNotice('File saved.');
-      await load(pending.file.path.split('/').slice(0, -1).join('/'), signal);
-    });
-  };
   const download = useFileDownload({
     read: reads.download,
     run,
@@ -278,7 +283,7 @@ export function FileWorkspace({
     beginDownload,
   });
   const requestDelete = (path: string, folder: boolean, opener: HTMLButtonElement) => {
-    if (!canWrite) return;
+    if (!canWrite || busy) return;
     setConfirm({
       kind: 'delete',
       path,
@@ -288,7 +293,7 @@ export function FileWorkspace({
     });
   };
   const confirmDelete = (path: string, folder: boolean) => {
-    if (!canWrite) return;
+    if (!canWrite || busy) return;
     const clearsSelection =
       selected?.path === path || (folder && selected?.path.startsWith(`${path}/`) === true);
     void run(async (signal) => {
@@ -352,18 +357,19 @@ export function FileWorkspace({
         setNotice(`${files.length} file${files.length === 1 ? '' : 's'} uploaded.`);
     });
   };
-  if (!active)
+  if (!active && !saving.retainEditor)
     return (
       <AsyncStatus kind="loading" message="Checking file access. Your unsaved changes are kept." />
     );
   return (
     <FileExplorerFrame
+      hidden={!active}
       panel={panel}
       embedded={embedded}
       busy={busy}
       onClose={() => guardDraft(onClose)}
       expanded={
-        imageView === 'expanded' && selected && imageSource
+        active && imageView === 'expanded' && selected && imageSource
           ? { title: selected.name, source: imageSource, onClose: closeImage }
           : undefined
       }
@@ -374,7 +380,7 @@ export function FileWorkspace({
         directory={initialDirectory}
         client={client}
         agentId={agentId}
-        active={active && !denied}
+        active={readActive && !denied}
         busy={busy}
         onError={failure}
         onSelect={selectFile}
@@ -395,7 +401,7 @@ export function FileWorkspace({
           renameRefreshFailed: renameRefreshPath !== undefined,
           notice,
           downloading,
-          confirm: visibleConfirm,
+          confirm: readActive && (canWrite || confirm?.kind !== 'delete') ? confirm : undefined,
           onDismissError: () => setError(undefined),
           onDismissNotice: () => setNotice(undefined),
           onCancel: () => setConfirm(undefined),
@@ -406,7 +412,7 @@ export function FileWorkspace({
           },
         }}
         creation={
-          create && !blocked
+          active && create && !blocked
             ? {
                 kind: create,
                 inputRef,
@@ -449,7 +455,7 @@ export function FileWorkspace({
           changes={changes}
           hidden={hidden}
           {...rename.railProps}
-          disabled={busy || denied}
+          disabled={command.isPending || (saving.pending && !!selected) || denied}
           onRoot={() => void navigateDirectory('', true)}
           onFile={selectFile}
           onDirectory={(path) => void navigateDirectory(path)}
@@ -465,7 +471,8 @@ export function FileWorkspace({
           focusExpandImage={!panel && imageView === 'returned'}
           onExpandImage={() => setImageView('expanded')}
           onDraft={setDraft}
-          onSave={save}
+          onSave={saving.save}
+          hiddenEditor={!readActive}
           onReload={() => selection && selectFile(selection.file, selection.opener)}
           onClose={() =>
             guardDraft(() => {

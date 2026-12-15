@@ -1,0 +1,268 @@
+import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { expect, it, vi } from 'vitest';
+import { AgentFileError, fileBase64, type AgentFilesClient } from '../../api/agentFiles';
+import { unavailableClient } from '../../api/client';
+import { QueryAuthorityEpoch, QueryIdentityReady } from '../../data/queryIdentity';
+import { FileSaveProvider } from '../../data/agentFiles/save';
+import { CmaClientProvider } from '../../api/context';
+import { deferred } from '../../data/testing/deferred.test-support';
+import { renderWithQueryClient } from '../../test/query';
+import { ToastRegion } from '../../ui/ToastRegion';
+import { AgentSidePanel, type AgentPanel } from '../AgentSidePanel';
+
+const file = {
+  path: 'notes.txt',
+  name: 'notes.txt',
+  kind: 'file',
+  size_bytes: 8,
+  hidden: false,
+} as const;
+const digest = 'a'.repeat(64);
+const savedDigest = 'b'.repeat(64);
+const encode = (text: string) => fileBase64(new TextEncoder().encode(text));
+const content = (text: string, sha256: string) => ({
+  path: file.path,
+  sha256,
+  size_bytes: text.length,
+  content_base64: encode(text),
+});
+const editor = () => screen.findByRole('textbox', { name: 'Contents of notes.txt' });
+const save = () => screen.getByRole('button', { name: /^Save$/ });
+const select = async () =>
+  userEvent.click(await screen.findByRole('button', { name: 'notes.txt' }));
+
+async function fixture() {
+  const pending = deferred<Awaited<ReturnType<AgentFilesClient['write']>>>();
+  const read = vi.fn(async () => content('original', digest));
+  const list = vi.fn(async () => [file]);
+  const write = vi.fn<AgentFilesClient['write']>(() => pending.promise);
+  const remove = vi.fn<AgentFilesClient['remove']>(async () => {});
+  const files: AgentFilesClient = { list, read, write, remove, download: vi.fn() };
+  const client = { ...unavailableClient, files };
+  const view = (panel: AgentPanel | 'home', viewerId = 'owner', epoch = 0, ready = true) => (
+    <CmaClientProvider client={client}>
+      <ToastRegion />
+      <QueryAuthorityEpoch value={epoch}>
+        <QueryIdentityReady value={ready}>
+          <FileSaveProvider client={files}>
+            {panel === 'home' ? (
+              <main>Home</main>
+            ) : (
+              <AgentSidePanel
+                agentId="agent-one"
+                viewerId={viewerId}
+                shared={false}
+                panel={panel}
+                onClose={() => {}}
+                onAccessChanged={() => {}}
+              />
+            )}
+          </FileSaveProvider>
+        </QueryIdentityReady>
+      </QueryAuthorityEpoch>
+    </CmaClientProvider>
+  );
+  const { rerender } = renderWithQueryClient(view('files'));
+  await select();
+  fireEvent.change(await editor(), { target: { value: 'edited' } });
+  fireEvent.click(save());
+  await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+  return {
+    pending,
+    write,
+    read,
+    list,
+    remove,
+    show: (panel: AgentPanel | 'home', viewer?: string, epoch?: number, ready?: boolean) =>
+      rerender(view(panel, viewer, epoch, ready)),
+  };
+}
+
+const receipt = { path: file.path, size_bytes: 6, sha256: savedDigest };
+
+it('keeps a held save and the same inactive editor through close and settlement', async () => {
+  const { show, write, list, pending } = await fixture();
+  const original = await editor();
+  const reads = list.mock.calls.length;
+  show(undefined);
+  expect(write.mock.calls[0]?.[2]?.signal?.aborted).toBe(false);
+  expect(original).toBeInTheDocument();
+  expect(screen.queryByRole('textbox', { name: 'Contents of notes.txt' })).toBeNull();
+  await act(async () => pending.resolve(receipt));
+  expect(original).toBeInTheDocument();
+  expect(list).toHaveBeenCalledTimes(reads);
+  show('files');
+  expect(await editor()).toBe(original);
+  expect(original).toHaveValue('edited');
+  expect(save()).toBeDisabled();
+});
+
+it('joins the admitted save on a same-editor remount and reports completion on Home', async () => {
+  const { show, pending, write, read } = await fixture();
+  show('home');
+  expect(write.mock.calls[0]?.[2]?.signal?.aborted).toBe(false);
+  show('files');
+  await select();
+  expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+  expect(write).toHaveBeenCalledTimes(1);
+  show('home');
+  read.mockResolvedValue(content('edited', savedDigest));
+  await act(async () => pending.resolve(receipt));
+  await screen.findByText('File saved.', { selector: 'li *' });
+  show('files');
+  await select();
+  expect(await editor()).toHaveValue('edited');
+});
+
+it.each(['close', 'home'] as const)(
+  'reports a refusal after %s and retains the submitted draft',
+  async (where) => {
+    const { show, pending, write } = await fixture();
+    show(where === 'home' ? 'home' : undefined);
+    await act(async () =>
+      pending.reject(
+        new AgentFileError('Permission temporarily unavailable.', 409, 'file_runtime_not_ready'),
+      ),
+    );
+    await screen.findByText(/file.*sav|runtime/i, { selector: 'li *' });
+    show('files');
+    if (where === 'home') await select();
+    expect(await editor()).toHaveValue('edited');
+    expect(write).toHaveBeenCalledTimes(1);
+  },
+);
+
+it.each([
+  ['submitted', 'edited', savedDigest],
+  ['original', 'original', digest],
+  ['third version', 'replacement', 'c'.repeat(64)],
+] as const)('reconciles an uncertain save against the %s', async (mode, value, sha) => {
+  const { show, pending, write, read } = await fixture();
+  show('home');
+  read.mockResolvedValue(content(value, sha));
+  await act(async () => pending.reject(new TypeError('Synthetic transport loss')));
+  await screen.findByText("We couldn't confirm the save. Check the file before trying again.", {
+    selector: 'li *',
+  });
+  show('files');
+  await select();
+  expect(await editor()).toHaveValue('edited');
+  await waitFor(() => expect(save().matches(':disabled')).toBe(mode === 'submitted'));
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('retains the conflict warning across a directory refresh during an admitted save', async () => {
+  const { show, pending, list, write } = await fixture();
+  show(undefined);
+  await act(async () =>
+    pending.reject(
+      new AgentFileError('The file changed; refresh before saving.', 409, 'file_conflict'),
+    ),
+  );
+  show('files');
+  expect(await editor()).toHaveValue('edited');
+  await screen.findByText(/file changed/i, { selector: 'li *' });
+  expect(list.mock.calls.length).toBeGreaterThan(1);
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('keeps other mutation controls locked after returning to a pending save', async () => {
+  const { show, pending, write, remove } = await fixture();
+  show('home');
+  show('files');
+  await select();
+  const current = await editor();
+  fireEvent.keyDown(current, { key: 's', ctrlKey: true });
+  fireEvent.click(screen.getByRole('button', { name: 'Saving…' }));
+  expect(screen.getByRole('button', { name: 'Delete file' })).toBeDisabled();
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(remove).not.toHaveBeenCalled();
+  await act(async () => pending.resolve(receipt));
+});
+
+it('withdraws old editor contents on viewer change while a save is pending', async () => {
+  const { show, pending, write } = await fixture();
+  show('files', 'new-owner');
+  expect(screen.queryByRole('textbox', { name: 'Contents of notes.txt' })).toBeNull();
+  await act(async () => pending.resolve(receipt));
+  expect(screen.queryByText('File saved.')).toBeNull();
+  expect(write.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
+});
+
+it('switches to Screen and back after a close without losing the pending editor', async () => {
+  const { show, pending, write } = await fixture();
+  const original = await editor();
+  show(undefined);
+  show('browser');
+  show('files');
+  expect(write.mock.calls[0]?.[2]?.signal?.aborted).toBe(false);
+  expect(await editor()).toBe(original);
+  await act(async () => pending.resolve(receipt));
+  await waitFor(() => expect(save()).toBeDisabled());
+});
+
+it.each(['deadline before commit', 'invalid receipt'] as const)(
+  'reports uncertainty for %s and keeps the original precondition',
+  async (mode) => {
+    const { show, pending, write } = await fixture();
+    show('home');
+    await act(async () => {
+      if (mode === 'deadline before commit')
+        pending.reject(new DOMException('Synthetic timeout', 'TimeoutError'));
+      else pending.resolve({ ...receipt, size_bytes: 5 });
+    });
+    await screen.findByText("We couldn't confirm the save. Check the file before trying again.", {
+      selector: 'li *',
+    });
+    expect(screen.queryByText('File saved.')).toBeNull();
+    show('files');
+    await select();
+    expect(await editor()).toHaveValue('edited');
+    expect(save()).toBeEnabled();
+    expect(write).toHaveBeenCalledTimes(1);
+  },
+);
+
+it('keeps an admitted save through a same-owner check and waits to announce it', async () => {
+  const { show, pending, write } = await fixture();
+  show('home', 'owner', 0, false);
+  await act(async () => pending.resolve(receipt));
+  expect(write.mock.calls[0]?.[2]?.signal?.aborted).toBe(false);
+  expect(screen.queryByText('File saved.')).toBeNull();
+  show('home');
+  await screen.findByText('File saved.', { selector: 'li *' });
+});
+
+it('cancels a save at an authorization epoch change while the editor is absent', async () => {
+  const { show, pending, write } = await fixture();
+  show('home', 'owner', 1);
+  expect(write.mock.calls[0]?.[2]?.signal?.aborted).toBe(true);
+  await act(async () => pending.resolve(receipt));
+  expect(screen.queryByText('File saved.')).toBeNull();
+});
+
+it('clears the retained editor and leaves no recoverable submission after a denial', async () => {
+  const { show, pending, write } = await fixture();
+  const original = await editor();
+  show(undefined);
+  await act(async () => pending.reject(new AgentFileError('Synthetic private details.', 403)));
+  expect(original).not.toBeInTheDocument();
+  expect(screen.queryByText('Synthetic private details.')).toBeNull();
+  await screen.findByText('The file could not be saved.', { selector: 'li *' });
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('acknowledges a receipt if the restored editor already read the committed bytes', async () => {
+  const { show, pending, read, write } = await fixture();
+  show('home');
+  read.mockResolvedValue(content('edited', savedDigest));
+  show('files');
+  await select();
+  expect(await editor()).toHaveValue('edited');
+  expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+  await act(async () => pending.resolve(receipt));
+  await screen.findByText('File saved.');
+  expect(save()).toBeDisabled();
+  expect(write).toHaveBeenCalledTimes(1);
+});
