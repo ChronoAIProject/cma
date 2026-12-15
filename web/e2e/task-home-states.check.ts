@@ -241,13 +241,14 @@ for (const theme of ['light', 'dark']) {
       await expect(details).toHaveJSProperty('open', false);
       await expect(progress).toBeVisible();
       expect(writes).toBe(1);
+      const taskAlert = page.getByRole('main').getByRole('alert');
       outcome = 'uncertain';
       await reset();
       await page.getByLabel('Your task').fill('Keep this exact task if the connection is lost.');
       await page.getByRole('button', { name: 'Start task' }).click();
       await expect(page.getByRole('button', { name: 'Recover original task' })).toBeEnabled();
       await showFeedback();
-      await expect(page.getByRole('alert')).toHaveText(
+      await expect(taskAlert).toHaveText(
         "We couldn't confirm your task was received. Use Recover original task to resend the same request.",
       );
       await capture('uncertain');
@@ -262,12 +263,11 @@ for (const theme of ['light', 'dark']) {
       ).toHaveCount(0);
       await capture('failed');
       await reset();
-      // Form-level validation still guards direct submission of a blank task.
       await page.getByLabel('Your task').fill('   ');
       await page
         .getByLabel('Your task')
         .evaluate((node: HTMLTextAreaElement) => node.form!.requestSubmit());
-      await expect(page.getByRole('alert')).toHaveText('Describe a task before starting.');
+      await expect(taskAlert).toHaveText('Describe a task before starting.');
       await showFeedback();
       await capture('validation');
       await page.evaluate(() => sessionStorage.clear());

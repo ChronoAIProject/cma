@@ -130,7 +130,7 @@ test('LOCAL Personal Usage shows all lifecycle states and revalidates across clo
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Your usage' });
 
-  await expect(tableRow(dialog, 'Healthy Sandbox')).toContainText('Live');
+  await expect(tableRow(dialog, 'Healthy Sandbox')).toContainText('Running');
   await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Updating runtime');
 
   const parkedRow = tableRow(dialog, 'Parked Rotation Sandbox');
@@ -176,7 +176,7 @@ test('LOCAL Personal Usage shows all lifecycle states and revalidates across clo
   await expect(tableRow(dialog, 'Parked Rotation Sandbox')).toContainText('Updating runtime');
   await expect(detail).toContainText('Updating runtime');
 
-  // Close and reopen again after recovery completes: must revalidate to Live and never restore Updating runtime.
+  // Close and reopen again after recovery completes: must revalidate to Running and never restore Updating runtime.
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   metrics.presentationRows = metrics.presentationRows.map((row) =>
@@ -190,9 +190,9 @@ test('LOCAL Personal Usage shows all lifecycle states and revalidates across clo
   await page.getByRole('button', { name: /Account menu for/ }).click();
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
   await expect(dialog).toBeVisible();
-  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).toContainText('Live');
+  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).toContainText('Running');
   await expect(tableRow(dialog, 'Parked Rotation Sandbox')).not.toContainText('Updating runtime');
-  await expect(detail).toContainText('Live');
+  await expect(detail).toContainText('Running');
 
   // Refresh while an active transition is displayed: show Status stale while refreshing, then updated state.
   holdNextCreate = true;
@@ -209,7 +209,7 @@ test('LOCAL Personal Usage shows all lifecycle states and revalidates across clo
   await expect(tableRow(dialog, 'Updating Sandbox')).not.toContainText('Updating runtime');
   holdNextCreate = false;
   releaseCreate?.();
-  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Live');
+  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Running');
   await expect(tableRow(dialog, 'Updating Sandbox')).not.toContainText('Updating runtime');
 
   expect(boundary.writes).toEqual([]);
@@ -294,7 +294,7 @@ test('LOCAL Operations Usage, Runtime Details, and stale snapshots share one lif
 
   await page.goto('/operations?tab=sandboxes');
 
-  await expect(tableRow(page, 'Ops Healthy Sandbox')).toContainText('Live');
+  await expect(tableRow(page, 'Ops Healthy Sandbox')).toContainText('Running');
   await expect(tableRow(page, 'Ops Failed Sandbox')).toContainText('Needs attention');
   await expect(tableRow(page, 'Ops Unavailable Sandbox')).toContainText('Status unavailable');
 
