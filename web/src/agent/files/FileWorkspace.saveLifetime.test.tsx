@@ -109,6 +109,25 @@ it('keeps a held save and the same inactive editor through close and settlement'
   expect(save()).toBeDisabled();
 });
 
+it('keeps the saved editor through an access recheck during reopen', async () => {
+  const { show, pending, write } = await fixture();
+  const original = await editor();
+  show(undefined);
+  await act(async () => pending.resolve(receipt));
+
+  show('files');
+  expect(await editor()).toBe(original);
+  show('files', 'owner', 0, false);
+  expect(original).toBeInTheDocument();
+  expect(screen.queryByRole('textbox', { name: 'Contents of notes.txt' })).toBeNull();
+
+  show('files');
+  expect(await editor()).toBe(original);
+  expect(original).toHaveValue('edited');
+  expect(save()).toBeDisabled();
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
 it('joins the admitted save on a same-editor remount and reports completion on Home', async () => {
   const { show, pending, write, read } = await fixture();
   show('home');

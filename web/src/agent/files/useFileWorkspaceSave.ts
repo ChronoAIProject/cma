@@ -54,9 +54,9 @@ export function useFileWorkspaceSave({
   const [retained, setRetained] = useState(false);
   const recoveredDigest = useRef<string | undefined>(undefined);
   const applied = useRef<string | undefined>(undefined);
-  const canRetain = retainable && content !== undefined && draft !== undefined;
-  if (canRetain && hasEditor && record?.kind === 'pending' && !retained) setRetained(true);
-  if (retained && (!canRetain || (active && visible && !pending))) setRetained(false);
+  const canRetain = retainable && hasEditor;
+  if (canRetain && record?.kind === 'pending' && !retained) setRetained(true);
+  if (retained && !canRetain) setRetained(false);
 
   useEffect(() => {
     if (
