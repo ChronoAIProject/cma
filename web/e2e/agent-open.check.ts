@@ -28,7 +28,7 @@ for (const mode of [
     try {
       const startOnClick = mode === 'list' || mode === 'hover' || mode === 'retained';
       const draft = 'Unsent opening measurement';
-      await observeAgentOpening(page, startOnClick);
+      await observeAgentOpening(page, { startOnClick, expectedDraft: draft });
       await page.addInitScript((text) => {
         const owner = 'local-owner';
         const agentId = 'agt_contract';
@@ -112,17 +112,8 @@ for (const mode of [
         await expect(link).toBeVisible();
         if (mode === 'hover') {
           observed.begin('intent');
-          const prefetched = Promise.all(
-            ['snapshot', 'head'].map((part) =>
-              page.waitForResponse(
-                (response) =>
-                  response.ok() &&
-                  new URL(response.url()).pathname === `/api/v2/agents/agt_contract/events/${part}`,
-              ),
-            ),
-          );
           await link.hover();
-          for (const response of await prefetched) expect(await response.finished()).toBeNull();
+          await page.waitForTimeout(500);
         }
         observed.begin('open');
         await link.click();

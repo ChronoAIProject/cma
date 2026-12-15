@@ -1,8 +1,11 @@
 import type { Page } from '@playwright/test';
 
 /** DOM publication plus a rendering opportunity, independent of assertion polling. */
-export async function observeAgentOpening(page: Page, startOnClick: boolean) {
-  await page.addInitScript((startOnClick) => {
+export async function observeAgentOpening(
+  page: Page,
+  options: { startOnClick: boolean; expectedDraft: string },
+) {
+  await page.addInitScript(({ startOnClick, expectedDraft }) => {
     const prefix = 'cma:agent-open:';
     if (!startOnClick) performance.mark(prefix + 'start', { startTime: 0 });
     let scheduled = false;
@@ -34,7 +37,7 @@ export async function observeAgentOpening(page: Page, startOnClick: boolean) {
             visible(editor) &&
             !editor.matches(':disabled') &&
             !editor.readOnly &&
-            editor.value.trim() &&
+            editor.value === expectedDraft &&
             send &&
             visible(send) &&
             !send.matches(':disabled, [aria-disabled="true"]') &&
@@ -76,7 +79,7 @@ export async function observeAgentOpening(page: Page, startOnClick: boolean) {
       },
       true,
     );
-  }, startOnClick);
+  }, options);
 }
 
 export async function agentOpeningTimings(page: Page) {
