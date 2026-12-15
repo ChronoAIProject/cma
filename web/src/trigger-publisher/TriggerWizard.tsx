@@ -3,6 +3,8 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useEffect, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
 import type { ProfileKind, TriggerContent, TriggerDocument } from '@cma/client';
+import { useCmaClient } from '../api/context';
+import { checkCreateAccount } from '../auth/createAccount';
 import { Form } from '../ui/Form';
 import { useWizardForm } from './wizardForm';
 import { WizardActions } from './WizardActions';
@@ -60,7 +62,10 @@ export function TriggerWizard({
   readonly registerDiscard?: (discard: (() => void) | undefined) => void;
 }) {
   const commandScope = usePublisherCommandScope(owner);
-  const recovery = useTriggerCreateRecovery(owner, commandKey === 'new', client);
+  const { readCreateAccount } = useCmaClient();
+  const checkAccount = (signal?: AbortSignal) =>
+    checkCreateAccount(readCreateAccount, owner, signal);
+  const recovery = useTriggerCreateRecovery(owner, commandKey === 'new', client, checkAccount);
   const [step, setStep] = useState(() =>
     commandScope?.placement.read(commandKey) ? 3 : (recovery.plan?.step ?? initialStep),
   );
@@ -252,7 +257,7 @@ export function TriggerWizard({
   };
   const submit = (plan: TriggerSavePlan) => {
     if (document === undefined) void command.submitRetained((key) => recovery.prepare(key, plan));
-    else void command.submit(prepareWizardSave(client, document, plan));
+    else void command.submit(prepareWizardSave(client, document, plan, checkAccount));
   };
   const reload = async () => {
     if (document === undefined || locked) return;
@@ -382,7 +387,7 @@ export function TriggerWizard({
               Object.keys(allErrors).length > 0
             }
             prepareDraftSave={() =>
-              prepareTriggerDraftSave(client, document, form.getValues('content'))
+              prepareTriggerDraftSave(client, document, form.getValues('content'), checkAccount)
             }
             onCreateWithSource={
               document === undefined

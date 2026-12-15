@@ -1,18 +1,22 @@
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type TriggerDocument } from '@cma/client';
+import { CmaReadScope } from '../api/context';
 import {
   needsNavigationConfirmation,
   registerNavigationGuard,
   releaseNavigationGuard,
 } from '../routing/navigationGuard';
 import { clearPersistedOnSignOut } from '../state/persisted';
-import { readTriggerCreate } from '../state/triggerCreateRecovery';
+import { readTriggerCreate, retainTriggerCreate } from '../state/triggerCreateRecovery';
 import { deferred } from '../data/testing/deferred.test-support';
 import { triggerContent } from '../api-client/trigger-authoring/types';
+import { agentClient } from '../test/agent';
+import { deferCreateAccount } from '../test/createAccount';
 import { TriggerPublisherPage } from './TriggerPublisherPage';
-import { draft, publisherFixture } from './fixtures';
+import { draft, publisherFixture, renderPublisher as render } from './fixtures';
+import { emptySourceDraft } from './sourceDraft';
 
 afterEach(() => {
   releaseNavigationGuard();
@@ -161,6 +165,50 @@ it.each(['lost response', 'pending response'])(
     }
   },
 );
+
+it('checks the live account before resending a restored draft', async () => {
+  const owner = 'fixture-owner';
+  const key = crypto.randomUUID();
+  const content = draft.draft;
+  retainTriggerCreate(owner, key, {
+    content,
+    source: emptySourceDraft,
+    action: 'save',
+    step: 2,
+  });
+  const fixture = publisherFixture();
+  const readCreateAccount = vi.fn().mockResolvedValue('another-account');
+  const actor = userEvent.setup({ delay: null });
+  render(
+    <CmaReadScope client={agentClient({ readCreateAccount })}>
+      <TriggerPublisherPage owner={owner} client={fixture.client} onNavigate={vi.fn()} />
+    </CmaReadScope>,
+  );
+  const retry = await screen.findByRole('button', { name: 'Retry original request' });
+  await actor.click(retry);
+  await screen.findByText('Your CMA account may have changed.');
+  expect(readCreateAccount).toHaveBeenCalledOnce();
+  expect(fixture.triggers.create).not.toHaveBeenCalled();
+  expect(readTriggerCreate(owner)?.key).toBe(key);
+  expect(readTriggerCreate(owner)?.plan.content).toEqual(content);
+
+  const late = deferCreateAccount();
+  readCreateAccount.mockReturnValueOnce(late.result);
+  await actor.click(screen.getByRole('button', { name: 'Retry original request' }));
+  await waitFor(() => expect(readCreateAccount).toHaveBeenCalledTimes(2));
+  await act(async () => late.expire());
+  await screen.findByText('Your CMA account may have changed.');
+  await act(async () => late.resolve(owner));
+  expect(fixture.triggers.create).not.toHaveBeenCalled();
+
+  readCreateAccount.mockResolvedValue(owner);
+  await actor.click(screen.getByRole('button', { name: 'Retry original request' }));
+  await screen.findByText('Draft version 1 saved');
+  expect(fixture.triggers.create).toHaveBeenCalledExactlyOnceWith(
+    { content },
+    expect.objectContaining({ idempotencyKey: `${key}:draft` }),
+  );
+});
 
 it('keeps the draft editable when a create is refused and permits a new request', async () => {
   const fixture = publisherFixture();

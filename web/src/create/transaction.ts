@@ -2,7 +2,7 @@ import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
 import { fundingActionMessage } from '../data/fundingActionMessage';
 import { SandboxFundingError } from '@cma/client';
 import { SandboxFundingContext } from '../data/sandboxStanding';
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useLayoutEffect, useRef, useState } from 'react';
 import { CommandKeys, type CommandOptions } from '../api/client';
 import { creationFailure, type CreationFailure } from './failure';
 
@@ -21,11 +21,13 @@ export function useCreationCommand<Result>(onCreated: (result: Result) => void) 
       }
   >();
   const active = useRef<AbortController | undefined>(undefined);
-  const retained = useRef<((options: CommandOptions) => Promise<Result>) | undefined>(undefined);
+  const retained = useRef<
+    ((options: CommandOptions, retrying: boolean) => Promise<Result>) | undefined
+  >(undefined);
   const unresolved = useRef(false);
   const keys = useRef(new CommandKeys());
-  useEffect(() => () => active.current?.abort(), []);
-  const submit = async (operation: (options: CommandOptions) => Promise<Result>) => {
+  useLayoutEffect(() => () => active.current?.abort(), []);
+  const submit = async (operation: NonNullable<typeof retained.current>) => {
     if (active.current !== undefined || (!unresolved.current && !canSpend())) return;
     retained.current ??= operation;
     const request = new AbortController();
@@ -33,10 +35,10 @@ export function useCreationCommand<Result>(onCreated: (result: Result) => void) 
     setPending(true);
     setFailure(undefined);
     try {
-      const result = await retained.current({
-        idempotencyKey: keys.current.for('create'),
-        signal: request.signal,
-      });
+      const result = await retained.current(
+        { idempotencyKey: keys.current.for('create'), signal: request.signal },
+        unresolved.current,
+      );
       if (request.signal.aborted) return;
       keys.current.settle('create');
       retained.current = undefined;

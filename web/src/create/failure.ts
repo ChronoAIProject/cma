@@ -1,4 +1,5 @@
 import { ApiError } from '@cma/client';
+import { CreateAccountError } from '../auth/createAccount';
 import { limitMessage } from '../vocabulary/limits';
 import { profileFailure, type ProfileFailure } from '../profiles/failure';
 import {
@@ -56,7 +57,7 @@ export function creationFailure(error: unknown, unresolved = false): CreationFai
     credentialSetupRequired:
       needsSandboxCredentialSetup(error) || error instanceof CredentialAccountError,
     message:
-      recoveryMessage ??
+      (error instanceof CreateAccountError ? error.message : recoveryMessage) ??
       (error instanceof CredentialAccountError
         ? error.message
         : needsSandboxCredentialSetup(error)

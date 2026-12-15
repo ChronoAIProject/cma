@@ -1,5 +1,6 @@
 import { Presence } from '../ui/Presence';
 import { useContext, useRef, useState } from 'react';
+import { checkCreateAccount } from '../auth/createAccount';
 import { SandboxCredentialSetup } from '../auth/SandboxCredentialSetup';
 import {
   checkCredentialRecoveryOwner,
@@ -49,6 +50,10 @@ export function NewSandboxCard({
     profile !== undefined && (!profile.requiresConfirmation || confirmed) && !nameInvalid;
   const submit = () => {
     if (funding?.blocked || !ready || profile === undefined || needsSignIn) return;
+    if (command.failure?.uncertain) {
+      command.retry();
+      return;
+    }
     setAccountChecked(false);
     const input = {
       sandboxProfile: { id: profile.revision.profileId, revision: profile.revision.revision },
@@ -58,10 +63,12 @@ export function NewSandboxCard({
     };
     connections.run(
       { type: 'sandbox_profile', profile: input.sandboxProfile },
-      () =>
-        void command.submit(async (options) => {
+      ({ owner }) =>
+        void command.submit(async (options, retrying) => {
           try {
             await checkCredentialRecoveryOwner(credentialOwner.current, options.signal);
+            if (retrying) await checkCreateAccount(client.readCreateAccount, owner, options.signal);
+            options.signal?.throwIfAborted();
             return await client.createSandbox(input, options);
           } catch (cause) {
             if (needsSandboxCredentialSetup(cause) || cause instanceof CredentialAccountError)

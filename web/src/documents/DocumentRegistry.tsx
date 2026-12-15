@@ -1,4 +1,6 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
+import { useCmaClient } from '../api/context';
+import { checkCreateAccount } from '../auth/createAccount';
 import { useDocumentQuery, useDocumentSearch } from '../data/documents/query';
 import {
   useDocumentCommand,
@@ -17,6 +19,7 @@ import {
   blankDocumentMarkdown,
   readCreationRecovery,
   writeCreationRecovery,
+  type CreationRecovery,
 } from './creationRecovery';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -42,6 +45,7 @@ export function DocumentRegistry({
   readonly canCreate: boolean;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
+  const { readCreateAccount } = useCmaClient();
   const { scope, query } = useLibraryFilters(viewer);
   const normalizedQuery = query.trim();
   const [cursor, setCursor] = useState<string>();
@@ -146,21 +150,45 @@ export function DocumentRegistry({
       key: crypto.randomUUID(),
       startedAt: new Date().toISOString(),
     };
-    const pending = { request: retained, uncertain: true };
-    const storageError = writeCreationRecovery(viewer, pending);
+    const savedBeforeDispatch: CreationRecovery = recovery ?? {
+      request: retained,
+      uncertain: false,
+      unsent: true,
+    };
+    const request = mutation.begin();
+    if (!request) return;
+    const storageError = recovery ? undefined : writeCreationRecovery(viewer, savedBeforeDispatch);
     if (storageError) {
+      request.finish();
       setSaved({ recovery, error: storageError });
       return;
     }
-    const request = mutation.begin();
-    if (!request) return;
-    setSaved({ recovery: pending });
+    setSaved({ recovery: savedBeforeDispatch });
     setCreateError(undefined);
     await perform(async () => {
+      const pending = { request: retained, uncertain: true };
+      let dispatched = false;
       try {
         const document = await runCreate(
-          (options) =>
-            client.create({ title: retained.title, markdown: retained.markdown }, options),
+          async (options) => {
+            await checkCreateAccount(readCreateAccount, viewer, options.signal);
+            options.signal?.throwIfAborted();
+            const latest = readCreationRecovery(viewer);
+            if (latest.recovery?.request.key !== retained.key) {
+              const error =
+                latest.error ?? 'This creation request changed. Reopen Artifacts to continue.';
+              setSaved({ recovery: latest.recovery, error });
+              throw new Error(error);
+            }
+            const storageError = writeCreationRecovery(viewer, pending);
+            if (storageError) {
+              setSaved({ recovery: savedBeforeDispatch, error: storageError });
+              throw new Error(storageError);
+            }
+            dispatched = true;
+            setSaved({ recovery: pending });
+            return client.create({ title: retained.title, markdown: retained.markdown }, options);
+          },
           request.signal,
           retained.key,
         );
@@ -175,6 +203,11 @@ export function DocumentRegistry({
         }
       } catch (cause) {
         if (!request.signal.aborted) {
+          if (!dispatched) {
+            if (cause instanceof Error && cause.name !== 'AbortError')
+              setCreateError(cause.message);
+            return;
+          }
           const status = cause instanceof DocumentError ? cause.status : undefined;
           const failed = {
             request: retained,
@@ -226,8 +259,12 @@ export function DocumentRegistry({
       {recoveryError && !create ? <Alert tone="error">{recoveryError}</Alert> : null}
       {intent && !create ? (
         <Alert tone="warning" title={`Creation request: ${intent.title}`}>
-          {refused ? 'The last attempt was refused.' : 'Creation has not been confirmed.'} Choose
-          Resume creation to return to this request.
+          {recovery?.unsent
+            ? 'This request hasn’t been sent.'
+            : refused
+              ? 'The last attempt was refused.'
+              : 'Creation has not been confirmed.'}{' '}
+          Choose Resume creation to return to this request.
         </Alert>
       ) : null}
       <div className="documents-page__filters">
@@ -396,14 +433,22 @@ export function DocumentRegistry({
           {intent ? <p id="creation-title-help">The title stays with this request.</p> : null}
           {recoveryError ? <Alert tone="error">{recoveryError}</Alert> : null}
           {busy ? (
-            <Alert tone="info">Sending this creation request. Waiting for confirmation.</Alert>
+            <Alert tone="info">
+              {recovery?.unsent
+                ? 'Checking your signed-in account.'
+                : 'Sending this creation request. Waiting for confirmation.'}
+            </Alert>
           ) : null}
           {new TextEncoder().encode(title.trim()).length > 240 ? (
             <Alert tone="warning">Keep the title within 240 bytes.</Alert>
           ) : null}
           {intent && !busy ? (
             <>
-              {recovery?.limit ? (
+              {recovery?.unsent ? (
+                <Alert tone={createError ? 'error' : 'info'}>
+                  {createError ?? 'This request hasn’t been sent.'}
+                </Alert>
+              ) : recovery?.limit ? (
                 <DocumentLimitNotice
                   creating
                   limit={recovery.limit}
@@ -415,6 +460,7 @@ export function DocumentRegistry({
                     })
                   }
                 >
+                  {createError ? <p>{createError}</p> : null}
                   <p>Retry uses the same creation request.</p>
                   {recovery.uncertain ? <p>The original creation is still unconfirmed.</p> : null}
                 </DocumentLimitNotice>

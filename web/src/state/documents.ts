@@ -47,6 +47,7 @@ export function retainDocumentDraft(viewer: string, id: string, draft?: Document
 export interface CreationRecovery {
   readonly request: CreationRequest;
   readonly uncertain: boolean;
+  readonly unsent?: true;
   readonly status?: number;
   readonly limit?: DocumentLimit;
   readonly limitReasons?: readonly DocumentLimitReason[];
@@ -71,7 +72,7 @@ function decodeRecovery(value: unknown): CreationSnapshot {
   if (!isRecord(value) || (value.version !== 1 && value.version !== 2) || !isRecord(value.recovery))
     throw new Error('Invalid document creation recovery.');
 
-  const { request, uncertain, status, limit, limitReasons } = value.recovery;
+  const { request, uncertain, unsent, status, limit, limitReasons } = value.recovery;
   if (
     !isRecord(request) ||
     (value.version === 2 && request.markdown !== blankDocumentMarkdown) ||
@@ -92,7 +93,10 @@ function decodeRecovery(value: unknown): CreationSnapshot {
         (limit === 'content-size' && status === 400) ||
         (limit === 'request-size' && status === 413)
       )) ||
-    (!uncertain && !documentWriteRefused(status))
+    (unsent !== undefined && unsent !== true) ||
+    (unsent === true
+      ? uncertain || status !== undefined
+      : !uncertain && !documentWriteRefused(status))
   ) {
     throw new Error('Invalid document creation recovery.');
   }
@@ -107,6 +111,7 @@ function decodeRecovery(value: unknown): CreationSnapshot {
         markdown: value.version === 1 ? legacyDocumentMarkdown : blankDocumentMarkdown,
       },
       uncertain,
+      unsent,
       status,
       limit,
       limitReasons: readDocumentLimitReasons(limitReasons),

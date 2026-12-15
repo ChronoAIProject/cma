@@ -1,7 +1,7 @@
 import '../test/connectedAccounts';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
 import {
   creationClient,
@@ -11,10 +11,13 @@ import {
 } from '../test/creation';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { chooseOption } from '../test/select';
+import { deferCreateAccount } from '../test/createAccount';
 import { NewAgentCard } from './NewAgentCard';
 import { NewSandboxCard } from './NewSandboxCard';
 import { NewWorkspaceCard } from './NewWorkspaceCard';
 import { InlineWorkspaceCard } from './InlineWorkspaceCard';
+
+afterEach(() => vi.restoreAllMocks());
 
 describe('Sandbox creation', () => {
   it('requires verbatim foreign command/environment review and sends the exact revision digest', async () => {
@@ -62,7 +65,7 @@ describe('Sandbox creation', () => {
       const onClose = vi.fn();
       render(
         <NewSandboxCard
-          client={agentClient({ createSandbox })}
+          client={agentClient({ createSandbox, readCreateAccount: async () => 'owner' })}
           catalog={creationClient()}
           initial={CREATION_SANDBOX}
           onCreated={vi.fn()}
@@ -77,13 +80,59 @@ describe('Sandbox creation', () => {
       await user.keyboard('{Escape}');
       expect(onClose).not.toHaveBeenCalled();
       await user.click(screen.getByRole('button', { name: 'Retry creation' }));
-      expect(createSandbox).toHaveBeenCalledTimes(2);
+      await waitFor(() => expect(createSandbox).toHaveBeenCalledTimes(2));
       expect(createSandbox.mock.calls[0]?.[0]).toEqual(createSandbox.mock.calls[1]?.[0]);
       expect(createSandbox.mock.calls[0]?.[1].idempotencyKey).toBe(
         createSandbox.mock.calls[1]?.[1].idempotencyKey,
       );
     },
   );
+
+  it('checks the original readiness owner before retrying an unconfirmed request', async () => {
+    const user = userEvent.setup();
+    const createSandbox = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('No response'))
+      .mockResolvedValue(sandboxFixture());
+    const readCreateAccount = vi.fn().mockResolvedValue('another-account');
+    const onCreated = vi.fn();
+    render(
+      <NewSandboxCard
+        client={agentClient({ createSandbox, readCreateAccount })}
+        catalog={creationClient()}
+        initial={CREATION_SANDBOX}
+        onCreated={onCreated}
+        onClose={vi.fn()}
+      />,
+    );
+    await user.type(screen.getByLabelText('Name (optional)'), 'Keep my sandbox');
+    await user.click(screen.getByRole('checkbox', { name: 'I trust this profile' }));
+    await user.click(screen.getByRole('button', { name: 'Create sandbox' }));
+    await user.click(await screen.findByRole('button', { name: 'Retry creation' }));
+    await screen.findByText('Your CMA account may have changed.');
+    expect(createSandbox).toHaveBeenCalledOnce();
+    expect(onCreated).not.toHaveBeenCalled();
+    expect(screen.getByLabelText('Name (optional)')).toHaveValue('Keep my sandbox');
+
+    const late = deferCreateAccount();
+    readCreateAccount.mockReturnValueOnce(late.result);
+    await user.click(screen.getByRole('button', { name: 'Retry creation' }));
+    await waitFor(() => expect(readCreateAccount).toHaveBeenCalledTimes(2));
+    await act(async () => late.expire());
+    await screen.findByText('Your CMA account may have changed.');
+    await act(async () => late.resolve('owner'));
+    expect(createSandbox).toHaveBeenCalledOnce();
+
+    readCreateAccount.mockResolvedValue('owner');
+    await user.click(screen.getByRole('button', { name: 'Retry creation' }));
+    await waitFor(() => expect(onCreated).toHaveBeenCalledOnce());
+    expect(createSandbox).toHaveBeenCalledTimes(2);
+    expect(createSandbox.mock.calls[1]?.[0]).toEqual(createSandbox.mock.calls[0]?.[0]);
+    expect(createSandbox.mock.calls[1]?.[1].idempotencyKey).toBe(
+      createSandbox.mock.calls[0]?.[1].idempotencyKey,
+    );
+    expect(readCreateAccount).toHaveBeenCalledTimes(3);
+  });
 
   it('validates UTF-8 name length and releases finite refusals for a corrected new command', async () => {
     const user = userEvent.setup();

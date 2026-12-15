@@ -65,7 +65,10 @@ async function setup(
       <AuthContextProvider provider={provider}>
         {surface === 'sandbox' ? (
           <NewSandboxCard
-            client={agentClient({ createSandbox: command })}
+            client={agentClient({
+              createSandbox: command,
+              readCreateAccount: async () => subject,
+            })}
             catalog={creationClient()}
             initial={{ ...CREATION_SANDBOX, requiresConfirmation: false }}
             onCreated={completed}
