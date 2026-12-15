@@ -128,7 +128,9 @@ for (const [name, response] of Object.entries(faults)) {
         await expect(page.getByRole('button', { name: 'Retry now', exact: true })).toBeVisible();
         if (retainsView) {
           await expect(composer(page)).toHaveValue(message);
-          await expect(page.getByRole('list', { name: 'Attachments' })).toContainText(attachmentName);
+          await expect(page.getByRole('list', { name: 'Attachments' })).toContainText(
+            attachmentName,
+          );
         }
       }
       expect(await savedDraft(page)).toBe(stored);
