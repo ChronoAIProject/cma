@@ -11,7 +11,8 @@ import {
 import { traceOpeningReads, openingReads } from './agent-v2-reads.fixture';
 
 const message = (page: Page) => page.getByRole('textbox', { name: 'Message', exact: true });
-const thinking = (page: Page) => page.getByRole('status').filter({ hasText: /^Running a tool$/ });
+const thinking = (page: Page) =>
+  page.getByRole('region', { name: 'What the agent is working through' }).getByRole('status');
 const recover = (page: Page) => page.getByRole('button', { name: 'Recover pending request' });
 function clean(fixture: LocalAgentV2) {
   expect(fixture.boundary.writes).toEqual([]);
@@ -69,7 +70,7 @@ for (const theme of ['light', 'dark']) {
       });
       fixture.live('reasoning_summary_delta', 'Inspecting dependencies');
       const toggle = page.getByRole('button', { name: 'View activity', exact: true });
-      await expect(thinking(page)).toBeVisible();
+      await expect(thinking(page)).toHaveText('Running 2 tools');
       await expect(toggle).toBeVisible();
       await expect(page.locator('.thinking__elapsed')).toHaveText(/^2m \d+s$/);
       await toggle.focus();
@@ -112,6 +113,7 @@ for (const theme of ['light', 'dark']) {
       const checkShifts = await observeActivityShifts(page);
       fixture.append({ type: 'tool_updated', call_id: 'fast', status: 'completed', title: null });
       await expect(page.locator('.thinking__activity')).toHaveCount(1);
+      await expect(thinking(page)).toHaveText('Running a tool');
       await expectStableActivity(page, toolAnchors);
       await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
       await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);

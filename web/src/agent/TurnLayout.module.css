@@ -195,7 +195,7 @@
 
 /* Reserve the longest ordinary phase and clock so their neighbours stay put. */
 .phase {
-  min-width: 7em;
+  min-width: 8em;
 }
 
 .elapsed {

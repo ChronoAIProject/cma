@@ -1,7 +1,8 @@
 import { subscribeToPageFocus } from '../data/pageFocus';
 import { useEffect, useState } from 'react';
-import type { ConversationState } from './model';
+import type { ConversationState, ToolCall } from './model';
 import { isPendingTool } from './toolStatus';
+import { toolDuration } from './workspaceTime';
 
 export const THINKING_NO_PROGRESS_THRESHOLD_MS = 5 * 60_000;
 
@@ -39,11 +40,28 @@ export type TurnPhase =
   | 'Waiting for more activity'
   | 'Waiting for a response';
 
-export function recordedTurnActivity(state: ConversationState): {
-  phase: TurnPhase;
-  since?: string;
-  lastAt?: string;
-} {
+type ToolStarts = { readonly oldest: string; readonly newest: string };
+
+type RecordedTurnActivity =
+  | { phase: 'Running a tool'; starts: ToolStarts | undefined; lastAt?: string }
+  | { phase: Exclude<TurnPhase, 'Running a tool'>; since?: string; lastAt?: string };
+
+function pendingToolStarts(
+  tools: readonly ToolCall[],
+  runStartedAt?: string,
+): ToolStarts | undefined {
+  const lowerBound = toolDuration(runStartedAt, runStartedAt) ? runStartedAt : undefined;
+  let oldest: string | undefined;
+  let newest: string | undefined;
+  for (const { startedAt } of tools) {
+    if (startedAt === undefined || !toolDuration(lowerBound ?? startedAt, startedAt)) return;
+    if (oldest === undefined || toolDuration(startedAt, oldest)) oldest = startedAt;
+    if (newest === undefined || toolDuration(newest, startedAt)) newest = startedAt;
+  }
+  return oldest !== undefined && newest !== undefined ? { oldest, newest } : undefined;
+}
+
+export function recordedTurnActivity(state: ConversationState): RecordedTurnActivity {
   const runId = state.activeRunId;
   const messages = state.messages.filter(
     (item) => item.runId === runId && item.role === 'assistant' && item.content.trim() !== '',
@@ -53,7 +71,7 @@ export function recordedTurnActivity(state: ConversationState): {
     (item) => item.runId === runId && item.content.trim() !== '',
   );
   const plans = state.plans.filter((item) => item.runId === runId && item.entries.length > 0);
-  const pending = tools.find(isPendingTool);
+  const pending = runId === undefined ? [] : tools.filter(isPendingTool);
   // A live gap drops later live text and reasoning of its turn until recorded
   // output arrives, so a frozen live-only reply or reasoning block is no phase.
   const liveGap = runId !== undefined && state.liveGapRuns?.has(runId) === true;
@@ -76,7 +94,12 @@ export function recordedTurnActivity(state: ConversationState): {
     if (!Number.isFinite(time) || time < start) return latest;
     return latest === undefined || time > Date.parse(latest) ? candidate : latest;
   }, undefined);
-  if (pending) return { phase: 'Running a tool', since: pending.startedAt, lastAt };
+  if (pending.length > 0)
+    return {
+      phase: 'Running a tool',
+      starts: pendingToolStarts(pending, state.activeRunStartedAt),
+      lastAt,
+    };
   if (reply) return { phase: 'Responding', since: reply.at, lastAt };
   if (activeReasoning) return { phase: 'Reasoning', since: activeReasoning.startedAt, lastAt };
   return hasVisibleTurnProgress(state)

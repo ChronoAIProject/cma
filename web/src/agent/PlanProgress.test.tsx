@@ -73,7 +73,7 @@ it('replaces reordered and ambiguous plans without guessing progress, then clear
 });
 
 it.each([
-  ['turn_completed', 'Turn ended · Check unfinished plan steps and output.'],
+  ['turn_completed', 'Completed 1/3 steps'],
   ['turn_failed', 'Response failed'],
   ['turn_interrupted', 'Completed 1/3 steps'],
 ])('keeps the reported plan states when %s ends the response', (type, summary) => {
@@ -91,10 +91,11 @@ it.each([
   view.rerender(<MessageStream conversation={conversation} onApproval={() => {}} />);
   expect(screen.getByText(summary)).toBeVisible();
   expect(screen.queryByText(/cancelled/i)).not.toBeInTheDocument();
-  const disclosure = screen.getByRole('button', { name: 'View plan' });
-  expect(disclosure).toHaveAttribute('aria-expanded', 'false');
-  fireEvent.click(disclosure);
+  const disclosure = screen.getByRole('button', { name: 'Hide plan' });
+  expect(disclosure).toHaveAttribute('aria-expanded', 'true');
   const plan = screen.getByRole('region', { name: 'Plan' });
+  expect(plan).not.toHaveTextContent('Turn ended');
+  expect(within(plan).getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1');
   expect(within(plan).getByText('Completed 1/3 steps')).toBeVisible();
   expect(within(plan).getByText('Waiting')).toBeVisible();
   expect(within(plan).queryByText(/Current step/)).not.toBeInTheDocument();

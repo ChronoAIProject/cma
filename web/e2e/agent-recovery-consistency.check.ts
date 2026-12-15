@@ -231,10 +231,7 @@ for (const reportedStatus of ['pending', 'blocked']) {
       ],
     });
     complete(fixture);
-    const notice =
-      reportedStatus === 'pending'
-        ? 'Turn ended · Check unfinished plan steps and output.'
-        : 'Turn ended · Check plan progress and output.';
+    const notice = reportedStatus === 'pending' ? 'Completed 1/2 steps' : 'Progress unknown';
     try {
       await fixture.route(page, baseURL!);
       await page.goto('/agents/agt_contract');
@@ -244,9 +241,10 @@ for (const reportedStatus of ['pending', 'blocked']) {
         await expect(headerStatus(page, 'Ready')).toBeVisible();
         await expect(plans).toHaveCount(1);
         await expect(plans).toContainText(notice);
-        await expect(plans.getByRole('button', { name: 'View plan' })).toHaveAttribute(
+        await expect(plans).not.toContainText('Turn ended');
+        await expect(plans.getByRole('button', { name: 'Hide plan' })).toHaveAttribute(
           'aria-expanded',
-          'false',
+          'true',
         );
         await expect(page.getByText('Synthetic final answer', { exact: true })).toBeVisible();
       };
@@ -280,6 +278,7 @@ for (const reportedStatus of ['pending', 'blocked']) {
       fixture.append({ type: 'status_changed', from: 'working', to: 'ready' });
       await expect(plans).toHaveCount(2);
       await expect(plans.first()).toContainText(notice);
+      await expect(plans.first()).not.toContainText('Turn ended');
       await expect(plans.last()).toContainText('Turn ended · 1 plan step reported complete');
       await expect(plans.last()).not.toContainText(/Check unfinished|Check plan progress/);
       await expect(task(page)).toHaveAccessibleName(/Turn ended/);

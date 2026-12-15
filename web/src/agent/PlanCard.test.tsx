@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { conversationFromTranscript, foldAgentEvent } from './conversation';
 import { MessageStream } from './MessageStream';
@@ -79,7 +79,7 @@ describe('plans in the message stream', () => {
 });
 
 it.each(['pending', 'in_progress'])(
-  'asks to check reported %s steps after a turn ends without declaring failure',
+  'keeps reported %s steps visible after the turn ends',
   (status) => {
     render(
       <PlanCard
@@ -95,12 +95,12 @@ it.each(['pending', 'in_progress'])(
         }}
       />,
     );
-    expect(screen.getByRole('status')).toHaveTextContent(
-      'Turn ended · Check unfinished plan steps and output.',
-    );
-    expect(screen.getByRole('button', { name: 'View plan' })).toHaveAttribute(
+    expect(screen.getByRole('status')).toHaveTextContent(/^Completed 1\/2 steps$/);
+    expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1');
+    expect(screen.getByRole('region', { name: 'Plan' })).toHaveAttribute('data-active', 'true');
+    expect(screen.getByRole('button', { name: 'Hide plan' })).toHaveAttribute(
       'aria-expanded',
-      'false',
+      'true',
     );
     expect(screen.queryByText(/failed|verified success/i)).not.toBeInTheDocument();
   },
@@ -109,11 +109,13 @@ it.each(['pending', 'in_progress'])(
 it.each([
   { entries: [{ title: 'Unknown step', status: 'blocked' }] },
   { entries: [{ title: 'Only surviving step', status: 'completed' }], incomplete: true },
-])('asks to check unknown plan progress without inventing a result: %j', (report) => {
+  { entries: ['First step', 'Second step'].map((title) => ({ title, status: 'in_progress' })) },
+])('keeps uncertain plan steps visible without claiming the plan ended: %j', (report) => {
   render(<PlanCard active={false} outcome="completed" plan={{ id: 'plan:1', ...report }} />);
-  expect(screen.getByRole('status')).toHaveTextContent(
-    'Turn ended · Check plan progress and output.',
-  );
+  expect(screen.getByRole('status')).toHaveTextContent('Progress unknown');
+  expect(screen.getByRole('status')).not.toHaveTextContent('Turn ended');
+  expect(screen.getByRole('button', { name: 'Hide plan' })).toBeVisible();
+  expect(screen.getAllByRole('listitem')).toHaveLength(report.entries.length);
   expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
 });
 
@@ -129,6 +131,26 @@ it('identifies a fully reported plan as an Agent report rather than verified tas
     'Turn ended · 1 plan step reported complete',
   );
   expect(screen.queryByText(/Check unfinished|Check plan progress/)).not.toBeInTheDocument();
+});
+
+it('keeps the reader’s disclosure choice when plan evidence changes', () => {
+  const plan = { id: 'plan:1', entries: [{ title: 'Verify result', status: 'pending' }] };
+  const complete = { ...plan, entries: [{ ...plan.entries[0]!, status: 'completed' }] };
+  const view = render(<PlanCard plan={plan} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Hide plan' }));
+  view.rerender(<PlanCard plan={plan} active={false} outcome="completed" />);
+  expect(screen.getByRole('button', { name: 'Show plan' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Show plan' }));
+  view.rerender(<PlanCard plan={complete} active={false} outcome="completed" />);
+  expect(screen.getByRole('button', { name: 'View plan' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1');
 });
 
 it.each([

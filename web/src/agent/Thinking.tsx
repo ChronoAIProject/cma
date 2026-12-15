@@ -1,8 +1,10 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
+import { usePresenceExiting } from '../ui/Presence';
 import { useEffect, useId, useRef, useState } from 'react';
-import { elapsedTime } from './workspaceTime';
+import { elapsedTime, toolDuration } from './workspaceTime';
 import { THINKING_NO_PROGRESS_THRESHOLD_MS, type recordedTurnActivity } from './ThinkingProgress';
 import { relativeMessageTime } from './relativeTime';
+import { StopHintTarget } from './ResponseStop';
 import type { TurnStatus } from './turnPresentation';
 import { stopStatusText, type StopDisplay } from './transport/stopPresentation';
 import './Thinking.css';
@@ -64,15 +66,23 @@ export function Thinking({
   stopPresentation,
 }: ThinkingProps) {
   const [open, setOpen] = useState(false);
+  const exiting = usePresenceExiting();
   const bodyRef = useRef<HTMLDivElement>(null);
   const bodyId = useId();
-  const start = Date.parse(startedAt ?? '');
-  const seconds = Number.isFinite(start)
-    ? Math.max(0, Math.floor((now - start) / 1000))
-    : undefined;
-
   const stalled = status === 'activity' && observationAge >= THINKING_NO_PROGRESS_THRESHOLD_MS;
   const phase = recordedActivity?.phase;
+  const toolPhase = recordedActivity?.phase === 'Running a tool';
+  const starts = toolPhase ? recordedActivity.starts : undefined;
+  const sampledAt = starts && new Date(now).toISOString();
+  const toolStartedAt =
+    starts && toolDuration(starts.newest, sampledAt) ? starts.oldest : undefined;
+  const toolAge = toolStartedAt === undefined ? undefined : toolDuration(toolStartedAt, sampledAt);
+  const turnStart = Date.parse(startedAt ?? '');
+  const turnSeconds = Number.isFinite(turnStart) ? Math.floor((now - turnStart) / 1000) : undefined;
+  const toolSeconds = toolAge && Number(toolAge.ticks / toolAge.ticksPerSecond);
+  const seconds = toolPhase ? toolSeconds : turnSeconds;
+  const phaseLabel =
+    toolPhase && activities.length > 1 ? `Running ${activities.length} tools` : phase;
   const label =
     status === 'stopping'
       ? 'Stopping…'
@@ -82,8 +92,8 @@ export function Thinking({
           ? 'No new activity seen here'
           : phase === 'Reasoning'
             ? 'Thinking'
-            : phase === 'Responding' || phase === 'Running a tool'
-              ? phase
+            : phase === 'Responding' || toolPhase
+              ? phaseLabel
               : 'Working';
   const showElapsed = status === 'activity' && !stalled && seconds !== undefined;
   const admittedStop =
@@ -100,6 +110,14 @@ export function Thinking({
         <span className={timeline.phase}>
           <AsyncStatus as="span" live="polite">
             {stopStatusText(stopPresentation, status === 'stopping') ?? label}
+            {toolPhase &&
+            activities.length > 0 &&
+            status === 'activity' &&
+            !stalled &&
+            !exiting &&
+            !stopPresentation ? (
+              <StopHintTarget />
+            ) : null}
           </AsyncStatus>
           {stalled ? (
             <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
@@ -143,10 +161,13 @@ export function Thinking({
           {recordedActivity === undefined ? null : (
             <dl className="thinking__facts">
               <dt>Current phase</dt>
-              <dd>{recordedActivity.phase}</dd>
-              <dt>Phase started</dt>
+              <dd>{phaseLabel}</dd>
+              <dt>{toolPhase ? 'Oldest active tool' : 'Phase started'}</dt>
               <dd>
-                <ActivityTime value={recordedActivity.since} now={now} />
+                <ActivityTime
+                  value={toolPhase ? toolStartedAt : recordedActivity.since}
+                  now={now}
+                />
               </dd>
               <dt>Last recorded progress</dt>
               <dd>

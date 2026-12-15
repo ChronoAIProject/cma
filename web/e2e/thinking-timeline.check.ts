@@ -14,7 +14,11 @@ for (const theme of ['light', 'dark']) {
     baseURL,
   }, info) => {
     const boundary = new LocalStartup();
-    const started = new Date(Date.now() - 120_000).toISOString();
+    const now = new Date();
+    const started = new Date(now.getTime() - 153_000).toISOString();
+    const observedAt = now.toISOString();
+    const olderStart = new Date(now.getTime() - 18_000).toISOString();
+    const newerStart = new Date(now.getTime() - 7_000).toISOString();
     let completed = false;
     let stream: ServerResponse | undefined;
     const fixture = createServer((request, response) => {
@@ -40,7 +44,7 @@ for (const theme of ['light', 'dark']) {
           type,
           threadId: 'agt_contract',
           runId: '1',
-          timestamp: started,
+          timestamp: observedAt,
           ...(seq === undefined ? { 'cma:live': true } : {}),
           ...fields,
         })}\n\n`,
@@ -55,18 +59,7 @@ for (const theme of ['light', 'dark']) {
       },
       {
         seq: 3,
-        appended_at: started,
-        kind: {
-          type: 'tool_call_started',
-          call_id: 'slow',
-          title: 'Run tests',
-          kind: 'execute',
-          status: 'in_progress',
-        },
-      },
-      {
-        seq: 4,
-        appended_at: started,
+        appended_at: olderStart,
         kind: {
           type: 'tool_call_started',
           call_id: 'fast',
@@ -75,13 +68,25 @@ for (const theme of ['light', 'dark']) {
           status: 'in_progress',
         },
       },
+      {
+        seq: 4,
+        appended_at: newerStart,
+        kind: {
+          type: 'tool_call_started',
+          call_id: 'slow',
+          title: 'Run tests',
+          kind: 'execute',
+          status: 'in_progress',
+        },
+      },
     ];
     const append = (kind: Record<string, unknown>) => {
       const seq = (boundary.events.at(-1)?.seq ?? 0) + 1;
-      boundary.events.push({ seq, appended_at: started, kind });
+      boundary.events.push({ seq, appended_at: observedAt, kind });
       return seq;
     };
     try {
+      await page.clock.setFixedTime(now);
       await boundary.route(page, baseURL!);
       await page.route(fixtureURL, (route) => route.continue());
       await page.route('**/auth/connections/check', (route) =>
@@ -162,10 +167,14 @@ for (const theme of ['light', 'dark']) {
         );
       };
       await expect(toggle).toBeVisible();
+      const activity = page.getByRole('region', { name: 'What the agent is working through' });
+      const activityStatus = activity.getByRole('status');
+      const phaseTime = activity.locator('.thinking__elapsed');
       expect(boundary.errors).toEqual([]);
       expect(boundary.unexpected).toEqual([]);
       await expect.poll(() => stream !== undefined && !stream.destroyed).toBe(true);
-      expect(await elapsed()).toBeGreaterThanOrEqual(120);
+      await expect(activityStatus).toHaveText('Running 2 tools');
+      await expect(phaseTime).toHaveText('18s');
       await toggle.focus();
       await page.keyboard.press('Enter');
       await expect(toggle).toBeFocused();
@@ -199,6 +208,9 @@ for (const theme of ['light', 'dark']) {
         append({ type: 'tool_call_updated', call_id: 'fast', status: 'completed' }),
       );
       await expect(page.locator('.thinking__activity')).toHaveCount(1);
+      await expect(activityStatus).toHaveText('Running a tool');
+      await expect(phaseTime).toHaveText('7s');
+      await expect(toggle).toBeFocused();
       await expectStableActivity(page, toolAnchors);
       await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
       await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
@@ -209,6 +221,7 @@ for (const theme of ['light', 'dark']) {
         append({ type: 'tool_call_updated', call_id: 'slow', status: 'failed' }),
       );
       await expect(page.locator('.thinking__activity')).toHaveCount(0);
+      await expect(phaseTime).toHaveText('2m 33s');
       await expectStableActivity(page, toolAnchors);
       await checkShifts();
       await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
