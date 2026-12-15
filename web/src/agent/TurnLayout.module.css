@@ -167,6 +167,7 @@
 
   .viewport:has(> .activity) + .inputStack .composer {
     margin-inline: calc(var(--space-2) - var(--agent-reading-gutter));
+    padding-block-end: env(safe-area-inset-bottom);
 
     .composerDraft {
       block-size: calc(3lh + var(--space-2));
