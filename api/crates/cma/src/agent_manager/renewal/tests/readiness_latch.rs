@@ -96,7 +96,7 @@ fn confirmed_membership_view(
 }
 
 struct LatchHarness {
-    t0: Instant,
+    first_heartbeat: Instant,
     lost: Instant,
     initial_expiry: i64,
     initial_view: (u64, Instant),
@@ -186,8 +186,9 @@ async fn run_latch_timeline_through_skipped_heartbeat(
         .is_none());
     assert!(coord.is_ready());
 
-    // Start renewal one heartbeat before the first scripted attempt.
-    tokio::time::sleep_until(t0 + Duration::from_millis(4_100 - HEARTBEAT_INTERVAL_MS)).await;
+    let renewal_started = t0 + Duration::from_millis(3_100);
+    let first_heartbeat = renewal_started + Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+    tokio::time::sleep_until(renewal_started).await;
     let running = dependency.sync_scope_for_test(|| spawn(&manager));
     settle_paused_tasks().await;
     assert_eq!(store.heartbeat_attempts(), 0);
@@ -208,8 +209,8 @@ async fn run_latch_timeline_through_skipped_heartbeat(
         .unwrap()
         .is_none());
 
-    // t=4,100-4,120 ms: First heartbeat returns pre-write Unavailable -> skipped/RetryAt.
-    tokio::time::sleep_until(t0 + Duration::from_millis(4_120)).await;
+    // The first heartbeat returns pre-write Unavailable after the healthy probe.
+    tokio::time::sleep_until(first_heartbeat + Duration::from_millis(20)).await;
     settle_paused_tasks().await;
     assert_eq!(store.heartbeat_attempts(), 1);
     assert_eq!(store.heartbeat_commits(), 0);
@@ -223,13 +224,13 @@ async fn run_latch_timeline_through_skipped_heartbeat(
     assert_eq!(outer_body["status"], "not-ready");
     assert_eq!(outer_body["reason"], "store");
     assert!(coord
-        .acquire(&AgentId("blocked-at-4120".into()))
+        .acquire(&AgentId("blocked-after-skip".into()))
         .await
         .unwrap()
         .is_none());
 
     LatchHarness {
-        t0,
+        first_heartbeat,
         lost,
         initial_expiry,
         initial_view,
@@ -252,13 +253,13 @@ async fn legacy_renewal_confirms_ownership_only_after_non_skipped_tick_and_clear
     )
     .await;
 
-    // t=5,100 ms: Second legacy heartbeat starts (started >= lost) and is still in flight.
-    tokio::time::sleep_until(h.t0 + Duration::from_millis(5_100)).await;
+    let second_heartbeat = h.first_heartbeat + Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+    tokio::time::sleep_until(second_heartbeat).await;
     settle_paused_tasks().await;
     assert_eq!(h.store.heartbeat_attempts(), 2);
     assert_eq!(h.store.heartbeat_commits(), 0);
     let second_started = h.store.heartbeat_starts.lock().unwrap()[1];
-    assert_eq!(second_started, h.t0 + Duration::from_millis(5_100));
+    assert_eq!(second_started, second_heartbeat);
     assert!(second_started >= h.lost);
     let (outer_status, outer_body) = get_readyz(&h.outer).await;
     assert_eq!(outer_status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
@@ -266,13 +267,12 @@ async fn legacy_renewal_confirms_ownership_only_after_non_skipped_tick_and_clear
     assert_eq!(outer_body["reason"], "store");
     assert!(h
         .coord
-        .acquire(&AgentId("blocked-at-5100".into()))
+        .acquire(&AgentId("blocked-during-renewal".into()))
         .await
         .unwrap()
         .is_none());
 
-    // t=5,120 ms: Second legacy heartbeat commits -> membership & expiry advance, latch clears.
-    tokio::time::sleep_until(h.t0 + Duration::from_millis(5_120)).await;
+    tokio::time::sleep_until(second_heartbeat + Duration::from_millis(20)).await;
     settle_paused_tasks().await;
     assert_eq!(h.store.heartbeat_commits(), 1);
     assert!(h.store.member_expiry("manager").await > h.initial_expiry);
@@ -294,7 +294,7 @@ async fn legacy_renewal_confirms_ownership_only_after_non_skipped_tick_and_clear
     assert!(h.coord.owned().await.is_empty());
     assert!(h
         .coord
-        .acquire(&AgentId("recovered-at-5120".into()))
+        .acquire(&AgentId("recovered-after-renewal".into()))
         .await
         .unwrap()
         .is_some());
@@ -359,8 +359,8 @@ async fn contain_failures_renewal_behavior_unchanged_after_probe_failed_latch() 
     )
     .await;
 
-    // t=4,369 ms: Still 1 attempt (retry spacing is 250 ms after t=4,120 ms).
-    tokio::time::sleep_until(h.t0 + Duration::from_millis(4_369)).await;
+    let retry = h.first_heartbeat + Duration::from_millis(270);
+    tokio::time::sleep_until(retry - Duration::from_millis(1)).await;
     settle_paused_tasks().await;
     assert_eq!(h.store.heartbeat_attempts(), 1);
     assert_eq!(h.store.heartbeat_commits(), 0);
@@ -369,13 +369,12 @@ async fn contain_failures_renewal_behavior_unchanged_after_probe_failed_latch() 
     assert_eq!(outer_body["status"], "not-ready");
     assert_eq!(outer_body["reason"], "store");
 
-    // t=4,370 ms: Bounded retry starts; latch remains held while pending.
-    tokio::time::sleep_until(h.t0 + Duration::from_millis(4_370)).await;
+    tokio::time::sleep_until(retry).await;
     settle_paused_tasks().await;
     assert_eq!(h.store.heartbeat_attempts(), 2);
     assert_eq!(h.store.heartbeat_commits(), 0);
     let retry_started = h.store.heartbeat_starts.lock().unwrap()[1];
-    assert_eq!(retry_started, h.t0 + Duration::from_millis(4_370));
+    assert_eq!(retry_started, retry);
     assert!(retry_started >= h.lost);
     let (outer_status, outer_body) = get_readyz(&h.outer).await;
     assert_eq!(outer_status, axum::http::StatusCode::SERVICE_UNAVAILABLE);
@@ -383,13 +382,12 @@ async fn contain_failures_renewal_behavior_unchanged_after_probe_failed_latch() 
     assert_eq!(outer_body["reason"], "store");
     assert!(h
         .coord
-        .acquire(&AgentId("cf-blocked-at-4370".into()))
+        .acquire(&AgentId("blocked-during-retry".into()))
         .await
         .unwrap()
         .is_none());
 
-    // t=4,390 ms: Bounded retry commits -> MaintenanceStep::Confirmed clears latch & hold.
-    tokio::time::sleep_until(h.t0 + Duration::from_millis(4_390)).await;
+    tokio::time::sleep_until(retry + Duration::from_millis(20)).await;
     settle_paused_tasks().await;
     assert_eq!(h.store.heartbeat_commits(), 1);
     assert!(h.store.member_expiry("manager").await > h.initial_expiry);
@@ -405,7 +403,7 @@ async fn contain_failures_renewal_behavior_unchanged_after_probe_failed_latch() 
     assert!(h.coord.owned().await.is_empty());
     assert!(h
         .coord
-        .acquire(&AgentId("cf-recovered-at-4390".into()))
+        .acquire(&AgentId("recovered-after-retry".into()))
         .await
         .unwrap()
         .is_some());

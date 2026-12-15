@@ -191,7 +191,12 @@ export function ownerAgentIssue(
   const streamIssue = state.detail.status === 'failed' ? undefined : controller.streamError;
   const recoveryNotice =
     historyIncomplete || state.workspaceUnavailable || streamIssue !== undefined;
-  const issue = agentReadyIssue(state, controller, [streamIssue, historyIssue, connectionError, gateError]);
+  const issue = agentReadyIssue(state, controller, [
+    streamIssue,
+    historyIssue,
+    connectionError,
+    gateError,
+  ]);
   const historyRetry = !state.historyLoading && issue === historyIssue ? historyIssue : undefined;
   return { issue, recoveryNotice, historyRetry, historyIssue };
 }

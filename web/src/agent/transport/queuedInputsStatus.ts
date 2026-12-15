@@ -92,8 +92,11 @@ export function useQueuedInputs(
     setReviewRevision((revision) => revision + 1);
   }, [setReviewRevision]);
   const observed = useRef({
+    tracker,
     lifetime,
     eventRevision,
+    hintSequence: 0,
+    coveredHintSequence: 0,
     activeTurn,
     requestRevision,
     reconnectRevision,
@@ -189,7 +192,13 @@ export function useQueuedInputs(
               onDispatch() {
                 discoveryPending = true;
                 awaitingInitialList = false;
-                return observer.captureEvent();
+                const { hintSequence } = observed.current;
+                const acknowledge = observer.captureEvent();
+                return () => {
+                  if (observed.current.tracker === tracker)
+                    observed.current.coveredHintSequence = hintSequence;
+                  acknowledge();
+                };
               },
               onPublish() {
                 discoveryPending = false;
@@ -240,6 +249,9 @@ export function useQueuedInputs(
       observer.refresh(reason);
     };
     schedule.current = refresh;
+    const hints = observed.current;
+    if (hints.tracker === tracker && hints.hintSequence !== hints.coveredHintSequence)
+      refresh('event');
     return () => {
       observer.dispose();
       if (schedule.current === refresh) schedule.current = undefined;
@@ -248,16 +260,29 @@ export function useQueuedInputs(
 
   useEffect(() => {
     const previous = observed.current;
-    observed.current = { lifetime, eventRevision, activeTurn, requestRevision, reconnectRevision };
-    if (!lifetime || previous.lifetime !== lifetime) return;
+    const sameTracker = previous.tracker === tracker;
+    if (!lifetime && sameTracker) return;
+    const newHint = previous.eventRevision !== eventRevision;
+    observed.current = {
+      tracker,
+      lifetime,
+      eventRevision,
+      hintSequence: sameTracker ? previous.hintSequence + Number(newHint) : 0,
+      coveredHintSequence: sameTracker ? previous.coveredHintSequence : 0,
+      activeTurn,
+      requestRevision,
+      reconnectRevision,
+    };
+    if (!lifetime || !sameTracker) return;
     if (
-      previous.requestRevision !== requestRevision ||
-      previous.activeTurn !== activeTurn ||
-      previous.reconnectRevision !== reconnectRevision
+      previous.lifetime === lifetime &&
+      (previous.requestRevision !== requestRevision ||
+        previous.activeTurn !== activeTurn ||
+        previous.reconnectRevision !== reconnectRevision)
     ) {
       schedule.current?.('mutation');
-    } else if (previous.eventRevision !== eventRevision) schedule.current?.('event');
-  }, [lifetime, eventRevision, activeTurn, requestRevision, reconnectRevision]);
+    } else if (newHint) schedule.current?.('event');
+  }, [tracker, lifetime, eventRevision, activeTurn, requestRevision, reconnectRevision]);
 
   let intents: readonly QueuedInputIntent[] = [];
   let unappliedEdits: readonly QueuedInputIntent[] = [];

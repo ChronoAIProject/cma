@@ -110,9 +110,17 @@ def check_web_callers(documents)
     else
       command += ' --split'
     end
+    steps = gate.fetch('steps')
     require_check(gate['name'] == 'CI / Web' && gate['needs'] == %w[changes web web-images] &&
-      gate['if'] == condition && gate.fetch('steps').last['run'] == command &&
+      gate['if'] == condition && steps.last['run'] == command &&
       !gate.key?('continue-on-error'), "#{workflow} must keep qualification outside CI / Web")
+    checkout = steps.first
+    require_check(checkout&.keys == ['uses'] && checkout['uses'].to_s.match?(/\Aactions\/checkout@[a-f0-9]{40}\z/),
+      "#{workflow} must check out the tested revision before validating Web qualification wiring")
+    require_check(steps.length == 3 && steps[1] == {
+      'name' => 'Validate Web qualification wiring',
+      'run' => 'ruby .github/scripts/web-ci-workflow-contract.rb check'
+    }, "#{workflow} must unconditionally validate Web qualification wiring before the track result")
   end
 end
 
@@ -311,6 +319,7 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web-required']['jobs']['web-result']['needs'] << 'web-journeys' },
   ->(d) { d['ci-web-required']['jobs']['web-design'] = d['ci-web']['jobs'].delete('web-design') },
   ->(d) { d['ci-web']['jobs'].delete('web-regressions') },
+  ->(d) { d['ci']['jobs'].delete('web-qualification') },
   ->(d) { d['ci-pr-web']['jobs'].delete('web-qualification') },
   ->(d) { d['ci']['jobs']['gate-web']['needs'] << 'web-qualification' },
   ->(d) { d['ci']['jobs']['gate-web']['steps'].last['run'] = 'true' },
@@ -319,7 +328,21 @@ WEB_JOB_MUTATIONS = [
   ->(d) { d['ci-web']['jobs']['web-qualification-result']['if'] = 'success()' },
   ->(d) { d['ci-web']['jobs']['web-qualification-result']['steps'].last['run'] = 'true' },
   ->(d) { d['ci-web-required']['jobs']['web-result']['steps'].find { |s| s['name'] == 'Validate Stage-1 Web contracts' }['if'] = 'success()' },
-].concat(WEB_QUALITY_MUTATIONS.map do |mutate|
+].concat(%w[ci ci-pr-web].flat_map do |workflow|
+  gate_steps = ->(documents) { documents.fetch(workflow).fetch('jobs').fetch('gate-web').fetch('steps') }
+  qualification_guard = ->(step) { step['name'] == 'Validate Web qualification wiring' }
+  remove_guard = ->(documents) { gate_steps.call(documents).reject!(&qualification_guard) }
+  [
+    remove_guard,
+    ->(documents) { gate_steps.call(documents).find(&qualification_guard)['if'] = 'false' },
+    ->(documents) { gate_steps.call(documents).find(&qualification_guard)['continue-on-error'] = true },
+    ->(documents) { gate_steps.call(documents).first['with'] = {'ref' => 'develop'} },
+    ->(documents) do
+      remove_guard.call(documents)
+      documents.fetch(workflow).fetch('jobs').delete('web-qualification')
+    end,
+  ]
+end).concat(WEB_QUALITY_MUTATIONS.map do |mutate|
   ->(documents) { mutate.call(documents.fetch('ci-web-required').fetch('jobs').fetch('web-quality')) }
 end).freeze
 
