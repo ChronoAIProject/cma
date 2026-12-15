@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
+import { desktopBoundary } from './desktop-rfb.fixture';
 
 test('LOCAL browser UI decodes bounded images, defaults selection, expires Live and preserves the conversation', async ({
   page,
@@ -41,6 +42,7 @@ test('LOCAL browser UI decodes bounded images, defaults selection, expires Live 
     },
   ];
   await boundary.route(page, baseURL!);
+  await desktopBoundary(page);
   const feature = (state: string) => ({
     state,
     reason: 'controlled_U_protocol',

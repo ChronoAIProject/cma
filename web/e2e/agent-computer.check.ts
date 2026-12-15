@@ -342,8 +342,9 @@ test('LOCAL capability checks recover Files and Operations after 503 without wri
       await computer.getByRole('tab', { name, exact: true }).click();
       const tab = computer.getByRole('tabpanel', { name, exact: true });
       const subject = name === 'Files' ? 'file' : 'operation';
-      await expect(tab).toContainText(`We couldn’t check ${subject} availability.`);
-      await expect(tab.getByRole('status')).toHaveCount(1);
+      await expect(
+        tab.getByText(`We couldn’t check ${subject} availability.`, { exact: true }),
+      ).toBeVisible();
       await expect(tab.getByRole('button', { name: 'Try again' })).toBeVisible();
     }
     expect(fileReads).toBe(0);

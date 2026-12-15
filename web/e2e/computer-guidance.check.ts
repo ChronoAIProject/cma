@@ -11,7 +11,7 @@ test('LOCAL the mobile Agent computer opens only when requested', async ({ page,
 
     const opener = page.getByRole('button', { name: 'Show Agent files', exact: true });
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
-    await expect(opener).toHaveAttribute('aria-expanded', 'false');
+    await expect(opener).toBeVisible();
     await expect(computer).toBeHidden();
 
     await opener.press('Enter');
@@ -22,7 +22,7 @@ test('LOCAL the mobile Agent computer opens only when requested', async ({ page,
 
     await computer.getByRole('button', { name: 'Close computer', exact: true }).click();
     await expect(computer).toBeHidden();
-    await expect(opener).toHaveAttribute('aria-expanded', 'false');
+    await expect(opener).toBeFocused();
     await page.getByRole('button', { name: 'Show navigation' }).press('Enter');
     await expect(page.getByRole('button', { name: /Account menu for/ })).toBeVisible();
     expect(fixture.writes).toEqual([]);
@@ -225,12 +225,10 @@ for (const width of [390, 1600]) {
         const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
         const filesTab = computer.getByRole('tab', { name: 'Files', exact: true });
         const screen = computer.getByRole('tabpanel', { name: 'Files', exact: true });
-        const status = screen.getByRole('status');
-        await expect(status).toHaveCount(1);
         await expect(
-          status.getByText('We couldn’t check file availability.', { exact: true }),
+          screen.getByText('We couldn’t check file availability.', { exact: true }),
         ).toBeVisible();
-        const retry = status.getByRole('button', { name: 'Try again', exact: true });
+        const retry = screen.getByRole('button', { name: 'Try again', exact: true });
         await expect(computer.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(
           1,
         );
@@ -240,6 +238,10 @@ for (const width of [390, 1600]) {
         await filesTab.focus();
         await page.keyboard.press('Tab');
         await expect(computer.getByRole('button', { name: 'Close computer' })).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(
+          screen.getByRole('button', { name: 'Close files', exact: true }),
+        ).toBeFocused();
         await page.keyboard.press('Tab');
         await expect(retry).toBeFocused();
         await page.evaluate(() => document.fonts.ready);

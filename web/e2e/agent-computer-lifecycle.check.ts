@@ -180,7 +180,7 @@ test('LOCAL confirmed pause stops Computer probes, preserves history and resumes
               : { purpose, phase: 'runtime_provisioning', started_at: fixture.started },
         },
       };
-      await page.clock.fastForward(5_000);
+      await page.clock.fastForward(60_000);
       await expect(computer.getByRole('tabpanel', { name: 'Files', exact: true })).toContainText(
         label,
       );

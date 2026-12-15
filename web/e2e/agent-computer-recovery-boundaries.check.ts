@@ -18,9 +18,8 @@ test('LOCAL environment reads coalesce, honor Retry-After and stop while hidden 
     await fixture.foreground(page);
     expect(fixture.count('environment')).toBe(before + 1);
     release();
-    await expect(fixture.computer(page)).toContainText(
-      'This environment does not support file browsing.',
-    );
+    await fixture.recovered(page);
+    await fixture.computer(page).getByRole('tab', { name: 'Files', exact: true }).click();
 
     fixture.faults.set('environment', 429);
     await fixture.advance(page, 30_000);
@@ -68,7 +67,7 @@ test('LOCAL capability refusals remain distinct and revoke retained files', asyn
     for (const [state, message] of [
       ['forbidden', 'You do not have access to these files.'],
       ['unsupported', 'This environment does not support file browsing.'],
-      ['not_enabled', 'This environment does not support file browsing. for this environment.'],
+      ['not_enabled', 'File browsing is not available for this environment.'],
       ['temporarily_unavailable', 'We couldn’t check file availability.'],
     ] as const) {
       fixture.phase = state;
