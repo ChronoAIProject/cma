@@ -8,9 +8,14 @@ const disclosure = (page: Page) => activity(page).getByRole('button', { name: 'V
 const composer = (page: Page) => page.getByRole('textbox', { name: 'Message' });
 const header = (page: Page) => page.locator('[data-agent-toolbar]');
 
-async function confirmReady(page: Page, fixture: LocalAgentV2, at: string) {
+async function expectTerminalHeader(
+  page: Page,
+  fixture: LocalAgentV2,
+  at: string,
+  label: 'Ready' | 'This turn failed',
+) {
   fixture.append({ type: 'status_changed', from: 'working', to: 'ready' }, null, at);
-  await expect(header(page).getByText('Ready', { exact: true })).toBeVisible();
+  await expect(header(page).getByText(label, { exact: true })).toBeVisible();
 }
 
 async function geometry(page: Page) {
@@ -173,7 +178,7 @@ for (const viewport of [
         );
         fixture.append({ type: 'turn_completed', turn_sequence: 1 }, null, at(465));
         await expect(activity(page)).toHaveCount(0);
-        await confirmReady(page, fixture, at(465));
+        await expectTerminalHeader(page, fixture, at(465), 'Ready');
         await capture(page, info, '08-completed');
       } finally {
         await main.close();
@@ -193,7 +198,7 @@ for (const viewport of [
         );
         await expect(failed.page.getByText('Agent run failed', { exact: true })).toBeVisible();
         await expect(activity(failed.page)).toHaveCount(0);
-        await confirmReady(failed.page, failed.fixture, failed.at(3));
+        await expectTerminalHeader(failed.page, failed.fixture, failed.at(3), 'This turn failed');
         await capture(failed.page, info, '09-failed');
       } finally {
         await failed.close();
@@ -210,7 +215,7 @@ for (const viewport of [
         stopped.fixture.append({ type: 'turn_cancelled', turn_sequence: 1 }, null, stopped.at(3));
         await expect(activity(stopped.page)).toHaveCount(0);
         await expect(composer(stopped.page)).toBeFocused();
-        await confirmReady(stopped.page, stopped.fixture, stopped.at(3));
+        await expectTerminalHeader(stopped.page, stopped.fixture, stopped.at(3), 'Ready');
         await capture(stopped.page, info, '11-stopped');
         expect(stopped.fixture.writes).toHaveLength(1);
       } finally {
