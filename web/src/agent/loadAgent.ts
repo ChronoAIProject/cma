@@ -70,7 +70,7 @@ export async function loadAgent(
         lineage,
         onInputReady,
         undefined,
-        opening?.read,
+        opening,
       );
   } finally {
     // Legacy keeps its established fresh open/read path; abandoned v2 reads

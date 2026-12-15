@@ -31,13 +31,16 @@ it('offers an already completed route transcript before metadata publication aut
       proofCounts.push(h.currentUser.mock.calls.length);
     },
     undefined,
-    async () => ({
-      owner: 'alice',
-      reads,
-      assertCurrent: () => {
-        session.journal.read();
-      },
-    }),
+    {
+      completed: () => undefined,
+      read: async () => ({
+        owner: 'alice',
+        reads,
+        assertCurrent: () => {
+          session.journal.read();
+        },
+      }),
+    },
   );
   expect(proofCounts).toEqual([2, 2]);
   expect(h.currentUser).toHaveBeenCalledTimes(3);
