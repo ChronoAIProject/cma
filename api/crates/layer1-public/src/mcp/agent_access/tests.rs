@@ -215,6 +215,8 @@ async fn pending_capability_discovers_tools_but_cannot_request_access() {
         ["description"]
         .as_str()
         .unwrap();
+    let delta_guidance = "Request only the missing service slugs. The owner's approval must retain all required and currently granted services.";
+    assert_eq!(service_guidance.matches(delta_guidance).count(), 1);
     assert!(service_guidance.contains("request api-github for that access"));
     assert!(service_guidance.contains("granting api-github-pat does not configure this gh route"));
     assert!(service_guidance.contains("does not authenticate native git clone/fetch/push"));

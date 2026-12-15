@@ -50,7 +50,7 @@ fn public_github_guidance_is_selected_for_fresh_and_prepared_admission() {
 
 #[test]
 fn managed_identity_guidance_is_once_in_each_new_admission_revision() {
-    let instruction = "In a managed Sandbox, use the connected service's own identity operation through the CMA proxy when identity is required. Scoped Agent keys cannot verify a human session with `nyxid whoami`. Never run it, run or recommend `nyxid login`, or override the managed connection. For missing service access use CMA's native access request, wait for confirmation and recheck the service. If identity remains unverified, stop the protected operation and preserve the draft.";
+    let instruction = "In a managed Sandbox, use the connected service's own identity operation through the CMA proxy when identity is required. Scoped Agent keys cannot verify a human session with `nyxid whoami`. Never run it, run or recommend `nyxid login`, or override the managed connection. When the service slug or grant is unknown, use `cma_access`'s `service_catalog_search` if available. Resolve the intended service's canonical slug and check whether it is already granted. For a missing grant, request that exact slug with `agent_key_scope_revision`. Never guess a slug or supply a human bearer token. For missing service access use CMA's native access request, wait for confirmation and recheck the service. If identity remains unverified, stop the protected operation and preserve the draft.";
     let flags = |base: Option<&str>, public_reads: bool, alignment: bool| {
         crate::config::FeatureFlags::from_lookup(&mut |key| {
             Ok((base.is_some_and(|selector| key == selector)
