@@ -126,9 +126,9 @@ it.each(['Stop', 'Interrupt with message'] as const)(
     const terminal = { type: 'turn_cancelled', turn_sequence: 1 };
     history.push(item(4, terminal));
     await act(async () => h.durable(4, terminal));
-    expect(await screen.findByRole('button', { name: 'View plan' })).toHaveAttribute(
+    expect(await screen.findByRole('button', { name: 'Hide plan' })).toHaveAttribute(
       'aria-expanded',
-      'false',
+      'true',
     );
     if (action !== 'Stop') {
       const next = { type: 'turn_started', turn_sequence: 5 };
@@ -149,9 +149,9 @@ it.each(['Stop', 'Interrupt with message'] as const)(
     view.unmount();
     mount('replay');
     expect(await screen.findByText('Original question', { selector: 'p' })).toBeVisible();
-    expect(screen.getByRole('button', { name: 'View plan' })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: 'Hide plan' })).toHaveAttribute(
       'aria-expanded',
-      'false',
+      'true',
     );
     if (action !== 'Stop')
       expect(screen.getAllByText(replacement, { selector: 'p' })).toHaveLength(1);

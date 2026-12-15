@@ -45,16 +45,19 @@ export function PlanCard({
   readonly taskAcceptance?: TaskAcceptance;
 }) {
   const [chosen, setChosen] = useState<boolean>();
-  const open = chosen ?? active;
   const stepsId = useId();
   const { completed, currentIndex, multiple, known, summary } = reportedPlanProgress(plan);
+  const complete = known && plan.entries.length > 0 && completed === plan.entries.length;
+  const fullCard = active || !complete;
+  const open = chosen ?? fullCard;
   const acceptance = taskAcceptanceLabel(taskAcceptance);
   const reason = taskAcceptanceReason(taskAcceptance);
-  const showOutcome = !active && (acceptance !== undefined || outcome !== 'interrupted');
+  const showTurnOutcome = outcome === 'completed' ? complete : outcome !== 'interrupted';
+  const showOutcome = !active && (acceptance !== undefined || showTurnOutcome);
   return (
     <section
       className="plan-card"
-      data-active={active || undefined}
+      data-active={fullCard || undefined}
       aria-label="Plan"
       id={planAnchor(plan)}
       tabIndex={-1}
@@ -69,19 +72,13 @@ export function PlanCard({
               {acceptance
                 ? [acceptance, reason].filter(Boolean).join(' · ')
                 : outcome === 'completed'
-                  ? known && completed === plan.entries.length && plan.entries.length > 0
-                    ? `Turn ended · ${completed} plan ${completed === 1 ? 'step' : 'steps'} reported complete`
-                    : known
-                      ? 'Turn ended · Check unfinished plan steps and output.'
-                      : 'Turn ended · Check plan progress and output.'
+                  ? `Turn ended · ${completed} plan ${completed === 1 ? 'step' : 'steps'} reported complete`
                   : outcome === 'failed'
                     ? 'Response failed'
                     : 'Outcome unknown'}
             </span>
           ) : null}
-          {!showOutcome || !known || completed !== plan.entries.length ? (
-            <span className="plan-card__summary">{summary}</span>
-          ) : null}
+          {!showOutcome || !complete ? <span className="plan-card__summary">{summary}</span> : null}
           {known ? null : <span className="plan-card__current">Progress unknown</span>}
           {multiple ? <span className="plan-card__current">Multiple steps in progress</span> : null}
           {!active || currentIndex < 0 ? null : (
@@ -112,7 +109,7 @@ export function PlanCard({
         onClick={() => setChosen(!open)}
       >
         {open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
-        {active ? (open ? 'Hide plan' : 'Show plan') : 'View plan'}
+        {fullCard ? (open ? 'Hide plan' : 'Show plan') : 'View plan'}
       </button>
       {open ? (
         <ol className="plan-card__steps" id={stepsId}>

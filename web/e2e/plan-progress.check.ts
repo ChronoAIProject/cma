@@ -135,17 +135,18 @@ for (const width of [1440, 390]) {
       await page.screenshot({ path: `${evidence}/active-${width}.png`, fullPage: true });
       current = proof.replay;
       stream!.write(proof.replay.slice(proof.changed.length));
-      await expect(plan).toContainText('Turn ended · Check unfinished plan steps and output.');
+      await expect(plan.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1');
+      await expect(plan).not.toContainText('Turn ended');
       await expect(page.getByRole('link', { name: /^Current plan:/ })).toHaveCount(0);
       await page.reload();
       await expect(plan).toHaveCount(1);
-      await expect(plan).toContainText('Turn ended · Check unfinished plan steps and output.');
-      await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+      await expect(plan).not.toContainText('Turn ended');
+      await expect(toggle).toHaveAttribute('aria-expanded', 'true');
+      await expect(plan.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '1');
       await expect(plan).toContainText('Completed 1/3 steps');
       await expect(
         plan.getByText(/plan steps reported complete|\bETA\b|estimated remaining/i),
       ).toHaveCount(0);
-      await toggle.click();
       await expect(plan.getByText('Waiting', { exact: true })).toBeVisible();
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
         true,
