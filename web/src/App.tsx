@@ -1,3 +1,5 @@
+import type { SandboxStanding } from '@cma/client';
+import { PersonalSandboxHandoff } from './shell/personalSandboxHandoff';
 import { focusTarget } from './ui/focus';
 import { Console } from './Console';
 import { Operations } from './ConsolePages';
@@ -5,18 +7,21 @@ import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { useAuth } from './auth/context';
 import { ShellLoading } from './ui/Skeleton';
 import { SignInLanding } from './landing/SignInLanding';
-import { legalTermsOf, type LegalTerms } from './auth/types';
+import { HomeLanding } from './landing/HomeLanding';
+import type { LegalTerms } from './auth/types';
 import { LegalConsentDialog } from './auth/LegalConsentDialog';
 import { ConsentDocuments } from './auth/ConsentDocuments';
 import { lazyRoute } from './routing/lazyRoute';
 import { RouteBoundary, RouteLoading } from './routing/RouteBoundary';
 import { RouteNavigation } from './routing/RouteNavigation';
 import { isBotRoute, routePath, useAppRouter } from './routing/routes';
+import type { AppRouter, AppRoute } from './routing/routes';
 import {
   observeTaskPrefillIdentity,
   taskPrefillPending,
   taskPrefillSignInTarget,
   TaskPrefillReady,
+  PrefillConsentReceipt,
 } from './routing/taskPrefill';
 import './styles/tokens.css';
 import './styles/design-platform.css';
@@ -33,7 +38,6 @@ import { useCmaClient, useCreationClient, usePublicClient } from './api/context'
 import type { CreationRequest } from './create/CreationFlow';
 import { ReferenceProvider } from './profiles/ReferenceLink';
 import { forgetIntent, readIntent } from './public/intent';
-
 const UsageDialog = lazyRoute(() =>
   import('./usage/UsageDialog').then((module) => ({ default: module.UsageDialog })),
 );
@@ -43,10 +47,9 @@ const CreationFlow = lazyRoute(() =>
 const PublicJourney = lazyRoute(() =>
   import('./public/PublicJourney').then((module) => ({ default: module.PublicJourney })),
 );
-
-import type { AppRouter, AppRoute } from './routing/routes';
 import { ServiceBody } from './services/ServiceBody';
 import { GatewayPortalRoute } from './services/GatewayPortalRoute';
+import { SandboxFundingContext, useSandboxStanding } from './data/sandboxStanding';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { AccountDeletionPage } from './profile/AccountDeletionPage';
 import { QueryIdentityProvider } from './data/QueryIdentityProvider';
@@ -103,7 +106,52 @@ function AppContent({
   );
   const { navigate } = browserRouter;
   const client = useCmaClient();
-  const usageOpen = browserRouter.route.kind === 'usage';
+  const route = browserRouter.route.kind;
+  const usageOpen = route === 'usage';
+  const funding = useSandboxStanding(
+    client.usageViews?.sandboxStanding,
+    identity.status === 'authenticated' &&
+      (usageOpen ||
+        route === 'agent' ||
+        route === 'sandbox' ||
+        route === 'workspace' ||
+        route === 'agent_manager' ||
+        (browserRouter.route.kind === 'inventory' &&
+          !browserRouter.route.shared &&
+          !browserRouter.route.organization)),
+  );
+  const pendingSandboxList = useRef<{
+    readonly owner: string;
+    readonly epoch: number;
+    readonly standing: SandboxStanding;
+  }>(undefined);
+  const openPersonalSandboxes = (standing: SandboxStanding) => {
+    if (
+      identity.status !== 'authenticated' ||
+      identity.user.visitor ||
+      !funding.canFollowReturn(standing)
+    )
+      return;
+    const request = { owner: identity.user.id, epoch: authEpoch, standing };
+    navigate(AUTHENTICATED_HOME_ROUTE, {
+      onCommit: () => {
+        pendingSandboxList.current = request;
+      },
+    });
+  };
+  const takePersonalSandboxHandoff = (viewerId: string, epoch: number) => {
+    if (route !== 'agent_manager') return false;
+    const pending = pendingSandboxList.current;
+    pendingSandboxList.current = undefined;
+    return (
+      pending?.owner === viewerId &&
+      pending.epoch === epoch &&
+      funding.canFollowReturn(pending.standing)
+    );
+  };
+  const consumeBillingReturn = useCallback(() => {
+    navigate({ kind: 'usage' }, { replace: true });
+  }, [navigate]);
   const [visitedUsage, setVisitedUsage] = useState(usageOpen);
   if (usageOpen && !visitedUsage) setVisitedUsage(true);
   const usageDialog =
@@ -115,6 +163,9 @@ function AppContent({
           principal={usageOwner}
           open={usageOpen}
           appearanceNotice={browserRouter.usageAppearanceNotice}
+          billingReturn={browserRouter.billingReturn}
+          consumeBillingReturn={consumeBillingReturn}
+          openPersonalSandboxes={openPersonalSandboxes}
           onClose={() => browserRouter.closeUsage?.()}
         />
       </RouteBoundary>
@@ -303,27 +354,13 @@ function AppContent({
     </div>
   );
   return (
-    <ConsentDocuments value={consentDocuments}>
-      <TaskPrefillReady value={!prefillWaitingForConsent}>{shell}</TaskPrefillReady>
-    </ConsentDocuments>
-  );
-}
-
-function PrefillConsentReceipt({
-  scope,
-  onReady,
-}: {
-  readonly scope: string;
-  readonly onReady: (scope: string) => void;
-}) {
-  useLayoutEffect(() => onReady(scope), [onReady, scope]);
-  return null;
-}
-function HomeLanding() {
-  const { state, signIn } = useAuth();
-  if (state.status === 'checking') return <RouteLoading label="Loading" />;
-  return (
-    <SignInLanding legalTerms={legalTermsOf(state)} onSignIn={() => signIn('/agent-manager')} />
+    <SandboxFundingContext value={funding}>
+      <PersonalSandboxHandoff value={takePersonalSandboxHandoff}>
+        <ConsentDocuments value={consentDocuments}>
+          <TaskPrefillReady value={!prefillWaitingForConsent}>{shell}</TaskPrefillReady>
+        </ConsentDocuments>
+      </PersonalSandboxHandoff>
+    </SandboxFundingContext>
   );
 }
 function AgentApp({

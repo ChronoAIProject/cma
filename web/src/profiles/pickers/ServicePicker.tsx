@@ -1,7 +1,6 @@
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { focusElement } from '../../ui/focus/focusElement';
 import { projectServicePicker, usePickerServices } from '../../data/profiles/pickers';
-import type { RequestableServiceCatalogClient } from '../../api/profiles';
 import { Presence } from '../../ui/Presence';
 import { useId, useRef, useState } from 'react';
 import { CatalogFailureNotice } from '../CatalogFailureNotice';
@@ -10,8 +9,9 @@ import { Input } from '../../ui/Input';
 import { FieldFrame } from '../../ui/forms/FormField';
 import { IconSearchOutline16 } from '../../ui/icons';
 import { ReferenceLink } from '../ReferenceLink';
+import type { RequestableServiceCatalogClient } from '../client';
 import { RequestableServiceFields } from './RequestableServiceFields';
-import '../Profiles.css';
+import '../ProfileControls.css';
 
 export function ServicePicker({
   catalog,

@@ -15,6 +15,18 @@ import { StateDot } from '../ui/StateDot';
 import { ToolIcon } from './ToolIcon';
 import './ToolCallRows.css';
 
+export function RunningCommandRows({
+  tools,
+  activeRunId,
+}: {
+  readonly tools: readonly ToolCall[];
+  readonly activeRunId?: string;
+}) {
+  return tools
+    .filter((tool) => tool.kind === 'execute' && toolOutcome(tool, activeRunId) === 'running')
+    .map((tool) => <ToolCallLine key={tool.id} tool={tool} activeRunId={activeRunId} />);
+}
+
 export function ToolCallLine({
   tool,
   activeRunId,

@@ -1,6 +1,8 @@
 import { createUsageClient } from '../usage/client';
 import {
   ProtocolError,
+  SandboxFundingError,
+  errorFromResponse,
   TransportError,
   agentLifecycleFailure,
   retryAfterMilliseconds,
@@ -158,6 +160,10 @@ export function createRestWebClient(sdk: Cma, transport?: AgentTransportOptions)
         body: JSON.stringify(input),
       });
       if (!response.ok) {
+        if (response.status === 402 || response.status === 503) {
+          const problem = await errorFromResponse(response.clone(), options.signal);
+          if (problem instanceof SandboxFundingError) throw problem;
+        }
         let detail = `Agent Manager could not create this Agent (${String(response.status)}).`;
         let code: string | undefined;
         let connection: AgentLifecycleConnectionRequired | undefined;

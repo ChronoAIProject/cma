@@ -1,54 +1,18 @@
+import { Actions, readyConnections } from './ResourceActions.lifecycle.fixture';
 import { coalesceDetailReads } from './api/detailReads';
 import { deferred } from './data/testing/deferred.test-support';
-import { ToastRegion } from './ui/ToastRegion';
 import { act, fireEvent, render, renderHook, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
 import { useResourceActions } from './ResourceActions';
 import { agentClient } from './test/agent';
 import { sandboxFixture } from './test/hierarchy';
-import type { CmaWebClient } from './api/client';
-import { connectionClient, type ConnectionReport } from './connections/client';
+import { connectionClient } from './connections/client';
 
 afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
-
-function Actions({
-  client,
-  viewerId = 'owner',
-  changed = vi.fn(),
-}: {
-  readonly client: CmaWebClient;
-  readonly viewerId?: string;
-  readonly changed?: (target: import('./agent/resourceChange').ResourceChange) => void;
-}) {
-  const actions = useResourceActions(client, changed, undefined, viewerId);
-  return (
-    <>
-      {['first', 'second'].map((id) => (
-        <button
-          key={id}
-          disabled={actions.pending || actions.busySandboxIds.has(id)}
-          onClick={() => actions.select({ kind: 'pause_sandbox', sandboxId: id })}
-        >
-          Pause {id}
-        </button>
-      ))}
-      <button
-        disabled={actions.pending || actions.busySandboxIds.has('first')}
-        onClick={() => actions.select({ kind: 'revive_sandbox', sandboxId: 'first' })}
-      >
-        Resume first
-      </button>
-      {actions.notice}
-      <ToastRegion />
-      {actions.error === undefined ? null : <p role="alert">{actions.error}</p>}
-      {actions.overlay}
-    </>
-  );
-}
 
 it('observes concurrent accepted requests separately and releases each target only after confirmation', async () => {
   vi.useFakeTimers();
@@ -82,139 +46,6 @@ it('observes concurrent accepted requests separately and releases each target on
   expect(screen.getByRole('button', { name: 'Pause second' })).toBeEnabled();
   expect(screen.getByRole('status')).toHaveTextContent('Sandbox paused.');
   expect(pauseSandbox).toHaveBeenCalledTimes(2);
-});
-
-function readyConnections(owner = 'owner'): ConnectionReport {
-  return {
-    owner,
-    ready: true,
-    checked_at: '2026-10-15T00:00:00Z',
-    services: [],
-  };
-}
-
-it('checks resume connections silently and releases unrelated controls after acceptance', async () => {
-  let finish!: (report: ConnectionReport) => void;
-  const check = vi.spyOn(connectionClient, 'check').mockReturnValue(
-    new Promise((resolve) => {
-      finish = resolve;
-    }),
-  );
-  const reviveSandbox = vi.fn().mockResolvedValue(undefined);
-  render(
-    <Actions
-      client={agentClient({
-        reviveSandbox,
-        readSandbox: async (id) => ({ ...sandboxFixture('reviving'), id }),
-      })}
-    />,
-  );
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Resume first' })));
-  expect(check).toHaveBeenCalledWith(
-    { type: 'sandbox', id: 'first' },
-    undefined,
-    expect.any(AbortSignal),
-  );
-  expect(reviveSandbox).not.toHaveBeenCalled();
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  await act(async () => finish(readyConnections()));
-  expect(reviveSandbox).toHaveBeenCalledOnce();
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-  expect(screen.getByRole('status')).toHaveTextContent('Resume request accepted.');
-  expect(screen.getByRole('button', { name: 'Resume first' })).toBeDisabled();
-  expect(screen.getByRole('button', { name: 'Pause second' })).toBeEnabled();
-  expect(screen.queryByText('Sandbox resumed.')).not.toBeInTheDocument();
-});
-
-it('opens connection assistance only for a missing required connection', async () => {
-  vi.spyOn(connectionClient, 'check').mockResolvedValue({
-    owner: 'owner',
-    ready: false,
-    checked_at: '2026-10-15T00:00:00Z',
-    services: [
-      {
-        service: 'github',
-        display_name: 'GitHub',
-        kind: 'nyxid',
-        state: 'missing',
-        connection_mode: 'hosted',
-      },
-    ],
-  });
-  const reviveSandbox = vi.fn().mockResolvedValue(undefined);
-  render(<Actions client={agentClient({ reviveSandbox })} />);
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Resume first' })));
-  expect(await screen.findByRole('dialog', { name: 'Connect your accounts' })).toBeVisible();
-  expect(reviveSandbox).not.toHaveBeenCalled();
-});
-
-it.each(['unavailable', 'changed owner'] as const)(
-  'keeps Resume held and exposes a failed connection check: %s',
-  async (failure) => {
-    const check = vi.spyOn(connectionClient, 'check');
-    if (failure === 'unavailable') check.mockRejectedValue(new Error('Connections unavailable.'));
-    else check.mockResolvedValue(readyConnections('another-owner'));
-    const reviveSandbox = vi.fn();
-    render(<Actions client={agentClient({ reviveSandbox })} />);
-    await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Resume first' })));
-    expect(reviveSandbox).not.toHaveBeenCalled();
-    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-    expect(
-      screen
-        .getAllByRole('alert')
-        .some((item) =>
-          item.textContent?.includes(
-            failure === 'unavailable' ? 'Connections unavailable.' : 'Your CMA account changed.',
-          ),
-        ),
-    ).toBe(true);
-    expect(screen.getByRole('button', { name: 'Resume first' })).toBeEnabled();
-  },
-);
-
-it('cancels a pending connection check when the viewer changes', async () => {
-  let finish!: (report: ConnectionReport) => void;
-  const check = vi.spyOn(connectionClient, 'check').mockReturnValue(
-    new Promise((resolve) => {
-      finish = resolve;
-    }),
-  );
-  const reviveSandbox = vi.fn();
-  const client = agentClient({ reviveSandbox });
-  const view = render(<Actions client={client} />);
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Resume first' })));
-  view.rerender(<Actions client={client} viewerId="another-owner" />);
-  expect(check.mock.calls[0]![2]?.aborted).toBe(true);
-  await act(async () => finish(readyConnections()));
-  expect(reviveSandbox).not.toHaveBeenCalled();
-  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
-});
-
-it('reports the latest action error and clears connection errors when another action succeeds', async () => {
-  vi.spyOn(connectionClient, 'check').mockRejectedValue(new Error('Connections unavailable.'));
-  const pauseSandbox = vi.fn().mockRejectedValueOnce(new Error('Pause outcome unknown.'));
-  pauseSandbox.mockResolvedValueOnce(undefined);
-  const reviveSandbox = vi.fn();
-  render(
-    <Actions
-      client={agentClient({
-        pauseSandbox,
-        reviveSandbox,
-        readSandbox: async (id) => ({ ...sandboxFixture('pausing'), id }),
-      })}
-    />,
-  );
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
-  expect(screen.getByRole('status')).toHaveTextContent('We couldn’t confirm the pause request');
-  expect(screen.queryByText('Pause outcome unknown.')).not.toBeInTheDocument();
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Resume first' })));
-  expect(
-    screen.getAllByRole('alert').some((item) => item.textContent === 'Connections unavailable.'),
-  ).toBe(true);
-  expect(reviveSandbox).not.toHaveBeenCalled();
-  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Pause first' })));
-  expect(screen.getByRole('alert')).toBeEmptyDOMElement();
-  expect(pauseSandbox.mock.calls[1]).toEqual(pauseSandbox.mock.calls[0]);
 });
 
 it('keeps an uncertain Pause visible and retains its key for explicit recovery', async () => {

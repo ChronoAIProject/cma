@@ -1,5 +1,5 @@
 import type { AuthState } from '../auth/types';
-import { createContext } from 'react';
+import { createContext, useLayoutEffect } from 'react';
 
 export const TASK_PREFILL_PATH = '/agent-manager';
 const parameter = 'prefill';
@@ -107,4 +107,15 @@ export function taskPrefillText(owner: string | undefined) {
     document.visibilityState === 'visible'
   )
     return visit.prefill.text;
+}
+
+export function PrefillConsentReceipt({
+  scope,
+  onReady,
+}: {
+  readonly scope: string;
+  readonly onReady: (scope: string) => void;
+}) {
+  useLayoutEffect(() => onReady(scope), [onReady, scope]);
+  return null;
 }

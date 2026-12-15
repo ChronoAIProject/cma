@@ -1,3 +1,4 @@
+import { rejectDuplicateJsonKeys } from './strictJson.js';
 import { ProtocolError, ValidationError } from '../errors.js';
 
 /** Default upper bound for one buffered response body. */
@@ -8,6 +9,7 @@ export async function readJsonBody(
   response: Response,
   signal?: AbortSignal,
   allowEmpty = true,
+  rejectDuplicateKeys = false,
 ): Promise<unknown> {
   const body = await readText(response, signal);
   if (allowEmpty && body.trim() === '') return null;
@@ -18,7 +20,9 @@ export async function readJsonBody(
   )
     throw new ProtocolError('operation expected a JSON response');
   try {
-    return JSON.parse(body) as unknown;
+    const parsed: unknown = JSON.parse(body);
+    if (rejectDuplicateKeys) rejectDuplicateJsonKeys(body);
+    return parsed;
   } catch (cause) {
     throw new ProtocolError('response was not valid JSON', { cause });
   }

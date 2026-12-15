@@ -19,6 +19,8 @@ import {
 import { retryAfterMilliseconds } from './retryAfter.js';
 import { MAX_RESPONSE_BYTES, abortError, readBytes, readJsonBody, readText } from './http/body.js';
 import { errorFromBody } from './http-problem.js';
+import { rejectDuplicateJsonKeys } from './http/strictJson.js';
+import { SandboxFundingError } from './sandbox-funding.js';
 
 export { errorFromBody } from './http-problem.js';
 export { retryAfterMilliseconds } from './retryAfter.js';
@@ -34,6 +36,7 @@ export interface OperationOptions {
 
 /** Options for one HTTP request. */
 export interface RequestOptions extends OperationOptions {
+  readonly beforeDispatch?: () => void;
   readonly cache?: RequestCache;
   readonly redirect?: RequestRedirect;
   readonly method?: string;
@@ -42,6 +45,7 @@ export interface RequestOptions extends OperationOptions {
   readonly rawBody?: Blob;
   readonly headers?: HeadersInit;
   readonly requireJson?: boolean;
+  readonly rejectDuplicateKeys?: boolean;
   readonly expectedStatus?: number | readonly number[];
 }
 
@@ -75,7 +79,7 @@ export async function request(
     if (response.status === 204) {
       return null;
     }
-    return readJsonBody(response, signal, !options.requireJson);
+    return readJsonBody(response, signal, !options.requireJson, options.rejectDuplicateKeys);
   });
 }
 
@@ -234,7 +238,9 @@ export async function send(
   }
   const headers = await headersFor(config, options.headers, { requestId });
   throwIfSignalAborted(signal);
-  const response = await config.fetch(urlOf(config, path), {
+  const url = urlOf(config, path);
+  options.beforeDispatch?.();
+  const response = await config.fetch(url, {
     method: options.method ?? 'GET',
     headers,
     credentials: config.cookies ? 'include' : 'omit',
@@ -288,7 +294,16 @@ export async function errorFromResponse(
     }
     return new ProtocolError(message);
   }
-  return errorFromBody(response, raw, requestId);
+  const error = errorFromBody(response, raw, requestId);
+  if (error instanceof SandboxFundingError) {
+    try {
+      rejectDuplicateJsonKeys(text);
+    } catch (cause) {
+      if (cause instanceof ProtocolError) return cause;
+      throw cause;
+    }
+  }
+  return error;
 }
 
 function messageOf(cause: unknown): string {

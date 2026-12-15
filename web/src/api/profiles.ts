@@ -1,41 +1,14 @@
-import { createCreationClient } from './creation';
 import type { Cma } from '@cma/client';
-import type { ProfileViewsClient } from '../profiles/ProfileViews';
-import type { ServiceCatalogClient, ServiceCatalogEntry } from '../profiles/client';
-import { agentContent, sandboxContent, workspaceContent } from './rest/profile-content';
-import { profileEditor, profileSummary } from './rest/profile-documents';
+import type { ProfileViewsClient } from '../profiles/client';
+import { sandboxContent, workspaceContent } from './rest/profile-content';
+import { agentProfileAuthoring, profileReader } from './rest/profile-documents';
 import { marketplaceClient } from './rest/marketplace';
 
-type RequestableServiceCatalog =
-  | { readonly kind: 'complete'; readonly items: readonly ServiceCatalogEntry[] }
-  | { readonly kind: 'unsupported' };
-
-export interface RequestableServiceCatalogClient extends ServiceCatalogClient {
-  listRequestableServices?(
-    ...options: Parameters<ServiceCatalogClient['listServices']>
-  ): Promise<RequestableServiceCatalog>;
-}
-
-export function createProfileViewsClient(
-  sdk: Cma,
-): ProfileViewsClient & { readonly authoring: RequestableServiceCatalogClient } {
-  const resources = {
-    agent: sdk.agentProfiles,
-    workspace: sdk.workspaceProfiles,
-    sandbox: sdk.sandboxProfiles,
-  };
+export function createProfileViewsClient(sdk: Cma): ProfileViewsClient {
   return {
-    eventWorkers: sdk.eventWorkerProfiles,
-    creation: createCreationClient(sdk),
-    profiles: {
-      listProfiles: async (kind, options) => {
-        const page = await resources[kind].list(options);
-        return { items: page.items.map(profileSummary), next: page.next };
-      },
-    },
-    agent: profileEditor(sdk.agentProfiles, agentContent),
-    workspace: profileEditor(sdk.workspaceProfiles, workspaceContent),
-    sandbox: profileEditor(sdk.sandboxProfiles, sandboxContent),
+    agent: agentProfileAuthoring(sdk.agentProfiles),
+    workspace: profileReader(sdk.workspaceProfiles, workspaceContent.decode),
+    sandbox: profileReader(sdk.sandboxProfiles, sandboxContent.decode),
     marketplace: marketplaceClient(sdk),
     authoring: {
       readCapacityBounds: async (options) => {

@@ -1,7 +1,6 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useMemo, useRef, useState } from 'react';
 import { useProfileViewsClient } from '../api/context';
-import type { RequestableServiceCatalogClient } from '../api/profiles';
 import { usePickerServices } from '../data/profiles/pickers';
 import { useAgentAccessDecision } from '../data/agentAuxiliary/accessDecision';
 import { ConnectionWizard } from '../connections/ConnectionWizard';
@@ -60,7 +59,7 @@ export function AccessRequestDialog({
   const [showGitHubConnections, setShowGitHubConnections] = useState(false);
   const [selection, setSelection] = useState<GithubConnectionApproval>();
   const approval = request.github_approval;
-  const source: RequestableServiceCatalogClient | undefined = useProfileViewsClient()?.authoring;
+  const source = useProfileViewsClient()?.authoring;
   const catalog = usePickerServices(
     open && source?.listRequestableServices && request.status === 'pending' ? source : undefined,
     'requestable',

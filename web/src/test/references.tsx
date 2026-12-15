@@ -2,14 +2,13 @@ import type { ReactNode } from 'react';
 import { CmaClientProvider } from '../api/context';
 import { unavailableClient } from '../api/client';
 import { ReferenceProvider } from '../profiles/ReferenceLink';
-import type { ProfileViewsClient } from '../profiles/ProfileViews';
+import type { ProfileViewsClient } from '../profiles/client';
 import {
   AGENT_PROFILE,
   SANDBOX_PROFILE,
   WORKSPACE_PROFILE,
   documentClient,
   marketplaceClient,
-  OWN_PROFILES,
   PROFILE_BOUNDS,
 } from './profiles';
 
@@ -29,7 +28,6 @@ export function referenceClient(
       ...documentClient(SANDBOX_PROFILE),
       readProfile: async (id) => ({ ...SANDBOX_PROFILE, id }),
     },
-    profiles: OWN_PROFILES,
     marketplace: marketplaceClient(),
     authoring: {
       readCapacityBounds: async () => PROFILE_BOUNDS,

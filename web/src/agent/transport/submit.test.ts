@@ -440,3 +440,43 @@ it('allows another submission after a definitive model budget refusal without re
   );
   expect(onAccepted).toHaveBeenCalledOnce();
 });
+
+it.each(['before lookup', 'during lookup', 'receipt found'] as const)(
+  'honors spending authority on confirmed-abort recovery %s',
+  async (timing) => {
+    let canSpend = timing !== 'before lookup';
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(admissionConflict('agent_command_admission_aborted'))
+      .mockImplementationOnce(async () => {
+        canSpend = false;
+        return timing === 'receipt found' ? retainedReceipt() : Response.json(null);
+      })
+      .mockResolvedValueOnce(Response.json(null))
+      .mockResolvedValueOnce(acceptedResponse());
+    const sdk = createClient({ fetch });
+    const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+    journal.select(true);
+    const onAccepted = vi.fn();
+    await expect(submitAgentInput(sdk, journal, 'Keep draft', { onAccepted })).rejects.toThrow();
+    const original = journal.read();
+    const options = { onAccepted, canRetryAborted: () => canSpend };
+    const recovered = await recoverAgentInput(sdk, journal, options);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    if (timing === 'receipt found') {
+      expect(recovered).toBe(true);
+      expect(journal.read()).toMatchObject({ state: 'accepted' });
+      return;
+    }
+    expect(recovered).toBe(false);
+    expect(journal.read()).toEqual(original);
+    if (!original) throw new Error('Expected retained input');
+    expect(journal.inputRefusal.canRetryAborted(original)).toBe(true);
+    canSpend = true;
+    expect(await recoverAgentInput(sdk, journal, options)).toBe(true);
+    expect(
+      fetch.mock.calls.map(([, init]) => new Headers(init?.headers).get('idempotency-key')),
+    ).toEqual(Array.from({ length: 4 }, () => original.key));
+    expect(onAccepted).toHaveBeenCalledExactlyOnceWith(receipt);
+  },
+);

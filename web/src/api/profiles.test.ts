@@ -28,14 +28,14 @@ describe('public profile web binding', () => {
       alwaysKeepAlive: true,
     });
     test.reply(wire);
-    await api.saveProfile(
+    await test.sdk.sandboxProfiles.save(
       profile.id,
       {
         name: profile.name,
         description: profile.description,
-        content: profile.draft,
-        draftVersion: profile.draftVersion,
-        availability: profile.availability,
+        content: wire.draft,
+        draft_version: profile.draftVersion,
+        availability,
       },
       options,
     );
@@ -97,15 +97,15 @@ describe('public profile web binding', () => {
     const views = createProfileViewsClient(test.sdk);
     for (const kind of ['agent', 'workspace', 'sandbox'] as const) {
       test.reply({ items: [wireProfile(kind)], next: 'next' });
-      expect(await views.profiles.listProfiles(kind, { cursor: 'first' })).toMatchObject({
+      expect(await test.sdk[`${kind}Profiles`].list({ cursor: 'first' })).toMatchObject({
         next: 'next',
         items: [
           {
             id: `${kind}-1`,
-            draftVersion: 3,
-            createdAt: NOW,
-            usesCount: 2,
-            latestRevision: { publishedAt: NOW },
+            draft_version: 3,
+            created_at: NOW,
+            uses_count: 2,
+            latest_revision: { published_at: NOW },
           },
         ],
       });
@@ -133,8 +133,17 @@ describe('public profile web binding', () => {
     });
     test.reply({ ...wireProfile('agent'), draft_version: 4 });
     expect(
-      await views.agent.saveProfile('agent-1', { ...input, draftVersion: 3 }, options),
-    ).toMatchObject({ draftVersion: 4 });
+      await test.sdk.agentProfiles.save(
+        'agent-1',
+        {
+          name: input.name,
+          description: input.description,
+          content: PROFILE_CONTENTS.agent,
+          draft_version: 3,
+        },
+        options,
+      ),
+    ).toMatchObject({ draft_version: 4 });
     expect(test.body()).toMatchObject({ draft_version: 3 });
     test.reply(wireRevision('agent'), 201);
     expect(await views.agent.publishProfile('agent-1', { draftVersion: 4 }, options)).toEqual({
@@ -147,13 +156,15 @@ describe('public profile web binding', () => {
     expect(test.body()).toEqual({ draft_version: 4 });
     test.reply({ ...wireProfile('agent'), visibility: 'public' });
     expect(
-      await views.agent.setProfileVisibility('agent-1', { visibility: 'public' }, options),
+      await test.sdk.agentProfiles.setVisibility('agent-1', { visibility: 'public' }, options),
     ).toMatchObject({ visibility: 'public' });
     test.reply({ ...wireProfile('agent'), retired_at: NOW });
-    expect(await views.agent.retireProfile('agent-1', options)).toMatchObject({ retiredAt: NOW });
+    expect(await test.sdk.agentProfiles.retire('agent-1', options)).toMatchObject({
+      retired_at: NOW,
+    });
   });
 
-  it('round-trips complete Workspace and Sandbox settings and strips view-only reference digests', async () => {
+  it('reads complete Workspace and Sandbox settings', async () => {
     const test = restTransport();
     const views = createProfileViewsClient(test.sdk);
     test.reply(wireProfile('workspace'));
@@ -164,22 +175,6 @@ describe('public profile web binding', () => {
       setupCommands: ['mkdir -p reports'],
       agentProfiles: [{ id: 'agent-1', revision: 2 }],
     });
-    test.reply(wireProfile('workspace'), 201);
-    await views.workspace.createProfile(
-      {
-        name: workspace.name,
-        description: workspace.description,
-        content: {
-          ...workspace.draft,
-          agentProfiles: workspace.draft.agentProfiles.map((reference) => ({
-            ...reference,
-            digest: 'view-only',
-          })),
-        },
-      },
-      options,
-    );
-    expect(test.body()).toMatchObject({ content: PROFILE_CONTENTS.workspace });
     test.reply(wireProfile('sandbox'));
     const sandbox = await views.sandbox.readProfile('sandbox-1');
     expect(sandbox.draft).toEqual({
@@ -193,29 +188,6 @@ describe('public profile web binding', () => {
       workspaceProfiles: [{ id: 'workspace-1', revision: 1 }],
       softwareInstallCommands: ['mkdir -p /home/cma/tools'],
       environmentVariables: [{ name: 'RUN_MODE', value: 'research' }],
-    });
-    test.reply(wireProfile('sandbox'));
-    await views.sandbox.saveProfile(
-      'sandbox-1',
-      {
-        name: sandbox.name,
-        description: sandbox.description,
-        draftVersion: 3,
-        content: {
-          ...sandbox.draft,
-          workspaceProfiles: sandbox.draft.workspaceProfiles.map((reference) => ({
-            ...reference,
-            digest: 'view-only',
-          })),
-        },
-      },
-      options,
-    );
-    expect(test.body()).toEqual({
-      name: sandbox.name,
-      description: sandbox.description,
-      draft_version: 3,
-      content: PROFILE_CONTENTS.sandbox,
     });
   });
 
@@ -246,8 +218,8 @@ describe('public profile web binding', () => {
         expect(value.trust).toEqual({ requiresConfirmation: true, commandsDigest: 'digest-1' });
       test.reply(wireProfile(kind), 201);
       expect(
-        await views.marketplace.forkProfile(kind, `${kind}-1`, { revision: 1 }, options),
-      ).toMatchObject({ id: `${kind}-1`, draftVersion: 3 });
+        await test.sdk.marketplace[kind].fork(`${kind}-1`, { revision: 1 }, options),
+      ).toMatchObject({ id: `${kind}-1`, draft_version: 3 });
       expect(test.body()).toEqual({ revision: 1 });
       expect(new Headers(test.fetch.mock.calls.at(-1)?.[1]?.headers).get('idempotency-key')).toBe(
         options.idempotencyKey,
