@@ -1,7 +1,6 @@
-use std::collections::BTreeSet;
 use std::fs::{self, File, OpenOptions};
 use std::io;
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -9,9 +8,9 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 
-use super::{parse_stat, process_table, slot_live_members, verify_fallback_absence, ProcessRecord};
+use super::{parse_stat, ProcessRecord};
+use crate::bridge::Bridge;
 
-const GRACE: Duration = Duration::from_millis(100);
 const DEADLINE: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(10);
 
@@ -212,126 +211,79 @@ impl SlotProcessGroup {
         (self.root, self.start)
     }
 
-    pub(crate) fn has_cgroup(&self) -> bool {
-        self.cgroup.is_some()
+    pub(crate) fn cgroup(&self) -> Option<&SlotCgroup> {
+        self.cgroup.as_deref()
     }
+}
 
-    /// Fire-and-forget non-blocking SIGKILL for a superseded unconfirmed slot.
-    /// Does not sleep or wait for `/proc` absence; the successor joins finality.
-    pub(crate) fn kill_nonblocking(&self) {
-        if let Some(group) = &self.cgroup {
-            let _ = group.kill();
-            return;
-        }
-        let verified = BTreeSet::from([(self.root, self.start)]);
-        if let Ok((_, members)) = self.live_members_with(&verified) {
-            for (pid, record) in members {
-                let _ = signal_member(pid, record, libc::SIGKILL);
-            }
-        }
+/// The custodian bounds its own close: a 500 ms grace period, then up to
+/// 10 s of SIGKILL rounds. This allows for both, with a margin.
+pub(crate) const CUSTODIAN_CLOSE: Duration = Duration::from_secs(11);
+/// After a cgroup proves empty, the custodian's wait status follows.
+const CUSTODIAN_REAP: Duration = Duration::from_millis(800);
+const CLOSING: &str = "slot custodian is still closing the slot";
+const UNPINNED: &str = "unpinned slot custodian did not exit";
+const UNREAPED: &str = "slot custodian was not reaped before the deadline";
+
+#[derive(Debug)]
+pub(crate) enum SlotCloseError {
+    /// The pinned custodian is still closing the slot; Stop may be retried.
+    Unconfirmed(String),
+    /// The custodian ended without proving its tree empty, or cannot be
+    /// followed; a retry would observe the same final status.
+    CustodyLost(String),
+    /// The custodian's close bound passed with a descendant still present.
+    NotEmptied,
+}
+
+/// Close the slot through its custodian. In session containment only the
+/// custodian's exit 0 proves that no process of the slot remains. A
+/// delegated cgroup proves its own emptiness, whatever the custodian reports.
+pub(crate) async fn close_slot(
+    bridge: &Bridge,
+    cgroup: Option<&SlotCgroup>,
+) -> Result<(), SlotCloseError> {
+    let started = Instant::now();
+    let pinned = bridge.close_custodian(false);
+    let exited = tokio::time::timeout(CUSTODIAN_CLOSE, bridge.wait_exit_status()).await;
+    let result = match (cgroup, exited) {
+        (Some(cgroup), _) => close_cgroup(bridge, cgroup).await,
+        (None, Ok(Ok(status))) => crate::slot_custodian::closed(status),
+        (None, Ok(Err(error))) => Err(SlotCloseError::CustodyLost(error)),
+        (None, Err(_)) if pinned => Err(SlotCloseError::Unconfirmed(CLOSING.into())),
+        (None, Err(_)) => Err(SlotCloseError::CustodyLost(UNPINNED.into())),
+    };
+    let containment = if cgroup.is_some() {
+        "cgroup"
+    } else {
+        "session"
+    };
+    match &result {
+        Ok(()) => tracing::info!(
+            event = "slot_quiescence",
+            containment,
+            live_processes = 0,
+            elapsed_ms = started.elapsed().as_millis() as u64,
+        ),
+        Err(error) => tracing::warn!(
+            event = "slot_quiescence",
+            containment,
+            outcome = "unconfirmed",
+            ?error,
+        ),
     }
+    result
+}
 
-    pub(crate) async fn quiesce(&self, siblings: &[(i32, u64)]) -> Result<(), String> {
-        let started = Instant::now();
-        let result = self.quiesce_inner(started, siblings).await;
-        let containment = if self.cgroup.is_some() {
-            "cgroup"
-        } else {
-            "session"
-        };
-        match &result {
-            Ok(()) => tracing::info!(
-                event = "slot_quiescence",
-                root_pid = self.root,
-                containment,
-                live_processes = 0,
-                elapsed_ms = started.elapsed().as_millis() as u64,
-            ),
-            Err(error) => tracing::warn!(
-                event = "slot_quiescence",
-                root_pid = self.root,
-                containment,
-                outcome = "unconfirmed",
-                %error,
-            ),
-        }
-        result
-    }
-
-    async fn quiesce_inner(&self, started: Instant, siblings: &[(i32, u64)]) -> Result<(), String> {
-        if let Some(group) = &self.cgroup {
-            return group.kill_and_wait_empty().await;
-        }
-        let mut quiet = false;
-        let mut leader_observed = false;
-        let mut verified = BTreeSet::from([(self.root, self.start)]);
-        loop {
-            let (leader_present, members) = self.live_members_with(&verified)?;
-            leader_observed |= leader_present;
-            if !leader_observed
-                && !members.is_empty()
-                && !members
-                    .iter()
-                    .any(|(pid, record)| verified.contains(&(*pid, record.started)))
-            {
-                return Err("slot session has no member with a verified identity".into());
-            }
-            verified.extend(members.iter().map(|(pid, record)| (*pid, record.started)));
-            if members.is_empty() {
-                if let Err(error) = verify_fallback_absence(
-                    &process_table()?,
-                    std::process::id() as i32,
-                    siblings,
-                    crate::writer_control_relay::is_nonwriting_relay,
-                ) {
-                    if started.elapsed() >= DEADLINE {
-                        return Err(error);
-                    }
-                    quiet = false;
-                    tokio::time::sleep(POLL).await;
-                    continue;
-                }
-                if quiet {
-                    return Ok(());
-                }
-                quiet = true;
-            } else {
-                quiet = false;
-                let signal = if started.elapsed() < GRACE {
-                    libc::SIGTERM
-                } else {
-                    libc::SIGKILL
-                };
-                // Recheck through pidfds to avoid signalling a recycled
-                // numeric PID or process-group ID between observation and kill.
-                for (pid, record) in members {
-                    signal_member(pid, record, signal)?;
-                }
-            }
-            if started.elapsed() >= DEADLINE {
-                return Err("slot processes did not exit before the deadline".into());
-            }
-            tokio::time::sleep(POLL).await;
-        }
-    }
-
-    #[cfg(test)]
-    fn live_members(&self) -> Result<(bool, Vec<(i32, ProcessRecord)>), String> {
-        self.live_members_with(&BTreeSet::new())
-    }
-
-    fn live_members_with(
-        &self,
-        verified: &BTreeSet<(i32, u64)>,
-    ) -> Result<(bool, Vec<(i32, ProcessRecord)>), String> {
-        let table = process_table()?;
-        slot_live_members(
-            &table,
-            self.root,
-            self.start,
-            self.cgroup.is_some(),
-            verified,
-        )
+async fn close_cgroup(bridge: &Bridge, cgroup: &SlotCgroup) -> Result<(), SlotCloseError> {
+    cgroup
+        .kill_and_wait_empty()
+        .await
+        .map_err(SlotCloseError::Unconfirmed)?;
+    match tokio::time::timeout(CUSTODIAN_REAP, bridge.wait_exit_status()).await {
+        Ok(Ok(_status)) => Ok(()),
+        Ok(Err(error)) => Err(SlotCloseError::CustodyLost(error)),
+        Err(_) => Err(SlotCloseError::Unconfirmed(UNREAPED.into())),
     }
 }
 
@@ -349,48 +301,6 @@ fn read_process(pid: i32) -> Result<Option<ProcessRecord>, String> {
 
 fn process_exited(error: &io::Error) -> bool {
     matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ESRCH))
-}
-
-fn signal_member(pid: i32, expected: ProcessRecord, signal: i32) -> Result<(), String> {
-    // SAFETY: pidfd_open takes an integer PID and flags and returns a new fd.
-    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) } as i32;
-    if fd < 0 {
-        let error = io::Error::last_os_error();
-        return if process_exited(&error) {
-            Ok(())
-        } else {
-            Err(format!("pin slot process {pid}: {error}"))
-        };
-    }
-    // SAFETY: pidfd_open returned a new fd owned by this call.
-    let fd = unsafe { OwnedFd::from_raw_fd(fd) };
-    let Some(record) = read_process(pid)? else {
-        return Ok(());
-    };
-    if record.started != expected.started
-        || (record.session != expected.session && record.session != pid)
-    {
-        return Err(format!("slot process {pid} changed identity"));
-    }
-    // SAFETY: the open fd identifies the observed process. No siginfo payload
-    // is needed for these signals.
-    let result = unsafe {
-        libc::syscall(
-            libc::SYS_pidfd_send_signal,
-            fd.as_raw_fd(),
-            signal,
-            std::ptr::null::<libc::siginfo_t>(),
-            0,
-        )
-    };
-    if result == 0 {
-        return Ok(());
-    }
-    let error = io::Error::last_os_error();
-    if process_exited(&error) {
-        return Ok(());
-    }
-    Err(format!("signal slot process {pid}: {error}"))
 }
 
 #[cfg(test)]

@@ -58,6 +58,8 @@ mod retirement_format;
 mod shutdown;
 pub(crate) use shutdown::ShutdownSignal;
 mod skills;
+#[cfg(target_os = "linux")]
+mod slot_custodian;
 mod snapshot_export;
 mod supervisor;
 mod tool_proxy;
@@ -147,6 +149,11 @@ fn try_run_sync_command(arguments: &[std::ffi::OsString]) -> Option<Result<(), S
     }
     if arguments.len() == 1 && arguments[0] == "--assign-runtime" {
         return Some(pool_bootstrap::assign_from_stdio());
+    }
+    // Before any runtime thread exists: the custodian reaps synchronously.
+    #[cfg(target_os = "linux")]
+    if arguments.len() == 1 && arguments[0] == slot_custodian::COMMAND {
+        std::process::exit(slot_custodian::run_command());
     }
     None
 }

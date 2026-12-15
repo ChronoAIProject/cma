@@ -197,7 +197,7 @@ fn replay(request: &InstallIntent, record: InstallRecord) -> Result<InstallCompl
 
 // Workspace setup has its own durable stage and the same bounded shell runner.
 mod workspace_setup {
-    use std::collections::HashMap;
+    use std::collections::{BTreeSet, HashMap};
     use std::future::Future;
     use std::path::{Path, PathBuf};
     use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -213,7 +213,8 @@ mod workspace_setup {
     struct Setup {
         cancel: watch::Sender<bool>,
         joined: watch::Receiver<Option<Result<()>>>,
-        has_commands: bool,
+        /// Process identities recorded before the first command; absent without commands.
+        preexisting: Option<BTreeSet<(i32, u64)>>,
     }
 
     type Setups = HashMap<PathBuf, Setup>;
@@ -267,7 +268,7 @@ mod workspace_setup {
         let (cancel, mut cancelled) = watch::channel(false);
         let (settle, joined) = watch::channel(None);
         let caller = CancelSetup(cancel.clone());
-        let has_commands = !plan.commands.is_empty();
+        let preexisting = (!plan.commands.is_empty()).then(live_processes);
         {
             let mut active = setups()?;
             if active.contains_key(cwd) {
@@ -278,7 +279,7 @@ mod workspace_setup {
                 Setup {
                     cancel,
                     joined,
-                    has_commands,
+                    preexisting: preexisting.clone(),
                 },
             );
         }
@@ -307,12 +308,15 @@ mod workspace_setup {
             // A4 will call the explicit join before discarding this checkout.
             return result;
         }
-        let finality = match &result {
-            Ok(_) if has_commands && cfg!(target_os = "linux") => verify_siblings(siblings).await,
+        let finality = match (&result, &preexisting) {
+            (Ok(_), Some(preexisting)) if cfg!(target_os = "linux") => {
+                verify_siblings(siblings, preexisting).await
+            }
             _ => Ok(()),
         };
-        setups()?.remove(cwd);
+        // A refused proof keeps the record so that the join reuses its snapshot.
         finality?;
+        setups()?.remove(cwd);
         result
     }
 
@@ -344,8 +348,8 @@ mod workspace_setup {
                 .clone()
                 .ok_or_else(command_join_error)?;
             outcome?;
-            if active.has_commands {
-                verify_siblings(siblings).await?;
+            if let Some(preexisting) = &active.preexisting {
+                verify_siblings(siblings, preexisting).await?;
             }
             setups()?.remove(cwd);
             return Ok(());
@@ -353,7 +357,7 @@ mod workspace_setup {
         // A restarted runtime can prove absence only inside the PID namespace
         // it owns, using sibling identities established by its supervisor.
         if std::process::id() == 1 {
-            return verify_siblings(siblings).await;
+            return verify_siblings(siblings, &BTreeSet::new()).await;
         }
         Err(command_join_error())
     }
@@ -384,11 +388,36 @@ mod workspace_setup {
         )
     }
 
-    async fn verify_siblings(siblings: impl Future<Output = Vec<(i32, u64)>>) -> Result<()> {
+    /// Runs after the durable setup marker, so it cannot fail. A process it
+    /// could not record is not exempt from the later proof.
+    fn live_processes() -> BTreeSet<(i32, u64)> {
+        #[cfg(target_os = "linux")]
+        {
+            match crate::writer_process::process_table() {
+                Ok(table) => table
+                    .into_iter()
+                    .map(|(pid, process)| (pid, process.started))
+                    .collect(),
+                Err(error) => {
+                    tracing::warn!(%error, "could not record processes before workspace setup");
+                    BTreeSet::new()
+                }
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            BTreeSet::new()
+        }
+    }
+
+    async fn verify_siblings(
+        siblings: impl Future<Output = Vec<(i32, u64)>>,
+        preexisting: &BTreeSet<(i32, u64)>,
+    ) -> Result<()> {
         #[cfg(target_os = "linux")]
         {
             let siblings = siblings.await;
-            crate::writer_process::verify_slot_namespace_absence(&siblings)
+            crate::writer_process::verify_slot_namespace_absence(&siblings, preexisting)
                 .await
                 .map_err(|error| {
                     tracing::warn!(%error, "could not establish workspace setup writer finality");
@@ -398,6 +427,7 @@ mod workspace_setup {
         #[cfg(not(target_os = "linux"))]
         {
             drop(siblings);
+            let _ = preexisting;
             Err(command_join_error())
         }
     }
