@@ -177,6 +177,54 @@ for (const theme of ['dark', 'light']) {
   }
 }
 
+test('LOCAL saved follow-up stays resizable beside an independent message', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const local = await preparationFixture(page, baseURL!);
+  const independent = 'Independent message draft';
+  const savedText = 'Keep the first line.\nKeep the second line.\nReview this later.';
+  const agentId = local.boundary.agent.id;
+  await page.addInitScript(
+    ({ agentId, independent }) => {
+      const owner = 'local-owner';
+      const key = 'cma:agent-draft:' + JSON.stringify([location.origin, owner, agentId]);
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({
+          version: 1,
+          owner,
+          agentId,
+          revision: 'existing-draft',
+          text: independent,
+          attachments: [],
+        }),
+      );
+    },
+    { agentId, independent },
+  );
+  await page.goto('/agent-manager');
+  await page.getByRole('textbox', { name: 'Your task' }).fill('Review a sample project.');
+  await page.getByRole('button', { name: 'Start task', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Follow-up message' }).fill(savedText);
+  await page.clock.runFor(250);
+  local.bind();
+  await expect(page).toHaveURL(new RegExp(`/agents/${agentId}$`));
+  local.complete();
+  await page.clock.runFor(3_000);
+  const saved = page.getByRole('textbox', { name: 'Saved follow-up draft' });
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(
+    independent,
+  );
+  await expect(saved).toHaveValue(savedText);
+  await expect(saved).toHaveAttribute('readonly', '');
+  await expect(saved).toHaveCSS('min-height', '96px');
+  await expect(saved).toHaveCSS('resize', 'vertical');
+  await expect(page.getByRole('button', { name: 'Move draft to message' })).toBeDisabled();
+  expect(local.boundary.writes).toEqual([]);
+});
+
 test('LOCAL preparation keeps one visible mascot animating and falls back to its poster on reduced motion', async ({
   page,
   baseURL,

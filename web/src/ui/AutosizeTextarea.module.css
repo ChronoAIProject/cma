@@ -9,6 +9,12 @@
   resize: none;
 }
 
+.resizable {
+  box-sizing: border-box;
+  min-height: 96px;
+  resize: vertical;
+}
+
 @media (max-width: 600px) {
   .field {
     --textarea-min-height: 84px;

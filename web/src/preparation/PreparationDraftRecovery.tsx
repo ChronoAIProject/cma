@@ -5,6 +5,7 @@ import type { AgentDetail } from '../api/types';
 import type { CmaWebClient } from '../api/client';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import sizing from '../ui/AutosizeTextarea.module.css';
 import { retainPreparationDraftOwner } from './preparationDraftIdentity';
 import {
   preparationDraftsForAgent,
@@ -129,7 +130,7 @@ export function PreparationDraftRecovery({
           <div key={record.revision} className="preparation-draft__card">
             <label>
               Saved follow-up draft
-              <textarea readOnly value={record.text} />
+              <textarea className={sizing.resizable} readOnly value={record.text} />
             </label>
             <p>
               Your current message is unchanged. Keep or copy this draft, or move it to an empty
