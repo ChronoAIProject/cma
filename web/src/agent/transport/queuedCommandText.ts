@@ -17,6 +17,7 @@ export interface KnownCommand {
   failures: number;
   delivered?: true;
   reading?: boolean;
+  checkReview?: boolean;
   retryingRemoval?: boolean;
 }
 
