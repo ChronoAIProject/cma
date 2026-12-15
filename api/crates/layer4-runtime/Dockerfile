@@ -261,7 +261,7 @@ RUN --mount=type=bind,source=api/crates/layer4-runtime/image/install-os.sh,targe
     && groupadd --gid 10001 cma \
     && useradd --no-log-init --create-home --uid 10001 --gid 10001 --shell /bin/bash cma
 FROM runtime-system AS runtime-tools
-ARG NYXID_CLI_VERSION=v0.10.0
+ARG NYXID_CLI_VERSION=v0.79.1
 ARG CODEX_VERSION=0.165.0
 ARG CODEX_UPSTREAM_NATIVE_SHA256_AMD64=c06a67fd8ac76508dc78bd99ce20c9f317b8d568beda59485f3f4134df9962d5
 ARG CODEX_UPSTREAM_NATIVE_SHA256_ARM64=b32ece31af06440da980b733fb8fefdd1f193439595fda84096f1caaceec543f
@@ -329,19 +329,20 @@ ENV CODEX_PATH=/usr/local/bin/codex-native
 # checksum before placing the binary on PATH.
 RUN set -eux; \
     case "${TARGETARCH}" in \
-      amd64) target="x86_64-unknown-linux-gnu" ;; \
-      arm64) target="aarch64-unknown-linux-gnu" ;; \
+      amd64) target="x86_64-unknown-linux-gnu"; nyxid_sha256=7f3d06264c3273af3fbbc621bbda66f5279ed91c735baeab6e5bab03a945544c ;; \
+      arm64) target="aarch64-unknown-linux-gnu"; nyxid_sha256=210872c7a936b275906913c6a4b8c47ddd3721ad8065e70c3a666b8ef337219f ;; \
       *) echo "unsupported TARGETARCH: ${TARGETARCH}" >&2; exit 1 ;; \
     esac; \
     mkdir /tmp/nyxid-cli; \
     base="https://github.com/ChronoAIProject/NyxID/releases/download/${NYXID_CLI_VERSION}"; \
     curl -fsSL -o /tmp/nyxid-cli/nyxid.tar.gz "${base}/nyxid-cli-${target}.tar.gz"; \
     curl -fsSL -o /tmp/nyxid-cli/nyxid.sha256 "${base}/nyxid-cli-${target}.tar.gz.sha256"; \
+    printf '%s  %s\n' "${nyxid_sha256}" /tmp/nyxid-cli/nyxid.tar.gz | sha256sum -c -; \
     ( cd /tmp/nyxid-cli && awk '{print $1"  nyxid.tar.gz"}' nyxid.sha256 | sha256sum -c - ); \
     tar xzf /tmp/nyxid-cli/nyxid.tar.gz -C /tmp/nyxid-cli; \
     install -m 0755 "$(find /tmp/nyxid-cli -type f -name nyxid -perm -u+x | head -1)" /usr/local/bin/nyxid; \
     rm -rf /tmp/nyxid-cli; \
-    nyxid --version
+    test "$(nyxid --version)" = "nyxid ${NYXID_CLI_VERSION#v}"
 # Use the genuine upstream CLI. The supervisor supplies an inert GH_TOKEN and
 # its local Unix-socket transport to managed runtimes for live scope changes.
 # Requests require the current api-github grant; the scoped NyxID credential

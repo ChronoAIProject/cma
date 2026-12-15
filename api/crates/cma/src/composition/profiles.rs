@@ -6,11 +6,17 @@ pub(super) fn authoring_router(
     config: &Config,
     auth: &Arc<AuthState>,
     bounds: ProfileCapacityBounds,
+    broker: &Arc<crate::trigger::CmaServiceConnectionBroker>,
 ) -> Result<axum::Router, String> {
     let service = ProfileAuthoringService::new(
         bounds,
         CmaProfileAuthoringSource::production(config, Arc::clone(auth))?,
     );
+    let service = if config.features.requestable_service_catalog_v1 {
+        service.with_requestable_catalog(broker.clone())
+    } else {
+        service
+    };
     let public_origin = config
         .nyxid_public_url
         .as_deref()
