@@ -23,7 +23,7 @@ import {
   IconShareOutline16,
 } from '../ui/icons';
 import './AgentHeader.css';
-import styles from './AgentHeader.module.css';
+import headerStyles from './AgentHeader.module.css';
 import { SETUP_ENVIRONMENT_NOTICE } from './setupEnvironment';
 import { OPEN_RUNTIME_UPDATE, OPEN_SANDBOX_TO_RESUME } from '../shell/treeActions';
 import { taskWords } from '../shell/taskStatus';
@@ -187,7 +187,7 @@ export function AgentHeader({
         ) : null}
         <AgentMascot visual={visual} size={32} decorative />
         <h1 ref={headingRef} tabIndex={-1} className="agent-toolbar__heading" aria-label={title}>
-          <span className={styles.titlePlacement}>
+          <span className={headerStyles.titlePlacement}>
             <span className="agent-toolbar__title" title={title}>
               {title}
             </span>
