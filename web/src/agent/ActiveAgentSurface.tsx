@@ -37,7 +37,6 @@ import { AgentInputQueue } from './AgentInputQueue';
 import { visibleDraftJournal } from './visibleDraftJournal';
 import { agentAttachmentUploader } from './attachmentUpload';
 import { conversationMedia } from './mediaSources';
-import { AgentAccessRequests } from './AccessRequestDialog';
 import { reconnectAgentSubscription } from './connectionReadiness';
 import { useOptimisticMessages } from './optimisticMessages';
 import { queuePresentation } from './queuePresentation';
@@ -293,16 +292,6 @@ export function ActiveAgentSurface(
           )}
         />
         <div className={`agent-surface__alerts ${styles.alerts}`}>
-          <AgentAccessRequests
-            key={`access:${agentId}`}
-            agentId={agentId}
-            owner={viewerId}
-            granted={detail.reach}
-            sandboxStatus={detail.sandbox.status}
-            running={running}
-            eventRevision={conversation.agentCursor ?? conversation.cursor}
-            enabled={!readOnly && viewerId !== undefined}
-          />
           <AgentSurfaceIssue
             issue={historyRetry ? undefined : issue}
             restoreFocus={issue !== undefined && issue === controller.actionError}
@@ -347,6 +336,13 @@ export function ActiveAgentSurface(
             approvalReadOnly={readOnly}
             onApproval={(id, decision) => void controller.approve(id, decision)}
             onReviewRetry={canReviewRetry ? editing.restore : undefined}
+            accessRequests={{
+              granted: detail.reach,
+              sandboxStatus: detail.sandbox.status,
+              running,
+              eventRevision: conversation.agentCursor ?? conversation.cursor,
+              enabled: !readOnly && viewerId !== undefined,
+            }}
           >
             {currentHistory && (
               <RunningCommandRows tools={conversation.toolCalls} activeRunId={activeRunId} />

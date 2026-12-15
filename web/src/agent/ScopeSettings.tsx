@@ -201,6 +201,7 @@ export function ScopeSettings({
     <div className="agent-settings">
       <ScopePicker
         value={selected}
+        granted={granted}
         onChange={(value) => {
           setSelected(value);
           setResult(undefined);

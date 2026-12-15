@@ -27,7 +27,7 @@ import { selectTaskHomePresentation } from './taskHomePresentation';
 import { useCrewReplyPreviews } from './useCrewReplyPreviews';
 import { AgentLifecycleCard } from './AgentLifecycleCard';
 import { useTaskExperience } from '../taskExperience';
-import { useTaskDraft } from './taskDraft';
+import { useTaskDraft, useTaskHomePrefill } from './taskDraft';
 import { taskCreateRequest, useTaskTitleModeSupport } from './taskCreateRequest';
 import { useTaskTemplateDraftSwitch } from './TaskTemplateDraftSwitch';
 import { useConnectionGate } from '../connections/useConnectionGate';
@@ -91,7 +91,11 @@ function TaskHomeContent({
   const templateV2Availability = useTaskTemplateAvailability(client, 2);
   const allowTemplateV2 =
     policy.confirmed && policy.task_home_admission && templateV2Availability === 'supported';
-  const draft = useTaskDraft(viewerId, workspaceId, sandboxId, allowTemplateV2);
+  const prefill = useTaskHomePrefill(
+    viewerId,
+    canCreateSandbox && !contextual && home?.visible !== false && !home?.scope,
+  );
+  const draft = useTaskDraft(viewerId, workspaceId, sandboxId, allowTemplateV2, prefill);
   const websiteAvailability = useTaskTemplateAvailability(
     client,
     3,
