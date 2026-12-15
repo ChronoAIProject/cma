@@ -89,6 +89,11 @@
     min-block-size: calc(var(--compact-history-height) + var(--space-16));
   }
 
+  .history [data-outcome='running'] button[aria-expanded] > [role='img'] {
+    max-inline-size: none;
+    white-space: nowrap;
+  }
+
   /* The active summary needs this space while the preceding feedback slot is empty. */
   :empty + .viewport:has(> .activity) {
     margin-block-start: 0;
@@ -133,8 +138,26 @@
     padding-inline: var(--space-1);
   }
 
+  .viewport[data-response-bound]:has(> .history [data-outcome='running']):has(> .activity)
+    + .inputStack
+    .composer {
+    padding-block: var(--space-1) env(safe-area-inset-bottom);
+
+    textarea {
+      block-size: calc(3lh + var(--space-1));
+      padding-block: calc(var(--space-1) / 2);
+      line-height: 1.1;
+    }
+  }
+
   .viewport:has(> .activity) + div .composer form > div:first-of-type > span[role='status'] {
     line-height: 1.25;
+  }
+}
+
+@media (min-height: 441px) and (max-width: 390px) {
+  [data-system-text-size='large'] .composer textarea:placeholder-shown {
+    min-block-size: calc(3lh + var(--space-4) + var(--space-1));
   }
 }
 
