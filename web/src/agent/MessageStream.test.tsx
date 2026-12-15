@@ -54,7 +54,7 @@ it('restores the reader position for a revisited Agent instead of jumping to its
   expect(second.container.querySelector('.agent-surface__conversation')!.scrollTop).toBe(300);
 });
 
-it('keeps a reader scroll made while the saved position is waiting for history', () => {
+it('preserves the saved reading position through a programmatic preview scroll', () => {
   const persist = vi.fn();
   const position = { top: 700, pinned: false, persist };
   const draw = (historyLoading: boolean) => (
@@ -78,10 +78,11 @@ it('keeps a reader scroll made while the saved position is waiting for history',
 
   scroller.scrollTop = 140;
   fireEvent.scroll(scroller);
+  expect(position.top).toBe(700);
+  expect(persist).not.toHaveBeenCalled();
   rerender(draw(false));
-  expect(scroller.scrollTop).toBe(140);
-  expect(position).toMatchObject({ top: 140, pinned: false });
-  expect(persist).toHaveBeenCalledOnce();
+  expect(scroller.scrollTop).toBe(700);
+  expect(position).toMatchObject({ top: 700, pinned: false });
 });
 
 it('renders messages and Agent activity in their original stream order', () => {
