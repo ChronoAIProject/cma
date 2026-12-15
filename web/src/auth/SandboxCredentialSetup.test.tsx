@@ -100,7 +100,7 @@ async function setup(
   if (surface === 'review' && screen.queryByRole('checkbox'))
     await actor.click(screen.getByRole('checkbox'));
   if (surface === 'sandbox')
-    fireEvent.change(screen.getByLabelText('Name (optional)'), {
+    fireEvent.change(await screen.findByLabelText('Name (optional)'), {
       target: { value: 'Keep my draft' },
     });
   const name =

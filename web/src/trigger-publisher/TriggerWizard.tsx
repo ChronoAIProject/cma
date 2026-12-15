@@ -8,10 +8,10 @@ import { checkCreateAccount } from '../auth/createAccount';
 import { Form } from '../ui/Form';
 import { useWizardForm } from './wizardForm';
 import { WizardActions } from './WizardActions';
+import { WizardFailure } from './WizardFailure';
 import { useProfileReconciliation } from './useProfileReconciliation';
 import { setFormIssues } from '../ui/forms/structuredResolver';
 import { Button } from '../ui/Button';
-import { InlineConfirm } from '../ui/InlineConfirm';
 import { IconRefreshOutline16 } from '../ui/icons';
 import type { PublisherProfileChoice, TriggerPublisherClient } from './client';
 import { PresentationStep, ReuseStep, TargetStep } from './ContentSteps';
@@ -417,50 +417,17 @@ export function TriggerWizard({
             {rootError}
           </p>
         )}
-        <Presence>
-          {command.failure === undefined && !placementConflict ? null : (
-            <div className="trigger-failure" role="alert">
-              <p>
-                {command.failure?.message ??
-                  'The saved draft changed. Your changes are still here.'}
-              </p>
-              {command.failure?.uncertain ? (
-                <div className="trigger-inline-actions">
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={command.pending}
-                    onClick={command.retry}
-                  >
-                    Retry original request
-                  </Button>
-                </div>
-              ) : null}
-              {conflict ? (
-                reloadConfirm ? (
-                  <InlineConfirm
-                    question="Replace your unsaved changes with the current saved draft?"
-                    confirmLabel="Load current draft"
-                    busy={locked}
-                    onConfirm={() => void reload()}
-                    onCancel={() => setReloadConfirm(false)}
-                  />
-                ) : (
-                  <div className="trigger-inline-actions">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={locked}
-                      onClick={() => setReloadConfirm(true)}
-                    >
-                      Load current draft
-                    </Button>
-                  </div>
-                )
-              ) : null}
-            </div>
-          )}
-        </Presence>
+        <WizardFailure
+          failure={command.failure}
+          placementConflict={placementConflict}
+          conflict={conflict}
+          reloadConfirm={reloadConfirm}
+          locked={locked}
+          pending={command.pending}
+          onRetry={command.retry}
+          onReload={() => void reload()}
+          onReloadConfirm={setReloadConfirm}
+        />
         <Presence>
           {notice || command.pending || profileBusy ? (
             <AsyncStatus as="p" live="polite" className="trigger-notice">

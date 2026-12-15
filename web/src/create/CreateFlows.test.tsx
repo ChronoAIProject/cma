@@ -2,6 +2,9 @@ import '../test/connectedAccounts';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { AuthContextProvider, useAuthenticatedSubject } from '../auth/context';
+import { clearSignedOutTab } from '../auth/tabRecovery';
+import { PUBLIC_USER } from '../test/public';
 import { agentClient, AGENT_DETAIL } from '../test/agent';
 import {
   creationClient,
@@ -20,6 +23,67 @@ import { InlineWorkspaceCard } from './InlineWorkspaceCard';
 afterEach(() => vi.restoreAllMocks());
 
 describe('Sandbox creation', () => {
+  it('offers the same unresolved Sandbox request after the owner returns', async () => {
+    clearSignedOutTab();
+    const user = userEvent.setup();
+    let owner = 'owner';
+    const createSandbox = vi
+      .fn()
+      .mockRejectedValueOnce(new TypeError('Response lost'))
+      .mockResolvedValue(sandboxFixture());
+    const client = agentClient({ createSandbox, readCreateAccount: async () => owner });
+    const catalog = creationClient();
+    function SignedInSandbox() {
+      return useAuthenticatedSubject() ? (
+        <NewSandboxCard
+          client={client}
+          catalog={catalog}
+          initial={CREATION_SANDBOX}
+          onCreated={vi.fn()}
+          onClose={vi.fn()}
+        />
+      ) : null;
+    }
+    const open = () =>
+      render(
+        <AuthContextProvider
+          provider={{
+            current: async () => ({ status: 'authenticated', user: { ...PUBLIC_USER, id: owner } }),
+            signIn: vi.fn(),
+            signOut: vi.fn(),
+          }}
+        >
+          <SignedInSandbox />
+        </AuthContextProvider>,
+      );
+
+    const first = open();
+    await user.type(await screen.findByLabelText('Name (optional)'), 'Keep this sandbox');
+    await user.click(screen.getByRole('checkbox', { name: 'I trust this profile' }));
+    await user.click(screen.getByRole('button', { name: 'Create sandbox' }));
+    await screen.findByRole('button', { name: 'Retry creation' });
+    first.unmount();
+    const original = createSandbox.mock.calls[0]!;
+
+    owner = 'another-account';
+    const other = open();
+    await screen.findByRole('button', { name: 'Create sandbox' });
+    expect(screen.getByLabelText('Name (optional)')).toHaveValue('');
+    other.unmount();
+
+    owner = 'owner';
+    const returned = open();
+    const retry = await screen.findByRole('button', { name: 'Retry creation' });
+    expect(screen.getByLabelText('Name (optional)')).toHaveValue('Keep this sandbox');
+    expect(createSandbox).toHaveBeenCalledOnce();
+    await user.click(retry);
+    await waitFor(() => expect(createSandbox).toHaveBeenCalledTimes(2));
+    expect(createSandbox.mock.calls[1]?.[0]).toEqual(original[0]);
+    expect(createSandbox.mock.calls[1]?.[1].idempotencyKey).toBe(original[1].idempotencyKey);
+    returned.unmount();
+    clearSignedOutTab();
+  });
+
   it('requires verbatim foreign command/environment review and sends the exact revision digest', async () => {
     const user = userEvent.setup();
     const createSandbox = vi.fn().mockResolvedValue(sandboxFixture('provisioning'));

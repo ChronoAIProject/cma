@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type TriggerDocument } from '@cma/client';
 import { CmaReadScope } from '../api/context';
+import { clearSignedOutTab, retainVerifiedTabOwner } from '../auth/tabRecovery';
 import {
   needsNavigationConfirmation,
   registerNavigationGuard,
@@ -208,6 +209,21 @@ it('checks the live account before resending a restored draft', async () => {
     { content },
     expect.objectContaining({ idempotencyKey: `${key}:draft` }),
   );
+});
+
+it('keeps an Automation request for its owner across an account switch', async () => {
+  clearSignedOutTab();
+  const owner = 'fixture-owner';
+  retainVerifiedTabOwner(owner);
+  const key = crypto.randomUUID();
+  const plan = { content: draft.draft, source: emptySourceDraft, action: 'save' as const, step: 2 };
+  retainTriggerCreate(owner, key, plan);
+  retainVerifiedTabOwner('another-account');
+  expect(readTriggerCreate('another-account')).toBeUndefined();
+  retainVerifiedTabOwner(owner);
+  expect(readTriggerCreate(owner)).toMatchObject({ key, plan });
+  clearSignedOutTab();
+  expect(readTriggerCreate(owner)).toBeUndefined();
 });
 
 it('keeps the draft editable when a create is refused and permits a new request', async () => {

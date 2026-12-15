@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import { CmaReadScope } from '../api/context';
+import { clearSignedOutTab, retainVerifiedTabOwner } from '../auth/tabRecovery';
 import { BUILD_INFO } from '../shell/build';
 import { testClient } from '../test/client';
 import { deferCreateAccount } from '../test/createAccount';
@@ -173,6 +174,30 @@ it('keeps a blocked first request unsent and retries its original title, source 
     expect.objectContaining({ idempotencyKey: retained?.request.key }),
   );
   expect(readCreateAccount).toHaveBeenCalledTimes(3);
+});
+
+it('keeps an Artifact request for its owner across an account switch', async () => {
+  clearSignedOutTab();
+  retainVerifiedTabOwner('owner');
+  const api = client();
+  api.create.mockRejectedValueOnce(new TypeError('Response lost')).mockResolvedValue(created);
+  const view = begin(api);
+  await screen.findByText('Creation not confirmed');
+  const original = api.create.mock.calls[0]!;
+  view.unmount();
+
+  retainVerifiedTabOwner('another-account');
+  expect(readCreationRecovery('another-account').recovery).toBeUndefined();
+  retainVerifiedTabOwner('owner');
+  expect(readCreationRecovery('owner').recovery?.request.key).toBe(original[1].idempotencyKey);
+  render(<DocumentRegistry client={api} viewer="owner" canCreate onNavigate={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Resume creation' }));
+  expect(api.create).toHaveBeenCalledOnce();
+  retry();
+  await waitFor(() => expect(api.create).toHaveBeenCalledTimes(2));
+  expect(api.create.mock.calls[1]?.[0]).toEqual(original[0]);
+  expect(api.create.mock.calls[1]?.[1].idempotencyKey).toBe(original[1].idempotencyKey);
+  clearSignedOutTab();
 });
 
 it('prevents duplicate submission and waits for confirmed success before navigation', async () => {

@@ -1,4 +1,4 @@
-import { tabStorage } from './persisted';
+import { documentCreationRecoveryPrefix, tabStorage } from './persisted';
 import { persist, type PersistStorage } from 'zustand/middleware';
 import { createStore } from 'zustand/vanilla';
 import { readDocumentLimitReasons, type DocumentLimitReason } from '../api/documents';
@@ -147,7 +147,7 @@ function creationStore(viewer: string, skipHydration = false) {
   // Keep legacy requests readable by the clients that originally sent them.
   return createStore<CreationSnapshot>()(
     persist(() => ({}), {
-      name: `cma:document-creation:${JSON.stringify([location.origin, viewer])}`,
+      name: documentCreationRecoveryPrefix + JSON.stringify([location.origin, viewer]),
       storage,
       skipHydration,
     }),

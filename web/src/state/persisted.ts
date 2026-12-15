@@ -26,6 +26,9 @@ export const documentShareHandoffPrefix = 'cma:document-share:';
 export const botSetupHandoffKey = 'cma:bot-father-draft:v2';
 export const legacyBotSetupHandoffKey = 'cma:bot-father-draft:v1';
 export const draftCredentialRecoveryPrefix = 'cma:draft-credential-recovery:';
+export const triggerCreateRecoveryPrefix = 'cma:trigger-create:user:';
+export const documentCreationRecoveryPrefix = 'cma:document-creation:';
+export const sandboxCreationRecoveryPrefix = 'cma:sandbox-creation:user:';
 export const recoveryOwnerNoticeKey = 'cma:recovery-owner-notice';
 const openStores = new Map<() => void, string>();
 type Cleanup = 'sign-out' | 'owner-change' | 'refresh-owner-change';
@@ -130,7 +133,11 @@ function clearSessionRecords(reason: Cleanup) {
       // document replacement can still detect a subsequent sign-out.
       if (
         reason === 'refresh-owner-change' &&
-        (key.startsWith(draftCredentialRecoveryPrefix) || key === recoveryOwnerNoticeKey)
+        (key.startsWith(draftCredentialRecoveryPrefix) ||
+          key.startsWith(triggerCreateRecoveryPrefix) ||
+          key.startsWith(documentCreationRecoveryPrefix) ||
+          key.startsWith(sandboxCreationRecoveryPrefix) ||
+          key === recoveryOwnerNoticeKey)
       )
         continue;
       try {
