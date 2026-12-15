@@ -7,6 +7,13 @@ import { PreparationView } from './PreparationView';
 import { recordPreparationObservation } from './preparationObservation';
 import { derivePreparationView, type PreparationFacts } from './preparationPresentation';
 
+function openSetupDetails() {
+  const details = screen.getByText('Setup details').closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  return details;
+}
+
 it('shows one original request and keeps recovery actions outside collapsed setup details', () => {
   const retry = vi.fn();
   const model = derivePreparationView({
@@ -24,7 +31,10 @@ it('shows one original request and keeps recovery actions outside collapsed setu
   );
   expect(screen.getAllByText('The exact original request')).toHaveLength(1);
   expect(screen.getByRole('heading', { level: 1, name: 'New agent' })).toBeVisible();
-  expect(screen.getByText('Acceptance time unavailable')).toBeVisible();
+  expect(screen.getByText('Setup details').closest('details')).not.toHaveAttribute('open');
+  expect(screen.getByRole('status')).toHaveTextContent('Setup updates interrupted');
+  expect(screen.queryByRole('list', { name: 'Task preparation steps' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Agent provisioning progress' })).toBeNull();
   expect(screen.getByText('Last setup read failed')).toBeVisible();
   expect(screen.getByText('Conversation updates interrupted')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Retry setup status' }).closest('details')).toBeNull();
@@ -36,7 +46,7 @@ it('shows one original request and keeps recovery actions outside collapsed setu
 it('does not claim acceptance or a task that has not started without evidence', () => {
   render(<PreparationView model={derivePreparationView({})} message="Unknown request" />);
   expect(screen.queryByText('Request accepted')).toBeNull();
-  expect(screen.getByText('Checking request acceptance')).toBeVisible();
+  expect(screen.getByRole('status')).toHaveTextContent('Checking the original request');
   expect(screen.queryByText(/It hasn’t started yet/)).toBeNull();
 });
 
@@ -63,6 +73,7 @@ it('makes the original acceptance timestamp focusable and never turns progress i
     },
   });
   const { container } = render(<PreparationView model={model} />);
+  openSetupDetails();
   const time = container.querySelector('time')!;
   expect(time).toHaveAttribute('dateTime', '2026-11-23T09:00:00Z');
   expect(time).toHaveAttribute('tabindex', '0');
@@ -97,6 +108,7 @@ it('freezes the displayed setup total when a read is interrupted and resumes on 
     <PreparationView model={derivePreparationView({ receipt, operation, readError })} />
   );
   const view = render(draw(operation));
+  openSetupDetails();
   await act(() => vi.advanceTimersByTimeAsync(110_000));
   expect(screen.getByText('Setup elapsed: 3m 36s')).toBeVisible();
 
@@ -136,6 +148,7 @@ it('restores timing from an authorized reread after remount and isolates a diffe
   );
   recordPreparationObservation(operation, client, 'owner');
   const first = render(draw(operation));
+  openSetupDetails();
   await act(() => vi.advanceTimersByTimeAsync(209_000));
   expect(screen.getByText('Setup elapsed: 3m 36s')).toBeVisible();
   first.unmount();
@@ -143,6 +156,7 @@ it('restores timing from an authorized reread after remount and isolates a diffe
   const restored = structuredClone(operation);
   recordPreparationObservation(restored, client, 'owner');
   const second = render(draw(restored));
+  openSetupDetails();
   expect(screen.getByText('Setup elapsed: 3m 36s')).toBeVisible();
 
   const newOperation = { ...operation, id: 'new-operation' };
@@ -150,7 +164,7 @@ it('restores timing from an authorized reread after remount and isolates a diffe
   second.rerender(draw(newOperation));
   expect(screen.getByText('Setup elapsed: 7s')).toBeVisible();
   second.rerender(draw({ ...newOperation, accepted_at: undefined }));
-  expect(screen.getByText('Acceptance time unavailable')).toBeVisible();
+  expect(within(openSetupDetails()).getByText('Request accepted').querySelector('time')).toBeNull();
   expect(screen.queryByText(/^Setup elapsed/)).toBeNull();
 });
 
@@ -202,11 +216,8 @@ it.each([
     );
     const view = render(draw(operation));
     const elapsed = Math.max(...durations);
-    expect(
-      within(screen.getByRole('list', { name: 'Task preparation steps' })).getByText(
-        'Cloud computer ready',
-      ),
-    ).toBeVisible();
+    expect(within(openSetupDetails()).getByText('Cloud computer ready')).toBeVisible();
+    expect(screen.queryByRole('list', { name: 'Task preparation steps' })).toBeNull();
     expect(screen.getByRole('status')).toHaveTextContent('Starting the Agent.');
     const list = screen.getByRole('list', { name: 'Agent setup steps' });
     for (const [index, name] of ['Sandbox', 'Workspace', 'Service access'].entries()) {
@@ -263,6 +274,7 @@ it('resumes from server progress received while hidden and keeps the focused tim
   try {
     recordPreparationObservation(operation, client, 'owner');
     const view = render(draw(operation));
+    openSetupDetails();
     expect(screen.getByRole('status')).toHaveTextContent('Waiting for connection');
     const time = view.container.querySelector('time')!;
     time.focus();
@@ -294,6 +306,7 @@ it('resumes from server progress received while hidden and keeps the focused tim
     recordPreparationObservation(repeated, client, 'owner');
     view.unmount();
     render(draw(repeated));
+    openSetupDetails();
     expect(screen.getByText('Setup elapsed: 11s')).toBeVisible();
     await act(() => vi.advanceTimersByTimeAsync(1_000));
     expect(screen.getByText('Setup elapsed: 12s')).toBeVisible();
@@ -330,6 +343,7 @@ it('does not report a reversed step duration or accept success for another Agent
     <PreparationView model={derivePreparationView({ receipt, operation, agentId: 'agent' })} />,
   );
   expect(screen.getByRole('heading', { name: 'Preparing your Agent' })).toBeVisible();
+  openSetupDetails();
   const sandbox = screen.getByText('Sandbox', { exact: true }).closest('li')!;
   expect(within(sandbox).getByText('Ready')).toBeVisible();
   expect(within(sandbox).queryByText(/elapsed/)).toBeNull();
@@ -348,7 +362,7 @@ it('withholds setup elapsed when the operation has no usable acceptance time', (
     },
   });
   render(<PreparationView model={model} />);
-  expect(screen.getByText('Acceptance time unavailable')).toBeVisible();
+  expect(openSetupDetails().querySelector('time[dateTime]')).toBeNull();
   expect(screen.queryByText(/^Setup elapsed/)).toBeNull();
 });
 
@@ -382,6 +396,7 @@ it.each([false, true])('shows live setup immediately with a shared desktop=%s', 
     <PreparationView model={derivePreparationView({ receipt, operation: value, ...extra })} />
   );
   const view = render(draw(operation));
+  openSetupDetails();
   const list = screen.getByRole('list', { name: 'Agent setup steps' });
   const row = (label: string) => within(list).getByText(label).closest('li')!;
   expect(within(row('Sandbox')).getByText('Ready')).toBeVisible();
