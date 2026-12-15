@@ -332,16 +332,20 @@ for (const theme of ['light', 'dark']) {
       ).toBe(true);
       fixture.gap(1, 'reconnected');
       await expect(progress).toBeVisible();
-      fixture.live('text_delta', 'Visible synthetic partial reply');
-      await expect(
-        page.getByText('Visible synthetic partial reply', { exact: true }),
-      ).toBeVisible();
+      fixture.live('text_delta', 'Unverified synthetic reply suffix');
+      const partialNotice = page.getByText('Partial reply · The beginning may be missing.', {
+        exact: true,
+      });
+      const unverifiedSuffix = page.getByText('Unverified synthetic reply suffix', { exact: true });
+      await expect(partialNotice).toBeVisible();
+      await expect(unverifiedSuffix).toHaveCount(0);
       await expect(progress).toHaveCount(0);
       const recoverySlot = page.locator('.message-stream__live-recovery-slot');
       const refreshing = recoverySlot.getByText(
         'Live reply may be incomplete. Waiting for recorded output.',
         { exact: true },
       );
+      await expect(refreshing).toBeVisible();
       fixture.gap(1);
       await expect(refreshing).toHaveCount(1);
       await expect(refreshing).toBeVisible();
@@ -357,10 +361,9 @@ for (const theme of ['light', 'dark']) {
       fixture.append({ type: 'status_changed', from: 'working', to: 'ready' });
       fixture.gap(null, 'reconnected');
       fixture.gap(null);
-      await expect(page.getByText('Incomplete live output', { exact: true })).toHaveCount(1);
-      await expect(
-        page.getByText('Visible synthetic partial reply', { exact: true }),
-      ).toBeVisible();
+      await expect(page.getByText('Reply incomplete', { exact: true })).toHaveCount(1);
+      await expect(partialNotice).toHaveCount(0);
+      await expect(unverifiedSuffix).toHaveCount(0);
       await expect(recoverySlot).toBeEmpty();
       await expect(page.locator('[data-streaming]')).toHaveCount(0);
       await page.reload();
