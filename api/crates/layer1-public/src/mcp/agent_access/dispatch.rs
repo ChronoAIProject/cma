@@ -49,6 +49,9 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
             ))
             .await;
         }
+        if call.name == super::catalog::NAME && state.admission.supports_catalog_lookup() {
+            return Box::pin(super::catalog::invoke(state, requester, id, call.arguments)).await;
+        }
         if call.name != TOOL {
             return rpc_error(id, -32602, "Unknown tool");
         }
@@ -73,6 +76,18 @@ pub(super) async fn invoke(state: &AccessState, capability: &str, rpc: Rpc) -> R
                     }
                     AgentAccessError::OwnerAuthorityRequired | AgentAccessError::ServiceConnectionRequired | AgentAccessError::StaleGithubApproval => {
                         "The owner must authorize the requested service and backing resources"
+                    }
+                    AgentAccessError::CatalogChanged => "The service listing changed. Verify the listing before requesting access.",
+                    AgentAccessError::CatalogSlugCollision => {
+                        return result(id, super::catalog::reply(json!({
+                            "status":"unavailable","retryable":false,"reason":error.to_string()
+                        })));
+                    }
+                    AgentAccessError::CatalogUnlisted => {
+                        return result(id, super::catalog::reply(json!({"status":"unlisted"})));
+                    }
+                    AgentAccessError::CatalogUnavailable => {
+                        return result(id, super::catalog::reply(json!({"status":"unavailable","retryable":true})));
                     }
                     AgentAccessError::Unavailable => {
                         "Access request could not be confirmed; retry with the same request_key"
@@ -151,6 +166,7 @@ pub(super) fn tools_list(
     has_documents: bool,
     has_deliverables: bool,
     has_computer_recovery: bool,
+    has_catalog: bool,
 ) -> Value {
     let mut tools = list();
     let entries = tools["tools"].as_array_mut().expect("static tool list");
@@ -162,6 +178,9 @@ pub(super) fn tools_list(
     }
     if has_computer_recovery {
         entries.push(super::computer_recovery::tool());
+    }
+    if has_catalog {
+        entries.push(super::catalog::tool());
     }
     tools
 }
@@ -186,7 +205,7 @@ fn list() -> Value {
             "properties":{
                 "request_key":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9_.:-]+$","description":"Stable idempotency key for this exact attempt. Reuse for transport retries or observation. A failed result is permanent for this key; an owner-requested new attempt uses next_request's fresh key and retry_of."},
                 "retry_of":{"type":"string","pattern":"^aar_[a-f0-9]{64}$","description":"Failed request ID being retried. Use the fresh request_key from next_request. The failed record remains unchanged and the new attempt requires fresh owner approval. Active, denied or succeeded requests cannot be retried this way."},
-                "services":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"description":"Canonical NyxID service slugs, not display names. This runtime's genuine gh CLI routes GitHub API requests through api-github (GitHub OAuth); request api-github for that access, not the unregistered slug github. Other services remain independent capabilities: granting api-github-pat does not configure this gh route. This API connection does not authenticate native git clone/fetch/push.","items":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9_-]+$"}},
+                "services":{"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"description":"Canonical NyxID service slugs, not display names. Request only the missing service slugs. The owner's approval must retain all required and currently granted services. This runtime's genuine gh CLI routes GitHub API requests through api-github (GitHub OAuth); request api-github for that access, not the unregistered slug github. Other services remain independent capabilities: granting api-github-pat does not configure this gh route. This API connection does not authenticate native git clone/fetch/push.","items":{"type":"string","minLength":1,"maxLength":128,"pattern":"^[A-Za-z0-9_-]+$"}},
                 "reason":{"type":"string","minLength":1,"maxLength":2048,"description":"Explain to the owner why the Agent needs these services."},
             },
         },

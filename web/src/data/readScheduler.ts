@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { QueryObserver } from '@tanstack/react-query';
 import { ApiError, raceWithAbortSignal } from '@cma/client';
-import { expired, readOptions, ready } from './readOptions';
+import { expired, readOptions, ready, updateReadResult } from './readOptions';
 import { useResourceAuthority, useResourceQueryClient } from './resourceQuery';
 import { queryReadRuntime, retainReadRuntime, type ReadRuntime } from './readRuntime';
 import type { ReadIdentity } from './readIdentity';
@@ -343,6 +343,7 @@ export function useScheduledRead<T>(
   readonly observation: ReadObservation<T>;
   readonly refresh: (reason: RefreshReason) => void;
   readonly readFresh: (signal?: AbortSignal) => Promise<ReadResult<T>>;
+  readonly updateResult: (update: (current: ReadResult<T>) => ReadResult<T>) => void;
 } {
   const localRuntime = useReadRuntime();
   const runtime = scopedRuntime ?? localRuntime;
@@ -395,6 +396,10 @@ export function useScheduledRead<T>(
   const refresh = useCallback((reason: RefreshReason) => subscription.current?.refresh(reason), []);
   return {
     readFresh: (signal) => readOnce(runtime, { ...descriptor, enabled }, signal),
+    updateResult: (update) => {
+      if (enabled && !authority.session?.aborted)
+        updateReadResult(runtime, descriptor.identity, update);
+    },
     observation:
       current?.identity === identity && current.lifetime === authority.session && enabled
         ? current.observation

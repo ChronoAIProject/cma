@@ -150,7 +150,7 @@ describe('identity runs', () => {
     expect(agent.map(named)).toEqual(['Chrono Agent', null]);
     expect(own[1]!.querySelector('img')).toBeNull();
     expect(agent[1]!.querySelector('.message__avatar img')).toBeNull();
-    const process = screen.getByRole('button', { name: 'Check status Duration unavailable' });
+    const process = screen.getByRole('button', { name: 'Check status' });
     expect(process).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(process);
     expect(process).toHaveAttribute('aria-expanded', 'true');

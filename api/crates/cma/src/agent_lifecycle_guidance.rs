@@ -88,12 +88,115 @@ pub(crate) fn managed_v9() -> &'static str {
     INSTRUCTIONS.get_or_init(|| format!("{BROWSER_RECOVERY_V1}\n\n{}", managed_v8()))
 }
 
-/// Phase-1-safe selector for native prepared capacity. When alignment is off
-/// (the Phase-1 rolling-upgrade default), pods validate v4..v9 plans on read
-/// while continuing to write `managed_v3` until every replica understands the
-/// newer guidance versions.
+const PUBLIC_GITHUB_SOURCE_V1: &str = "CMA GitHub workflow (public source v1):\n\
+For explicitly public GitHub source and releases, use anonymous HTTPS Git or curl on the public web and raw-content routes. Clone with git clone https://github.com/<owner>/<repo>. Read files at the pinned ref from https://raw.githubusercontent.com/<owner>/<repo>/<ref>/<path>. Prefer a reviewed tag. When latest-release discovery is needed, request https://github.com/<owner>/<repo>/releases/latest. Use only its HTTP 302 Location when it is the same HTTPS GitHub repository's /releases/tag/<tag> path. Use the validated tag as a hint. Stop latest-release discovery if the redirect is missing or unexpected. Do not parse the release page. Download assets from https://github.com/<owner>/<repo>/releases/download/<tag>/<asset>. Use a user-supplied public repository or a trusted public source. Keep the fetch noninteractive and omit credentials, cookies and inherited Git credential helpers. Pin and verify the commit. For release assets, validate HTTPS destinations and redirects, bound the download, and verify the trusted digest before use.\n\n\
+Keep GitHub API checks on authenticated routes. If an installed package already has an authenticated release check, honor its existing gh auth gate and skip behavior. Skip an optional update or version check if permission is missing, approval is required, it times out, or it returns HTTP 403 or 429. Continue with the installed version. Never prompt for GitHub authentication or retry through another route to complete that check. A managed refusal stops that operation. A separately verified public source can still be downloaded through the public routes above. Never infer GitHub permissions from gh auth status or a public response.\n\n\
+Install the requested package and its documented same-revision siblings in the current Agent's skill directory under its CODEX_HOME. Stage the checkout, validate paths and files, and preserve existing user files and installed skills. Keep the package layout and record the selected revision. Read the installed instructions in this turn. Avoid fetched installers, hooks, and implicit submodule setup.\n\
+Use managed gh for private or authenticated access, selected repositories, permission checks and all remote writes. Validate private source downloads at the pinned revision before extraction, bound expanded sizes, reject traversal and link escapes, and preserve existing worktrees. Use the intended owner, repository, visibility and observed parent for authorized publication. Reconcile concurrent changes before updating the ref. A managed refusal never authorizes another identity. Seek the minimum supported grant only for a verified protected operation, and wait for confirmed access before retrying. Never request pasted credentials, change gh authentication, or create a remote just to prepare local source.";
+
+const MANAGED_SERVICE_IDENTITY_V1: &str = "In a managed Sandbox, use the connected service's own identity operation through the CMA proxy when identity is required. Scoped Agent keys cannot verify a human session with `nyxid whoami`. Never run it, run or recommend `nyxid login`, or override the managed connection. For missing service access use CMA's native access request, wait for confirmation and recheck the service. If identity remains unverified, stop the protected operation and preserve the draft.";
+const SERVICE_SLUG_DISCOVERY_V1: &str = "When the service slug or grant is unknown, use `cma_access`'s `service_catalog_search` if available. Resolve the intended service's canonical slug and check whether it is already granted. For a missing grant, request that exact slug with `agent_key_scope_revision`. Never guess a slug or supply a human bearer token.";
+const MANAGED_SERVICE_PROXY_V1: &str = r#"Use the connected operation or `nyxid proxy request <granted-slug> <path>` through CMA. Omit `--via-service` and `_nyxid_via` on every managed request, including identity, writes, pagination, readback and retries. Let the managed proxy resolve the connection. Verify the expected account and service identity before continuing. Stop if either is missing, ambiguous or mismatched. If CMA says "service connection selection is managed by the Sandbox", remove the selector and recheck identity on the same route. Resume only authorized work. Reconcile any pending or uncertain write before retrying."#;
+const MANUAL_SERVICE_RECOVERY_V1: &str = "If there is no request to review, including during a read-only check, give the manual owner path:";
+const CATALOG_SERVICE_RECOVERY_V1: &str = "If the catalog tool confirms an exact service is unlisted, keep the draft private and explain that new access is unavailable. If the catalog read is unavailable, preserve the draft and retry verification when appropriate. If no request exists and the owner asks to manage an eligible service, give the verified manual owner path:";
+
+struct ManagedGuidance {
+    existing_revision: u32,
+    public_source_revision: u32,
+    public_source_with_identity_revision: u32,
+    public_source_with_discovery_revision: u32,
+    public_source_with_managed_proxy_revision: u32,
+    existing: &'static str,
+    public_source: String,
+    public_source_with_identity: String,
+    public_source_with_discovery: String,
+    public_source_with_managed_proxy: String,
+}
+
+fn managed_guidance() -> &'static [ManagedGuidance] {
+    static VARIANTS: OnceLock<[ManagedGuidance; 7]> = OnceLock::new();
+    VARIANTS.get_or_init(|| {
+        let recovery = "For missing service access";
+        let identity_with_discovery = MANAGED_SERVICE_IDENTITY_V1.replacen(
+            recovery,
+            &format!("{SERVICE_SLUG_DISCOVERY_V1} {recovery}"),
+            1,
+        );
+        let anchor = "Use managed gh for private or authenticated access";
+        [
+            (11, 18, 25, 32, 39, managed_v9()),
+            (10, 17, 24, 31, 38, managed_v8()),
+            (9, 16, 23, 30, 37, managed_v7()),
+            (8, 15, 22, 29, 36, managed_v6()),
+            (7, 14, 21, 28, 35, managed_v5()),
+            (6, 13, 20, 27, 34, managed_v4()),
+            (5, 12, 19, 26, 33, managed_v3()),
+        ]
+        .map(
+            |(
+                existing_revision,
+                public_source_revision,
+                public_source_with_identity_revision,
+                public_source_with_discovery_revision,
+                public_source_with_managed_proxy_revision,
+                existing,
+            )| {
+                let public_source = existing
+                    .replacen(GITHUB_API_V1, PUBLIC_GITHUB_SOURCE_V1, 1)
+                    .replacen(MANUAL_SERVICE_RECOVERY_V1, CATALOG_SERVICE_RECOVERY_V1, 1);
+                let public_source_with_identity = public_source.replacen(
+                    anchor,
+                    &format!("\n{MANAGED_SERVICE_IDENTITY_V1}\n\n{anchor}"),
+                    1,
+                );
+                let public_source_with_discovery = public_source.replacen(
+                    anchor,
+                    &format!("\n{identity_with_discovery}\n\n{anchor}"),
+                    1,
+                );
+                let public_source_with_managed_proxy = public_source_with_discovery.replacen(
+                    anchor,
+                    &format!("{MANAGED_SERVICE_PROXY_V1}\n\n{anchor}"),
+                    1,
+                );
+                ManagedGuidance {
+                    existing_revision,
+                    public_source_revision,
+                    public_source_with_identity_revision,
+                    public_source_with_discovery_revision,
+                    public_source_with_managed_proxy_revision,
+                    existing,
+                    public_source,
+                    public_source_with_identity,
+                    public_source_with_discovery,
+                    public_source_with_managed_proxy,
+                }
+            },
+        )
+    })
+}
+
+pub(crate) fn prepared_revision(prompt: &str) -> Option<u32> {
+    managed_guidance().iter().find_map(|entry| {
+        if prompt == entry.existing {
+            Some(entry.existing_revision)
+        } else if prompt == entry.public_source {
+            Some(entry.public_source_revision)
+        } else if prompt == entry.public_source_with_identity {
+            Some(entry.public_source_with_identity_revision)
+        } else if prompt == entry.public_source_with_discovery {
+            Some(entry.public_source_with_discovery_revision)
+        } else if prompt == entry.public_source_with_managed_proxy {
+            Some(entry.public_source_with_managed_proxy_revision)
+        } else {
+            None
+        }
+    })
+}
+
+/// Mixed-version deployments require every replica to read prepared plans.
 pub(crate) fn prepared_admission_instructions(flags: &crate::config::FeatureFlags) -> &'static str {
-    if flags.native_prepared_guidance_alignment_enabled {
+    if flags.native_prepared_guidance_alignment_enabled || flags.public_github_reads_v1 {
         configured_admission_instructions(flags)
     } else {
         managed_v3()
@@ -103,7 +206,7 @@ pub(crate) fn prepared_admission_instructions(flags: &crate::config::FeatureFlag
 pub(crate) fn configured_admission_instructions(
     flags: &crate::config::FeatureFlags,
 ) -> &'static str {
-    if flags.computer_recovery_enabled {
+    let existing = if flags.computer_recovery_enabled {
         managed_v9()
     } else if flags.session_guidance_v8 {
         managed_v8()
@@ -113,6 +216,16 @@ pub(crate) fn configured_admission_instructions(
         managed_v6()
     } else {
         admission_instructions(flags.session_guidance_v4, flags.session_guidance_v5)
+    };
+    if flags.public_github_reads_v1 {
+        managed_guidance()
+            .iter()
+            .find(|entry| entry.existing == existing)
+            .expect("every selectable guidance version has a public source variant")
+            .public_source_with_managed_proxy
+            .as_str()
+    } else {
+        existing
     }
 }
 
@@ -129,17 +242,16 @@ pub(super) fn admission_instructions(v4_enabled: bool, v5_enabled: bool) -> &'st
 /// Split only exact, already-versioned guidance with its original separator.
 /// Similar owner-authored text is never treated as platform instructions.
 pub(crate) fn split_managed(prompt: &str) -> (Option<&'static str>, &str) {
-    for managed in [
-        managed_v9(),
-        managed_v8(),
-        managed_v7(),
-        managed_v6(),
-        managed_v5(),
-        managed_v4(),
-        managed_v3(),
-        managed_v2(),
-        GITHUB_API_V1,
-    ] {
+    let variants = managed_guidance().iter().flat_map(|entry| {
+        [
+            entry.public_source_with_managed_proxy.as_str(),
+            entry.public_source_with_discovery.as_str(),
+            entry.public_source_with_identity.as_str(),
+            entry.public_source.as_str(),
+            entry.existing,
+        ]
+    });
+    for managed in variants.chain([managed_v2(), GITHUB_API_V1]) {
         if prompt == managed {
             return (Some(managed), "");
         }
@@ -179,17 +291,7 @@ impl layer2_core::sandbox::AgentInstructionPolicy for ManagedInstructionPolicy {
     fn pinned_managed_guidance(&self, agent: &layer2_core::sandbox::Agent) -> Option<&'static str> {
         split_managed(&agent.profile.content.system_prompt)
             .0
-            .filter(|managed| {
-                [
-                    managed_v4(),
-                    managed_v5(),
-                    managed_v6(),
-                    managed_v7(),
-                    managed_v9(),
-                    managed_v8(),
-                ]
-                .contains(managed)
-            })
+            .filter(|managed| prepared_revision(managed).is_some() && *managed != managed_v3())
     }
 }
 
@@ -220,19 +322,11 @@ pub(super) fn provisioning_request(
     request
 }
 
-/// Historical preparation had no instructions; newer releases pin deployment-managed
-/// guidance revisions v3..=v9.
 pub(crate) fn is_prepared_prompt(prompt: &str) -> bool {
     prompt.is_empty()
         || prompt == GITHUB_API_V1
         || prompt == managed_v2()
-        || prompt == managed_v3()
-        || prompt == managed_v4()
-        || prompt == managed_v5()
-        || prompt == managed_v6()
-        || prompt == managed_v7()
-        || prompt == managed_v8()
-        || prompt == managed_v9()
+        || prepared_revision(prompt).is_some()
 }
 
 #[cfg(test)]
