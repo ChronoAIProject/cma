@@ -12,6 +12,7 @@ import { ConnectionWizardContent } from './ConnectionWizardContent';
 import {
   connectionClient,
   connectionUrl,
+  isTerminalConnectionFailure,
   subscriptionService,
   type ConnectionClient,
   type ConnectionReport,
@@ -22,7 +23,6 @@ import { needsManualGitHubRepair } from './RepositoryConnectionRepair';
 import { rememberSameTabReturn } from './sameTabReturn';
 import { POLL_MS, type useConnectionRetry } from './connectionRetry';
 import type { WizardProps } from './ConnectionWizard.types';
-import './Connections.css';
 
 export function ConnectionWizardSequence({
   retryFloor,
@@ -36,7 +36,7 @@ export function ConnectionWizardSequence({
   repositoryRecovery = false,
   presentation = 'inline',
   dialogTitle = 'Connect required services',
-  description = 'Connect the accounts this sandbox needs. CMA verifies each connection automatically, then continues opening your Sandbox.',
+  description = 'Connect the accounts this Sandbox needs. CMA verifies each connection automatically, then continues opening your Sandbox.',
   client = connectionClient,
   read,
 }: WizardProps & {
@@ -61,6 +61,7 @@ export function ConnectionWizardSequence({
   const busy = startSession.isPending || authorizeService.isPending;
   const [blocked, setBlocked] = useState(false);
   const [error, setError] = useState<string>();
+  const [terminalError, setTerminalError] = useState(false);
   const [done, setDone] = useState(false);
   const popup = useRef<Window | null>(null);
   const live = useRef(false);
@@ -278,6 +279,7 @@ export function ConnectionWizardSequence({
         }
         failures = 0;
         setError(undefined);
+        setTerminalError(false);
         setReport(result);
         const current = attempt.current ?? intentRecovery.pending;
         if (current !== undefined) {
@@ -340,9 +342,16 @@ export function ConnectionWizardSequence({
           timer = setTimeout(() => void poll(), POLL_MS);
           return;
         }
+        if (isTerminalConnectionFailure(cause)) {
+          setReport(undefined);
+          setTerminalError(true);
+          setError(cause instanceof Error ? cause.message : 'This Sandbox is no longer available.');
+          return;
+        }
         if (recoveryEnabled) setReport(undefined);
         failures += 1;
         retryFloor.record(cause);
+        setTerminalError(false);
         setError(
           cause instanceof Error
             ? cause.message
@@ -469,6 +478,7 @@ export function ConnectionWizardSequence({
         sameTabUrl,
         continueInSameTab,
         error,
+        terminalError,
         done,
         forceSubscription,
         description,
