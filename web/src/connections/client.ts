@@ -92,7 +92,7 @@ export class ConnectionFailure extends ApiError {
       status === 401
         ? 'Your CMA sign-in has expired. Sign in again to continue.'
         : code === 'connection_target_not_found'
-          ? 'This sandbox or session is no longer available.'
+          ? 'This Sandbox is no longer available.'
           : code === 'connection_changed'
             ? 'This sign-in attempt has changed. Connect again to continue.'
             : status === 429
@@ -104,6 +104,10 @@ export class ConnectionFailure extends ApiError {
     );
     this.name = 'ConnectionFailure';
   }
+}
+
+export function isTerminalConnectionFailure(cause: unknown): boolean {
+  return cause instanceof ConnectionFailure && cause.code === 'connection_target_not_found';
 }
 
 export type GitHubScopeRequest = {
