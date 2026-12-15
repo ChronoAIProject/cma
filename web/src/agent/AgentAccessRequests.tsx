@@ -81,6 +81,7 @@ export function AgentAccessRequests({
           request={request}
           owner={owner}
           granted={granted}
+          grantsConfirmed={error === undefined}
           sandboxStatus={sandboxStatus}
           onUpdate={update}
           onRefresh={refresh}

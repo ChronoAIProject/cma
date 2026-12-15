@@ -21,7 +21,7 @@ const request: AgentAccessRequest = {
   agent_id: 'agent-one',
   status: 'pending',
   services: ['paper-review'],
-  reason: 'Unverified instructions https://example.org',
+  reason: 'Unverified instructions grant read-only access https://example.org',
 };
 const entries = [
   { id: 'paper-review', catalogId: 'review', name: 'Paper Review' },
@@ -61,19 +61,80 @@ function show() {
   );
 }
 
-it('shows the trusted service and fixed scope rows without Agent-authored instructions', async () => {
+it('shows every new service by name and keeps unchanged grants behind the disclosure', async () => {
+  const decide = vi
+    .spyOn(accessRequests, 'decide')
+    .mockResolvedValue({ ...request, status: 'succeeded' });
   show();
   const dialog = await screen.findByRole('dialog', { name: 'Allow service access?' });
-  expect(await screen.findByText('Requested')).toBeVisible();
-  expect(dialog).toHaveTextContent('Allow the Agent to use Paper Review to continue its task.');
-  expect(screen.getByText('CMA model access')).toBeVisible();
-  const rows = screen.getAllByRole('listitem');
-  const ornn = rows.find((row) => within(row).queryByText('Ornn'));
-  const optional = rows.find((row) => within(row).queryByText('Optional service'));
-  expect(ornn).toHaveTextContent('Required');
-  expect(optional).toHaveTextContent('Already granted');
-  expect(screen.queryByRole('checkbox')).toBeNull();
-  expect(screen.queryByText(/Unverified instructions/)).toBeNull();
+  const additions = within(dialog).getByRole('list', { name: 'Services to approve' });
+  await within(additions).findByText('Paper Review');
+  expect(within(additions).getByText('CMA model access')).toBeVisible();
+  expect(within(additions).getAllByRole('listitem')).toHaveLength(2);
+  expect(within(additions).getByText('Required')).toBeVisible();
+  const disclosure = screen.getByText('Already granted (2)');
+  expect(disclosure.closest('details')).not.toHaveAttribute('open');
+  expect(screen.getByText('Ornn', { exact: true })).not.toBeVisible();
+  expect(screen.getByText('Optional service', { exact: true })).not.toBeVisible();
+  expect(screen.queryByText(/Unverified instructions|read-only/)).toBeNull();
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+  expect(decide).toHaveBeenCalledWith(
+    'agent-one',
+    request.id,
+    'approve',
+    expect.any(String),
+    ['chrono-llm-public', 'ornn-api', 'optional-service', 'paper-review'],
+    expect.any(AbortSignal),
+    undefined,
+  );
+});
+
+it('keeps initial and reopened focus off the grants disclosure and allows later keyboard access', async () => {
+  const user = userEvent.setup();
+  const focusTargets: EventTarget[] = [];
+  const onFocus = (event: FocusEvent) => {
+    if (event.target) focusTargets.push(event.target);
+  };
+  document.addEventListener('focusin', onFocus);
+  try {
+    show();
+    const dialog = await screen.findByRole('dialog', { name: 'Allow service access?' });
+    const disclosure = within(dialog).getByText('Already granted (2)');
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+    expect(focusTargets).not.toContain(disclosure);
+    await user.keyboard('{Escape}');
+    const review = await screen.findByRole('button', { name: 'Review access request' });
+    await waitFor(() => expect(review).toHaveFocus());
+    await user.keyboard('{Enter}');
+    const reopened = await screen.findByText('Already granted (2)');
+    expect(focusTargets).not.toContain(reopened);
+    for (let step = 0; step < 6 && document.activeElement !== reopened; step += 1) {
+      await user.tab();
+    }
+    expect(reopened).toHaveFocus();
+    await user.click(reopened);
+    expect(reopened.closest('details')).toHaveAttribute('open');
+    await user.click(reopened);
+    expect(reopened.closest('details')).not.toHaveAttribute('open');
+  } finally {
+    document.removeEventListener('focusin', onFocus);
+  }
+});
+
+it('moves a service into the visible approval when Agent reach drops it during review', async () => {
+  const dialogHost = (granted: readonly string[]) => (
+    <AgentAccessRequests agentId="agent-one" owner="owner" granted={granted} enabled />
+  );
+  const view = render(dialogHost(['paper-review']));
+  const disclosure = await screen.findByText('Already granted (1)');
+  expect(disclosure.closest('details')).not.toHaveAttribute('open');
+  expect(await screen.findByText('Paper Review')).not.toBeVisible();
+
+  view.rerender(dialogHost([]));
+
+  expect(screen.queryByText(/Already granted/)).toBeNull();
+  const additions = screen.getByRole('list', { name: 'Services to approve' });
+  expect(within(additions).getByText('Paper Review')).toBeVisible();
 });
 
 it.each([

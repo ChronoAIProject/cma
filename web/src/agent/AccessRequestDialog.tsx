@@ -9,7 +9,7 @@ import { canSelectGitHubGrant } from '../connections/githubConnectionPresenter';
 import { useGithubConnectionReport } from '../connections/useGithubConnectionReport';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
-import { ScopePicker } from './ScopePicker';
+import { ServicePicker } from '../profiles/pickers/ServicePicker';
 import { REQUIRED_AGENT_SCOPES } from './requiredScopes';
 import {
   AgentAccessError,
@@ -20,14 +20,19 @@ import {
 import { loadAccessDecision, saveAccessDecision } from './accessDecisionStorage';
 import type { SandboxStatus } from '../api/types';
 import { useScopeConnections } from './scopeConnections';
-import { AccessRequestPresentation, type AccessReview } from './AccessRequestPresentation';
-import { accessServiceRows, catalogDecision } from './accessPresentation';
+import {
+  AccessRequestPresentation,
+  AccessScopeReview,
+  type AccessReview,
+} from './AccessRequestPresentation';
+import { accessServiceScope, catalogDecision } from './accessPresentation';
 
 export function AccessRequestDialog({
   open,
   request,
   owner,
   granted,
+  grantsConfirmed = true,
   sandboxStatus,
   onUpdate,
   onRefresh,
@@ -38,6 +43,7 @@ export function AccessRequestDialog({
   readonly request: AgentAccessRequest;
   readonly owner?: string;
   readonly granted: readonly string[];
+  readonly grantsConfirmed?: boolean;
   readonly sandboxStatus?: SandboxStatus;
   readonly onUpdate: (request: AgentAccessRequest) => void;
   readonly onRefresh: () => void;
@@ -47,8 +53,14 @@ export function AccessRequestDialog({
   const [saved, setSaved] = useState(() => loadAccessDecision(owner, request.agent_id, request.id));
   const [storageFailed, setStorageFailed] = useState(false);
   const intent = saved.intent;
-  const [services, setServices] = useState<readonly string[]>(
-    intent?.services ?? [...new Set([...REQUIRED_AGENT_SCOPES, ...granted, ...request.services])],
+  const [extras, setExtras] = useState<readonly string[]>([]);
+  const fixedServices = useMemo(
+    () => [...new Set([...REQUIRED_AGENT_SCOPES, ...granted, ...request.services])],
+    [granted, request.services],
+  );
+  const services = useMemo(
+    () => intent?.services ?? [...new Set([...fixedServices, ...extras])],
+    [intent, fixedServices, extras],
   );
   const [error, setError] = useState<string>();
   const active = useRef(false);
@@ -61,14 +73,21 @@ export function AccessRequestDialog({
   const approval = request.github_approval;
   const source = useProfileViewsClient()?.authoring;
   const catalog = usePickerServices(
-    open && source?.listRequestableServices && request.status === 'pending' ? source : undefined,
+    open && request.status === 'pending' ? source : undefined,
     'requestable',
     request.agent_id,
   );
   const listing = source?.listRequestableServices
     ? catalogDecision(catalog.catalog, request, granted)
     : 'unsupported';
+  const scope = accessServiceScope({
+    proposed: services,
+    confirmedGrants: grantsConfirmed ? granted : [],
+    catalog: catalog.data,
+    reviewGithubConnection: approval !== undefined,
+  });
   const catalogAllowsApproval = listing === 'listed' || listing === 'unsupported';
+  const scopeAllowsApproval = catalogAllowsApproval && !scope.unnamedAddition;
   const [approvedGithubId, setApprovedGithubId] = useState<string>();
   const decisionGithubId = intent?.githubConnection?.user_service_id;
   const applying = request.status === 'connecting' || request.status === 'applying';
@@ -102,7 +121,7 @@ export function AccessRequestDialog({
     request.agent_id,
     owner,
     approval ? services.filter((service) => service !== 'api-github') : services,
-    open && request.status === 'pending' && !intent && catalogAllowsApproval,
+    open && request.status === 'pending' && !intent && scopeAllowsApproval,
   );
   const connectionTargetId =
     request.status === 'connecting' || request.status === 'applying'
@@ -116,7 +135,7 @@ export function AccessRequestDialog({
       request.status !== 'pending' ||
       (action === 'approve' &&
         !intent &&
-        (!catalogAllowsApproval ||
+        (!scopeAllowsApproval ||
           awaitingCurrentBinding ||
           !preflight.ready ||
           (approval && !selectedGithub)))
@@ -228,7 +247,8 @@ export function AccessRequestDialog({
     let review: AccessReview;
     if (saved.error || storageFailed) review = { kind: 'storage' };
     else if (intent) review = { kind: pending ? 'saving' : 'uncertain', choice: intent.action };
-    else if (listing === 'unlisted') review = { kind: 'unlisted' };
+    else if (listing === 'unlisted' || (listing === 'listed' && scope.unnamedAddition))
+      review = { kind: 'unlisted' };
     else if (listing === 'unavailable' || preflight.error) review = { kind: 'unavailable' };
     else if (listing === 'checking' || preflight.checking) review = { kind: 'checking' };
     else if (preflight.needsConnection) review = { kind: 'connect' };
@@ -236,7 +256,7 @@ export function AccessRequestDialog({
     return (
       <AccessRequestPresentation
         review={review}
-        rows={accessServiceRows(request, granted, catalog.catalog)}
+        scope={scope}
         onClose={onClose}
         getReturnFocus={getReturnFocus}
         onConnect={() => setPreparingConnections(true)}
@@ -251,6 +271,9 @@ export function AccessRequestDialog({
       title="Agent key access"
       onClose={onClose}
       dismissible={!pending}
+      focusHeadingOnOpen={pending}
+      recoverFocusOnContentChange
+      getReturnFocus={getReturnFocus}
       footer={
         request.status === 'pending' ? (
           <>
@@ -266,7 +289,8 @@ export function AccessRequestDialog({
                 pending ||
                 !!saved.error ||
                 (!intent &&
-                  (awaitingCurrentBinding ||
+                  (!scopeAllowsApproval ||
+                    awaitingCurrentBinding ||
                     !preflight.ready ||
                     (approval !== undefined && !selectedGithub)))
               }
@@ -357,23 +381,31 @@ export function AccessRequestDialog({
         </>
       ) : null}
       {request.status === 'pending' ? (
-        <ScopePicker
-          value={services}
-          onChange={(value) => {
-            setSelection(undefined);
-            setServices(value);
-          }}
-          fixed={granted}
-          requested={request.services}
-          disabled={pending || !!intent || !!saved.error}
-        />
-      ) : (
-        <ul>
-          {services.map((service) => (
-            <li key={service}>{service}</li>
-          ))}
-        </ul>
-      )}
+        <>
+          <AccessScopeReview scope={scope} />
+          {scope.unnamedAddition && !catalog.loading ? (
+            <p role="status">Service names could not be verified.</p>
+          ) : null}
+          {intent || saved.error ? null : (
+            <details>
+              <summary>Add services</summary>
+              <ServicePicker
+                catalog={source}
+                catalogView="requestable"
+                catalogScope={request.agent_id}
+                excluded={fixedServices}
+                value={extras.filter((id) => !fixedServices.includes(id))}
+                onChange={(value) => {
+                  setSelection(undefined);
+                  setExtras(value);
+                }}
+                help="Choose additional services for this task."
+                disabled={pending}
+              />
+            </details>
+          )}
+        </>
+      ) : null}
       {request.status === 'connecting' || request.status === 'applying' ? (
         <AsyncStatus as="p" live="polite">
           {sandboxStatus === 'paused'

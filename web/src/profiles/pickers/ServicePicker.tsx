@@ -20,6 +20,7 @@ export function ServicePicker({
   value,
   onChange,
   disabled,
+  excluded = [],
   fixed = [],
   granted = [],
   scopeHelp,
@@ -33,6 +34,7 @@ export function ServicePicker({
   readonly disabled: boolean;
   readonly help?: string;
   readonly scopeHelp?: string;
+  readonly excluded?: readonly string[];
   readonly fixed?: readonly { readonly id: string; readonly reason: string }[];
   readonly granted?: readonly string[];
 }) {
@@ -51,7 +53,7 @@ export function ServicePicker({
   const error = services.error === null ? undefined : catalogFailure(services.error);
   const unavailable = catalog === undefined || services.loading || error !== undefined;
   const { catalogIds, hasSearchableServices, matchCount, visibleEntries } = projectServicePicker({
-    entries: services.data ?? [],
+    entries: services.data?.filter(({ id }) => !excluded.includes(id)) ?? [],
     fixed,
     selected: value,
     search: searchTerm,

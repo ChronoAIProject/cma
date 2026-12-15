@@ -1,4 +1,12 @@
-import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
@@ -142,15 +150,23 @@ it('opens only a durable request, keeps required scopes fixed, and submits only 
     ),
   ).toBeVisible();
   expect(decide).not.toHaveBeenCalled();
-  for (const scope of ['chrono-llm-public', 'ornn-api']) {
-    expect(screen.getByRole('checkbox', { name: `${scope} Required` })).toBeChecked();
-    expect(screen.getByRole('checkbox', { name: `${scope} Required` })).toBeDisabled();
-  }
+  await userEvent.click(screen.getByText('Already granted (2)'));
+  const granted = within(screen.getByRole('list', { name: 'Already granted services' }));
+  expect(granted.getByText('CMA model access')).toBeVisible();
+  expect(granted.getByText('Ornn')).toBeVisible();
+  await userEvent.click(screen.getByText('Add services'));
   await screen.findByText('Search to find services.');
+  expect(screen.queryByRole('checkbox', { name: /model access|Ornn|GitHub/i })).toBeNull();
   await userEvent.type(screen.getByRole('textbox', { name: 'Search services' }), 'Storage');
   await userEvent.click(await screen.findByRole('checkbox', { name: 'Storage' }));
+  await userEvent.click(screen.getByText('Add services'));
+  const additions = within(screen.getByRole('list', { name: 'Services to approve' }));
+  expect(additions.getByText('GitHub')).toBeVisible();
+  expect(additions.getByText('Storage')).toBeVisible();
   vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, status: 'applying' }]);
-  await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+  const approve = screen.getByRole('button', { name: 'Approve' });
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.click(approve);
   await screen.findByText(/Verifying the updated Agent key/);
   expect(decide).toHaveBeenCalledWith(
     'agent-one',
@@ -161,6 +177,18 @@ it('opens only a durable request, keeps required scopes fixed, and submits only 
     expect.any(AbortSignal),
     undefined,
   );
+});
+
+it('blocks approval when the legacy catalog cannot name a proposed addition', async () => {
+  const decide = vi.spyOn(accessRequests, 'decide');
+  catalog.listServices.mockResolvedValue([{ id: 'storage', name: 'Storage' }]);
+  show();
+  await screen.findByText('Service names could not be verified.');
+  const approve = screen.getByRole('button', { name: 'Approve' });
+  expect(approve).toBeDisabled();
+  await userEvent.click(approve);
+  expect(decide).not.toHaveBeenCalled();
+  expect(screen.queryByText('api-github', { exact: true })).toBeNull();
 });
 
 it('opens owner-scoped GitHub connection management without submitting an approval', async () => {
@@ -225,12 +253,14 @@ it('retains the exact approval after a lost response and locks edits during reco
     .mockResolvedValue({ ...request, status: 'applying' });
   const first = show();
   await screen.findByRole('dialog');
-  await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+  const approve = screen.getByRole('button', { name: 'Approve' });
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.click(approve);
   await screen.findByText('Lost approval response');
   first.unmount();
   show();
   await screen.findByRole('button', { name: 'Retry access decision' });
-  expect(await screen.findByRole('checkbox', { name: 'api-github Requested' })).toBeDisabled();
+  expect(screen.queryByText('Add services')).toBeNull();
   await userEvent.click(screen.getByRole('button', { name: 'Retry access decision' }));
   await waitFor(() => expect(decide).toHaveBeenCalledTimes(2));
   expect(decide.mock.calls[1]?.slice(0, 5)).toEqual(decide.mock.calls[0]?.slice(0, 5));
@@ -285,12 +315,16 @@ it('never displays another Agent’s access request', async () => {
 });
 it('refuses oversized additive approval before saving an unchangeable decision', async () => {
   const decide = vi.spyOn(accessRequests, 'decide');
-  vi.mocked(accessRequests.list).mockResolvedValue([
-    { ...request, services: Array.from({ length: 31 }, (_, index) => `service-${index}`) },
-  ]);
+  const services = Array.from({ length: 31 }, (_, index) => `service-${index}`);
+  catalog.listServices.mockResolvedValue(
+    services.map((id, index) => ({ id, name: `Tool ${index + 1}` })),
+  );
+  vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, services }]);
   show();
   await screen.findByRole('dialog');
-  await userEvent.click(screen.getByRole('button', { name: 'Approve' }));
+  const approve = screen.getByRole('button', { name: 'Approve' });
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.click(approve);
   await screen.findByText(
     'Choose up to 32 services. Existing Sandbox access must remain included.',
   );

@@ -1,29 +1,51 @@
 import { expect, it } from 'vitest';
-import { accessServiceRows } from './accessPresentation';
+import { accessServiceScope } from './accessPresentation';
 
-it('keeps mandatory services Required even when both are already in the grants', () => {
-  const rows = accessServiceRows(
-    {
-      id: 'request-one',
-      agent_id: 'agent-one',
-      status: 'pending',
-      reason: 'Fixture proposal',
-      services: ['new-service'],
-    },
-    ['ornn-api', 'optional-service', 'chrono-llm-public'],
-    {
-      kind: 'complete',
-      items: [
-        { id: 'new-service', catalogId: 'new', name: 'New service' },
-        { id: 'optional-service', catalogId: 'optional', name: 'Optional service' },
-      ],
-    },
-  );
+const entries = [
+  { id: 'api-github', catalogId: 'github', name: 'GitHub' },
+  { id: 'calendar', catalogId: 'calendar', name: 'Calendar' },
+  { id: 'dropbox', catalogId: 'dropbox', name: 'Dropbox' },
+  { id: 'storage', catalogId: 'storage', name: 'Storage' },
+];
 
-  expect(rows).toEqual([
-    { id: 'new-service', label: 'New service', state: 'Requested' },
-    { id: 'chrono-llm-public', label: 'CMA model access', state: 'Required' },
+it('shows all additions and collapses only unique unchanged grants', () => {
+  const scope = accessServiceScope({
+    proposed: ['calendar', 'ornn-api', 'dropbox', 'calendar', 'storage'],
+    confirmedGrants: ['calendar'],
+    reviewGithubConnection: false,
+    catalog: entries,
+  });
+
+  expect(scope.additions).toEqual([
     { id: 'ornn-api', label: 'Ornn', state: 'Required' },
-    { id: 'optional-service', label: 'Optional service', state: 'Already granted' },
+    { id: 'dropbox', label: 'Dropbox', state: 'Requested' },
+    { id: 'storage', label: 'Storage', state: 'Requested' },
   ]);
+  expect(scope.unchanged).toEqual([
+    { id: 'calendar', label: 'Calendar', state: 'Already granted' },
+  ]);
+  expect(scope.unnamedAddition).toBe(false);
+});
+
+it('shows GitHub outside unchanged grants when its connection needs approval', () => {
+  const scope = accessServiceScope({
+    proposed: ['api-github', 'calendar'],
+    confirmedGrants: ['api-github', 'calendar'],
+    reviewGithubConnection: true,
+    catalog: entries,
+  });
+  expect(scope.additions.map(({ label }) => label)).toEqual(['GitHub']);
+  expect(scope.unchanged.map(({ label }) => label)).toEqual(['Calendar']);
+});
+
+it('keeps the scope visible without confirmed reach and identifies unnamed additions', () => {
+  const scope = accessServiceScope({
+    proposed: ['calendar', 'unknown-service'],
+    confirmedGrants: [],
+    reviewGithubConnection: false,
+    catalog: entries,
+  });
+  expect(scope.additions.map(({ label }) => label)).toEqual(['Calendar', 'Service unavailable']);
+  expect(scope.unchanged).toEqual([]);
+  expect(scope.unnamedAddition).toBe(true);
 });
