@@ -14,8 +14,14 @@ export async function observeAgentOpening(page: Page, savedDraft?: string) {
       };
       const visible = (element: Element) => {
         const { width, height } = element.getBoundingClientRect();
-        return width > 0 && height > 0 && getComputedStyle(element).visibility === 'visible';
+        return (
+          width > 0 &&
+          height > 0 &&
+          element.checkVisibility({ opacityProperty: true, visibilityProperty: true })
+        );
       };
+      const enabled = (control: Element) =>
+        !control.matches(':disabled') && !control.closest('[aria-disabled="true"]');
       const observe = () => {
         if (scheduled) return;
         scheduled = true;
@@ -26,11 +32,11 @@ export async function observeAgentOpening(page: Page, savedDraft?: string) {
             const editor = surface?.querySelector<HTMLTextAreaElement>('textarea');
             if (!surface || !editor) return;
             mark('meaningfulPaint');
-            if (!editor.disabled) mark('editorEnabled');
+            if (enabled(editor)) mark('editorEnabled');
             const send = surface.querySelector<HTMLButtonElement>(
               'button[aria-label="Send message"]',
             );
-            if (send && !send.disabled) mark('inputReady');
+            if (send && enabled(send)) mark('inputReady');
             if (surface.textContent?.includes('Previous recorded answer')) {
               mark('content');
               const notice = surface.querySelector('.agent-surface__history-notice');
@@ -44,15 +50,19 @@ export async function observeAgentOpening(page: Page, savedDraft?: string) {
                 performance.getEntriesByName(prefix + 'start', 'mark').length > 0 &&
                 !notice &&
                 send &&
-                !send.disabled &&
-                !editor.disabled &&
+                enabled(send) &&
+                enabled(editor) &&
                 !editor.readOnly &&
                 editor.value === savedDraft &&
                 visible(editor) &&
                 visible(send) &&
-                Array.from(surface.querySelectorAll('[data-message-key]')).some(
-                  (message) =>
-                    message.textContent?.includes('Previous recorded answer') && visible(message),
+                Array.from(
+                  surface.querySelectorAll<HTMLParagraphElement>(
+                    '[data-message-key] .agent-content p',
+                  ),
+                ).some(
+                  (answer) =>
+                    visible(answer) && answer.innerText.trim() === 'Previous recorded answer',
                 ) &&
                 performance.getEntriesByName(renderedReadinessMark, 'mark').length === 0
               ) {

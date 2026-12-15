@@ -14,6 +14,52 @@ const firstTextSendEnabled = process.env.CMA_OPEN_FIRST_TEXT_SEND === '1';
 const openingBudgetMs = 1000;
 const savedOpeningDraft = 'Saved opening measurement draft';
 
+for (const blocker of ['hidden answer', 'aria-disabled Send', 'disabled fieldset'] as const) {
+  test(`LOCAL opening readiness waits for ${blocker}`, async ({ page }) => {
+    const answer = `<p ${blocker === 'hidden answer' ? 'hidden data-opening-blocker' : ''}>
+      Previous recorded answer</p>`;
+    const editor = `<textarea aria-label="Message">${savedOpeningDraft}</textarea>`;
+    const send = '<button aria-label="Send message">Send</button>';
+    await observeAgentOpening(page, savedOpeningDraft);
+    await page.route('**/opening-readiness-fixture', (route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: `<!doctype html>
+          <a href="/agents/agt_contract">Open Agent</a>
+          <main class="agent-surface" hidden>
+            <article data-message-key="answer">
+              <span>Assistant</span>
+              <div class="agent-content">${answer}</div>
+            </article>
+            ${blocker === 'disabled fieldset' ? `<fieldset disabled data-opening-blocker>${editor}</fieldset>` : editor}
+            ${blocker === 'aria-disabled Send' ? `<div aria-disabled="true" data-opening-blocker>${send}</div>` : send}
+          </main>`,
+      }),
+    );
+    await page.goto('/opening-readiness-fixture');
+    await page.getByRole('link', { name: 'Open Agent' }).evaluate((link, delay) => {
+      if (!(link instanceof HTMLAnchorElement)) throw new Error('Missing Agent opener link');
+      const surface = document.querySelector<HTMLElement>('.agent-surface');
+      const blocked = surface?.querySelector('[data-opening-blocker]');
+      if (!surface || !blocked) throw new Error('Incomplete readiness fixture');
+      link.addEventListener('click', (event) => event.preventDefault(), { once: true });
+      link.click();
+      surface.hidden = false;
+      setTimeout(() => {
+        blocked.removeAttribute('hidden');
+        blocked.removeAttribute('aria-disabled');
+        blocked.removeAttribute('disabled');
+      }, delay);
+    }, openingBudgetMs + 200);
+    await page.waitForFunction(
+      (mark) => performance.getEntriesByName(mark, 'mark').length > 0,
+      renderedReadinessMark,
+    );
+    const { renderedReady } = await agentOpeningTimings(page);
+    expect(renderedReady, `Readiness must wait for ${blocker}`).toBeGreaterThan(openingBudgetMs);
+  });
+}
+
 for (const mode of [
   'cold',
   'list',
