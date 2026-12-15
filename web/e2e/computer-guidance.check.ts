@@ -9,24 +9,20 @@ test('LOCAL the mobile Agent computer opens only when requested', async ({ page,
     await fixture.route(page, baseURL!);
     await page.goto('/agents/agt_contract');
 
-    const opener = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+    const opener = page.getByRole('button', { name: 'Show Agent files', exact: true });
     const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
-    await expect(opener).toHaveAttribute('aria-expanded', 'false');
+    await expect(opener).toBeVisible();
     await expect(computer).toBeHidden();
 
     await opener.press('Enter');
     await expect(computer).toBeVisible();
     const files = computer.getByRole('tab', { name: 'Files', exact: true });
-    const screen = computer.getByRole('tab', { name: 'Screen', exact: true });
-    await expect(screen).toHaveAttribute('aria-selected', 'true');
-    await files.click();
     await expect(files).toHaveAttribute('aria-selected', 'true');
-    await screen.click();
-    await expect(screen).toHaveAttribute('aria-selected', 'true');
+    await expect(computer.getByRole('tab', { name: 'Screen' })).toHaveCount(0);
 
     await computer.getByRole('button', { name: 'Close computer', exact: true }).click();
     await expect(computer).toBeHidden();
-    await expect(opener).toHaveAttribute('aria-expanded', 'false');
+    await expect(opener).toBeFocused();
     await page.getByRole('button', { name: 'Show navigation' }).press('Enter');
     await expect(page.getByRole('button', { name: /Account menu for/ })).toBeVisible();
     expect(fixture.writes).toEqual([]);
@@ -106,44 +102,11 @@ for (const width of [390, 1600]) {
       await expect(composer).toBeEnabled();
       await composer.fill('Keep this unsent conversation draft');
       await expect(page.getByRole('button', { name: 'Send message', exact: true })).toBeEnabled();
-      const entry = page.getByRole('button', { name: 'Show Agent computer', exact: true });
+      const entry = page.getByRole('button', { name: 'Show Agent files', exact: true });
       await entry.click();
       const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
-      await computer.getByRole('tab', { name: 'Screen', exact: true }).click();
-      const screen = computer.getByRole('tabpanel', { name: 'Screen', exact: true });
-      await expect(screen.getByText('Live screen is not enabled', { exact: true })).toBeVisible();
-      await expect(
-        page
-          .locator('[data-live-announcer] [aria-live="polite"]')
-          .getByText('Live screen is not enabled', { exact: true })
-          .last(),
-      ).toBeAttached();
-      await expect(screen).toContainText(
-        'This service does not currently allow you to enable a live screen for this environment.',
-      );
-      await expect(screen).toContainText('You can continue the conversation');
-      await expect(computer.getByRole('button', { name: 'Reconnect', exact: true })).toHaveCount(0);
-      await expect(computer.getByRole('button', { name: 'Enable browser' })).toHaveCount(0);
-      const help = screen.getByRole('button', { name: 'About Computer tools', exact: true });
-      await screen.getByRole('button', { name: 'Back to conversation' }).focus();
-      await page.keyboard.press('Tab');
-      await expect(help).toBeFocused();
-      await page.keyboard.press('Enter');
+      await expect(computer.getByRole('tab', { name: 'Screen' })).toHaveCount(0);
       const dialog = page.getByRole('dialog', { name: 'About Computer tools', exact: true });
-      await expect(dialog).toBeVisible();
-      await expect(dialog).toContainText('cannot enable a tool that this service does not allow');
-      await expect(dialog).toContainText('Screen and file access are separate capabilities');
-      await page.keyboard.press('Escape');
-      await expect(dialog).toBeHidden();
-      await expect(computer).toBeVisible();
-      await expect(help).toBeFocused();
-      await page.screenshot({ path: info.outputPath(`screen-guidance-${width}.png`) });
-      await screen.getByRole('button', { name: 'Back to conversation' }).click();
-      await expect(computer).toBeHidden();
-      await expect(composer).toBeFocused();
-      await expect(composer).toHaveValue('Keep this unsent conversation draft');
-      await entry.click();
-      await computer.getByRole('tab', { name: 'Files', exact: true }).click();
       const files = computer.getByRole('tabpanel', { name: 'Files', exact: true });
       const fileNotice = 'File browsing is not available for this environment.';
       await expect(files.getByText(fileNotice, { exact: true })).toBeVisible();
@@ -159,6 +122,9 @@ for (const width of [390, 1600]) {
       await filesHelp.focus();
       await page.keyboard.press('Enter');
       await expect(dialog).toBeVisible();
+      await expect(dialog).toContainText(
+        'Live screen and browser controls require a Desktop Sandbox. Start or switch to a Desktop Sandbox.',
+      );
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
       await expect(computer).toBeVisible();
@@ -169,13 +135,14 @@ for (const width of [390, 1600]) {
       await expect(composer).toBeFocused();
       await expect(composer).toHaveValue('Keep this unsent conversation draft');
       await entry.click();
-      await computer.getByRole('tab', { name: 'Screen', exact: true }).click();
-      await help.click();
+      await filesHelp.click();
       await dialog.getByRole('link', { name: 'Guide to environments and Computer tools' }).click();
       await expect(
         page.getByRole('heading', { name: 'Environments and capacity', exact: true }),
       ).toBeFocused();
-      await expect(page.getByRole('article')).toContainText('Reconnect cannot enable a capability');
+      await expect(page.getByRole('article')).toContainText(
+        'Live screen and browser controls require a Desktop Sandbox. Start or switch to a Desktop Sandbox.',
+      );
       await page.goBack();
       await expect(composer).toHaveValue('Keep this unsent conversation draft');
       await expect(composer).toBeEnabled();
@@ -233,17 +200,17 @@ for (const width of [390, 1600]) {
                 policy_revision: 1,
                 runtime_incarnation: 'b'.repeat(64),
                 revalidate_at: null,
-                files: {
-                  state: 'available',
-                  reason: 'authorized_mounted_home',
-                  scope: 'mounted_home',
-                  writable: true,
-                },
-                operation_output: unsupported,
-                browser:
+                files:
                   reads === 1
-                    ? unavailable
-                    : { ...unavailable, state: 'not_enabled', reason: 'browser_disabled' },
+                    ? { ...unavailable, scope: 'mounted_home' }
+                    : {
+                        ...unavailable,
+                        state: 'not_enabled',
+                        reason: 'file_access_disabled',
+                        scope: 'mounted_home',
+                      },
+                operation_output: unsupported,
+                browser: unsupported,
                 replay: unsupported,
                 control: unsupported,
               },
@@ -254,49 +221,51 @@ for (const width of [390, 1600]) {
           route.fulfill({ json: { path: '', entries: [] } }),
         );
         await page.goto('/agents/agt_contract');
-        await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+        await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
         const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
-        const screenTab = computer.getByRole('tab', { name: 'Screen', exact: true });
-        const screen = computer.getByRole('tabpanel', { name: 'Screen', exact: true });
-        const status = screen.getByRole('status');
-        await expect(status).toHaveCount(1);
+        const filesTab = computer.getByRole('tab', { name: 'Files', exact: true });
+        const screen = computer.getByRole('tabpanel', { name: 'Files', exact: true });
         await expect(
-          status.getByText('Live screen is temporarily unavailable.', { exact: true }),
+          screen.getByText('We couldn’t check file availability.', { exact: true }),
         ).toBeVisible();
-        const retry = status.getByRole('button', { name: 'Try again', exact: true });
+        const retry = screen.getByRole('button', { name: 'Try again', exact: true });
         await expect(computer.getByRole('button', { name: 'Try again', exact: true })).toHaveCount(
           1,
         );
         await expect(computer.getByRole('button', { name: 'Reconnect', exact: true })).toHaveCount(
           0,
         );
-        await screenTab.focus();
-        await page.keyboard.press('Tab');
+        await filesTab.focus();
         await page.keyboard.press('Tab');
         await expect(computer.getByRole('button', { name: 'Close computer' })).toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(
+          screen.getByRole('button', { name: 'Close files', exact: true }),
+        ).toBeFocused();
         await page.keyboard.press('Tab');
         await expect(retry).toBeFocused();
         await page.evaluate(() => document.fonts.ready);
         await page.screenshot({
-          path: info.outputPath(`screen-recovery-${width}-${theme}.png`),
+          path: info.outputPath(`file-recovery-${width}-${theme}.png`),
           animations: 'disabled',
         });
         await page.keyboard.press('Enter');
-        await expect(screen.getByText('Live screen is not enabled', { exact: true })).toBeVisible();
+        await expect(
+          screen.getByText('File browsing is not available for this environment.', { exact: true }),
+        ).toBeVisible();
         await expect(
           page
             .locator('[data-live-announcer] [aria-live="polite"]')
-            .getByText('Live screen is not enabled', { exact: true })
+            .getByText('File browsing is not available for this environment.', { exact: true })
             .last(),
         ).toBeAttached();
         expect(reads).toBe(2);
-        await screenTab.focus();
-        await page.keyboard.press('ArrowRight');
-        const filesTab = computer.getByRole('tab', { name: 'Files', exact: true });
-        await expect(filesTab).toBeFocused();
+        await expect(computer.getByRole('tab', { name: 'Screen' })).toHaveCount(0);
         await expect(filesTab).toHaveAttribute('aria-selected', 'true');
         await expect(computer.getByRole('tabpanel', { name: 'Files', exact: true })).toBeVisible();
-        await expect(computer.getByRole('button', { name: 'New file', exact: true })).toBeVisible();
+        await expect(computer.getByRole('button', { name: 'New file', exact: true })).toHaveCount(
+          0,
+        );
         expect(fixture.writes).toEqual([]);
         expect(fixture.boundary.writes).toEqual([]);
         expect(fixture.boundary.unexpected).toEqual([]);

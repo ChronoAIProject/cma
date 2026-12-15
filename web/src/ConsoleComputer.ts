@@ -1,22 +1,24 @@
-import { useMemo } from 'react';
+import { useMemo, type RefObject } from 'react';
 import { AgentComputerObservation } from './agent/environment/observation';
-import type { AgentPanel } from './agent/AgentSidePanel';
+import { useAgentPanel } from './agent/useAgentPanel';
 import type { AgentDraft } from './agent/draft';
 import type { User } from './auth/types';
 import type { PrepareComputerReview } from './agent/environment/ComputerRecoveryActions';
 
-export function useConsoleComputerObservation(
+export function useConsoleComputer(
   { client, subject, agentId, authEpoch }: AgentComputerObservation['scope'],
-  setPanel: (panel: AgentPanel) => void,
-  openOperations: (opener?: HTMLButtonElement) => void,
+  surface: RefObject<HTMLElement | null>,
+  desktop: boolean,
 ) {
-  return useMemo(
+  const { setPanel, openOperations, ...panel } = useAgentPanel(subject, agentId, surface, desktop);
+  const computerObservation = useMemo(
     () =>
       new AgentComputerObservation({ client, subject, agentId, authEpoch }, openOperations, () =>
         setPanel(undefined),
       ),
     [client, subject, agentId, authEpoch, openOperations, setPanel],
   );
+  return { ...panel, setPanel, openOperations, computerObservation };
 }
 
 export function prepareComputerReview(

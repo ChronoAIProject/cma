@@ -92,6 +92,18 @@ function compare(key: string, scope: IntentScope, expected: Intent | undefined) 
   if (!same(read(key, scope), expected))
     throw new Error('The saved request changed. Reopen this page to recover it.');
 }
+export function lifecycleIntentKey(scope: IntentScope, intent: Intent) {
+  return intent.agentId ? lifecycleRecoveryKey(scope, bindingFor(intent)) : pendingKey(scope);
+}
+
+export function isCurrentLifecycleIntent(scope: IntentScope, intent: Intent) {
+  try {
+    compare(lifecycleIntentKey(scope, intent), scope, intent);
+    return true;
+  } catch {
+    return false;
+  }
+}
 function archive(scope: IntentScope, intent: Intent) {
   const key = lifecycleRecoveryKey(scope, bindingFor(intent));
   const existing = read(key, scope);
@@ -154,7 +166,7 @@ export function retainLifecycleIntent(
   beforeRemove?: () => void,
 ) {
   const pending = pendingKey(scope);
-  const key = expected?.agentId ? lifecycleRecoveryKey(scope, bindingFor(expected)) : pending;
+  const key = expected ? lifecycleIntentKey(scope, expected) : pending;
   compare(key, scope, expected);
   if (next) {
     parse(encode(next), scope);

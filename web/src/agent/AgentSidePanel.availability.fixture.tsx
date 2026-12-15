@@ -39,7 +39,7 @@ export function panel(
   client: ReturnType<typeof agentClient>,
   tab: AgentPanel | null = 'files',
   shared = false,
-  { viewerId = 'owner-a', agentId = 'agt_1', runtimeVersion = 'runtime-a' } = {},
+  { viewerId = 'owner-a', agentId = 'agt_1', runtimeVersion = 'runtime-a', desktop = false } = {},
 ) {
   const observation = new AgentComputerObservation({
     client,
@@ -64,7 +64,7 @@ export function panel(
         viewerId={viewerId}
         observation={observation}
         panel={tab ?? undefined}
-        detail={{ ...AGENT_DETAIL, id: agentId, desktop: false }}
+        detail={{ ...AGENT_DETAIL, id: agentId, desktop }}
         resourceAvailability={{ state: 'live', runtimeVersion }}
         onClose={vi.fn()}
         onAccessChanged={vi.fn()}

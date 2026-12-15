@@ -42,7 +42,10 @@ function fixture(refusal?: { code: string; detail: string }) {
   };
   vi.stubGlobal('fetch', transport);
   const client = {
-    ...createRestWebClient(createClient({ fetch: transport })),
+    ...createRestWebClient(createClient({ fetch: transport }), {
+      storage: sessionStorage,
+      currentUser: async () => 'owner',
+    }),
     readSandboxCapacity: async () => AVAILABLE_CAPACITY,
     taskExperience: taskExperience('owner'),
   };

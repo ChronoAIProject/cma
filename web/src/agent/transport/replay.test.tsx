@@ -270,7 +270,7 @@ it('does not silently discard unfinished text when an idle reconnect follows can
     conversation: {
       activeRunId: undefined,
       messages: [expect.objectContaining({ content: 'Uncommitted cancelled text' })],
-      recovery: [expect.objectContaining({ title: 'Incomplete live output' })],
+      recovery: [expect.objectContaining({ title: 'Reply incomplete' })],
     },
   });
   unmount();
