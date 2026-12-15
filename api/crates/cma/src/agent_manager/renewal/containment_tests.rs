@@ -2,6 +2,32 @@ use super::*;
 use layer2_core::agent_ownership::{MaintenancePolicy, RetirementIntent};
 
 #[tokio::test(start_paused = true)]
+async fn membership_renewal_starts_at_three_seconds_in_both_modes() {
+    for policy in [
+        MaintenancePolicy::Legacy,
+        MaintenancePolicy::ContainFailures,
+    ] {
+        let store = DelayedStore::new(Duration::ZERO);
+        let coordinator =
+            OwnershipCoordinator::register_with_policy(store.clone(), test_member(), false, policy)
+                .await
+                .unwrap();
+        let started = Instant::now();
+        let mut renewal = Box::pin(run(coordinator, |_| async { Ok(()) }));
+        assert!(futures_util::poll!(&mut renewal).is_pending());
+        tokio::time::advance(Duration::from_millis(2_999)).await;
+        assert!(futures_util::poll!(&mut renewal).is_pending());
+        assert_eq!(store.heartbeat_attempts(), 0);
+        tokio::time::advance(Duration::from_millis(1)).await;
+        assert!(futures_util::poll!(&mut renewal).is_pending());
+        assert_eq!(
+            *store.heartbeat_starts.lock().unwrap(),
+            [started + Duration::from_secs(3)]
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn periodic_cleanup_progresses_while_heartbeat_is_unavailable() {
     let store = DelayedStore::new(Duration::from_millis(25));
     store.unavailable_heartbeats.store(20, Ordering::SeqCst);

@@ -161,7 +161,10 @@ it.each([
     } else {
       expect(inventory().getByText('No Sandboxes match this selection.')).toBeVisible();
     }
-    expect(screen.getByText('Next usage page', { selector: 'button' })).toBeDisabled();
+    expect(screen.getByText('Next usage page', { selector: 'button' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
     if (expected > 1) {
       expect(api.sandboxes).toHaveBeenCalledWith(
         'report-two',
@@ -171,7 +174,10 @@ it.each([
       await flush();
       expect(inventory().getByText('report-two Sandbox 1', { selector: 'button' })).toBeVisible();
     } else {
-      expect(screen.getByText('Previous usage page', { selector: 'button' })).toBeDisabled();
+      expect(screen.getByText('Previous usage page', { selector: 'button' })).toHaveAttribute(
+        'aria-disabled',
+        'true',
+      );
     }
   },
 );
@@ -218,7 +224,14 @@ it('restores page two from the refreshed initial payload without displaying its 
   await act(async () => finishRefresh(initial('report-two')));
   await flush();
   expect(inventory().getByText(/50 per page · page 2$/)).toBeVisible();
-  expect(inventory().getByText('Loading usage page')).toBeVisible();
+  expect(inventory().getByText('Refreshing records')).toBeInTheDocument();
+  expect(inventory().getByRole('button', { name: 'report-one Sandbox 3' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
+  expect(
+    inventory().getByRole('button', { name: 'Runtime details for report-one Sandbox 3' }),
+  ).toHaveAttribute('aria-disabled', 'true');
   expect(
     inventory().queryByText('report-two Sandbox 1', { selector: 'button' }),
   ).not.toBeInTheDocument();
@@ -230,7 +243,10 @@ it('restores page two from the refreshed initial payload without displaying its 
   await flush();
   expect(inventory().getByText('report-two Sandbox 3', { selector: 'button' })).toBeVisible();
   expect(inventory().getByText(/50 per page · page 2$/)).toBeVisible();
-  expect(screen.getByText('Next usage page', { selector: 'button' })).toBeDisabled();
+  expect(screen.getByText('Next usage page', { selector: 'button' })).toHaveAttribute(
+    'aria-disabled',
+    'true',
+  );
 });
 
 it.each(['owner', 'period', 'filter', 'sort', 'order'])(
@@ -264,7 +280,10 @@ it.each(['owner', 'period', 'filter', 'sort', 'order'])(
       'report-one',
       expect.objectContaining({ cursor: undefined }),
     );
-    expect(screen.getByText('Previous usage page', { selector: 'button' })).toBeDisabled();
+    expect(screen.getByText('Previous usage page', { selector: 'button' })).toHaveAttribute(
+      'aria-disabled',
+      'true',
+    );
   },
 );
 

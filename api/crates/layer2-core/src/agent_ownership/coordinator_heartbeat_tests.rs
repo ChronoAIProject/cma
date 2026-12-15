@@ -5,6 +5,9 @@ use crate::agent_ownership::HEARTBEAT_INTERVAL_MS;
 use std::sync::Mutex as StdMutex;
 use tracing::instrument::WithSubscriber;
 
+#[path = "coordinator_heartbeat_metrics_tests.rs"]
+pub(super) mod metrics_tests;
+
 const TICK: Duration = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
 const FATAL_DECISION: &str = "Unavailable member heartbeat cannot skip maintenance";
 
