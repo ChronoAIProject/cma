@@ -125,13 +125,15 @@ it('keeps Thinking below new text and moves concurrent tools into separate compl
     'Tool call: Read package',
     'Tool call: Run tests',
   ]);
-  expect(cards[1]).toHaveTextContent('One assertion failed');
+  expect(within(cards[1]!).getByRole('img', { name: 'Failed' })).toBeVisible();
   expect(screen.getByRole('button', { name: /Read package · Run tests/ })).toHaveAttribute(
     'aria-expanded',
     'true',
   );
   fireEvent.click(within(cards[1]!).getByRole('button', { name: /Run tests/ }));
-  expect(within(cards[1]!).getAllByText('One assertion failed')[0]).toBeVisible();
+  const toolDetails = screen.getByRole('dialog', { name: 'Tool details' });
+  expect(within(toolDetails).getByText('One assertion failed', { selector: 'pre' })).toBeVisible();
+  fireEvent.click(within(toolDetails).getByRole('button', { name: 'Close' }));
   expect(within(dock).queryByRole('list')).not.toBeInTheDocument();
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
