@@ -262,6 +262,7 @@ export function DocumentSharing({
     <Modal
       open={open}
       title={`Share ${document.title}`}
+      placement="document-sharing-dialog"
       dismissible={!busy}
       recoverFocusOnContentChange
       onClose={close}

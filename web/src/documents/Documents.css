@@ -181,10 +181,28 @@
   font: inherit;
   font-size: 13px;
 }
+.document-sharing-dialog {
+  gap: 12px;
+}
+.document-sharing-dialog .modal__body {
+  margin-top: 8px;
+  padding-block: 4px 8px;
+}
 .document-sharing {
+  flex: none;
   display: grid;
-  gap: 16px;
+  gap: 12px;
   padding-bottom: 4px;
+}
+.document-sharing > p {
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+  line-height: 18px;
+}
+.document-sharing section {
+  display: grid;
+  gap: 8px;
 }
 .document-sharing h2 {
   font-size: 14px;
@@ -199,7 +217,7 @@
 }
 .document-sharing__add {
   display: grid;
-  gap: 12px;
+  gap: 8px;
   min-width: 0;
 }
 .document-sharing__add > .button {
@@ -208,7 +226,7 @@
 .document-sharing__list {
   list-style: none;
   padding: 0;
-  margin: 12px 0 0;
+  margin: 0;
   display: grid;
   gap: 8px;
 }
