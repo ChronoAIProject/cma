@@ -22,7 +22,7 @@ const props = {
   scope: '',
   choices: { options: [{ value: '', label: 'Personal' }], selected: undefined, unavailable: false },
   route: { kind: 'agent', agentId: detail.id } as const,
-  navigation: { status: 'ready' as const, items: [], refresh: vi.fn() },
+  navigation: { status: 'ready' as const, items: [], refresh: vi.fn(), refreshFromEvent: vi.fn() },
   permissions: {
     createWorkspace: false,
     createAgent: false,
@@ -163,7 +163,12 @@ it('keeps the authorized retired row when navigation fails without inventing an 
     <ManagerNavigation
       {...props}
       selectedRetired={witness}
-      navigation={{ status: 'error', message: 'Navigation read unavailable', refresh: vi.fn() }}
+      navigation={{
+        status: 'error',
+        message: 'Navigation read unavailable',
+        refresh: vi.fn(),
+        refreshFromEvent: vi.fn(),
+      }}
     />,
   );
   expect(screen.getByRole('group', { name: 'Retired' })).toBeVisible();

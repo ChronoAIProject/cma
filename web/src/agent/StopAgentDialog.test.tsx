@@ -64,7 +64,7 @@ it('retains the stop command key after uncertainty and never treats an inaccessi
   );
   await userEvent.click(screen.getByRole('button', { name: 'Stop Agent' }));
   await screen.findByText('Lost stop response');
-  expect(screen.getByText(/Completion is not yet confirmed/)).toBeVisible();
+  expect(screen.getByText(/We couldn’t confirm that the Agent stopped/)).toBeVisible();
   await userEvent.click(screen.getByRole('button', { name: 'Retry stop request' }));
   await waitFor(() => expect(stop).toHaveBeenCalledTimes(2));
   expect(stop.mock.calls[1]).toEqual(stop.mock.calls[0]);

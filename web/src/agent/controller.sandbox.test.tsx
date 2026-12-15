@@ -72,7 +72,7 @@ it('guards sends and approvals during capture, missing metadata and stale reads 
       },
     });
   }
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(6000));
   await act(() => result.current.send('Explicit retry'));
   await act(() => result.current.approve('approval-local', 'allow'));
   expect(runAgent).toHaveBeenCalledTimes(2);

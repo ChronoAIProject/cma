@@ -2,7 +2,7 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { useAccessSummaries } from './useAccessSummaries';
 import { SkeletonRows } from '../ui/Skeleton';
 import { ResourceAccessSummary } from './ResourceAccessSummary';
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { AgentCreationCategory, AgentProvenanceInventoryOptions } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import { useAgentInventoryList } from '../data/resourceLists';
@@ -11,6 +11,7 @@ import { useAgentInventoryRefresh } from './AgentInventoryRefresh';
 import { creationLabels } from '../agent/provenance';
 import { statusLabel, statusLabelFromWire } from '../vocabulary/status';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { isFocusAvailable } from '../ui/plate';
 import { Button } from '../ui/Button';
 import { Picker } from '../ui/Picker';
 import type { AppRoute } from '../routing/routes';
@@ -33,6 +34,8 @@ interface Props {
   readonly onPersonalStatusChange?: (value: InventoryStatus) => void;
   readonly onNavigate: (route: AppRoute) => void;
 }
+
+const loadingLabel = 'Loading Agents';
 
 const categories: readonly { value: Category; label: string }[] = [
   { value: 'all', label: 'Created any way' },
@@ -84,10 +87,14 @@ function Inventory({
     }),
     [organization, shared, category, status, channel, cursor],
   );
-  const inventory = useAgentInventoryList(client, options, cursor);
-  const scope = scopeValue(organization, shared);
-  const refresh = useAgentInventoryRefresh(scope, inventory.reload);
   const focusRoot = useRef<HTMLElement>(null);
+  const visible = useCallback(() => {
+    const root = focusRoot.current;
+    return root !== null && isFocusAvailable(root) && !root.closest('[aria-hidden="true"]');
+  }, []);
+  const inventory = useAgentInventoryList(client, options, cursor, visible, focusRoot);
+  const scope = scopeValue(organization, shared);
+  const refresh = useAgentInventoryRefresh(scope, inventory.reload, inventory.refreshExplicitly);
   const refreshButton = useRef<HTMLButtonElement>(null);
   const { itemRef } = useFocusRecovery({
     rootRef: focusRoot,
@@ -115,6 +122,7 @@ function Inventory({
     scopes.push({ value: scopeValue(organization), label: 'Selected organization (Organization)' });
   const page = inventory.state.status === 'ready' ? inventory.state.value : undefined;
   const emptyPage = page?.items.length === 0;
+  const reading = inventory.refreshing || inventory.retrying;
   let resultStatus = '';
   if (page !== undefined) {
     if (emptyPage) {
@@ -219,13 +227,21 @@ function Inventory({
         >
           {resultStatus}
         </AsyncStatus>
+        <AsyncStatus
+          as="p"
+          live="polite"
+          className={inventory.retryLater ? undefined : 'sr-only'}
+          aria-label={reading ? loadingLabel : undefined}
+        >
+          {inventory.refreshMessage || (reading ? loadingLabel : '')}
+        </AsyncStatus>
         {inventory.state.status === 'loading' ? (
-          <SkeletonRows rows={5} label="Loading Agents" />
+          <SkeletonRows rows={5} label={loadingLabel} />
         ) : null}
         {inventory.state.status === 'error' ? (
           <div role="alert">
             <p>{inventory.state.message}</p>
-            <Button ref={itemRef('retry')} onClick={refresh}>
+            <Button ref={itemRef('retry')} onClick={refresh} disabled={inventory.retrying}>
               Try again
             </Button>
           </div>

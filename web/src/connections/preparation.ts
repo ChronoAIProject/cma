@@ -1,10 +1,8 @@
 import type { ConnectionReport } from './client';
 import { readConnectionReadiness } from '../data/connections/readiness';
 import { readWithConnectionCooldown } from '../data/connections/readCooldown';
-import {
-  invalidatePreparedReadOnVisibility,
-  startConnectionRead,
-} from '../data/connections/transientRead';
+import { startConnectionRead } from '../data/connections/transientRead';
+import { subscribeToPageFocus } from '../data/pageFocus';
 import { createQueryClient } from '../data/queryClient';
 
 export const PREPARED_SEND_WINDOW_MS = 1000;
@@ -93,7 +91,7 @@ export function prepareAgentConnections(context: object, agentId: string, owner:
     stopWatching();
     pendingPreparations.delete(value);
   };
-  const stopWatchingFocus = invalidatePreparedReadOnVisibility(discard);
+  const stopWatchingFocus = subscribeToPageFocus(discard);
   window.addEventListener('blur', discard);
   const value: Preparation = {
     agentId,

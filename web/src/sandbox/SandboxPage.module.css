@@ -1,0 +1,21 @@
+.header {
+  min-block-size: 7.5rem;
+}
+
+.placeholder {
+  block-size: 16rem;
+  overflow: auto;
+}
+
+@media (width <= 860px) {
+  .header {
+    min-block-size: 10rem;
+  }
+}
+
+@media (width <= 48rem) {
+  .header {
+    /* The owner subtitle wraps below the title and status on narrow screens. */
+    --page-header-heading-min-block-size: 3.375rem;
+  }
+}

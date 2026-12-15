@@ -35,16 +35,18 @@ it('keeps header and selected sidebar status together across stream and navigati
       update = options.onEvent;
     },
   });
-  render(
+  const show = (hierarchyRevision: number) => (
     <CmaClientProvider client={client}>
       <Console
         user={{ id: 'owner', handle: 'Owner', visitor: false, capabilities: ['use_own_sandboxes'] }}
+        hierarchyRevision={hierarchyRevision}
         route={{ kind: 'agent', agentId: 'agt_1' }}
         onNavigate={vi.fn()}
         onSignOut={vi.fn()}
       />
-    </CmaClientProvider>,
+    </CmaClientProvider>
   );
+  const { rerender } = render(show(0));
   await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   const header = () => document.querySelector('.agent-toolbar__status');
@@ -71,7 +73,8 @@ it('keeps header and selected sidebar status together across stream and navigati
       updatedAt: '2026-09-06T00:11:00Z',
     })),
   };
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  rerender(show(1));
+  await act(() => vi.advanceTimersByTimeAsync(0));
   expect(header()).toHaveTextContent('Agent stopped');
   expect(row()).toHaveTextContent('Stopped');
   expect(screen.getByText('The repository is ready.')).toBeInTheDocument();

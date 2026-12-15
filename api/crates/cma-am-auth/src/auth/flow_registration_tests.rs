@@ -239,14 +239,18 @@ impl Drop for SignInProvider {
 
 #[tokio::test]
 async fn unseen_identity_callback_records_sign_in_without_aggregate_bootstrap() {
-    for return_to in [
-        None,
-        Some("/"),
-        Some("/agent-manager"),
-        Some("/docs"),
-        Some("/docs/event-gateway"),
-        Some("/usage"),
-        Some("/t/public-contract/placement-contract"),
+    let prefill = "/agent-manager?prefill=Read%20%E7%95%8C%20%2B%20%25";
+    for (return_to, login_option) in [
+        (None, ""),
+        (Some("/"), ""),
+        (Some("/agent-manager"), ""),
+        (Some("/docs"), ""),
+        (Some("/docs/event-gateway"), ""),
+        (Some("/usage"), ""),
+        (Some("/t/public-contract/placement-contract"), ""),
+        (Some(prefill), ""),
+        (Some(prefill), "&prompt=none"),
+        (Some(prefill), "&screen=register"),
     ] {
         let exchanges = Arc::new(Mutex::new(Vec::new()));
         let captured = exchanges.clone();
@@ -315,7 +319,7 @@ async fn unseen_identity_callback_records_sign_in_without_aggregate_bootstrap() 
         assert!(store.subject(&subject).await.unwrap().is_none());
         let login_path = return_to.map_or_else(
             || "/auth/login".to_string(),
-            |target| format!("/auth/login?return_to={}", urlencode(target)),
+            |target| format!("/auth/login?return_to={}{login_option}", urlencode(target)),
         );
         let login = app
             .clone()
@@ -326,9 +330,23 @@ async fn unseen_identity_callback_records_sign_in_without_aggregate_bootstrap() 
         assert!(store.subject(&subject).await.unwrap().is_none());
         assert!(observed.users.lock().await.is_empty());
         assert!(observed.activity.lock().await.is_empty());
-        let authorize =
+        let mut authorize =
             reqwest::Url::parse(login.headers()[header::LOCATION].to_str().unwrap()).unwrap();
+        if login_option == "&screen=register" {
+            assert_eq!(authorize.path(), "/register");
+            let nested_authorize = authorize
+                .query_pairs()
+                .find(|(key, _)| key == "return_to")
+                .unwrap()
+                .1;
+            authorize = reqwest::Url::parse(&nested_authorize).unwrap();
+        }
         let query: HashMap<_, _> = authorize.query_pairs().into_owned().collect();
+        assert!(!query.contains_key("return_to"));
+        assert_eq!(
+            query.get("prompt").map(String::as_str),
+            (login_option == "&prompt=none").then_some("none")
+        );
         let binding = login.headers()[header::SET_COOKIE]
             .to_str()
             .unwrap()
@@ -393,13 +411,17 @@ async fn unseen_identity_callback_records_sign_in_without_aggregate_bootstrap() 
             .iter()
             .map(|value| value.to_str().unwrap())
             .collect();
-        assert_eq!(cookies.len(), 3);
+        let silent = login_option == "&prompt=none";
+        assert_eq!(cookies.len(), if silent { 2 } else { 3 });
         assert!(cookies
             .iter()
             .all(|value| !value.starts_with("cma_signed_out=")));
-        assert!(cookies[1].starts_with("cma_signed_in="));
-        assert!(cookies[2].starts_with(&format!("{}=;", binding_cookie_name(&query["state"]))));
-        assert!(cookies[2].contains("Max-Age=0"));
+        if !silent {
+            assert!(cookies[1].starts_with("cma_signed_in="));
+        }
+        let expired_binding = cookies.last().unwrap();
+        assert!(expired_binding.starts_with(&format!("{}=;", binding_cookie_name(&query["state"]))));
+        assert!(expired_binding.contains("Max-Age=0"));
         let browser_cookie = cookies[0].split(';').next().unwrap();
         let (name, value) = browser_cookie.split_once('=').unwrap();
         assert_eq!(name, AUTH_COOKIE);
@@ -430,7 +452,13 @@ async fn unseen_identity_callback_records_sign_in_without_aggregate_bootstrap() 
             assert_eq!(body["visitor"], true);
         }
         let replay = app.oneshot(callback_request()).await.unwrap();
-        assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+        if silent {
+            assert_eq!(replay.status(), StatusCode::SEE_OTHER);
+            assert_eq!(replay.headers()[header::LOCATION], "/");
+            assert!(!replay.headers().contains_key(header::SET_COOKIE));
+        } else {
+            assert_eq!(replay.status(), StatusCode::BAD_REQUEST);
+        }
         assert_eq!(
             *observed.users.lock().await,
             vec![PublicIdentity {

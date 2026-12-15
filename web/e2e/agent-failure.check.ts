@@ -127,12 +127,9 @@ for (const path of ['live', 'durable', 'transcript'] as const) {
       persisted = true;
       if (path !== 'transcript') fixture.events = [...history, terminal];
       const reads = transcriptReads;
-      await page.evaluate(() => {
-        window.dispatchEvent(new Event('focus'));
-      });
-      await expect.poll(() => transcriptReads).toBeGreaterThan(reads);
       expect(fixture.writes).toEqual([]);
       await page.reload();
+      await expect.poll(() => transcriptReads).toBeGreaterThan(reads);
       await check();
       await page.screenshot({ path: info.outputPath('safe-failure.png'), fullPage: true });
     });

@@ -181,8 +181,16 @@ it('pauses protected navigation reads through an uncertain session and resumes o
   operationsTabs();
   expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]);
 
+  function returnToVisibleTab() {
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+    visibility.mockReturnValue('visible');
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+    visibility.mockRestore();
+  }
+
   hasCookie = false;
-  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+  returnToVisibleTab();
   operationsTabs();
   await act(async () =>
     resolveIdentity({
@@ -191,7 +199,7 @@ it('pauses protected navigation reads through an uncertain session and resumes o
       reason: 'identity_unavailable',
     }),
   );
-  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+  returnToVisibleTab();
   operationsTabs();
   expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]);
   expect(anonymousRequests).toBe(0);

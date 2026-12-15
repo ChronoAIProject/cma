@@ -120,9 +120,11 @@ it('drops a stale completion and waits for foreground before continuing replay',
   expect(events).toHaveBeenCalledOnce();
   vi.mocked(stop.isCurrent).mockReturnValue(false);
   hidden.mockReturnValue(false);
-  document.dispatchEvent(new Event('visibilitychange'));
-  await vi.advanceTimersByTimeAsync(1000);
+  document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+  await vi.advanceTimersByTimeAsync(999);
   expect(events).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(events).toHaveBeenCalledTimes(3);
   expect(stop.takeIfCurrent()).toBeUndefined();
   abort.abort();
   await following;
@@ -142,7 +144,7 @@ it('resumes after the last applied frame when hiding aborts the current stream',
       applied.push(frame.data.cursor);
       if (frame.data.cursor === cursor(3)) {
         hidden.mockReturnValue(true);
-        document.dispatchEvent(new Event('visibilitychange'));
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
       }
     },
     vi.fn(),
@@ -157,7 +159,7 @@ it('resumes after the last applied frame when hiding aborts the current stream',
   expect(applied).toEqual([cursor(3)]);
   expect(events).toHaveBeenCalledOnce();
   hidden.mockReturnValue(false);
-  document.dispatchEvent(new Event('visibilitychange'));
+  document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   await vi.advanceTimersByTimeAsync(1000);
   expect(events).toHaveBeenCalledTimes(2);
   expect(events.mock.calls[1]![1].afterCursor).toBe(cursor(3));

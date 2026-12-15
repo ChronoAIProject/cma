@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 mod relogin;
+mod resource_path;
 
 const DRIVE: &str = "00000000-0000-4000-8000-000000000001";
 const GITHUB: &str = "00000000-0000-4000-8000-000000000002";
@@ -24,6 +25,7 @@ struct Peer {
     exchange: Mutex<Vec<BTreeMap<String, String>>>,
     identity: Mutex<Value>,
     retained_identity: Mutex<Value>,
+    exchanged_access: Mutex<String>,
 }
 struct Fixture {
     auth: Arc<AuthState>,
@@ -59,7 +61,7 @@ async fn introspect(
     Form(form): Form<BTreeMap<String, String>>,
 ) -> Json<Value> {
     assert_eq!(form["client_id"], "cma-fixture");
-    Json(if form["token"] == "exchanged-fixture" {
+    Json(if form["token"] == *peer.exchanged_access.lock().await {
         peer.identity.lock().await.clone()
     } else if form["token"] == "retained-fixture" || form["token"] == "refreshed-fixture" {
         peer.retained_identity.lock().await.clone()
@@ -69,19 +71,31 @@ async fn introspect(
 }
 impl Fixture {
     async fn new() -> Self {
+        Self::with_origins(
+            "https://identity.example",
+            "https://api.identity.example",
+            "https://login.identity.example",
+        )
+        .await
+    }
+
+    async fn with_origins(issuer: &str, api_origin: &str, browser_origin: &str) -> Self {
+        let mut verified_identity = identity();
+        verified_identity["iss"] = json!(issuer);
         let peer = Arc::new(Peer {
             discovery: Mutex::new(json!({
-                "issuer":"https://identity.example", "authorization_endpoint":"https://api.identity.example/oauth/authorize",
-                "token_endpoint":"https://api.identity.example/oauth/token", "introspection_endpoint":"https://api.identity.example/oauth/introspect",
-                "userinfo_endpoint":"https://api.identity.example/oauth/userinfo"})),
+                "issuer":issuer, "authorization_endpoint":format!("{browser_origin}/oauth/authorize"),
+                "token_endpoint":format!("{api_origin}/oauth/token"), "introspection_endpoint":format!("{api_origin}/oauth/introspect"),
+                "userinfo_endpoint":format!("{api_origin}/oauth/userinfo")})),
             consents: Mutex::new(json!({"consents":[grant(&[DRIVE],None)]})),
             services: Mutex::new(
                 json!({"services":[service(DRIVE,"api-drive"),service(GITHUB,"api-github")]}),
             ),
             status: Mutex::new(StatusCode::OK),
             exchange: Mutex::new(Vec::new()),
-            identity: Mutex::new(identity()),
-            retained_identity: Mutex::new(identity()),
+            identity: Mutex::new(verified_identity.clone()),
+            retained_identity: Mutex::new(verified_identity),
+            exchanged_access: Mutex::new("exchanged-fixture".into()),
         });
         let app =
             Router::new()
@@ -119,11 +133,11 @@ impl Fixture {
                         |State(peer): State<Arc<Peer>>,
                          Form(form): Form<BTreeMap<String, String>>| async move {
                             let token = if form.get("grant_type").is_some_and(|value| value == "refresh_token") {
-                                "refreshed-fixture"
+                                "refreshed-fixture".to_owned()
                             } else if form.get("redirect_uri").is_some_and(|value| value.ends_with("/auth/callback")) {
-                                "new-sign-in-fixture"
+                                "new-sign-in-fixture".to_owned()
                             } else {
-                                "exchanged-fixture"
+                                peer.exchanged_access.lock().await.clone()
                             };
                             peer.exchange.lock().await.push(form);
                             Json(json!({"access_token":token,"refresh_token":"refreshed-refresh-fixture","expires_in":3600}))
@@ -144,14 +158,14 @@ impl Fixture {
             },
             None,
             store.clone(),
-            Some("https://login.identity.example".into()),
+            Some(browser_origin.into()),
         )
         .with_browser_origins(&["https://app.example".parse().unwrap()])
         .with_service_authorization(
             true,
             Some(&cma_am_auth::service_config::ServiceAuthorizationConfig {
-                issuer: Url::parse("https://identity.example/").unwrap(),
-                api_origin: Url::parse("https://api.identity.example/").unwrap(),
+                issuer: Url::parse(issuer).unwrap(),
+                api_origin: Url::parse(api_origin).unwrap(),
             }),
         );
         store
@@ -219,11 +233,21 @@ async fn live_grant_requests_only_exact_missing_uuid_and_preserves_original_logi
         .await
         .unwrap()
         .unwrap();
+    assert_eq!(
+        url.origin(),
+        f.authority().authorization_origin().unwrap().origin()
+    );
+    assert_eq!(url.host_str(), Some("login.identity.example"));
     let query: BTreeMap<_, _> = url.query_pairs().into_owned().collect();
     assert_eq!(query["requested_service_ids"], GITHUB);
     assert_eq!(query["service_access_mode"], "incremental");
     assert_eq!(query["scope"], "openid profile roles proxy");
-    assert!(!query.contains_key("resource"));
+    assert_eq!(
+        query["resource"],
+        service(GITHUB, "api-github")["resource_uri"]
+            .as_str()
+            .unwrap()
+    );
     let identity = f
         .authority()
         .redeem(&f.auth, &intent, "code", &SecretValue::new("proof".into()))
@@ -379,29 +403,8 @@ async fn changed_or_legacy_grant_does_not_emit_a_stale_incremental_request() {
     assert!(f.authority().missing(&f.auth, &f.intent()).await.is_err());
 }
 
-#[tokio::test]
-async fn unsupported_management_credentials_do_not_mean_revoked_or_permit_recovery() {
-    let f = Fixture::new().await;
-    *f.peer.status.lock().await = StatusCode::FORBIDDEN;
-    *f.peer.consents.lock().await = json!({"error":"forbidden","details":{
-        "reason":"credential_type_unsupported","credential_type":"oauth_client",
-        "accepted":["user_session"]}});
-    let account = f
-        .authority()
-        .account(&f.auth, &SubjectId::new("owner"))
-        .await
-        .unwrap()
-        .unwrap();
-    assert!(account.management_credential_unsupported);
-    assert_eq!(serde_json::to_value(account.status).unwrap(), "unknown");
-    assert!(f.authority().missing(&f.auth, &f.intent()).await.is_err());
-    assert!(f
-        .authority()
-        .consent_url(&f.auth, &f.intent(), "state", "challenge")
-        .await
-        .is_err());
-    assert!(f.peer.exchange.lock().await.is_empty());
-}
+#[path = "tests/incremental.rs"]
+mod incremental;
 
 #[tokio::test]
 async fn discovery_cannot_redirect_consent_or_exchange_outside_the_pinned_origins() {

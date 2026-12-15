@@ -165,7 +165,7 @@ it('refreshes save eligibility and restores Pause only after the server clears i
   lifecyclePage(readSandbox);
   await act(async () => {});
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(
     screen.getByText('Running', { selector: '[role="status"] .badge__word' }),
   ).toBeInTheDocument();
@@ -186,12 +186,12 @@ it('refreshes save eligibility and restores Pause only after the server clears i
   expect(menuItem('New agent')).not.toHaveAttribute('aria-disabled', 'true');
   expect(menuItem('New workspace')).not.toHaveAttribute('aria-disabled', 'true');
   fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' });
-  await act(() => vi.advanceTimersByTimeAsync(1500));
+  await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(
     screen.getByText('Running', { selector: '[role="status"] .badge__word' }),
   ).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
-  await act(() => vi.advanceTimersByTimeAsync(2999));
+  await act(() => vi.advanceTimersByTimeAsync(4999));
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
@@ -204,11 +204,11 @@ it('keeps loaded content on a failed refresh but holds stale Pause eligibility u
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce(sandboxFixture())
-    .mockRejectedValueOnce(new Error('temporarily unavailable'))
+    .mockRejectedValueOnce(new TypeError('temporarily unavailable'))
     .mockResolvedValue(sandboxFixture());
   lifecyclePage(readSandbox);
   await act(async () => {});
-  await act(() => vi.advanceTimersByTimeAsync(5000));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(screen.getByRole('heading', { name: 'Atlas' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Agent one' })).toBeInTheDocument();
   expect(screen.getByRole('alert')).toHaveTextContent('Reconnecting');
@@ -231,17 +231,18 @@ it('does not overlap reads and defers hidden-page refresh until visible', async 
     )
     .mockResolvedValue(sandboxFixture());
   const view = lifecyclePage(readSandbox);
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  await act(() => vi.advanceTimersByTimeAsync(9999));
   expect(readSandbox).toHaveBeenCalledTimes(1);
   await act(async () => {
     resolveRead(sandboxFixture());
   });
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
-  await act(() => vi.advanceTimersByTimeAsync(15000));
+  act(() => document.dispatchEvent(new Event('visibilitychange', { bubbles: true })));
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(readSandbox).toHaveBeenCalledTimes(1);
   hidden.mockReturnValue(false);
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   expect(readSandbox).toHaveBeenCalledTimes(2);
   view.unmount();

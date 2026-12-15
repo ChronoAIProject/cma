@@ -277,12 +277,28 @@ it('keeps content through a transient failure and gives way only to a refusal', 
   const readWorkspace = vi
     .fn()
     .mockResolvedValueOnce(workspaceFixture())
-    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new TypeError('offline'))
     .mockRejectedValueOnce(new ApiError(404, 'Workspace not found'));
-  show(agentClient({ readWorkspace }));
+  const client = agentClient({ readWorkspace });
+  const draw = (revision: number) => (
+    <OwnerWorkspacePage
+      client={client}
+      workspaceId="wsp_1"
+      revision={revision}
+      permissions={permissions}
+      busy={false}
+      onAction={vi.fn()}
+      onNavigate={vi.fn()}
+    />
+  );
+  const view = render(draw(0));
   await act(async () => {});
   expect(screen.getByRole('heading', { level: 1, name: 'chrono-bot' })).toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(5000));
+  expect(readWorkspace).toHaveBeenCalledOnce();
+  view.rerender(draw(1));
+  await act(async () => {});
+  expect(readWorkspace).toHaveBeenCalledTimes(2);
   expect(screen.getByRole('alert')).toHaveTextContent('Reconnecting');
   expect(screen.getByRole('heading', { level: 1, name: 'chrono-bot' })).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'New agent in this Workspace' })).toBeDisabled();
@@ -298,5 +314,26 @@ it('keeps content through a transient failure and gives way only to a refusal', 
 it('refuses a Workspace read that names another resource', async () => {
   show(agentClient({ readWorkspace: async () => ({ ...workspaceFixture(), id: 'wsp_other' }) }));
   expect(await screen.findByRole('heading', { name: 'Workspace unavailable' })).toBeInTheDocument();
-  expect(screen.getByText('Workspace projection referred to another resource.')).toBeVisible();
+  expect(
+    screen.getByText('We couldn’t verify this workspace. Open it again from Environments.'),
+  ).toBeVisible();
+  expect(screen.queryByRole('heading', { name: 'chrono-bot' })).not.toBeInTheDocument();
+});
+
+it('rechecks a refused Sandbox parent when the user retries the Workspace', async () => {
+  const readSandbox = vi
+    .fn<CmaWebClient['readSandbox']>()
+    .mockRejectedValueOnce(new ApiError(403, 'Synthetic refusal'))
+    .mockResolvedValue(sandboxFixture());
+  const readWorkspace = vi
+    .fn<CmaWebClient['readWorkspace']>()
+    .mockResolvedValue(workspaceFixture());
+  show(agentClient({ readWorkspace, readSandbox }));
+  expect(await screen.findByRole('heading', { name: 'Workspace unavailable' })).toBeVisible();
+  expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(['sbx_1']);
+  fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+  expect(await screen.findByRole('heading', { name: 'chrono-bot' })).toBeVisible();
+  expect(readWorkspace.mock.calls.map(([id]) => id)).toEqual(['wsp_1', 'wsp_1']);
+  expect(readSandbox.mock.calls.map(([id]) => id)).toEqual(['sbx_1', 'sbx_1']);
+  expect(screen.getByRole('link', { name: 'Atlas' })).toHaveAttribute('href', '/sandboxes/sbx_1');
 });

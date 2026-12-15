@@ -38,6 +38,7 @@ export function TaskHomeLayout({
   submitted,
   onNavigate,
   previews,
+  capabilityFallback,
   children,
 }: {
   readonly titleId: string;
@@ -48,13 +49,13 @@ export function TaskHomeLayout({
   readonly submitted: boolean;
   readonly onNavigate: (route: AppRoute) => void;
   readonly previews?: Readonly<Record<string, AssistantReplyPreview>>;
+  readonly capabilityFallback?: ReactNode;
   readonly children: ReactNode;
 }) {
   const [hour] = useState(() => new Date().getHours());
-  const personal = !home?.scope;
-  const navigation = personal ? home?.navigation : undefined;
+  const navigation = home?.scope ? undefined : home?.navigation;
   const overview = !contextual && !template && !submitted;
-  const personalOverview = personal && overview;
+  const personalOverview = !home?.scope && overview;
   const { empty, crew } = selectTaskHomePresentation({ navigation, contextual });
   const first = overview && empty;
   const templateHeadlines = {
@@ -124,6 +125,7 @@ export function TaskHomeLayout({
         />
       ) : null}
       {personalOverview ? <DocsLink view="start-a-task">Help starting a task</DocsLink> : null}
+      {personalOverview && navigation?.status === 'loading' ? null : capabilityFallback}
     </section>
   );
 }

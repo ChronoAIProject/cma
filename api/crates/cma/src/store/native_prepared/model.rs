@@ -19,27 +19,11 @@ use serde::{Deserialize, Serialize};
 /// pins those bytes, so a rendering change cannot keep an old identity by
 /// accident. Revisions 6..=11 assign distinct monotonic identities for managed
 /// guidance versions v4..=v9 under the current renderer.
+#[cfg(test)]
 pub(crate) const PREPARED_AGENT_REVISION: u32 = 5;
 
 pub(crate) fn current_revision_for_prompt(prompt: &str) -> Option<u32> {
-    use crate::agent_lifecycle::guidance;
-    if prompt == guidance::managed_v9() {
-        Some(11)
-    } else if prompt == guidance::managed_v8() {
-        Some(10)
-    } else if prompt == guidance::managed_v7() {
-        Some(9)
-    } else if prompt == guidance::managed_v6() {
-        Some(8)
-    } else if prompt == guidance::managed_v5() {
-        Some(7)
-    } else if prompt == guidance::managed_v4() {
-        Some(6)
-    } else if prompt == guidance::managed_v3() {
-        Some(PREPARED_AGENT_REVISION)
-    } else {
-        None
-    }
+    crate::agent_lifecycle::guidance::prepared_revision(prompt)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

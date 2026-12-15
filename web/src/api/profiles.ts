@@ -28,6 +28,18 @@ export function createProfileViewsClient(sdk: Cma): ProfileViewsClient {
           name: entry.name,
           description: entry.description,
         })),
+      listRequestableServices: async (options) => {
+        const catalog = await sdk.profileAuthoring.requestableServices(options);
+        if (catalog.kind === 'unsupported') return catalog;
+        return {
+          kind: 'complete',
+          items: catalog.items.map(({ id, catalog_id, name }) => ({
+            id,
+            catalogId: catalog_id,
+            name,
+          })),
+        };
+      },
       searchSkills: (query, options) =>
         sdk.profileAuthoring.searchSkills({ q: query, cursor: options?.cursor }, options),
       resolveRepository: ({ url, reference }, options) =>

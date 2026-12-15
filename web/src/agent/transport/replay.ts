@@ -2,7 +2,8 @@ import { rateLimitDelay } from './readRetry';
 import { ApiError, type V2AgentStreamFrame, type ExternalApprovalProjection } from '@cma/client';
 import { transientReadFailure } from '../loadAgent';
 import type { AgentV2Session } from './client';
-import { ReadinessWake } from '../readinessWait';
+import { waitForRetryFocus } from '../../data/authorizedRetry';
+import { subscribeToPageFocus } from '../../data/pageFocus';
 import { backgrounded, type StopObservation } from './stopObservation';
 import { noteReplayWait, terminalFrameTiming } from './terminalTiming';
 
@@ -25,13 +26,13 @@ function delay(
     const finish = () => {
       clearTimeout(timer);
       unsubscribe?.();
-      document.removeEventListener('visibilitychange', wake);
+      releaseFocus?.();
       signal.removeEventListener('abort', finish);
       resolve(scheduledAt);
     };
     const timer = setTimeout(finish, ms);
     const unsubscribe = stop?.subscribe(wake);
-    if (stop) document.addEventListener('visibilitychange', wake);
+    const releaseFocus = stop ? subscribeToPageFocus(wake) : undefined;
     signal.addEventListener('abort', finish, { once: true });
     if (signal.aborted) finish();
     else wake();
@@ -47,19 +48,20 @@ export async function followV2Agent(
   onFailure: (message?: string) => void,
   onExternalApprovalProjection?: (projection: ExternalApprovalProjection) => void,
   stop?: StopReplayWake,
+  authorize = (signal: AbortSignal) => v2.authorize(signal),
+  onReconnect?: () => void,
 ): Promise<void> {
   let cursor = afterCursor;
   let retry = 250;
   let failures = 0;
   let ordinaryAt: number | undefined;
   let generation = 0;
+  let connected = false;
   let notice: ReturnType<typeof setTimeout> | undefined;
-  const visibility = new ReadinessWake();
   let attempt: AbortController | undefined;
-  const onVisibility = () => {
+  const releaseFocus = subscribeToPageFocus(() => {
     if (backgrounded()) attempt?.abort();
-  };
-  document.addEventListener('visibilitychange', onVisibility);
+  });
   const reconnecting = () => {
     notice ??= setTimeout(() => {
       if (!signal.aborted)
@@ -73,15 +75,20 @@ export async function followV2Agent(
       let graceful = false;
       let confirmTerminal: ReturnType<typeof terminalFrameTiming>;
       try {
-        if (document.hidden) await visibility.wait(0, signal);
+        while (backgrounded()) await waitForRetryFocus(signal);
         signal.throwIfAborted();
         attempt = new AbortController();
         const observing = AbortSignal.any([signal, attempt.signal]);
-        await v2.authorize(observing);
+        await authorize(observing);
         generation += 1;
         await v2.events.events(v2.journal.agentId, {
           externalApprovals: true,
-          onExternalApprovalProjection,
+          onExternalApprovalProjection(projection) {
+            observing.throwIfAborted();
+            onExternalApprovalProjection?.(projection);
+            if (connected) onReconnect?.();
+            connected = true;
+          },
           afterCursor: cursor,
           messageBindings: true,
           toolOutput: true,
@@ -133,6 +140,6 @@ export async function followV2Agent(
   } finally {
     clearTimeout(notice);
     attempt?.abort();
-    document.removeEventListener('visibilitychange', onVisibility);
+    releaseFocus();
   }
 }

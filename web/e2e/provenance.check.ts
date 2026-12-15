@@ -77,7 +77,9 @@ test('LOCAL creation labels, tree filtering and details preserve original facts 
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
   allowed = false;
-  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+  await page.evaluate(() =>
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true })),
+  );
   await page.getByRole('button', { name: 'More Agent actions' }).click();
   await expect(page.getByRole('menu', { name: 'More Agent actions' })).toContainText(
     'Creation origin unavailable',

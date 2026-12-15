@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { AgentLiveEvent, AgentTranscript } from '../api/types';
 import { readableClient } from '../test/agentController';
-import { AGENT_DETAIL, AGENT_TRANSCRIPT } from '../test/agent';
+import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE } from '../test/agent';
 import { loadAgent, useAgentController } from './controller';
 
 afterEach(() => vi.useRealTimers());
@@ -247,10 +247,16 @@ describe('Agent controller operations', () => {
           });
         }),
     );
-    const readAgent = vi.fn((id: string) =>
-      id === 'agt_1' ? Promise.resolve(AGENT_DETAIL) : new Promise(() => undefined),
-    );
-    const client = readableClient({ readAgent, runAgent });
+    let resolveNextAgent!: (detail: typeof AGENT_DETAIL) => void;
+    const nextAgent = new Promise<typeof AGENT_DETAIL>((resolve) => {
+      resolveNextAgent = resolve;
+    });
+    const client = readableClient({
+      readAgent: async (id: string) => (id === 'agt_1' ? AGENT_DETAIL : nextAgent),
+      readAgentTranscript: async (id: string) => ({ ...AGENT_TRANSCRIPT, agentId: id }),
+      readAgentUsage: async (id: string) => ({ ...AGENT_USAGE, agentId: id }),
+      runAgent,
+    });
     const { result, rerender } = renderHook(
       ({ agentId }: { agentId: string | undefined }) => useAgentController(client, agentId),
       { initialProps: { agentId: 'agt_1' } },
@@ -259,7 +265,10 @@ describe('Agent controller operations', () => {
     act(() => {
       void result.current.send('Keep working.');
     });
-    await waitFor(() => expect(result.current.pending).toBe('send'));
+    await waitFor(() => {
+      expect(result.current.pending).toBe('send');
+      expect(runSignal?.aborted).toBe(false);
+    });
 
     rerender({ agentId: 'agt_2' });
     await waitFor(() => expect(runSignal?.aborted).toBe(true));
@@ -267,6 +276,16 @@ describe('Agent controller operations', () => {
       expect(result.current.pending).toBeUndefined();
       expect(result.current.state.status).toBe('loading');
     });
+    await act(async () => {
+      resolveNextAgent({
+        ...AGENT_DETAIL,
+        id: 'agt_2',
+        worktree: { ...AGENT_DETAIL.worktree, agentId: 'agt_2' },
+      });
+    });
+    await waitFor(() =>
+      expect(result.current.state).toMatchObject({ status: 'ready', detail: { id: 'agt_2' } }),
+    );
   });
 });
 

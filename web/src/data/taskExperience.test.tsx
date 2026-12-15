@@ -29,15 +29,26 @@ it('recovers a transient policy read on focus and clears admission after permane
     .mockResolvedValueOnce(policy('owner'))
     .mockRejectedValueOnce(new ApiError(403, 'Denied'));
   const client = testClient({ taskExperience: { read } });
-  const { result } = renderHook(() => useTaskExperience(client, 'owner'));
+  const { result, rerender } = renderHook(() => useTaskExperience(client, 'owner'));
   expect(result.current).toMatchObject({ settled: false, task_home_admission: false });
+  const pending = result.current;
+  rerender();
+  expect(result.current).toBe(pending);
   await waitFor(() => expect(result.current.settled).toBe(true));
   expect(read).toHaveBeenCalledOnce();
   fireEvent(window, new Event('focus'));
   await waitFor(() => expect(result.current.task_home_admission).toBe(true));
+  const admitted = result.current;
+  rerender();
+  expect(result.current).toBe(admitted);
   fireEvent(window, new Event('focus'));
-  await waitFor(() => expect(result.current.task_home_admission).toBe(false));
-  expect(result.current).toMatchObject({ settled: true, confirmed: false });
+  await waitFor(() =>
+    expect(result.current).toMatchObject({
+      settled: true,
+      confirmed: false,
+      task_home_admission: false,
+    }),
+  );
   expect(read).toHaveBeenCalledTimes(3);
 });
 

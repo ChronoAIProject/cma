@@ -10,6 +10,8 @@ export type {
   ProfileAuthoringSkill,
   ProfileAuthoringSkillPage,
   ProfileAuthoringSkillSearch,
+  RequestableService,
+  RequestableServiceCatalog,
   ResolveRepositoryRequest,
   ResolvedRepository,
 } from './types.js';
@@ -30,6 +32,11 @@ export class ProfileAuthoring {
   /** Safe service scope names, never connection credentials. */
   services(options: OperationOptions = {}) {
     return read(this.#config, '/api/v1/profile-authoring/services', schema.services, options);
+  }
+
+  requestableServices(options: OperationOptions = {}) {
+    const path = query('/api/v1/profile-authoring/services', { view: 'requestable' });
+    return read(this.#config, path, schema.requestableServices, options);
   }
 
   /** One bounded skill page with exact version strings and an opaque cursor. */

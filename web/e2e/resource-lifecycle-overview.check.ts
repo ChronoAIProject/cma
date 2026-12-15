@@ -1,6 +1,11 @@
 import { test, expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { insideViewport, noEffects } from './resource-lifecycle.fixture';
+import {
+  checkRuntimeAccessRecovery,
+  checkRuntimeAccessWithdrawal,
+  expectUnavailableRuntime,
+} from './runtime-overview-access.fixture';
 
 for (const width of [1440, 390]) {
   test(`LOCAL Environment detail tabs at ${width}px`, async ({ page, baseURL }, info) => {
@@ -148,7 +153,14 @@ for (const width of [390, 1600]) {
           runtime_update: isConfirmed ? confirmed : unknown,
         };
         const read = boundary.waitForReadBody(page, new URL(`/api/v1${path}`, baseURL));
-        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        for (const hidden of [true, false])
+          await page.evaluate((hidden) => {
+            Object.defineProperties(document, {
+              hidden: { configurable: true, value: hidden },
+              visibilityState: { configurable: true, value: hidden ? 'hidden' : 'visible' },
+            });
+            document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+          }, hidden);
         expect(await read).toMatchObject({ revision: boundary.sandbox.revision });
       };
 
@@ -204,7 +216,7 @@ for (const width of [1440, 390]) {
     test(`LOCAL environment lifecycle ${state} at ${width}px`, async ({ page, baseURL }, info) => {
       await page.setViewportSize({ width, height: 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
-      if (state === 'read-failure') {
+      if (state === 'read-failure' || state === 'unconfirmed') {
         await page.clock.install({ time: new Date('2026-11-23T00:00:00Z') });
         await page.clock.pauseAt(new Date('2026-11-23T00:00:01Z'));
       }
@@ -259,18 +271,25 @@ for (const width of [1440, 390]) {
       if (state === 'read-failure') {
         await expect(runtime.getByRole('status')).toHaveText('Runtime up to date');
         failedRead = true;
-        await page.clock.runFor(5001);
+        await expectUnavailableRuntime(page, boundary.sandbox.id);
       }
       if (state === 'unconfirmed') {
         await runtime.getByRole('button', { name: 'Update runtime', exact: true }).click();
         await expect(runtime.getByRole('alert')).toContainText(
           'The update request is not yet confirmed.',
         );
+        const nextDetail = page.waitForResponse(
+          (response) =>
+            new URL(response.url()).pathname.endsWith(`/sandboxes/${boundary.sandbox.id}`) &&
+            response.request().method() === 'GET' &&
+            response.ok(),
+        );
         boundary.sandbox.runtime_update = {
           ...boundary.sandbox.runtime_update!,
           latest_version: 'registry.example/runtime:newer',
         };
-        await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+        await page.clock.runFor(2001);
+        await nextDetail;
         await expect(
           runtime.getByText('registry.example/runtime:newer', { exact: true }),
         ).toHaveCount(1);
@@ -409,90 +428,5 @@ for (const viewport of [
   });
 }
 
-for (const width of [1440, 390]) {
-  for (const recovery of ['manual', 'online'] as const) {
-    test(`LOCAL Environment access recovers from 503 by ${recovery} at ${width}px`, async ({
-      page,
-      baseURL,
-    }, info) => {
-      await page.setViewportSize({ width, height: 900 });
-      const boundary = new LocalStartup();
-      boundary.sandbox.status = 'retired';
-      await boundary.route(page, baseURL!);
-      let unavailable = true;
-      const observations: string[] = [];
-      await page.route(
-        /\/api\/v1\/(organizations|sandboxes|resource-access\/sandbox\/sbx_route)$/,
-        (route) => {
-          const path = new URL(route.request().url()).pathname;
-          expect(route.request().method()).toBe('GET');
-          observations.push(path);
-          return unavailable
-            ? route.fulfill({
-                status: 503,
-                json: { status: 503, detail: 'Fixture status unavailable' },
-              })
-            : route.fallback();
-        },
-      );
-      await page.route(`**/api/v1/sandboxes/${boundary.sandbox.id}`, (route) => {
-        expect(route.request().method()).toBe('GET');
-        observations.push(new URL(route.request().url()).pathname);
-        return route.fallback();
-      });
-      await page.goto(`/sandboxes/${boundary.sandbox.id}`);
-      const heading = page.getByRole('heading', { name: 'Sandbox unavailable', exact: true });
-      await expect(heading).toBeVisible();
-      const result = await page.evaluate(
-        async (id) => (await fetch(`/api/v1/sandboxes/${id}`)).json(),
-        boundary.sandbox.id,
-      );
-      expect(result.status).toBe('retired');
-      await expect(heading).toBeVisible();
-      await expect(
-        page.getByRole('button', { name: 'Retry environment check', exact: true }),
-      ).toBeVisible();
-      for (const theme of ['light', 'dark']) {
-        await page.evaluate(
-          (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
-          theme === 'dark',
-        );
-        await page.screenshot({
-          path: info.outputPath(`access-503-${recovery}-${width}-${theme}.png`),
-          fullPage: true,
-        });
-      }
-      unavailable = false;
-      const before = observations.length;
-      if (recovery === 'manual')
-        await page.getByRole('button', { name: 'Retry environment check', exact: true }).click();
-      else await page.evaluate(() => window.dispatchEvent(new Event('online')));
-      await expect(
-        page
-          .locator('.sandbox-page')
-          .getByRole('heading', { name: boundary.sandbox.name, exact: true }),
-      ).toBeVisible();
-      await expect(
-        page.locator('.sandbox-page header').getByText('Deleted', { exact: true }),
-      ).toBeVisible();
-      await expect(heading).toHaveCount(0);
-      const reads = observations.slice(before);
-      const access = `/api/v1/resource-access/sandbox/${boundary.sandbox.id}`;
-      const detail = `/api/v1/sandboxes/${boundary.sandbox.id}`;
-      expect(reads.filter((path) => path === access).length).toBeGreaterThanOrEqual(2);
-      expect(reads.indexOf(detail)).toBeGreaterThan(reads.indexOf(access));
-      expect(reads.lastIndexOf(access)).toBeGreaterThan(reads.indexOf(detail));
-      for (const theme of ['light', 'dark']) {
-        await page.evaluate(
-          (dark) => document.body.toggleAttribute('data-ds-dark-theme', dark),
-          theme === 'dark',
-        );
-        await page.screenshot({
-          path: info.outputPath(`access-recovered-${recovery}-${width}-${theme}.png`),
-          fullPage: true,
-        });
-      }
-      noEffects(boundary);
-    });
-  }
-}
+checkRuntimeAccessRecovery();
+checkRuntimeAccessWithdrawal();

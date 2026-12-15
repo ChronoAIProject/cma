@@ -16,6 +16,12 @@ it.each(['personal', 'refused'] as const)(
       baseUrl: 'https://fixture.invalid',
       fetch: async () => Response.json({ ...WIRE_AGENT, id: 'agt_1' }),
     });
+    vi.spyOn(sdk.resourceAccess, 'effective').mockResolvedValue({
+      capabilities: ['view_details'],
+      owner: { kind: 'person', is_current_person: true },
+      policy_revision: 1,
+      revalidate_at: new Date(Date.now() + 50_000).toISOString(),
+    });
     const authorized = await sdk.agents.readAccessible('agt_1');
     let finish!: (value: typeof authorized) => void;
     let refuse!: (error: Error) => void;

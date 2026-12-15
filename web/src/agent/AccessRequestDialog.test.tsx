@@ -1,13 +1,16 @@
 import { act, fireEvent, render, renderHook, screen, waitFor } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, expectTypeOf, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
-import { AgentAccessRequests } from './AccessRequestDialog';
+import { AgentAccessRequests } from './AgentAccessRequests';
 import { useAccessRequests } from './useAccessRequests';
 import { connectionClient } from '../connections/client';
 
 const catalog = vi.hoisted(() => ({ listServices: vi.fn() }));
-vi.mock('../api/context', () => ({ useProfileViewsClient: () => ({ authoring: catalog }) }));
+vi.mock('../api/context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/context')>()),
+  useProfileViewsClient: () => ({ authoring: catalog }),
+}));
 const request: AgentAccessRequest = {
   id: 'access-one',
   agent_id: 'agent-one',
@@ -44,6 +47,28 @@ function show() {
     />,
   );
 }
+it('shows approved copy when the access request list returns an internal error', async () => {
+  expectTypeOf<ReturnType<typeof useAccessRequests>['error']>().toEqualTypeOf<
+    'unavailable' | undefined
+  >();
+
+  const internalDetail = 'Synthetic internal failure for fixture resource A1.';
+  vi.mocked(accessRequests.list).mockRestore();
+  const fetch = vi
+    .spyOn(globalThis, 'fetch')
+    .mockResolvedValue(Response.json({ detail: internalDetail }, { status: 503 }));
+
+  show();
+
+  const alert = await screen.findByRole('alert');
+  expect(fetch).toHaveBeenCalledWith(
+    '/api/agent-manager/v1/agents/agent-one/access-requests',
+    expect.objectContaining({ signal: expect.any(AbortSignal) }),
+  );
+  expect(alert.textContent).toBe('Service access could not be loaded.');
+  expect(screen.queryByText(internalDetail)).not.toBeInTheDocument();
+});
+
 it('keeps the server retry floor across turn changes and live events', async () => {
   vi.useFakeTimers();
   vi.spyOn(Math, 'random').mockReturnValue(0);
@@ -110,7 +135,7 @@ it('opens only a durable request, keeps required scopes fixed, and submits only 
     .mockResolvedValue({ ...request, status: 'applying' });
   show();
   await screen.findByRole('dialog', { name: 'Agent key access' });
-  expect(screen.getByText(request.reason)).toBeVisible();
+  expect(screen.queryByText(request.reason)).not.toBeInTheDocument();
   expect(
     screen.getByText(
       'Approving GitHub service access does not change the selected connection or add GitHub permissions.',
@@ -323,6 +348,7 @@ it('replays an uncertain denial as the original denial after reload', async () =
 });
 
 it('lets the owner review expired connections without repeating catalog checks during hot application', async () => {
+  await import('../connections/ConnectionWizardView');
   vi.useFakeTimers();
   const target = { type: 'agent_access_request' as const, id: request.id };
   vi.mocked(accessRequests.list).mockResolvedValue([
@@ -370,6 +396,9 @@ it('lets the owner review expired connections without repeating catalog checks d
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(connectionClient.check).toHaveBeenCalledTimes(1);
   fireEvent.click(screen.getByRole('button', { name: 'Review service connections' }));
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByRole('dialog', { name: 'Connect Agent services' })).toBeVisible();
   expect(screen.getByText('Connection needed')).toBeVisible();
@@ -413,29 +442,30 @@ it('pauses hidden access-request reads and resumes without overlapping an unfini
   expect(accessRequests.list).not.toHaveBeenCalled();
   hidden.mockReturnValue(false);
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   await act(() => vi.advanceTimersByTimeAsync(10000));
   expect(accessRequests.list).toHaveBeenCalledTimes(1);
   hidden.mockReturnValue(true);
   await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
     resolveRead([]);
   });
   await act(() => vi.advanceTimersByTimeAsync(10000));
   expect(accessRequests.list).toHaveBeenCalledTimes(1);
   hidden.mockReturnValue(false);
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   expect(accessRequests.list).toHaveBeenCalledTimes(2);
-  await act(() => vi.advanceTimersByTimeAsync(29999));
+  await act(() => vi.advanceTimersByTimeAsync(59999));
   expect(accessRequests.list).toHaveBeenCalledTimes(2);
   await act(() => vi.advanceTimersByTimeAsync(1));
   expect(accessRequests.list).toHaveBeenCalledTimes(3);
   unmount();
   await act(async () => {
-    document.dispatchEvent(new Event('visibilitychange'));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
   });
   await act(() => vi.advanceTimersByTimeAsync(10000));
   expect(accessRequests.list).toHaveBeenCalledTimes(3);
@@ -462,4 +492,32 @@ it('requires service connection readiness before the final approval and does not
     undefined,
     expect.any(AbortSignal),
   );
+});
+
+it('skips a pending request without starting a missing connection', async () => {
+  vi.mocked(connectionClient.check).mockResolvedValue({
+    owner: 'owner',
+    ready: false,
+    checked_at: '2026-10-15T00:00:00Z',
+    services: [],
+  });
+  const start = vi.spyOn(connectionClient, 'start');
+  const decide = vi.spyOn(accessRequests, 'decide').mockResolvedValue({
+    ...request,
+    status: 'denied',
+  });
+  show();
+  await screen.findByRole('button', { name: 'Connect services' });
+  await userEvent.click(screen.getByRole('button', { name: 'Deny' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+  expect(decide).toHaveBeenCalledExactlyOnceWith(
+    request.agent_id,
+    request.id,
+    'deny',
+    expect.any(String),
+    [],
+    expect.any(AbortSignal),
+    undefined,
+  );
+  expect(start).not.toHaveBeenCalled();
 });

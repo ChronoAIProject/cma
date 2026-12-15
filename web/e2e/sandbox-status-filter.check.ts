@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { choose, LocalSandboxFilters } from './sandbox-status-filter.fixture';
+import { choose, LocalSandboxFilters, refreshHierarchy } from './sandbox-status-filter.fixture';
 import { navigation } from './resource-lifecycle.fixture';
 
 async function filters(page: Page) {
@@ -436,7 +436,7 @@ test('LOCAL observed lifecycle transitions move a focused Sandbox exactly once w
       },
     },
   };
-  await page.clock.runFor(15_100);
+  await refreshHierarchy(page);
   await expect(
     page.getByRole('tree', { name: 'Active sandboxes' }).getByText('Moving fixture'),
   ).toBeVisible();
@@ -444,7 +444,7 @@ test('LOCAL observed lifecycle transitions move a focused Sandbox exactly once w
   await expect(row).toHaveCount(1);
   await expect(row).toBeFocused();
   fixture.sandboxes[index] = moving;
-  await page.clock.runFor(15_100);
+  await refreshHierarchy(page);
   await expect(row.getByText('Moving fixture')).toBeVisible();
   await expect(row).toHaveCount(1);
   for (const [status, label] of [
@@ -455,7 +455,7 @@ test('LOCAL observed lifecycle transitions move a focused Sandbox exactly once w
     ['failed', 'Needs attention'],
   ] as const) {
     fixture.sandboxes[index] = { ...fixture.sandboxes[index]!, status };
-    await page.clock.runFor(15_100);
+    await refreshHierarchy(page);
     await expect(
       page
         .getByRole('tree', { name: `${label} sandboxes`, exact: true })
@@ -465,7 +465,7 @@ test('LOCAL observed lifecycle transitions move a focused Sandbox exactly once w
     await expect(row).toBeFocused();
   }
   fixture.sandboxes[index] = { ...fixture.sandboxes[index]!, status: 'retiring' };
-  await page.clock.runFor(15_100);
+  await refreshHierarchy(page);
   await expect(row).toHaveCount(0);
   await page
     .getByText('Cleaning up 2 sandboxes', { exact: true })
@@ -492,7 +492,7 @@ test('LOCAL rejects an unknown wire status with a safe error before rendering an
   await environments(page);
   await expect(
     page.getByRole('complementary', { name: 'Application navigation' }).getByRole('alert'),
-  ).toContainText('The Sandbox hierarchy could not be loaded.');
+  ).toContainText('Couldn’t load your Environments. Try again.');
   await expect(page.getByRole('tree', { name: 'Active sandboxes' })).toHaveCount(0);
   await expect(page.getByText('Unknown fixture', { exact: true })).toHaveCount(0);
   fixture.expectNoEffects();

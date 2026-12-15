@@ -15,7 +15,9 @@ afterEach(() => {
 });
 
 function stubFetch(impl: (url?: unknown, init?: RequestInit) => Promise<Response> | Response) {
-  vi.stubGlobal('fetch', vi.fn(impl));
+  const fetchMock = vi.fn(impl);
+  vi.stubGlobal('fetch', fetchMock);
+  return fetchMock;
 }
 
 function jsonResponse(status: number, body: unknown): Response {
@@ -309,14 +311,14 @@ describe('silent sign-in', () => {
   it('publishes confirmed server logout before navigating and suppresses silent sign-in', async () => {
     const { assign } = stubLocation('/agent-manager');
     const provider = await anonymous();
-    stubFetch((url) => {
+    const fetchMock = stubFetch((url) => {
       expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toBeNull();
       return url === '/auth/logout'
         ? opaqueRedirect()
         : jsonResponse(401, { authenticated: false, silent_sign_in: false });
     });
     const complete = await provider.signOut();
-    expect(fetch).toHaveBeenCalledWith(
+    expect(fetchMock).toHaveBeenCalledWith(
       '/auth/logout',
       expect.objectContaining({
         method: 'POST',
@@ -339,9 +341,9 @@ describe('silent sign-in', () => {
     async (status) => {
       const { assign } = stubLocation('/agent-manager');
       const provider = await anonymous();
-      stubFetch(() => jsonResponse(status, {}));
+      const fetchMock = stubFetch(() => jsonResponse(status, {}));
       await expect(provider.signOut()).rejects.toThrow('Sign-out did not complete');
-      expect(fetch).toHaveBeenCalledTimes(1);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
       expect(localStorage.getItem(SIGN_OUT_NOTICE_KEY)).toBeNull();
       expect(assign).not.toHaveBeenCalled();
     },
@@ -350,9 +352,11 @@ describe('silent sign-in', () => {
   it('requires a separate user action before following an old GET-only server', async () => {
     const { assign } = stubLocation('/agent-manager');
     const provider = await anonymous();
-    stubFetch(() => new Response('', { status: 405, headers: { Allow: 'GET, HEAD' } }));
+    const fetchMock = stubFetch(
+      () => new Response('', { status: 405, headers: { Allow: 'GET, HEAD' } }),
+    );
     await expect(provider.signOut()).rejects.toBeInstanceOf(SignOutConfirmationRequired);
-    expect(fetch).toHaveBeenCalledTimes(1);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(assign).not.toHaveBeenCalled();
   });
 

@@ -26,21 +26,19 @@ function fixture() {
     location: { href: '' },
     close: vi.fn(),
   } as unknown as Window);
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(
-      async () =>
-        new Response(
-          JSON.stringify({
-            authenticated: true,
-            subject: PUBLIC_USER.id,
-            visitor: true,
-            capabilities: ['launch_triggers'],
-          }),
-          { headers: { 'Content-Type': 'application/json' } },
-        ),
-    ),
+  const fetchMock = vi.fn(
+    async () =>
+      new Response(
+        JSON.stringify({
+          authenticated: true,
+          subject: PUBLIC_USER.id,
+          visitor: true,
+          capabilities: ['launch_triggers'],
+        }),
+        { headers: { 'Content-Type': 'application/json' } },
+      ),
   );
+  vi.stubGlobal('fetch', fetchMock);
   const completed = vi.fn();
   const mount = (owner: string | undefined = PUBLIC_USER.id) =>
     render(
@@ -60,7 +58,7 @@ function fixture() {
         />
       </AuthContextProvider>,
     );
-  return { client, mount, resolve, reject, completed };
+  return { client, mount, resolve, reject, completed, fetchMock };
 }
 
 async function submit(actor: ReturnType<typeof userEvent.setup>) {
@@ -227,7 +225,7 @@ it('refuses dispatch when a replacement arrives during the owner preflight', asy
   test.mount();
   await checkAccount(actor);
   let checked!: (value: Response) => void;
-  vi.mocked(fetch).mockReturnValueOnce(
+  test.fetchMock.mockReturnValueOnce(
     new Promise((resolve) => {
       checked = resolve;
     }),

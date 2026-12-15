@@ -29,16 +29,16 @@ it('executes the exact retained module shared by the two deployed Web revisions'
   expect(manifest.desktop_client.current_commit).toBe('4f03c35a80322673ec00df7a3b6b9399015f5a68');
 });
 
+const fetchMock = vi.fn(() => {
+  throw new Error('Network forbidden in compatibility fixtures');
+});
+
 beforeEach(() => {
   vi.useFakeTimers();
   stubDesktopSockets();
   vi.stubGlobal('location', { protocol: 'https:', host: 'contract.example' });
-  vi.stubGlobal(
-    'fetch',
-    vi.fn(() => {
-      throw new Error('Network forbidden in compatibility fixtures');
-    }),
-  );
+  fetchMock.mockClear();
+  vi.stubGlobal('fetch', fetchMock);
 });
 afterEach(() => {
   vi.runAllTimers();
@@ -97,7 +97,7 @@ for (const [name, client] of [
       expect(received).toEqual(frames);
       expect(client.takePreparedDesktop(scope, 'agt_contract')).toBeUndefined();
       expect(socket.close).not.toHaveBeenCalled();
-      expect(fetch).not.toHaveBeenCalled();
+      expect(fetchMock).not.toHaveBeenCalled();
     });
 
     it.each(['wrong-owner', 'wrong-agent', 'text-frame', 'oversize', 'expired', 'transport-error'])(
@@ -119,7 +119,7 @@ for (const [name, client] of [
         ).toBeUndefined();
         expect(socket.close).toHaveBeenCalledOnce();
         expect(socket.send).not.toHaveBeenCalled();
-        expect(fetch).not.toHaveBeenCalled();
+        expect(fetchMock).not.toHaveBeenCalled();
       },
     );
   });

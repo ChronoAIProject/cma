@@ -117,6 +117,8 @@ struct ServiceRow {
     #[serde(default)]
     catalog_service_id: Option<String>,
     #[serde(default)]
+    catalog_service_slug: Option<String>,
+    #[serde(default)]
     slug: Option<String>,
     #[serde(default)]
     name: Option<String>,
@@ -375,37 +377,12 @@ impl KeyIssuer {
             return Err(KeyIssuerError::EmptyGrant);
         }
         let rows = self.service_rows(USER_SERVICES_PATH, owner_token).await?;
-        Ok(Self::resolve_service_rows(&rows, wanted)?
+        Ok(self
+            .resolve_service_rows(owner_token, &rows, wanted)
+            .await?
             .into_iter()
-            .map(|row| row.id.clone())
+            .map(|selection| selection.row.id.clone())
             .collect())
-    }
-
-    fn resolve_service_rows<'a>(
-        rows: &'a [ServiceRow],
-        wanted: &[ServiceId],
-    ) -> Result<Vec<&'a ServiceRow>, KeyIssuerError> {
-        let mut resolved = Vec::with_capacity(wanted.len());
-        for wanted_service in wanted {
-            let row = rows
-                .iter()
-                .find(|row| {
-                    row.id == wanted_service.0
-                        || row.slug.as_deref() == Some(wanted_service.as_str())
-                })
-                .filter(|row| row.is_active == Some(true))
-                .ok_or_else(|| KeyIssuerError::ServiceNotGranted(wanted_service.clone()))?;
-            if !resolved
-                .iter()
-                .any(|selected: &&ServiceRow| selected.id == row.id)
-            {
-                resolved.push(row);
-            }
-        }
-        if resolved.is_empty() {
-            return Err(KeyIssuerError::EmptyGrant);
-        }
-        Ok(resolved)
     }
 
     async fn service_rows(

@@ -2,10 +2,15 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { ApiError, createClient } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { useConsoleAgentAccess } from './consoleAgentAccess';
+import { useConsoleScope } from './useConsoleScope';
 import { useAgentController } from '../agent/controller';
 import { harness } from '../agent/transport/controller.fixture';
 import { WIRE_AGENT } from '../test/rest';
 import { AGENT_DETAIL } from '../test/agent';
+import { AuthContextProvider } from '../auth/context';
+import type { AuthProvider } from '../auth/types';
+import { QueryIdentityProvider } from '../data/QueryIdentityProvider';
+import { useQuerySession } from '../data/queryIdentity';
 
 const navigate = vi.fn();
 
@@ -17,6 +22,7 @@ afterEach(() => {
   window.history.replaceState(null, '', '/');
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
+  vi.useRealTimers();
 });
 
 it.each([
@@ -190,82 +196,206 @@ it('requires a new personal classification after an authentication epoch changes
   view.rerender({ epoch: 8 });
   expect(view.result.current.personalAgentId).toBeUndefined();
   expect(view.result.current.agentAccess.personalReady).toBe(false);
+  await waitFor(() => expect(finish).toBeTypeOf('function'));
   await act(async () => {
     finish(await sdk.agents.read('agt_1'));
   });
   await waitFor(() => expect(view.result.current.agentAccess.personalReady).toBe(true));
 });
 
+it('renews only one effective access proof without reloading the Agent detail', async () => {
+  vi.useFakeTimers();
+  const available = {
+    capabilities: ['view_details', 'view_history'],
+    owner: { kind: 'person', is_current_person: true },
+    revalidate_at: null,
+    policy_revision: 1,
+  } as const;
+  const h = harness();
+  const sdk = createClient({ fetch: async () => Response.json({ ...WIRE_AGENT, id: 'agt_1' }) });
+  const proof = vi.spyOn(sdk.resourceAccess, 'effective').mockResolvedValue(available);
+  const detail = vi.spyOn(sdk.agents, 'readAccessible');
+  const client = { ...h.client, resourceViews: sdk };
+  const hook = renderHook(
+    ({ visible }) => {
+      const scope = useConsoleScope(sdk, 'alice', { kind: 'agent', agentId: 'agt_1' }, visible);
+      return useConsoleAgentAccess(
+        client,
+        'agt_1',
+        'alice',
+        0,
+        navigate,
+        visible,
+        scope.agentAuthority,
+      );
+    },
+    { initialProps: { visible: true } },
+  );
+  await act(async () => {});
+  expect(hook.result.current.agentAccess.state.status).toBe('ready');
+  expect(detail).toHaveBeenCalledOnce();
+  expect(proof).toHaveBeenCalledOnce();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(proof).toHaveBeenCalledTimes(3);
+  expect(detail).toHaveBeenCalledOnce();
+  expect(hook.result.current.personalAgentId).toBe('agt_1');
+  proof.mockRejectedValueOnce(new ApiError(403, 'Access revoked'));
+  await act(() => vi.advanceTimersByTimeAsync(30_000));
+  expect(proof).toHaveBeenCalledTimes(4);
+  expect(detail).toHaveBeenCalledOnce();
+  expect(hook.result.current.personalAgentId).toBeUndefined();
+  hook.rerender({ visible: false });
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(proof).toHaveBeenCalledTimes(4);
+  expect(detail).toHaveBeenCalledOnce();
+});
+
+function readerIdentity(id: string) {
+  const provider: AuthProvider = {
+    current: async () => ({
+      status: 'authenticated',
+      user: { id, handle: id, visitor: false, capabilities: [] },
+    }),
+    signIn: vi.fn(),
+    signOut: vi.fn(),
+  };
+  return { id, provider };
+}
+
+function readerDownloads() {
+  const sdk = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) => {
+      const id = new URL(String(input)).pathname.split('/').at(-1);
+      return Response.json({ ...WIRE_AGENT, id, access: 'shared' });
+    },
+  });
+  const detail = vi.spyOn(sdk.agents, 'readAccessible');
+  const proof = vi.spyOn(sdk.resourceAccess, 'effective').mockResolvedValue({
+    capabilities: ['view_details', 'view_files'],
+    owner: { kind: 'person', is_current_person: false },
+    revalidate_at: null,
+    policy_revision: 1,
+  });
+  const original = {
+    client: { ...harness().client, resourceViews: sdk },
+    agent: 'agt_1',
+    viewer: readerIdentity('alice'),
+    epoch: 7,
+  };
+  const replacement = {
+    client: { ...original.client },
+    agent: 'agt_2',
+    viewer: readerIdentity('bob'),
+    epoch: 8,
+  };
+  let selection = original;
+  const hook = renderHook(
+    ({ client, agent, viewer, epoch }) => {
+      const access = useConsoleAgentAccess(client, agent, viewer.id, epoch, navigate, true);
+      return { ...access, identity: useQuerySession() };
+    },
+    {
+      initialProps: original,
+      wrapper: ({ children }) => (
+        <AuthContextProvider provider={selection.viewer.provider}>
+          <QueryIdentityProvider epoch={selection.epoch}>{children}</QueryIdentityProvider>
+        </AuthContextProvider>
+      ),
+    },
+  );
+  return {
+    original,
+    replacement,
+    select: (scope: typeof original) => {
+      selection = scope;
+      hook.rerender(scope);
+    },
+    ready: () =>
+      waitFor(() => {
+        const { identity, agentAccess, shared } = hook.result.current;
+        expect(identity).toMatchObject({
+          subject: selection.viewer.id,
+          epoch: selection.epoch,
+          ready: true,
+        });
+        expect(identity.signal?.aborted).toBe(false);
+        expect(shared?.id).toBe(selection.agent);
+        expect(agentAccess.state).toMatchObject({
+          status: 'ready',
+          value: { access: { capabilities: expect.arrayContaining(['view_files']) } },
+        });
+      }),
+    download: () => hook.result.current.fileDownload,
+    detail,
+    proof,
+  };
+}
+
+function startDownload(begin: () => () => void) {
+  let interrupt: (() => void) | undefined;
+  act(() => {
+    interrupt = begin();
+  });
+  if (!interrupt) throw new Error('Missing download attempt');
+  return interrupt;
+}
+
 it.each(['client', 'agent', 'viewer', 'epoch'] as const)(
-  'isolates download notices across a %s change and return to the original scope',
+  'isolates authorized Reader download notices across a %s change and return',
   async (changed) => {
-    const h = harness();
-    const sdk = createClient({
-      fetch: async () => new Response(null, { status: 404 }),
-    });
-    const original = {
-      client: { ...h.client, resourceViews: sdk },
-      agent: 'agt_1',
-      viewer: 'alice',
-      epoch: 7,
-    };
-    const replacement = { client: { ...original.client }, agent: 'agt_2', viewer: 'bob', epoch: 8 };
-    const view = renderHook(
-      ({ client, agent, viewer, epoch }) =>
-        useConsoleAgentAccess(client, agent, viewer, epoch, navigate, true),
-      { initialProps: original },
-    );
-    await waitFor(() => expect(view.result.current.agentAccess.state.status).toBe('error'));
-    const first = view.result.current.fileDownload.sidePanel;
-    act(() => first.beginFileDownload()('First interruption'));
-    expect(view.result.current.fileDownload.message).toBe('First interruption');
-    const dismissFirst = view.result.current.fileDownload.dismiss;
-    let finishFirst!: ReturnType<typeof first.beginFileDownload>;
-    act(() => {
-      finishFirst = first.beginFileDownload();
-    });
-    view.rerender({ ...original, [changed]: replacement[changed] });
-    expect(view.result.current.fileDownload.message).toBeUndefined();
-    await waitFor(() => expect(view.result.current.agentAccess.state.status).toBe('error'));
-    act(() => view.result.current.fileDownload.sidePanel.beginFileDownload()('New interruption'));
-    act(() => {
-      first.beginFileDownload()('Stale attempt');
-      finishFirst('Stale interruption');
-      first.onAccessChanged('Stale refusal');
-      dismissFirst();
-    });
-    expect(view.result.current.fileDownload.message).toBe('New interruption');
-    view.rerender(original);
-    await waitFor(() => expect(view.result.current.agentAccess.state.status).toBe('error'));
-    act(() => finishFirst('Late interruption after returning'));
-    expect(view.result.current.fileDownload.message).toBeUndefined();
+    const { original, replacement, select, ready, download } = readerDownloads();
+    await ready();
+    const first = download().sidePanel;
+    act(() => first.beginFileDownload()());
+    const prior = download().notice;
+    if (!prior) throw new Error('Missing initial download notice');
+    const interruptFirst = startDownload(first.beginFileDownload);
+    select({ ...original, [changed]: replacement[changed] });
+    await ready();
+    expect(download().notice).toBeUndefined();
+
+    act(() => download().sidePanel.beginFileDownload()());
+    expect(download().notice).toBeDefined();
+    act(() => first.beginFileDownload()());
+    expect(download().notice).toBeDefined();
+    act(interruptFirst);
+    expect(download().notice).toBeDefined();
+    await act(async () => first.onAccessChanged());
+    expect(download().notice).toBeDefined();
+    act(prior.dismiss);
+    expect(download().notice).toBeDefined();
+
+    select(original);
+    await ready();
+    expect(download().notice).toBeUndefined();
+    act(interruptFirst);
+    expect(download().notice).toBeUndefined();
   },
 );
 
-it('ignores a late interruption from an older download in the same scope', async () => {
-  const h = harness();
-  const fetch = vi.fn(async () => new Response(null, { status: 404 }));
-  const client = { ...h.client, resourceViews: createClient({ fetch }) };
-  const view = renderHook(() => useConsoleAgentAccess(client, 'agt_1', 'alice', 0, navigate, true));
-  await waitFor(() => expect(view.result.current.agentAccess.state.status).toBe('error'));
-  const requests = fetch.mock.calls.length;
-  const { beginFileDownload } = view.result.current.fileDownload.sidePanel;
-  act(() => beginFileDownload()('Prior result'));
-  const dismissPrior = view.result.current.fileDownload.dismiss;
-  let finishFirst!: ReturnType<typeof beginFileDownload>;
-  let finishSecond!: ReturnType<typeof beginFileDownload>;
-  act(() => {
-    finishFirst = beginFileDownload();
-    finishSecond = beginFileDownload();
-  });
-  expect(view.result.current.fileDownload.message).toBeUndefined();
-  act(() => finishFirst('Late first interruption'));
-  expect(view.result.current.fileDownload.message).toBeUndefined();
-  act(() => finishSecond('Second interruption'));
-  act(dismissPrior);
-  expect(view.result.current.fileDownload.message).toBe('Second interruption');
-  act(view.result.current.fileDownload.dismiss);
-  act(() => finishSecond('Late second interruption'));
-  expect(view.result.current.fileDownload.message).toBeUndefined();
-  expect(fetch).toHaveBeenCalledTimes(requests);
+it('keeps only the current Reader interruption without additional access reads', async () => {
+  const { ready, download, detail, proof } = readerDownloads();
+  await ready();
+  expect(detail).toHaveBeenCalledOnce();
+  expect(proof).toHaveBeenCalledOnce();
+  const { beginFileDownload } = download().sidePanel;
+  act(() => beginFileDownload()());
+  const prior = download().notice;
+  if (!prior) throw new Error('Missing initial download notice');
+  const interruptFirst = startDownload(beginFileDownload);
+  const interruptSecond = startDownload(beginFileDownload);
+  expect(download().notice).toBeUndefined();
+  act(interruptFirst);
+  expect(download().notice).toBeUndefined();
+  act(interruptSecond);
+  act(prior.dismiss);
+  const current = download().notice;
+  if (!current) throw new Error('Missing current download notice');
+  act(current.dismiss);
+  act(interruptSecond);
+  await act(async () => {});
+  expect(download().notice).toBeUndefined();
+  expect(detail).toHaveBeenCalledOnce();
+  expect(proof).toHaveBeenCalledOnce();
 });

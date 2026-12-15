@@ -1,6 +1,6 @@
 import { createServer, get } from 'node:http';
 import { readFileSync } from 'node:fs';
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page, type Request } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 
 const noticeKey = 'cma.auth.sign-out';
@@ -10,6 +10,10 @@ const signedIn = {
   display_name: 'Local owner',
   capabilities: ['use_own_sandboxes', 'create_sandbox'],
 };
+const confirmedSignOutRequests = [
+  { path: '/auth/logout', status: 303 },
+  { path: '/auth/session', status: 401 },
+];
 
 const confirmationScript = readFileSync(
   new URL('../../api/crates/cma-am-auth/src/auth/logout_confirmation.js', import.meta.url),
@@ -213,8 +217,7 @@ for (const [name, logoutStatus, landingStatus] of [
         await expect(composer(sibling)).toHaveCount(0);
         expect(server.signOutSequence().slice(0, 3)).toEqual([
           { path: '/auth/logout', status: 405 },
-          { path: '/auth/logout', status: 303 },
-          { path: '/auth/session', status: 401 },
+          ...confirmedSignOutRequests,
         ]);
         await expect(page.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
         return;
@@ -234,8 +237,7 @@ for (const [name, logoutStatus, landingStatus] of [
       await expect
         .poll(() => server.signOutSequence().slice(0, 3))
         .toEqual([
-          { path: '/auth/logout', status: 303 },
-          { path: '/auth/session', status: 401 },
+          ...confirmedSignOutRequests,
           { path: '/', status: landingStatus, document: 'document' },
         ]);
     } finally {
@@ -267,10 +269,7 @@ test('LOCAL mixed Agent Manager replicas keep sign-out pending until the POST su
     await retry.click();
     await expect(page).toHaveURL(`${server.origin}/`);
     await expect(composer(sibling)).toHaveCount(0);
-    expect(server.signOutSequence().slice(2, 4)).toEqual([
-      { path: '/auth/logout', status: 303 },
-      { path: '/auth/session', status: 401 },
-    ]);
+    expect(server.signOutSequence().slice(2, 4)).toEqual(confirmedSignOutRequests);
   } finally {
     await server.close();
   }
@@ -318,8 +317,7 @@ for (const confirmRemoval of [true, false]) {
         await expect.poll(readTabState).toEqual([null, null, null]);
         expect(server.signOutSequence().slice(0, 3)).toEqual([
           { path: '/auth/logout', status: 200 },
-          { path: '/auth/logout', status: 303 },
-          { path: '/auth/session', status: 401 },
+          ...confirmedSignOutRequests,
         ]);
       } else {
         await expect(page.getByText('Sign-out did not complete. Try again.')).toBeVisible();
@@ -370,7 +368,7 @@ for (const width of [390, 1600]) {
         await expect(
           page.getByRole('heading', { name: 'Sign-out did not complete' }),
         ).toBeVisible();
-        await expect(page.getByText(/Your session may still be active/)).toBeVisible();
+        await expect(page.getByText(/Your sign-in may still be active/)).toBeVisible();
         await expect(composer(page)).toHaveCount(0);
         await page.evaluate(() => window.dispatchEvent(new Event('online')));
         await expect(retry).toBeInViewport();
@@ -382,10 +380,7 @@ for (const width of [390, 1600]) {
         await expect(page.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
         expect(logoutAttempts).toBe(2);
         expect(authRequests.slice(0, 3)).toEqual(['/auth/logout', '/auth/logout', '/auth/session']);
-        expect(server.signOutSequence().slice(0, 2)).toEqual([
-          { path: '/auth/logout', status: 303 },
-          { path: '/auth/session', status: 401 },
-        ]);
+        expect(server.signOutSequence().slice(0, 2)).toEqual(confirmedSignOutRequests);
       } finally {
         await server.close();
       }
@@ -405,7 +400,7 @@ test('LOCAL storage failure still signs out live tabs and masks restored tabs un
   let release!: () => void;
   const held = new Promise<void>((resolve) => (release = resolve));
   let holdSession = false;
-  let identityStarted = false;
+  let heldIdentity!: Request;
   let readStarted = false;
   let restoreCheckStarted = false;
   let releaseRestore!: () => void;
@@ -434,7 +429,7 @@ test('LOCAL storage failure still signs out live tabs and masks restored tabs un
     await sibling.route(`${server.origin}/auth/session`, async (route) => {
       if (!holdSession) return route.continue();
       holdSession = false;
-      identityStarted = true;
+      heldIdentity = route.request();
       await held;
       return route.fulfill({ json: signedIn });
     });
@@ -462,19 +457,31 @@ test('LOCAL storage failure still signs out live tabs and masks restored tabs un
     const readCancelled = reader.waitForEvent('requestfailed', {
       predicate: (request) => new URL(request.url()).pathname === '/api/v1/sandboxes',
     });
+    await sibling.bringToFront();
     holdSession = true;
-    await sibling.evaluate(() => window.dispatchEvent(new Event('online')));
-    await expect.poll(() => identityStarted).toBe(true);
-    const lateIdentity = sibling.waitForEvent('requestfinished', {
-      predicate: (request) => new URL(request.url()).pathname === '/auth/session',
+    await sibling.evaluate(() => {
+      window.dispatchEvent(new Event('offline'));
+      window.dispatchEvent(new Event('online'));
     });
+    await expect.poll(() => heldIdentity !== undefined).toBe(true);
+    const lateIdentity = Promise.race([
+      sibling.waitForEvent('requestfailed', (request) => request === heldIdentity),
+      sibling.waitForEvent('requestfinished', (request) => request === heldIdentity),
+    ]);
     await signOut(page);
     await expect(composer(sibling)).toHaveCount(0);
     await expect(reader.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
     await readCancelled;
     expect(await sibling.evaluate((key) => localStorage.getItem(key), noticeKey)).toBeNull();
     release();
-    await lateIdentity;
+    const settledIdentity = await lateIdentity;
+    const failure = settledIdentity.failure();
+    if (failure) {
+      expect(failure.errorText).toBe('net::ERR_ABORTED');
+    } else {
+      expect((await settledIdentity.response())?.status()).toBe(200);
+    }
+    await expect(sibling.getByRole('button', { name: 'Get Started', exact: true })).toBeVisible();
     await expect(composer(sibling)).toHaveCount(0);
     await expect(composer(restored)).toBeVisible();
 

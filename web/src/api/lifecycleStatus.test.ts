@@ -79,14 +79,18 @@ it.each(['null', '[]', '"unexpected"', '{'])(
 it.each(['headers', 'body'])(
   'classifies native network failures only at the %s boundary',
   async (phase) => {
-    const value = new Response('{}');
     const network = new TypeError('Network unavailable');
-    if (phase === 'body') vi.spyOn(value, 'json').mockRejectedValue(network);
-    vi.stubGlobal(
-      'fetch',
-      phase === 'headers' ? vi.fn().mockRejectedValue(network) : vi.fn(async () => value),
-    );
-    const client = createRestWebClient(createClient({ baseUrl: 'https://cma.test' }));
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => {
+      if (phase === 'headers') throw network;
+      return new Response(
+        new ReadableStream({
+          pull(controller) {
+            controller.error(network);
+          },
+        }),
+      );
+    });
+    const client = createRestWebClient(createClient({ baseUrl: 'https://cma.test', fetch }));
     await expect(client.readAgentLifecycle!('operation-one')).rejects.toBeInstanceOf(
       TransportError,
     );

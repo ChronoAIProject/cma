@@ -1,11 +1,9 @@
 import { useCommand } from '../data/command';
+import { useResourceAuthority, useResourceQuery } from '../data/resourceQuery';
 import { recoverFocus } from '../ui/plate';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { observeRead } from './transport/readObserver';
-import { retrySchedule } from './transport/readRetry';
-import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useCmaClient, useProfileViewsClient } from '../api/context';
-import { useAgentDetailRequest } from '../data/agentDetails/request';
 import type { AgentSkillsView } from '../api/client';
 import { AgentSkillsError } from '../api/rest/agentSkills';
 import { catalogFailure } from '../profiles/catalogFailure';
@@ -43,11 +41,9 @@ function SkillsSettingsForm({
   onClose,
 }: SkillsSettingsProps) {
   const client = useCmaClient();
-  const readDetail = useAgentDetailRequest(agentId, viewerId);
+  const authority = useResourceAuthority();
   const catalog = useProfileViewsClient()?.authoring;
   const [saved, setSaved] = useState<AgentSkillsView>();
-  const [statusError, setStatusError] = useState<string>();
-  const [reload, setReload] = useState(0);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const catalogState = useSkillCatalog(
     catalog,
@@ -83,7 +79,7 @@ function SkillsSettingsForm({
     error?: string;
   }>({});
   const { intent, error: installError } = installation;
-  const observingInstall = useEffectEvent(() => saved?.pending || intent !== undefined);
+  const ownerRefusals = useRef(0);
   const mutation = useRef<object | undefined>(undefined);
   useEffect(
     () => () => {
@@ -91,55 +87,61 @@ function SkillsSettingsForm({
     },
     [],
   );
-  useEffect(() => {
-    if (!active || !client.readAgentSkills) return;
-    let failures = 0;
-    const observer = observeRead(async (signal) => {
-      try {
-        const value = await readDetail('installed-skills', signal, (current) =>
-          client.readAgentSkills!(agentId, { signal: current }),
-        );
-        if (signal.aborted) return;
-        setSaved(value);
-        setStatusError(undefined);
-        setInstallation((current) =>
-          current.intent &&
-          value.items.some(
-            (item) =>
-              item.id === current.intent?.id &&
-              item.version === current.intent.version &&
-              item.status !== 'failed',
-          )
-            ? {}
-            : current,
-        );
-        failures = 0;
-        if (value.pending) return { next: 1000, cooldown: 1000 };
-        if (!value.can_install) return { cooldown: 1000 };
-      } catch (cause) {
-        if (signal.aborted) return;
-        setStatusError(
-          cause instanceof Error ? cause.message : 'Skill installation status could not be loaded.',
-        );
-        const schedule = retrySchedule(cause, ++failures);
-        if (
-          failures >= 3 &&
-          cause instanceof AgentSkillsError &&
-          cause.status === 503 &&
-          cause.code === 'agent_owner_unavailable' &&
-          !observingInstall()
-        ) {
-          // An Agent can lack an owner indefinitely. Focus or explicit refresh can retry.
-          return { cooldown: schedule.cooldown, failed: true };
-        }
-        return schedule;
+  const { state, reload, refresh } = useResourceQuery(client, {
+    key: ['installed-skills', agentId, viewerId ?? null],
+    resourceClass: 'operation',
+    activity: saved?.pending ? 'pending' : 'idle',
+    retryWhen: (error) => {
+      if (error.status === 503 && error.code === 'agent_owner_unavailable') {
+        // Retain the installed view and let foreground or explicit refresh retry a missing owner.
+        if (++ownerRefusals.current >= 3 && !saved?.pending && !intent) return false;
+      } else {
+        ownerRefusals.current = 0;
       }
-    });
-    return () => observer.dispose();
-  }, [active, agentId, busy, client, reload, readDetail]);
+      return error.isRetryable;
+    },
+    read:
+      active &&
+      authority.enabled &&
+      !!client.readAgentSkills &&
+      (authority.subject === undefined || viewerId === undefined || authority.subject === viewerId)
+        ? async (signal) => {
+            const value = await client.readAgentSkills!(agentId, { signal });
+            signal.throwIfAborted();
+            ownerRefusals.current = 0;
+            return {
+              value,
+              refreshAt: value.pending ? new Date(Date.now() + 1000).toISOString() : undefined,
+            };
+          }
+        : undefined,
+  });
+  const statusError =
+    state.status === 'error' ? 'Skill installation status could not be loaded.' : undefined;
+  const observed = state.status === 'ready' ? state.value : undefined;
+  const [applied, setApplied] = useState<typeof observed>();
+  if (observed && observed !== applied) {
+    setApplied(observed);
+    setSaved(observed);
+    if (
+      intent &&
+      observed.items.some(
+        (item) =>
+          item.id === intent.id && item.version === intent.version && item.status !== 'failed',
+      )
+    )
+      setInstallation({});
+  }
+  const previousView = useRef({ active, busy });
+  useEffect(() => {
+    if (active && (!previousView.current.active || (previousView.current.busy && !busy)))
+      refresh('event');
+    previousView.current = { active, busy };
+  }, [active, busy, refresh]);
   const install = async (id: string, version: string) => {
     if (
       !active ||
+      state.status !== 'ready' ||
       mutation.current ||
       busy ||
       saved?.pending ||
@@ -166,7 +168,7 @@ function SkillsSettingsForm({
       if (mutation.current !== operation) return;
       setSaved(result);
       setInstallation({});
-      setReload((value) => value + 1);
+      refresh('mutation');
     } catch (cause) {
       if (
         mutation.current === operation &&
@@ -192,6 +194,7 @@ function SkillsSettingsForm({
   const installUnavailable = saved && !saved.pending && !saved.can_install;
   const cannotInstall =
     !active ||
+    state.status !== 'ready' ||
     statusError !== undefined ||
     busy ||
     sending ||
@@ -397,7 +400,7 @@ function SkillsSettingsForm({
       {statusError || installUnavailable ? (
         <div className="agent-skills__failure" role={statusError ? 'alert' : undefined}>
           {statusError && <p>{statusError}</p>}
-          <Button size="sm" disabled={sending} onClick={() => setReload((value) => value + 1)}>
+          <Button size="sm" disabled={sending} onClick={reload}>
             Refresh skill status
           </Button>
         </div>

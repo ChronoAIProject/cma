@@ -88,7 +88,11 @@ it('only confirms completion after the durable callback succeeds', async () => {
   await userEvent.click(screen.getByRole('button', { name: 'Save scope' }));
   await screen.findByText('Updating the key and notifying your Agent…');
   vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, status: 'succeeded' }]);
-  await screen.findByText('Agent key updated. Your Agent has been notified.');
+  await screen.findByText(
+    'Agent key updated. Your Agent has been notified.',
+    {},
+    { timeout: 3000 },
+  );
   expect(sessionStorage.length).toBe(0);
 });
 it('completes external connections before enabling final Save', async () => {

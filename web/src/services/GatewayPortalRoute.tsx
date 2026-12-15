@@ -1,4 +1,5 @@
 import { useEffect, useState, type ComponentProps } from 'react';
+import { useAccessGate } from '../auth/useAccessGate';
 import { RouteContentBoundary } from '../routing/RouteBoundary';
 import { RouteModuleLoadError } from '../routing/lazyRoute';
 import { routePath } from '../routing/routes';
@@ -30,13 +31,12 @@ export const gatewayPortalModule = {
 };
 
 export function GatewayPortalRoute({
-  checkingIdentity,
   ownerGeneration,
   ...props
 }: ComponentProps<Portal> & {
-  readonly checkingIdentity: boolean;
   readonly ownerGeneration: number;
 }) {
+  const checkingIdentity = useAccessGate().state === 'checking';
   // Navigation intent may have resolved the code before this route mounts.
   const [module, setModule] = useState<PortalLoad | undefined>(() => preparedPortal);
   useEffect(() => {

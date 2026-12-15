@@ -2,11 +2,14 @@ import { render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { accessRequests, type AgentAccessRequest } from './accessRequests';
-import { AgentAccessRequests } from './AccessRequestDialog';
+import { AgentAccessRequests } from './AgentAccessRequests';
 import { connectionClient } from '../connections/client';
 
 const catalog = vi.hoisted(() => ({ listServices: vi.fn() }));
-vi.mock('../api/context', () => ({ useProfileViewsClient: () => ({ authoring: catalog }) }));
+vi.mock('../api/context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/context')>()),
+  useProfileViewsClient: () => ({ authoring: catalog }),
+}));
 const request: AgentAccessRequest = {
   id: 'access-one',
   agent_id: 'agent-one',

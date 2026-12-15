@@ -7,7 +7,7 @@ import { creationLabel, type ProvenanceState } from './provenance';
 type SourceState = AgentFactState<AccessibleAgentSource>;
 
 export function useAgentSource(agentId: string, enabled: boolean): SourceState {
-  return useAgentFact(agentId, enabled, useCmaClient().readAgentSource);
+  return useAgentFact(agentId, enabled, 'source', useCmaClient().readAgentSource);
 }
 
 /**

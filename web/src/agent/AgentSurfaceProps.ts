@@ -21,6 +21,7 @@ export interface AgentSurfaceProps {
   readonly accessUncertain?: boolean;
   /** Current personal access was checked for this exact Agent before mounting. */
   readonly accessAuthorized?: boolean;
+  readonly keepSettings?: boolean;
   readonly firstSendContext?: { readonly authEpoch: number; readonly visible: boolean };
   readonly draft?: AgentDraft;
   readonly viewerId?: string;

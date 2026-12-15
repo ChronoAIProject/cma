@@ -53,7 +53,7 @@ it.each(['hover', 'focus', 'hidden'] as const)(
     if (reason === 'hidden') {
       hidden.mockReturnValue(true);
       visibility.mockReturnValue('hidden');
-      fireEvent(window, new Event('visibilitychange'));
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }));
     }
     await tick(10_000);
     expect(list()).toBeVisible();
@@ -62,7 +62,7 @@ it.each(['hover', 'focus', 'hidden'] as const)(
     if (reason === 'hidden') {
       hidden.mockReturnValue(false);
       visibility.mockReturnValue('visible');
-      fireEvent(window, new Event('visibilitychange'));
+      fireEvent(document, new Event('visibilitychange', { bubbles: true }));
     }
     await tick(2999);
     expect(list()).toBeVisible();

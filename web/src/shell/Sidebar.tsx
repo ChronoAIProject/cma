@@ -1,10 +1,12 @@
 import { IconPanelLeftOutline16, IconPlusOutline16, IconSearchOutline16 } from '../ui/icons';
-import type { ReactNode } from 'react';
+import { useId, type ReactNode } from 'react';
 import type { AppRoute } from '../routing/routes';
 import { routePath } from '../routing/routes';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { useBrandTheme } from '../brand/AgentMascot';
 import { ThemeButton } from '../theme/ThemeButton';
+import { PressButton } from '../ui/Button';
+import styles from './Sidebar.module.css';
 import './Sidebar.css';
 
 /** A service destination in the sidebar footer. */
@@ -30,6 +32,8 @@ export interface SidebarNewAgent {
   readonly label?: string;
   readonly icon?: ReactNode;
   readonly unavailableReason?: string;
+  readonly inlineGuidance?: string;
+  readonly checking?: boolean;
 }
 
 interface SidebarProps {
@@ -67,7 +71,11 @@ export function Sidebar({
 }: SidebarProps) {
   const appearance = useBrandTheme();
   const brand = collapsed ? pixelBrand.mark : pixelBrand.lockup;
-  const unavailableId = 'sidebar-new-agent-reason';
+  const unavailableId = useId();
+  const unavailableReason = newAgent?.unavailableReason;
+  const creationDisabled = newAgent?.checking || unavailableReason !== undefined;
+  const reserveHelp = !collapsed && newAgent !== undefined;
+  const inlineGuidance = reserveHelp ? (newAgent?.inlineGuidance ?? unavailableReason) : undefined;
   return (
     <aside
       className={`sidebar${collapsed ? ' sidebar--collapsed' : ''}`}
@@ -107,30 +115,43 @@ export function Sidebar({
         )}
       </div>
       {newAgent === undefined && onSearch === undefined ? null : (
-        <div className="sidebar__actions">
+        <div className={reserveHelp ? `sidebar__actions ${styles.actions}` : 'sidebar__actions'}>
           {newAgent === undefined ? null : (
             <>
-              <button
+              <PressButton
                 type="button"
-                className={`sidebar__new${newAgent.active ? ' sidebar__new--active' : ''}`}
+                size="sm"
+                placement={`sidebar__new ${styles.create}${newAgent.active ? ' sidebar__new--active' : ''}`}
                 aria-label={newAgent.label ?? 'New agent'}
+                aria-disabled={creationDisabled || undefined}
+                aria-describedby={unavailableReason === undefined ? undefined : unavailableId}
                 title={collapsed ? (newAgent.label ?? 'New agent') : undefined}
-                aria-disabled={newAgent.unavailableReason === undefined ? undefined : true}
-                aria-describedby={
-                  newAgent.unavailableReason === undefined ? undefined : unavailableId
-                }
-                onClick={() => {
-                  if (newAgent.unavailableReason === undefined) newAgent.onCreate();
+                busy={newAgent.checking || undefined}
+                onPress={() => {
+                  if (!creationDisabled) newAgent.onCreate();
                 }}
               >
                 {newAgent.icon ?? <IconPlusOutline16 />}
                 <span>{newAgent.label ?? 'New agent'}</span>
-              </button>
-              {newAgent.unavailableReason === undefined ? null : (
-                <p id={unavailableId} className="sidebar__reason" hidden={collapsed}>
-                  {newAgent.unavailableReason}
-                </p>
-              )}
+              </PressButton>
+              {reserveHelp ? (
+                <div className={styles.helperSlot}>
+                  {inlineGuidance === undefined ? null : (
+                    <p
+                      id={inlineGuidance === unavailableReason ? unavailableId : undefined}
+                      aria-hidden={inlineGuidance !== unavailableReason || undefined}
+                      className={styles.helper}
+                    >
+                      {inlineGuidance}
+                    </p>
+                  )}
+                </div>
+              ) : null}
+              {unavailableReason !== undefined && inlineGuidance !== unavailableReason ? (
+                <span id={unavailableId} hidden>
+                  {unavailableReason}
+                </span>
+              ) : null}
             </>
           )}
           {onSearch === undefined ? null : (
