@@ -192,6 +192,15 @@ export const ToolCallGroup = memo(function ToolCallGroup({
   const [open, setOpen] = useState(false);
   const rowsId = useId();
   const summary = summarizeTools(group.items);
+  const timedCalls =
+    summary.duration === undefined
+      ? 0
+      : group.items.filter((tool) => toolTimingLabel(tool) !== undefined).length;
+  const timingCoverage =
+    timedCalls > 0 && timedCalls < group.items.length
+      ? ` · ${timedCalls}/${group.items.length} timed`
+      : '';
+  const durationTitle = summary.durationTitle ? summary.durationTitle + timingCoverage : undefined;
   const failures = group.items.filter((tool) => toolOutcome(tool, activeRunId) === 'failed').length;
   return (
     <div className="tool-calls" data-group="">
@@ -217,8 +226,9 @@ export const ToolCallGroup = memo(function ToolCallGroup({
         {summary.duration ? (
           <>
             {' '}
-            <span className="tool-call__duration" title={summary.durationTitle}>
+            <span className="tool-call__duration" title={durationTitle}>
               {summary.duration}
+              {timingCoverage}
             </span>
           </>
         ) : null}
