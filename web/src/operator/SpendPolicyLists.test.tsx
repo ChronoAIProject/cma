@@ -56,14 +56,18 @@ it('saves explicit owner and model policies with CAS, keeping enforcement disabl
   await user.click(screen.getByRole('button', { name: 'Remove default owner policy' }));
   await user.click(save());
   await screen.findByText('Settings saved at revision 5.');
+  expect(client.admin.replaceSettings.mock.calls[0]?.[0].settings.model_budget).not.toHaveProperty(
+    'default_policy',
+  );
+  const remainingBudget = { ...budget };
+  delete remainingBudget.default_policy;
   expect(client.admin.replaceSettings).toHaveBeenCalledWith(
     {
       expected_revision: 4,
       settings: {
         ...settings,
         model_budget: {
-          ...budget,
-          default_policy: undefined,
+          ...remainingBudget,
           owners: [{ owner: 'fixture-owner', policy: testBudget.default_policy }],
           request_models: [{ model: 'fixture-model', input_overhead_tokens: 1 }],
         },
