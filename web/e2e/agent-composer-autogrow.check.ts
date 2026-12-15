@@ -315,25 +315,51 @@ test('LOCAL Composer keeps Queue message fully visible while an active short vie
   }
 });
 
-test('LOCAL Composer leaves no action-bar gap in the ultra-narrow compact viewport', async ({
-  page,
-  baseURL,
-}) => {
-  if (!baseURL) throw new Error('Composer check requires a loopback preview');
-  const fixture = new LocalAgentV2();
-  startTool(fixture, true);
-  try {
-    await page.setViewportSize({ width: 195, height: 422 });
-    await fixture.route(page, baseURL);
-    await page.goto('/agents/agt_contract');
-    await expect(page.getByRole('button', { name: 'View activity' })).toBeVisible();
-    const editor = await bounds(page.getByRole('textbox', { name: 'Message', exact: true }));
-    const actions = await bounds(page.locator('.agent-composer__controls'));
-    expect(actions.y - editor.y - editor.height).toBe(0);
-  } finally {
-    await fixture.close(page);
-  }
-});
+for (const theme of ['light', 'dark'] as const) {
+  test(
+    'LOCAL Composer keeps the compact action fully visible while editing in ' + theme,
+    async ({ page, baseURL }) => {
+      if (!baseURL) throw new Error('Composer check requires a loopback preview');
+      const fixture = new LocalAgentV2();
+      fixture.queued.enabled = true;
+      startTool(fixture, true);
+      try {
+        await page.setViewportSize({ width: 195, height: 422 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.addInitScript((appearance) => {
+          localStorage.setItem('cma:appearance', appearance);
+          localStorage.setItem('cma:system-text-size', 'large');
+        }, theme);
+        await fixture.route(page, baseURL);
+        await page.goto('/agents/agt_contract');
+        await expect(page.getByRole('button', { name: 'View activity' })).toBeVisible();
+        const editor = page.getByRole('textbox', { name: 'Message', exact: true });
+        const actions = page.locator('.agent-composer__controls');
+        const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+        const queue = page.getByRole('button', { name: 'Queue message', exact: true });
+        await expect(page.locator('html')).toHaveAttribute('data-system-text-size', 'large');
+        await expect(stop).toBeEnabled();
+        await page.evaluate(() => document.fonts.ready.then(() => undefined));
+        const draft = await bounds(editor);
+        expect((await bounds(actions)).y - draft.y - draft.height).toBe(0);
+
+        const initial = await bounds(stop);
+        expect(initial.height).toBe(44);
+        await expect.soft(stop).toBeInViewport({ ratio: 1 });
+        await editor.fill('x');
+        expect.soft(await bounds(queue)).toEqual(initial);
+        await expect.soft(queue).toBeInViewport({ ratio: 1 });
+        await editor.fill('');
+        expect.soft(await bounds(stop)).toEqual(initial);
+        await expect.soft(stop).toBeInViewport({ ratio: 1 });
+        expect(fixture.writes).toEqual([]);
+        expect(fixture.errors).toEqual([]);
+      } finally {
+        await fixture.close(page);
+      }
+    },
+  );
+}
 
 test('LOCAL Composer remeasures a four-line draft when the text-size preference changes', async ({
   page,
