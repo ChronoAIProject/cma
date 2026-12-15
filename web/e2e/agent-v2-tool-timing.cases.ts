@@ -1,8 +1,8 @@
 import { expect, test } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 
-for (const unknown of [false, true]) {
-  test(`LOCAL tool timing preserves recorded intervals through streaming and reload (unknown=${unknown})`, async ({
+for (const sameInstant of [false, true]) {
+  test(`LOCAL tool timing preserves recorded intervals through streaming and reload (sameInstant=${sameInstant})`, async ({
     page,
     baseURL,
   }) => {
@@ -27,11 +27,11 @@ for (const unknown of [false, true]) {
         id: 'search',
         title: 'Search fixture',
         kind: 'search',
-        end: unknown ? start : '2026-11-05T14:33:00.550Z',
-        duration: unknown ? 'Duration unavailable' : '0.6s',
+        end: sameInstant ? start : '2026-11-05T14:33:00.550Z',
+        duration: sameInstant ? '<0.1s' : '0.6s',
       },
     ];
-    const summary = `Ran 1 command · Read 1 file · Searched 1 time ${unknown ? 'Duration unavailable' : '1.1s'}`;
+    const summary = `Ran 1 command · Read 1 file · Searched 1 time ${sameInstant ? '0.6s' : '1.1s'}`;
     try {
       await fixture.route(page, baseURL!);
       await page.goto('/agents/agt_contract');
@@ -93,7 +93,7 @@ for (const unknown of [false, true]) {
 }
 
 for (const application of ['Browser', 'Desktop']) {
-  test(`LOCAL tool timing keeps ${application} step times readable when the group duration is unavailable`, async ({
+  test(`LOCAL tool timing keeps ${application} step times readable with a same-second action`, async ({
     page,
     baseURL,
   }) => {
@@ -102,7 +102,7 @@ for (const application of ['Browser', 'Desktop']) {
     const title =
       application === 'Browser' ? 'cma-browser navigate https://example.test' : 'xdotool click 1';
     fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
-    for (const id of ['known', 'unknown']) {
+    for (const id of ['known', 'fast']) {
       fixture.append(
         { type: 'tool_started', call_id: id, title, kind: 'execute', status: 'running' },
         null,
@@ -119,12 +119,13 @@ for (const application of ['Browser', 'Desktop']) {
       await fixture.route(page, baseURL!);
       await page.goto('/agents/agt_contract');
       const summary = page.getByRole('button', {
-        name: `Checked it in ${application} · 2 steps Duration unavailable`,
+        name: `Checked it in ${application} · 2 steps 2s`,
         exact: true,
       });
       await summary.click();
       await expect(page.locator('.tool-call__screen')).toHaveCount(2);
       await expect(page.locator('.tool-call__screen time')).toHaveCount(2);
+      await expect(page.getByText('<1s', { exact: true })).toBeVisible();
       for (const width of [1440, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
         await expect
