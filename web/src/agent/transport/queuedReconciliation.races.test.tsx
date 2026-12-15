@@ -157,15 +157,20 @@ it.each(['discovery', 'command'])(
     await advance(2000);
     await act(() => hook.result.current.remove(row));
     expect(hook.result.current.outcomes[0]?.kind).toBe('cancelled');
+    h.setRows([1]);
     await act(async () => late.resolve(source === 'discovery' ? page() : json(status(1))));
     await advance(100);
     expect(hook.result.current.items).toEqual([]);
     expect(hook.result.current.outcomes[0]?.kind).toBe('cancelled');
-    h.setRows([1]);
     act(() => hook.result.current.refresh());
     await advance(100);
     expect(hook.result.current.items).toEqual([]);
     expect(hook.result.current.outcomes[0]?.kind).toBe('cancelled');
+    h.setRows([]);
+    act(() => hook.result.current.refresh());
+    await advance(100);
+    expect(hook.result.current.items).toEqual([]);
+    expect(h.journal.queuedInputs.managedCommands().has('cmd_1')).toBe(false);
     hook.unmount();
   },
 );
@@ -199,6 +204,7 @@ it('reuses the original cancellation key and body after an inconclusive read and
   await advance();
   const queue = second.result.current;
   expect(queue.items[0]?.needsRecovery).toBe(true);
+  h.list.mockResolvedValueOnce(page());
   await act(() => second.result.current.recover(queue.items[0]!));
   expect(h.journal.queuedInputs.read()).toEqual([]);
   const writes = h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
@@ -207,6 +213,9 @@ it('reuses the original cancellation key and body after an inconclusive read and
   expect(new Headers(writes[1]?.[1]?.headers).get('idempotency-key')).toBe(intent.key);
   expect(second.result.current.items).toEqual([]);
   expect(second.result.current.outcomes[0]?.kind).toBe('cancelled');
+  act(() => second.result.current.refresh());
+  await advance();
+  expect(h.journal.queuedInputs.managedCommands().has('cmd_1')).toBe(false);
   second.unmount();
 });
 
@@ -322,9 +331,8 @@ it('rechecks only the retried removal when its source is parked for review', asy
   expect(h.command.mock.calls.slice(2)).toEqual([[1], [1]]);
   expect(h.journal.queuedInputs.read()).toEqual([removal(2)]);
   expect(hook.result.current.items).toMatchObject([{ commandId: 'cmd_2', needsRecovery: true }]);
-  expect(hook.result.current.outcomes).toContainEqual(
-    expect.objectContaining({ commandId: 'cmd_1', kind: 'cancelled', terminal: true }),
-  );
+  expect(hook.result.current.outcomes).toMatchObject([{ commandId: 'cmd_2', kind: 'review' }]);
+  expect(h.journal.queuedInputs.managedCommands().has('cmd_1')).toBe(false);
   const writes = h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
   expect(writes).toHaveLength(2);
   expect(writes[1]?.[1]?.body).toBe(writes[0]?.[1]?.body);
