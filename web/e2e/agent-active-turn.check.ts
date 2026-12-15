@@ -163,3 +163,127 @@ test('LOCAL confirmed Stop keeps the same turn active until durable cancellation
     await fixture.close(page);
   }
 });
+
+test('LOCAL a task keeps its partial answer after Stop and reload', async ({ page, baseURL }) => {
+  if (baseURL === undefined) throw new Error('A loopback preview is required.');
+  const fixture = new LocalAgentV2();
+  const task = 'Summarize the checklist.';
+  const partial = 'The first item is to confirm the schedule.';
+  const agentPath = `/agents/${fixture.boundary.agent.id}`;
+  const operation = 'stop-reload-task';
+  const creations: unknown[] = [];
+  const progress = page.getByRole('region', { name: 'What the agent is working through' });
+  const answer = page.getByRole('article', { name: 'Chrono Agent' }).getByText(partial, {
+    exact: true,
+  });
+  const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+  const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+  const header = page.locator('[data-agent-toolbar]');
+
+  try {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await fixture.route(page, baseURL);
+    await page.route('**/api/v2/ui/task-experience', (route) =>
+      route.fulfill({
+        json: {
+          object: 'cma.ui.task_experience',
+          schema_version: 1,
+          account_id: fixture.owner,
+          capabilities: {
+            task_home_admission: true,
+            desktop_enable: false,
+            suggested_followup_admission: false,
+            browser_takeover: false,
+            replay_presentation: false,
+          },
+        },
+      }),
+    );
+    await page.route('**/api/agent-manager/v1/agents', (route) => {
+      if (route.request().method() !== 'POST') return route.fallback();
+      creations.push(route.request().postDataJSON());
+      fixture.boundary.agent = {
+        ...fixture.boundary.agent,
+        status: 'working',
+        first_message: {
+          state: 'execution_observed',
+          purpose: 'task',
+          queued_at: fixture.started,
+          turn_sequence: 1,
+        },
+      };
+      fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+      fixture.append({ type: 'message', role: 'user', content: task });
+      return route.fulfill({ status: 202, json: { id: operation, status: 'queued' } });
+    });
+    await page.route(`**/api/agent-manager/v1/agent-lifecycle/${operation}`, (route) =>
+      route.fulfill({
+        json: {
+          id: operation,
+          status: 'succeeded',
+          phase: 'agent_startup',
+          agent_id: fixture.boundary.agent.id,
+          events: [],
+        },
+      }),
+    );
+
+    await test.step('Start a task from Home', async () => {
+      await page.goto('/agent-manager');
+      await page.getByLabel('Your task', { exact: true }).fill(task);
+      await page.getByRole('button', { name: 'Start task', exact: true }).click();
+      await expect(page).toHaveURL(new URL(agentPath, baseURL).href);
+      expect(creations).toEqual([expect.objectContaining({ initial_message: task })]);
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      await expect(header.getByText('Working', { exact: true })).toBeVisible();
+    });
+
+    await test.step('Receive part of the answer', async () => {
+      fixture.live('text_delta', partial);
+      await expect(answer).toBeVisible();
+      await expect(progress.getByRole('status')).toHaveText('Responding');
+    });
+
+    await test.step('Stop that answer and wait for durable cancellation', async () => {
+      await stop.click();
+      await expect(progress.getByRole('status')).toHaveText('Stopping…');
+      await expect
+        .poll(() => fixture.writes)
+        .toEqual([
+          expect.objectContaining({
+            path: '/api/v2/agents/agt_contract/responses/resp_1/controls',
+            key: expect.any(String),
+            body: { turn_sequence: 1, expected_agent_revision: 10, command: { type: 'cancel' } },
+          }),
+        ]);
+      fixture.append({ type: 'message', role: 'assistant', content: partial });
+      fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
+      fixture.boundary.agent = { ...fixture.boundary.agent, status: 'ready' };
+      fixture.append({ type: 'status_changed', from: 'working', to: 'ready' });
+      await expect(progress).toHaveCount(0);
+      await expect(answer).toBeVisible();
+      await expect(header.getByText('Ready', { exact: true })).toBeVisible();
+    });
+
+    await test.step('Reload and recover the same partial answer', async () => {
+      const snapshots = fixture.snapshots;
+      await page.reload();
+      await expect.poll(() => fixture.snapshots).toBeGreaterThan(snapshots);
+      await expect(answer).toHaveCount(1);
+      await expect(answer).toBeVisible();
+      await expect(header.getByText('Ready', { exact: true })).toBeVisible();
+      await expect(progress).toHaveCount(0);
+      await expect(stop).toHaveCount(0);
+      await expect(composer).toBeEditable();
+      await composer.press('Escape');
+      expect(fixture.writes).toHaveLength(1);
+      expect(creations).toHaveLength(1);
+      expect(fixture.errors).toEqual([]);
+      expect(fixture.boundary.errors).toEqual([]);
+      expect(fixture.boundary.unexpected).toEqual([]);
+      expect(fixture.boundary.writes).toEqual([]);
+    });
+  } finally {
+    await fixture.close(page);
+  }
+});
