@@ -160,7 +160,12 @@ for (const viewport of ['layout', 'visual'] as const) {
       await expect.poll(() => fixture.streams.size).toBe(1);
       await page.evaluate(() => document.fonts.ready.then(() => undefined));
       await field.focus();
-      const { width } = await bounds(field);
+      const width = await field.evaluate((editor) => {
+        // Keep the width fixed while the surrounding input stack reflows.
+        const width = editor.getBoundingClientRect().width;
+        editor.style.inlineSize = `${width}px`;
+        return width;
+      });
       const setHeight = async (height: number) => {
         if (viewport === 'layout') {
           await page.setViewportSize({ width: 390, height });
