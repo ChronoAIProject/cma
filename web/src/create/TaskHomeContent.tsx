@@ -117,7 +117,8 @@ export function TaskHomeContent({
   const canCreate = Boolean(viewerId && (workspaceId || sandboxId || canCreateSandbox));
   const machineIncludedAvailable = Boolean(viewerId && !contextual && canCreateSandbox);
   const lifecycle = useLifecycleIntent(client, viewerId, workspaceId, sandboxId);
-  const accountBlocked = lifecycle.failure?.kind === 'account';
+  const accountBlocked =
+    lifecycle.failure?.kind === 'account' || lifecycle.failure?.kind === 'account-unconfirmed';
   const { intent, operation } = lifecycle;
   const connections = useConnectionGate(!!viewerId, client, undefined, !!intent?.body.repository);
   const preparationDraft = usePreparationDraft(
