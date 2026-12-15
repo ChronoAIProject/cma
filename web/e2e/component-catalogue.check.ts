@@ -134,6 +134,12 @@ test('Form exposes a visible label and reports a native keyboard submission', as
   await field.fill('Field notes');
   await field.press('Enter');
   await expect(sample.getByText('Saved sample project “Field notes”')).toBeVisible();
+  const search = sample.getByRole('searchbox', { name: 'Search saved project' });
+  await search.fill('missing');
+  await expect(sample.getByText('No matching saved project')).toBeVisible();
+  await sample.getByRole('button', { name: 'Clear search' }).press('Enter');
+  await expect(search).toHaveValue('');
+  await expect(sample.getByText('Saved sample project “Field notes”')).toBeVisible();
 });
 
 for (const width of [390, 1600]) {

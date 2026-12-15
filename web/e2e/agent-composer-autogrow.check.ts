@@ -42,6 +42,7 @@ for (const theme of ['light', 'dark'] as const) {
         await fixture.route(page, baseURL);
         await page.goto('/agents/agt_contract');
         const field = page.getByRole('textbox', { name: 'Message', exact: true });
+        const send = page.getByRole('button', { name: 'Send message', exact: true });
         const toolbar = page.locator('.agent-composer__controls');
         const scroller = page.locator('.agent-surface__conversation');
         const anchor = scroller.getByText('Request 6', { exact: true });
@@ -63,6 +64,8 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(anchor).toBeInViewport();
         const initialAnchor = await bounds(anchor);
         const initialToolbar = await bounds(toolbar);
+        const initialSend = await bounds(send);
+        expect(initialSend.height).toBe(viewport.width > 480 ? 34 : 44);
         const compact = viewport.height <= 440;
         const label = `${viewport.width}x${viewport.height}-${theme}`;
         const checkLayout = async (height: number, scrolls: boolean) => {
@@ -70,8 +73,9 @@ for (const theme of ['light', 'dark'] as const) {
           const actions = await bounds(toolbar);
           const history = await bounds(scroller);
           expect(draft.height).toBe(height);
-          expect(actions.y - (draft.y + draft.height)).toBeGreaterThanOrEqual(4);
+          expect(actions.y - (draft.y + draft.height)).toBe(4);
           expect(actions).toEqual(initialToolbar);
+          expect(await bounds(send)).toEqual(initialSend);
           expect(history.y + history.height).toBeLessThanOrEqual(draft.y);
           expect((await bounds(anchor)).y).toBe(initialAnchor.y);
           const scrollable = await field.evaluate(
@@ -130,6 +134,9 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(field).toHaveValue('');
         await checkLayout(compact ? 44 : 72, false);
         expect(await field.evaluate((node) => node.scrollTop)).toBe(0);
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
         await info.attach(`${label}-measurements`, {
           contentType: 'application/json',
           body: JSON.stringify(measurements),
@@ -142,6 +149,56 @@ for (const theme of ['light', 'dark'] as const) {
       }
     });
   }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`LOCAL Composer preserves the Larger text minimum in ${theme}`, async ({
+    page,
+    baseURL,
+  }) => {
+    if (!baseURL) throw new Error('Composer check requires a loopback preview');
+    const fixture = new LocalAgentV2();
+    try {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript((appearance) => {
+        localStorage.setItem('cma:appearance', appearance);
+        localStorage.setItem('cma:system-text-size', 'large');
+      }, theme);
+      await fixture.route(page, baseURL);
+      await page.goto('/agents/agt_contract');
+      const field = page.getByRole('textbox', { name: 'Message', exact: true });
+      const send = page.getByRole('button', { name: 'Send message', exact: true });
+      await expect(page.locator('html')).toHaveAttribute('data-system-text-size', 'large');
+      await expect(field).toBeEnabled();
+      const draft = Array(30).fill('Check the export.').join('\n');
+      for (const width of [1440, 390, 320]) {
+        await page.setViewportSize({ width, height: 900 });
+        await field.fill('');
+        const initial = await bounds(field);
+        if (width > 390) expect(initial.height).toBe(72);
+        else expect(initial.height).toBeGreaterThan(72);
+        const action = await bounds(send);
+        expect(action.height).toBe(width > 480 ? 34 : 44);
+        await field.fill(draft);
+        await expect(field).toHaveCSS('height', '240px');
+        expect(await bounds(send)).toEqual(action);
+        expect(await field.evaluate((editor) => editor.scrollHeight > editor.clientHeight)).toBe(
+          true,
+        );
+        await field.blur();
+        await expect(field).toHaveValue(draft);
+        await expect(field).toHaveCSS('height', '240px');
+        await field.fill('');
+        expect((await bounds(field)).height).toBe(initial.height);
+      }
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.boundary.unexpected).toEqual([]);
+      expect(fixture.boundary.errors).toEqual([]);
+      expect(fixture.errors).toEqual([]);
+    } finally {
+      await fixture.close(page);
+    }
+  });
 }
 
 for (const viewport of ['layout', 'visual'] as const) {

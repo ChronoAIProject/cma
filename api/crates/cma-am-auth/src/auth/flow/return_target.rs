@@ -4,6 +4,83 @@
 // Independent SDKs replay the same boundary; the web imports the TS SDK constant.
 pub(super) const MAX_LOGIN_URL_BYTES: usize = 4096;
 
+const TASK_PREFILL_PREFIX: &str = "/agent-manager?prefill=";
+const MAX_ENCODED_PREFILL_BYTES: usize = 2048;
+const MAX_PREFILL_SCALARS: usize = 512;
+
+pub(super) fn task_prefill_return_target(raw: &str) -> Option<String> {
+    let encoded = raw.strip_prefix(TASK_PREFILL_PREFIX)?;
+    if encoded.len() > MAX_ENCODED_PREFILL_BYTES {
+        return None;
+    }
+    let text = decode_task_prefill(encoded)?;
+    if text.trim().is_empty()
+        || text.chars().count() > MAX_PREFILL_SCALARS
+        || text.chars().any(disallowed_task_prefill_char)
+    {
+        return None;
+    }
+    let canonical = url::form_urlencoded::byte_serialize(text.as_bytes())
+        .collect::<String>()
+        .replace('+', "%20");
+    (canonical.len() <= MAX_ENCODED_PREFILL_BYTES)
+        .then(|| format!("{TASK_PREFILL_PREFIX}{canonical}"))
+}
+
+fn decode_task_prefill(encoded: &str) -> Option<String> {
+    let mut remaining = encoded.as_bytes();
+    let mut decoded = Vec::with_capacity(remaining.len());
+    while let Some((&byte, rest)) = remaining.split_first() {
+        remaining = rest;
+        match byte {
+            b'+' => decoded.push(b' '),
+            b'%' => {
+                let [high, low, after_escape @ ..] = rest else {
+                    return None;
+                };
+                let high = char::from(*high).to_digit(16)?;
+                let low = char::from(*low).to_digit(16)?;
+                decoded.push((high * 16 + low) as u8);
+                remaining = after_escape;
+            }
+            b'.' | b'_' | b'*' | b'-' => decoded.push(byte),
+            byte if byte.is_ascii_alphanumeric() => decoded.push(byte),
+            _ => return None,
+        }
+    }
+    String::from_utf8(decoded).ok()
+}
+
+fn disallowed_task_prefill_char(character: char) -> bool {
+    character.is_control()
+        || matches!(character, '\\' | '\u{2028}' | '\u{2029}')
+        // Unicode General_Category=Format, matching Web's \p{Cf}.
+        || matches!(
+            character,
+            '\u{00AD}'
+                | '\u{0600}'..='\u{0605}'
+                | '\u{061C}'
+                | '\u{06DD}'
+                | '\u{070F}'
+                | '\u{0890}'..='\u{0891}'
+                | '\u{08E2}'
+                | '\u{180E}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{202A}'..='\u{202E}'
+                | '\u{2060}'..='\u{2064}'
+                | '\u{2066}'..='\u{206F}'
+                | '\u{FEFF}'
+                | '\u{FFF9}'..='\u{FFFB}'
+                | '\u{110BD}'
+                | '\u{110CD}'
+                | '\u{13430}'..='\u{1343F}'
+                | '\u{1BCA0}'..='\u{1BCA3}'
+                | '\u{1D173}'..='\u{1D17A}'
+                | '\u{E0001}'
+                | '\u{E0020}'..='\u{E007F}'
+        )
+}
+
 pub(in crate::auth) fn app_return_target(value: &str) -> Result<String, ()> {
     return_target(value, false)
 }
@@ -84,6 +161,63 @@ pub(super) fn opaque_path_segment(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn task_prefill_is_a_login_only_return_target() {
+        use crate::auth::{flow::router, AuthMode, AuthState};
+        use axum::{
+            body::Body,
+            http::{header, Request, StatusCode},
+        };
+        use tower::ServiceExt as _;
+
+        #[derive(serde::Deserialize)]
+        struct Case {
+            name: String,
+            target: String,
+            canonical: Option<String>,
+        }
+        let cases: Vec<Case> = serde_json::from_str(include_str!(
+            "../../../../layer1-public/tests/fixtures/browser-auth-task-prefill.json"
+        ))
+        .unwrap();
+        let app = router(AuthState::in_memory(
+            AuthMode::Trusted {
+                subject: "fixture-user".into(),
+            },
+            None,
+        ));
+        for case in cases {
+            assert!(app_return_target(&case.target).is_err(), "{}", case.name);
+            for prompt in ["", "&prompt=none"] {
+                let uri = format!(
+                    "/auth/login?return_to={}{prompt}",
+                    super::super::urlencode(&case.target)
+                );
+                let response = app
+                    .clone()
+                    .oneshot(Request::get(uri).body(Body::empty()).unwrap())
+                    .await
+                    .unwrap();
+                if let Some(canonical) = &case.canonical {
+                    assert_eq!(response.status(), StatusCode::SEE_OTHER, "{}", case.name);
+                    assert_eq!(
+                        response.headers()[header::LOCATION],
+                        canonical.as_str(),
+                        "{}",
+                        case.name
+                    );
+                } else {
+                    assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{}", case.name);
+                    assert!(
+                        !response.headers().contains_key(header::LOCATION),
+                        "{}",
+                        case.name
+                    );
+                }
+            }
+        }
+    }
 
     #[test]
     fn shared_browser_return_target_contract() {
