@@ -14,6 +14,7 @@ for (const activation of ['click', 'Enter', 'click without native button focus']
       await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
     }
     const boundary = new LocalStartup();
+    boundary.agent = { ...boundary.agent, desktop: true };
     await boundary.route(page, baseURL!);
     await page.setViewportSize({ width: 1600, height: 900 });
     await page.goto(`/agents/${boundary.agent.id}`);
@@ -41,7 +42,7 @@ for (const activation of ['click', 'Enter', 'click without native button focus']
   });
 }
 
-test('LOCAL shared Desktop switches from Files to Screen and restores focus', async ({
+test('LOCAL shared Files opens and restores focus without a Desktop control', async ({
   page,
   baseURL,
 }) => {
@@ -73,24 +74,18 @@ test('LOCAL shared Desktop switches from Files to Screen and restores focus', as
   );
   await page.goto('/agents/agt_contract');
   await expect(page.getByRole('heading', { name: 'Shared Agent', exact: true })).toBeVisible();
-  const desktop = page
-    .locator('.agent-toolbar')
-    .getByRole('button')
-    .filter({ hasText: /^Desktop$/ });
+  const opener = page.getByRole('button', { name: 'Show Agent files', exact: true });
   const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
-  const screen = computer.getByRole('tab', { name: 'Screen', exact: true });
-  const filesTab = computer.getByRole('tab', { name: 'Files', exact: true });
-  await desktop.press('Enter');
-  await expect(desktop).toBeFocused();
-  await expect(screen).toHaveAttribute('aria-selected', 'true');
-  await filesTab.click();
-  await expect(filesTab).toHaveAttribute('aria-selected', 'true');
-  await desktop.click();
-  await expect(screen).toHaveAttribute('aria-selected', 'true');
-  await expect(desktop).toHaveAttribute('aria-expanded', 'true');
+  await expect(page.getByRole('button', { name: 'Show Agent computer' })).toHaveCount(0);
+  await opener.press('Enter');
+  await expect(computer.getByRole('tab', { name: 'Files' })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
+  await expect(computer.getByRole('tab', { name: 'Screen' })).toHaveCount(0);
   await computer.getByRole('button', { name: 'Close computer', exact: true }).press('Enter');
   await expect(computer).toBeHidden();
-  await expect(desktop).toBeFocused();
+  await expect(opener).toBeFocused();
   expect(filesystem.writes).toEqual([]);
 });
 
@@ -152,6 +147,7 @@ for (const [width, height] of [
       baseURL,
     }, info) => {
       const boundary = new LocalStartup();
+      boundary.agent = { ...boundary.agent, desktop: true };
       boundary.sandbox = { ...boundary.sandbox, status: 'pausing' };
       boundary.agent = {
         ...boundary.agent,

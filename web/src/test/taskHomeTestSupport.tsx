@@ -28,7 +28,10 @@ export function taskClient(transport: typeof fetch, repositorySupport = true) {
       : transport(input, options);
   vi.stubGlobal('fetch', boundary);
   return {
-    ...createRestWebClient(createClient({ fetch: boundary })),
+    ...createRestWebClient(createClient({ fetch: boundary }), {
+      storage: sessionStorage,
+      currentUser: async () => 'owner',
+    }),
     readSandboxCapacity: async () => AVAILABLE_CAPACITY,
     taskExperience: taskExperience('owner'),
   };

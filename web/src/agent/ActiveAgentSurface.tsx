@@ -82,8 +82,9 @@ export function ActiveAgentSurface(
   const [selectedMode, setSteeringMode] = useState<SteeringMode>('queue');
   const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
   const surfaceRef = useComposerViewport();
+  const ownerAccess = useOwnerAgentAccess(props);
   const { state, source, provenance, originLabel, owner, readOnly, connection, feedback } =
-    useOwnerAgentAccess(props);
+    ownerAccess;
   const funding = useSandboxFunding();
   const ownerFunding =
     viewerId !== undefined && viewerId === owner && !readOnly ? funding : undefined;
@@ -236,6 +237,7 @@ export function ActiveAgentSurface(
   const commandPending = actionsBusy || controller.pending !== undefined;
   const inputPending =
     controller.pendingMessage !== undefined || controller.pendingControl === true;
+  const canOpenScreen = detail.id === agentId && detail.desktop === true && !accessUncertain;
   const canReviewRetry = turnRetryAvailable(controller, canUseConnection, draft, actionsBusy);
   return (
     <ComputerContext value={computerObservation}>
@@ -256,7 +258,7 @@ export function ActiveAgentSurface(
           requestPending={commandPending}
           historyIncomplete={state.historyLoading === true || !controlReady}
           filesOpen={filesOpen}
-          onFilesOpenChange={accessUncertain ? undefined : onFilesOpenChange}
+          onFilesOpenChange={canOpenScreen ? onFilesOpenChange : undefined}
           onOpenFiles={canReadFiles ? onOpenFiles : undefined}
           onOpenTerminal={showTerminal ? computerObservation?.openOperations : undefined}
           title={agentDisplayTitle(detail)}
@@ -316,10 +318,7 @@ export function ActiveAgentSurface(
           <OwnerMessageStream
             taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
             onTaskDeliveryConfirmed={controller.refreshDetail}
-            client={lifecycleClient}
-            agentId={agentId}
-            viewerId={viewerId}
-            authorized={!accessUncertain && accessAuthorized}
+            {...ownerAccess.streamAccess}
             feedback={feedback}
             user={user}
             viewPosition={viewPosition}

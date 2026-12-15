@@ -1,3 +1,5 @@
+import { isHeldTaskCreateRecord } from '../state/persisted';
+
 let storageVerified = true;
 const revocationPrefix = 'cma:resource-revocation:';
 
@@ -34,6 +36,7 @@ export function retainTaskViewer(owner?: string) {
         key !== null &&
         ((key.startsWith(revocationPrefix) && (reset || revocationOwner(key) !== owner)) ||
           (reset &&
+            (!storageVerified || !owner || !isHeldTaskCreateRecord(key)) &&
             (key.startsWith('cma:task-draft:') ||
               key.startsWith('cma:agent-creation:') ||
               key.startsWith('cma:agent-recovery:'))))

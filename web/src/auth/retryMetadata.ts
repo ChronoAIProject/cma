@@ -153,14 +153,20 @@ export function authTransportRetry(
 
 /** Keep provider presentation errors compatible while retaining typed retry evidence. */
 export function currentTransportUser(provider: Pick<AuthProvider, 'current'>, freshAfter?: number) {
-  return async (signal?: AbortSignal): Promise<string | undefined> => {
+  return async (
+    signal?: AbortSignal,
+    { requireLatest = false }: { readonly requireLatest?: boolean } = {},
+  ): Promise<string | undefined> => {
     signal?.throwIfAborted();
     // Ordinary transport checks own their lifetime. Foreground resume can reuse a recent proof.
-    const identity =
-      freshAfter === undefined
-        ? (await readAccountWithRetry(provider, signal)).value
-        : await readCurrentAccount(provider, signal, freshAfter);
+    const observation: Pick<ReadResult<AuthState>, 'value' | 'readVersion'> = requireLatest ||
+    freshAfter === undefined
+      ? await readAccountWithRetry(provider, signal)
+      : { value: await readCurrentAccount(provider, signal, freshAfter) };
     signal?.throwIfAborted();
+    if (requireLatest && observation.readVersion !== accountAttempts.get(provider))
+      return undefined;
+    const identity = observation.value;
     if (identity.status === 'error') {
       if (identity.retry?.kind === 'transport') throw new TransportError(identity.message);
       if (identity.retry?.kind === 'http')

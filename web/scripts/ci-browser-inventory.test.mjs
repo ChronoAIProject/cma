@@ -24,7 +24,7 @@ test('the required shards partition every registered browser coordinate once', (
     'A browser case belongs to multiple shards',
   );
   assert.deepEqual(assigned.sort(), mandatory.sort());
-  assert.equal(assigned.length, 299);
+  assert.equal(assigned.length, 302);
 });
 
 test('opening shards match Playwright discovery in all three engines', () => {

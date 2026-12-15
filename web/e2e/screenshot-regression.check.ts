@@ -132,7 +132,7 @@ test('Agent conversation capture restores the mobile conversation from an open C
 }) => {
   test.skip(viewport?.width !== 390, 'The mobile Computer overlays the conversation');
   await page.goto('/agents/agt_contract');
-  await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+  await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Close computer', exact: true })).toBeVisible();
   await prepareAgentConversation(page);
 });

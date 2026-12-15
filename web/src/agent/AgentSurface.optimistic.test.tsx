@@ -278,9 +278,17 @@ it('retains two separately accepted identical messages until their own command a
   expect(bubbles('Immediate local message')).toHaveLength(2);
   expect(screen.getAllByText('Sent', { selector: '.message__delivery' })).toHaveLength(1);
   view.unmount();
+  const readsBeforeReopen = h.fetch.mock.calls.filter(([url]) =>
+    String(url).endsWith('/commands/cmd_2'),
+  ).length;
   render(<Agent />);
-  // The last accepted request stays visible while its current status is unavailable.
-  await screen.findAllByText('Message status could not be confirmed. Refresh status.');
+  await waitFor(() =>
+    expect(
+      h.fetch.mock.calls.filter(([url]) => String(url).endsWith('/commands/cmd_2')),
+    ).toHaveLength(readsBeforeReopen + 1),
+  );
+  expect(bubbles('Immediate local message')).toHaveLength(1);
+  expect(screen.queryByText('Message status could not be confirmed. Refresh status.')).toBeNull();
   expect(h.post).toHaveBeenCalledTimes(2);
   const next = deferred<Response>();
   h.post.mockReturnValueOnce(next.promise);

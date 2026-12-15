@@ -55,7 +55,7 @@ for (const width of [390, 1600]) {
             if (code === undefined) await expect(tool.getByText(/Exit code/)).toHaveCount(0);
             else await expect(tool.getByText(`Exit code ${code}`, { exact: true })).toBeVisible();
           }
-          await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+          await page.getByRole('button', { name: 'Terminal output', exact: true }).click();
           const computer = page.getByRole('complementary', { name: 'Agent computer', exact: true });
           await computer.getByRole('tab', { name: 'Operations', exact: true }).click();
           for (const { title, code } of commands) {

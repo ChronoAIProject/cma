@@ -113,10 +113,16 @@ export function useConsoleAgentAccess(
     notice: showDownloadNotice ? notice : undefined,
     sidePanel: { beginFileDownload: beginDownload, onAccessChanged: onFileAccessChanged },
   };
+  const canKeepPersonalView = personalAgentId !== undefined && !identityUncertain;
   return {
     agentAccess,
     accessUncertain,
-    canKeepPersonalView: personalAgentId !== undefined && !identityUncertain,
+    canKeepPersonalView,
+    recheckingPersonalView:
+      visible &&
+      canKeepPersonalView &&
+      agentAccess.personalReadOnly &&
+      agentAccess.state.status === 'loading',
     shared,
     personalAgentId,
     fileDownload,
