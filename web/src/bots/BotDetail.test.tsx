@@ -241,3 +241,18 @@ it('cancels an in-flight observation before publishing an accepted command', asy
     expect(screen.getByRole('button', { name: 'Enable consumer' })).toBeEnabled(),
   );
 });
+
+it('omits the failure alert when bot.failure is undefined or whitespace-only', async () => {
+  const emptyFailure = { ...bot, failure: '   ' };
+  const missingFailure = { ...bot, failure: undefined as unknown as null };
+  const get = vi.fn().mockResolvedValueOnce(emptyFailure).mockResolvedValueOnce(missingFailure);
+  render(
+    <BotDetail viewer="owner" client={botClient({ get })} id={bot.bot_id} onNavigate={vi.fn()} />,
+  );
+  await screen.findByRole('heading', { name: bot.name });
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+
+  await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh status' }));
+  await waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+});
