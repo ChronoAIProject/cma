@@ -263,7 +263,8 @@ test('LOCAL conflicts require review and server validation errors retain the dra
   await expect(page.getByLabel('Warning threshold (%)')).toHaveValue('50');
   local.setFailure(422);
   await page.getByRole('button', { name: 'Save settings' }).click();
-  await expect(page.getByRole('alert')).toContainText('Review the settings fields');
+  const settings = page.getByRole('region', { name: 'Service Configuration and Spend' });
+  await expect(settings.getByRole('alert')).toContainText('Review the settings fields');
   await expect(page.getByLabel('Per-turn cap (accounting units)', { exact: true })).toHaveValue(
     '80',
   );
@@ -363,7 +364,8 @@ for (const gate of ['foundation', 'request']) {
     await cap.fill('80');
     setGate(false);
     await page.getByRole('button', { name: 'Save settings' }).click();
-    await expect(page.getByRole('alert')).toContainText(
+    const settings = page.getByRole('region', { name: 'Service Configuration and Spend' });
+    await expect(settings.getByRole('alert')).toContainText(
       'Saving spend controls is not available yet',
     );
     await expect(page.getByText(/The current revision is 4/)).toBeVisible();

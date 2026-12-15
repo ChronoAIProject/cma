@@ -39,7 +39,7 @@ for (const exit of ['Cancel-Back', 'owner-B-then-A'] as const) {
         flow.setSubject('B');
         await flow.focus();
         await expect(page.locator('.public-progress')).toHaveCount(0);
-        await expect(page.getByRole('alert')).toContainText(
+        await expect(page.getByRole('main').getByRole('alert')).toContainText(
           'This request is not available to your account.',
         );
         await expect.poll(() => flow.heldStatus()).toBe('failed');
@@ -106,7 +106,7 @@ test('LOCAL Start preflight must not dispatch after global owner change removes 
     await flow.focus();
     await expect(page.locator('.public-progress')).toHaveCount(0);
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.getByRole('alert')).toContainText(
+    await expect(page.getByRole('main').getByRole('alert')).toContainText(
       'This request is not available to your account.',
     );
     expect(flow.deniedReads()).toBe(1);
@@ -125,7 +125,7 @@ test('LOCAL Start preflight must not dispatch after global owner change removes 
     expect(flow.deniedStarts()).toBe(0);
     expect(await flow.stored()).toBe(retained);
     await expect(page.locator('.public-progress')).toHaveCount(0);
-    await expect(page.getByRole('alert')).toContainText(
+    await expect(page.getByRole('main').getByRole('alert')).toContainText(
       'This request is not available to your account.',
     );
     expect(await flow.documentId()).toBe(documentId);

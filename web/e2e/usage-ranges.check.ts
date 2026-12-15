@@ -166,7 +166,11 @@ test('LOCAL compiled seven-day failure automatically recovers after Retry-After'
   state.sevenFailures = 1;
   await page.goto('/operations?tab=sandboxes&range=7d');
   await expect(page.getByText('Retrying usage automatically…', { exact: true })).toBeVisible();
-  await expect(page.getByRole('alert')).toHaveCount(0);
+  const notifications = page.getByRole('region', { name: 'Notifications', exact: true });
+  await expect(notifications.getByRole('alert')).toBeEmpty();
+  await expect(
+    page.getByRole('alert').and(page.locator(':not([aria-label="Notifications"] *)')),
+  ).toHaveCount(0);
   await complete(page, '7d');
   const reads = calls.filter((row) => row.route === 'view' && row.window === '7d');
   expect(reads).toHaveLength(2);
