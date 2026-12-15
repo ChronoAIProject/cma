@@ -119,10 +119,16 @@ it('holds a V2 Queue draft until input is available and keeps legacy Stop availa
   expect(onSend).toHaveBeenCalledExactlyOnceWith('Queue this draft', expect.any(Function));
   view.rerender(readyComposer(running));
   await user.type(field, 'Keep this follow-up');
+  expect(screen.getByText('Draft only')).toBeVisible();
+  expect(field).toHaveAccessibleDescription(/Draft only/);
   await user.keyboard('{Enter}');
   expect(onSend).toHaveBeenCalledOnce();
   await user.click(screen.getByRole('button', { name: 'Stop response' }));
   expect(onStop).toHaveBeenCalledOnce();
+  expect(field).toHaveValue('Keep this follow-up');
+  view.rerender(readyComposer({ onSend }));
+  expect(screen.queryByText('Draft only')).toBeNull();
+  expect(sendButton()).toBeEnabled();
   expect(field).toHaveValue('Keep this follow-up');
 });
 

@@ -133,18 +133,16 @@ export function ResponseStop({
         </span>
       ) : null}
       {statusSlot ? createPortal(feedback, statusSlot) : feedback}
-      <div className="agent-composer__actions">
-        <Button
-          placement="agent-composer__submit agent-composer__submit--stop"
-          variant="primary"
-          icon={<IconStopFill16 />}
-          aria-label={control.inProgress ? 'Stopping response' : 'Stop response'}
-          aria-describedby={description || undefined}
-          title={control.notice ?? `${action}. ${RESPONSE_STOP_COMMAND_NOTICE}`}
-          disabled={!control.enabled}
-          onClick={control.stop}
-        />
-      </div>
+      <Button
+        placement="agent-composer__submit agent-composer__submit--stop"
+        variant="primary"
+        icon={<IconStopFill16 />}
+        aria-label={control.inProgress ? 'Stopping response' : 'Stop response'}
+        aria-describedby={description || undefined}
+        title={control.notice ?? `${action}. ${RESPONSE_STOP_COMMAND_NOTICE}`}
+        disabled={!control.enabled}
+        onClick={control.stop}
+      />
     </>
   );
 }
