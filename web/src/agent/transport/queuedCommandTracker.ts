@@ -194,6 +194,7 @@ export class QueuedCommandTracker {
           commandId: entry.commandId,
           responseId: entry.responseId,
           input: entry.input,
+          ...(entry.revisionPending && !entry.delivered && { revisionPending: true }),
           ...entry.outcome,
         });
       else if (!entry.delivered && !quietOutcome(entry.outcome)) unresolvedIdentity = true;
@@ -297,6 +298,7 @@ export class QueuedCommandTracker {
           const listed = new Set(page.data.map((item) => item.response.receipt.command_id));
           for (const entry of this.known.values()) {
             if (entry.present && !listed.has(entry.commandId)) entry.due = 0;
+            if (!listed.has(entry.commandId)) entry.revisionPending = undefined;
             entry.present = false;
           }
           for (const item of page.data) {

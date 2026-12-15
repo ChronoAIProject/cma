@@ -7,6 +7,7 @@ export interface KnownCommand {
   responseId?: string;
   input?: string;
   inputRevision?: number;
+  revisionPending?: boolean;
   row?: QueuedInputRow;
   present: boolean;
   outcome: Pick<QueuedInputOutcome, 'kind' | 'terminal'>;
@@ -31,10 +32,12 @@ function currentQueueRow(entry: KnownCommand, row: QueuedInputRow | undefined) {
 }
 
 export function mergeQueueRow(entry: KnownCommand, row: QueuedInputRow | undefined) {
+  const current = currentQueueRow(entry, row);
+  if (row) entry.revisionPending = current === undefined;
   entry.row =
     entry.delivered || entry.outcome.terminal || queueAttention(entry.outcome.kind)
       ? undefined
-      : currentQueueRow(entry, row);
+      : current;
   entry.present = entry.row !== undefined;
   if (entry.row) {
     entry.input = entry.row.input;

@@ -1,6 +1,9 @@
 import { act, renderHook } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
+import { conversationFromTranscript } from '../conversation';
+import { useOptimisticMessages } from '../optimisticMessages';
+import { queuePresentation } from '../queuePresentation';
 import { AgentV2Session } from './client';
 import { json } from './controller.fixture';
 import { agentTransportJournal, clearAgentTransport } from './journal';
@@ -104,6 +107,52 @@ const pendingEdit = {
   action: 'edit',
   text: 'Saved edit',
 } as const;
+
+it('keeps a confirmed edit visible and locked when a reloaded queue lists an older revision', async () => {
+  const h = reconciliationHarness();
+  h.edit.mockResolvedValueOnce(editReceipt(1, 8, 'Saved edit'));
+  const intent = h.journal.queuedInputs.retain(pendingEdit);
+  await sendQueuedInputIntent(h.session, intent, new AbortController().signal);
+  h.setRows([1]);
+  const conversation = conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] });
+  const hook = renderHook(() => {
+    const queue = useQueuedInputs(h.session, true, false, '0', identity);
+    return { queue, visible: queuePresentation(conversation, [], queue) };
+  });
+  await advance();
+  expect(h.command).toHaveBeenCalledWith(1);
+  expect(hook.result.current.visible.items).toMatchObject([
+    { commandId: 'cmd_1', responseId: 'resp_1', revision: 8, input: 'Saved edit', busy: true },
+  ]);
+
+  h.setEntries([{ ...entry(1), command_revision: 8, text: 'Saved edit' }]);
+  act(() => hook.result.current.queue.refresh());
+  await advance(2000);
+  expect(hook.result.current.visible.items).toMatchObject([
+    { commandId: 'cmd_1', responseId: 'resp_1', revision: 8, input: 'Saved edit', busy: false },
+  ]);
+});
+
+it('uses the confirmed edit in the restored message before discovery runs', async () => {
+  const h = reconciliationHarness();
+  const receipt = { commandId: 'cmd_1', responseId: 'resp_1' };
+  const admission = h.journal.retain('Original message');
+  h.journal.accepted(admission.key, receipt);
+  h.edit.mockResolvedValueOnce(editReceipt(1, 8, 'Saved edit'));
+  const intent = h.journal.queuedInputs.retain(pendingEdit);
+  await sendQueuedInputIntent(h.session, intent, new AbortController().signal);
+  const conversation = conversationFromTranscript({ agentId: 'agt_1', throughSeq: 0, turns: [] });
+  const scope = {};
+  const hook = renderHook(() => {
+    const queue = useQueuedInputs(h.session, false, false, '0', identity);
+    const { messages } = useOptimisticMessages(scope, true, conversation, h.session);
+    return queuePresentation(conversation, messages, queue);
+  });
+  expect(h.list).not.toHaveBeenCalled();
+  expect(hook.result.current.messages).toMatchObject([
+    { key: admission.key, receipt, state: 'accepted', content: 'Saved edit' },
+  ]);
+});
 
 it('restores the highest confirmed queue revision from another tab after reload', async () => {
   const h = reconciliationHarness();

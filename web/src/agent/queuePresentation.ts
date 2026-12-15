@@ -78,7 +78,20 @@ export function queuePresentation(
       )
     );
   };
-  const rows = queue?.items ?? [];
+  const rows = [...(queue?.items ?? [])];
+  for (const outcome of queue?.outcomes ?? []) {
+    if (outcome.kind !== 'waiting' || outcome.terminal || !outcome.revisionPending) continue;
+    const edit = queue?.confirmedEdits?.get(outcome.commandId);
+    if (edit?.responseId !== outcome.responseId) continue;
+    if (rows.some((row) => row.commandId === outcome.commandId)) continue;
+    rows.push({
+      commandId: edit.commandId,
+      responseId: edit.responseId,
+      revision: edit.revision,
+      input: edit.text,
+      busy: true,
+    });
+  }
   const recovering = new Set(
     rows.filter((item) => item.needsRecovery).map((item) => item.commandId),
   );
