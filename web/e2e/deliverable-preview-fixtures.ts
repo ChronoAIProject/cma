@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import type { AnswerDeliverable } from '../src/api-client/index';
+import type { AgentFileMutation } from '../src/api-client/agent-files';
 import { LocalStartup } from './agent-startup-fixtures';
 
 const digest = (body: Buffer) => createHash('sha256').update(body).digest('hex');
@@ -158,7 +159,12 @@ export async function previewBoundary(
       });
       file = submitted;
       await route.fulfill({
-        json: { path: body.path, size_bytes: file.length, sha256: digest(file) },
+        json: {
+          path: body.path,
+          size_bytes: file.length,
+          sha256: digest(file),
+          deleted: null,
+        } satisfies AgentFileMutation,
       });
       control.saved = true;
       return;
