@@ -6,6 +6,7 @@ import { accessRequests, type AgentAccessRequest } from './accessRequests';
 import { AgentAccessRequests } from './AgentAccessRequests';
 import { OwnerMessageStream } from './OwnerMessageStream';
 import { conversationFromTranscript } from './conversation';
+import type { ConversationState } from './model';
 
 const catalog = vi.hoisted(() => ({
   listServices: vi.fn(),
@@ -240,6 +241,94 @@ it.each([
   }
   expect(link).toHaveAttribute('href', 'https://example.org/review/1');
   expect(screen.getAllByText(notice.textContent ?? '')).toHaveLength(1);
+});
+
+it('replaces the success notice only after the matching notification can be shown', async () => {
+  const id = `aar_${'a'.repeat(64)}`;
+  const receipt = `The owner approved service access request ${id}. The updated agent key has been delivered to this Sandbox with access to: chrono-llm-public, optional-service, ornn-api, paper-review. Continue the original task in this conversation and retry the service operation that needed access. Do not print or reveal credentials.`;
+  const pending = { ...request, id };
+  const appendedAt = '2026-10-15T00:00:01Z';
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    Response.json({ items: [{ ...pending, conversation_sequence: 2 }] }),
+  );
+  const [parsed] = await readAccessRequests(request.agent_id, new AbortController().signal);
+  if (!parsed) throw new Error('Expected the admitted request');
+  vi.mocked(accessRequests.list).mockResolvedValue([parsed]);
+  vi.spyOn(accessRequests, 'decide').mockResolvedValue({ ...parsed, status: 'succeeded' });
+  catalog.listServices.mockResolvedValue(entries);
+  const draw = (historyLoading: boolean, granted = ['paper-review', 'optional-service']) => (
+    <OwnerMessageStream
+      agentId={request.agent_id}
+      viewerId="owner"
+      authorized
+      historyLoading={historyLoading}
+      onApproval={vi.fn()}
+      accessRequests={{ granted, enabled: true }}
+      conversation={conversationFromTranscript({
+        agentId: request.agent_id,
+        throughSeq: 5,
+        turns: [
+          {
+            turnSequence: 1,
+            startedAt: appendedAt,
+            ownerMessage: '',
+            agentMessages: [],
+            outcome: { type: 'completed' },
+            messages: [{ sequence: 4, role: 'user', content: receipt, appendedAt }],
+          },
+        ],
+      })}
+    />
+  );
+  const notice = 'Access ready. Your Agent was notified.';
+  const view = render(draw(true));
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+  expect(await screen.findByText(notice)).toBeVisible();
+  expect(screen.getByRole('article')).toHaveTextContent(receipt);
+  expect(screen.queryByText('Access active · Paper Review')).toBeNull();
+
+  view.rerender(draw(false));
+  expect(await screen.findByText('Access active · Paper Review')).toBeVisible();
+  expect(screen.queryByText(notice)).toBeNull();
+  expect(screen.queryByRole('article')).toBeNull();
+
+  view.rerender(draw(false, ['optional-service']));
+  expect(await screen.findByRole('article')).toHaveTextContent(receipt);
+  expect(screen.queryByText('Access active · Paper Review')).toBeNull();
+});
+
+it('keeps an open tool group mounted and focused during an access recheck', async () => {
+  vi.mocked(accessRequests.list).mockResolvedValue([]);
+  const conversation: ConversationState = {
+    ...conversationFromTranscript({ agentId: request.agent_id, throughSeq: 0, turns: [] }),
+    toolCalls: [
+      { id: 'call-one', title: 'Read sample index', kind: 'execute', status: 'completed' },
+      { id: 'call-two', title: 'Check sample entries', kind: 'execute', status: 'completed' },
+    ],
+  };
+  const draw = (enabled: boolean) => (
+    <OwnerMessageStream
+      agentId={request.agent_id}
+      viewerId="owner"
+      authorized
+      onApproval={vi.fn()}
+      accessRequests={{ granted: [], enabled }}
+      conversation={conversation}
+    />
+  );
+  const view = render(draw(true));
+  const toggle = screen.getByRole('button', { name: 'Ran 2 commands' });
+  await userEvent.click(toggle);
+  const firstTool = screen.getByRole('article', { name: 'Tool call: Read sample index' });
+  await waitFor(() => expect(accessRequests.list).toHaveBeenCalledTimes(1));
+
+  for (const enabled of [false, true]) {
+    view.rerender(draw(enabled));
+    expect(screen.getByRole('button', { name: 'Ran 2 commands' })).toBe(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveFocus();
+    expect(screen.getByRole('article', { name: 'Tool call: Read sample index' })).toBe(firstTool);
+  }
 });
 
 it('returns focus to the pending review after dismissal and reopens from the keyboard', async () => {

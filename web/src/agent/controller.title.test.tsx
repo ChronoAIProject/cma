@@ -116,7 +116,7 @@ it('adopts fresh hierarchy provenance without reloading and ignores stale or unr
   );
   await act(() => vi.advanceTimersByTimeAsync(0));
   if (result.current.state.status !== 'ready') throw new Error('Agent did not load');
-  expect(agentDisplayTitle(result.current.state.detail)).toBe(setup);
+  expect(agentDisplayTitle(result.current.state.detail)).toBe('Untitled task');
   rerender({ snapshot: initial });
   await act(() => vi.advanceTimersByTimeAsync(0));
   if (result.current.state.status !== 'ready') throw new Error('Agent did not load');

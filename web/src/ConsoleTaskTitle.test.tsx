@@ -29,7 +29,7 @@ it.each([
     },
     expected: 'Review release notes for deployment for deployment for deploymen',
   },
-  { metadata: { description: 'Legacy task description' }, expected: 'Legacy task description' },
+  { metadata: { description: 'Legacy task description' }, expected: 'Untitled task' },
 ])(
   'shows a consistent safe task name after public reads: $expected',
   async ({ metadata, expected }) => {
@@ -179,7 +179,7 @@ it('keeps the owner rename after a late provider title in navigation, header, br
   view.unmount();
 });
 
-it('keeps the first task preview through resumed setup, blank and unknown metadata until a valid provider title arrives', async () => {
+it('keeps the fallback through resumed setup, blank and unknown metadata until a valid provider title arrives', async () => {
   vi.useFakeTimers();
   let update: ((event: AgentLiveEvent) => void) | undefined;
   const client = agentClient({
@@ -235,8 +235,9 @@ it('keeps the first task preview through resumed setup, blank and unknown metada
         delta: [{ op: 'replace', path: '/runtimeMetadata', value: metadata }],
       }),
     );
-    expect(screen.getByRole('heading', { name: 'Investigate checkout failures' })).toBeVisible();
-    expect(document.title).toBe('Investigate checkout failures · CMA');
+    expect(screen.getByRole('heading', { name: 'Untitled task' })).toBeVisible();
+    expect(screen.getByRole('link', { name: /Untitled task/ })).toBeVisible();
+    expect(document.title).toBe('Untitled task · CMA');
   }
   await act(async () =>
     update!({
