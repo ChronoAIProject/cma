@@ -17,6 +17,12 @@ import { conciseToolError, summarizeTools, toolCategory } from './toolSummary';
 import { toolTimingLabel } from './toolTiming';
 import styles from './ToolCallRows.module.css';
 
+interface ToolDetailsControl {
+  readonly selectedId?: string;
+  readonly triggerId: string;
+  readonly onOpen: (tool: ToolCall) => void;
+}
+
 export function RunningCommandRows({
   tools,
   activeRunId,
@@ -35,12 +41,15 @@ function ToolCallLine({
   tool,
   activeRunId,
   livePreview = false,
+  details,
 }: {
   readonly tool: ToolCall;
   readonly activeRunId?: string;
   readonly livePreview?: boolean;
+  readonly details?: ToolDetailsControl;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState<'inline' | 'dialog'>();
+  const inlineId = useId();
   const computer = useContext(ComputerContext);
   const outcome = toolOutcome(tool, activeRunId);
   const category = toolCategory(tool);
@@ -49,6 +58,14 @@ function ToolCallLine({
   const duration = toolTimingLabel(tool);
   const outcomeLabel = toolOutcomeWord(outcome, tool.status);
   const failed = outcome === 'failed';
+  const running = outcome === 'running';
+  const inlineOpen = running && open === 'inline';
+  const triggerId = details?.selectedId === tool.id ? details.triggerId : undefined;
+  const showDetails = () => {
+    if (running) setOpen(inlineOpen ? undefined : 'inline');
+    else if (details) details.onOpen(tool);
+    else setOpen('dialog');
+  };
   const result = duration ? (
     <span className={'tool-call__duration ' + styles.duration} title="Recorded tool interval">
       {duration}
@@ -80,21 +97,25 @@ function ToolCallLine({
           )}
           {failed ? (
             <Button
+              id={triggerId}
               size="sm"
               aria-label={'Show output for ' + screen.description}
               aria-haspopup="dialog"
               icon={<IconRightUpOutline16 />}
-              onClick={() => setOpen(true)}
+              onClick={showDetails}
             />
           ) : null}
         </div>
       ) : (
         <div className={styles.line}>
           <PressButton
+            id={triggerId}
             placement={styles.detailsPlacement}
-            title="Show output"
-            aria-haspopup="dialog"
-            onPress={() => setOpen(true)}
+            title={running ? undefined : 'Show output'}
+            aria-haspopup={running ? undefined : 'dialog'}
+            aria-expanded={running ? inlineOpen : undefined}
+            aria-controls={inlineOpen ? inlineId : undefined}
+            onPress={showDetails}
           >
             <span className={styles.icon} aria-hidden="true">
               <ToolIcon kind={category} />
@@ -123,44 +144,78 @@ function ToolCallLine({
           ) : null}
         </div>
       )}
-      {livePreview && !screen ? (
+      {livePreview && !screen && !inlineOpen ? (
         <pre className={styles.liveOutput} aria-live="off" aria-label="Latest recorded output">
           {tool.output?.text.slice(-2000) || 'Waiting for command output'}
         </pre>
       ) : null}
-      {open ? (
-        <Modal open title={title} onClose={() => setOpen(false)}>
-          {failed ? <p className={styles.failure}>{conciseToolError(tool)}</p> : null}
-          <pre className={styles.output}>{tool.detail ?? title}</pre>
-          {tool.exitCode === undefined ? null : <p>Exit code {tool.exitCode}</p>}
-          {tool.output ? (
-            <pre
-              className={styles.output}
-              aria-label={category === 'edit' ? 'Recorded diff' : 'Recorded output'}
-            >
-              {category === 'edit'
-                ? tool.output.text.split('\n').map((line, index) => (
-                    <span
-                      key={index}
-                      data-change={
-                        line.startsWith('+') && !line.startsWith('+++')
-                          ? 'added'
-                          : line.startsWith('-') && !line.startsWith('---')
-                            ? 'removed'
-                            : undefined
-                      }
-                    >
-                      {line}
-                      {'\n'}
-                    </span>
-                  ))
-                : tool.output.text}
-            </pre>
-          ) : null}
-          {tool.output?.truncated ? <p>Output truncated</p> : null}
-        </Modal>
+      {inlineOpen ? (
+        <div className={styles.inlineDetails} id={inlineId} aria-live="off">
+          <ToolCallOutput tool={tool} />
+        </div>
+      ) : null}
+      {open === 'dialog' && !running && !details ? (
+        <ToolCallDialog tool={tool} onClose={() => setOpen(undefined)} />
       ) : null}
     </article>
+  );
+}
+
+export function ToolCallDialog({
+  tool,
+  onClose,
+  getReturnFocus,
+}: {
+  readonly tool: ToolCall;
+  readonly onClose: () => void;
+  readonly getReturnFocus?: () => HTMLElement | null;
+}) {
+  return (
+    <Modal open title="Tool details" onClose={onClose} getReturnFocus={getReturnFocus}>
+      {toolOutcome(tool, undefined) === 'failed' ? (
+        <p className={styles.failure}>{conciseToolError(tool)}</p>
+      ) : null}
+      <ToolCallOutput tool={tool} />
+    </Modal>
+  );
+}
+
+function ToolCallOutput({ tool }: { readonly tool: ToolCall }) {
+  const category = toolCategory(tool);
+  const title = tool.title.trim() || (category === 'command' ? 'Command' : 'Tool call');
+  return (
+    <>
+      <pre className={styles.output}>{title}</pre>
+      {tool.detail && tool.detail !== title ? (
+        <pre className={styles.output}>{tool.detail}</pre>
+      ) : null}
+      {tool.exitCode === undefined ? null : <p>Exit code {tool.exitCode}</p>}
+      {tool.output ? (
+        <pre
+          className={styles.output}
+          aria-label={category === 'edit' ? 'Recorded diff' : 'Recorded output'}
+        >
+          {category === 'edit'
+            ? tool.output.text.split('\n').map((line, index) => (
+                <span
+                  key={index}
+                  data-change={
+                    line.startsWith('+') && !line.startsWith('+++')
+                      ? 'added'
+                      : line.startsWith('-') && !line.startsWith('---')
+                        ? 'removed'
+                        : undefined
+                  }
+                >
+                  {line}
+                  {'\n'}
+                </span>
+              ))
+            : tool.output.text}
+        </pre>
+      ) : null}
+      {tool.output?.truncated ? <p>Output truncated</p> : null}
+    </>
   );
 }
 
@@ -187,11 +242,15 @@ export function ToolCallRow({
 export const ToolCallGroup = memo(function ToolCallGroup({
   group,
   activeRunId,
+  details,
 }: {
   readonly group: ToolGroup;
   readonly activeRunId?: string;
+  readonly details?: ToolDetailsControl;
 }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(() =>
+    group.items.some((tool) => tool.id === details?.selectedId),
+  );
   const rowsId = useId();
   const settled = group.items.filter((tool) => !isPendingTool(tool));
   const summary = summarizeTools(group.items, settled);
@@ -236,7 +295,7 @@ export const ToolCallGroup = memo(function ToolCallGroup({
       {open ? (
         <div className={styles.rows} id={rowsId}>
           {group.items.map((tool) => (
-            <ToolCallLine key={tool.id} tool={tool} activeRunId={activeRunId} />
+            <ToolCallLine key={tool.id} tool={tool} activeRunId={activeRunId} details={details} />
           ))}
         </div>
       ) : null}

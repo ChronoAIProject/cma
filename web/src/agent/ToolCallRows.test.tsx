@@ -10,6 +10,7 @@ import { AgentComputerObservation } from './environment/observation';
 import { ComputerContext } from './environment/context';
 import { toolGroupSummary } from './toolSummary';
 import { PlanCard } from './PlanCard';
+import { MessageStream } from './MessageStream';
 
 const call = (id: string, status: string, extra: Partial<ToolCall> = {}): ToolCall => ({
   id,
@@ -50,8 +51,24 @@ describe('ToolCallRow', () => {
     const tail = screen.getByLabelText('Latest recorded output');
     expect(tail.textContent).toBe(stdout.slice(-2000));
     expect(screen.getAllByRole('article')).toHaveLength(1);
+    const details = screen.getByRole('button', { name: /Call a/ });
+    expect(details).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(details);
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Recorded output').textContent).toBe(stdout);
     view.rerender(<RunningCommandRows tools={[{ ...tool, status: 'completed' }]} />);
     expect(screen.queryByLabelText('Latest recorded output')).toBeNull();
+  });
+
+  it('keeps a long command in the dialog body', () => {
+    const title = `Check ${'example '.repeat(300)}output`;
+    render(<ToolCallRow tool={call('a', 'completed', { title })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Ran 1 command' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Check example/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Tool details' });
+    expect(within(dialog).getByRole('heading')).toHaveTextContent(/^Tool details$/);
+    expect(within(dialog).getByText(title, { selector: 'pre' })).toBeVisible();
   });
 
   it('expands the entire literal and recorded diff, keeping output bounds visible', () => {
@@ -67,7 +84,7 @@ describe('ToolCallRow', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Edited app.js' }));
     fireEvent.click(within(screen.getByRole('article')).getByRole('button', { name: /app.js/ }));
-    const dialog = screen.getByRole('dialog', { name: 'app.js' });
+    const dialog = screen.getByRole('dialog', { name: 'Tool details' });
     expect(within(dialog).getByText('/home/cma/game/app.js')).toBeVisible();
     expect(within(dialog).getByText('-old')).toHaveAttribute('data-change', 'removed');
     expect(within(dialog).getByText('+new')).toHaveAttribute('data-change', 'added');
@@ -95,6 +112,38 @@ describe('ToolCallRow', () => {
       'true',
     );
   });
+});
+
+it('keeps a finished command’s dialog open when an earlier command settles', async () => {
+  const actor = userEvent.setup();
+  const base = conversationFromTranscript({ agentId: 'agent', throughSeq: 0, turns: [] });
+  const first = call('first', 'in_progress', { order: 1 });
+  const second = call('second', 'completed', {
+    order: 2,
+    output: { text: 'Finished output', truncated: false },
+  });
+  const draw = (tools: readonly ToolCall[]) => (
+    <MessageStream
+      conversation={{ ...base, activeRunId: '1', toolCalls: tools }}
+      onApproval={vi.fn()}
+    >
+      <RunningCommandRows tools={tools} activeRunId="1" />
+    </MessageStream>
+  );
+  const { rerender } = render(draw([first, second]));
+  expect(screen.getByRole('article', { name: 'Tool call: Call first' })).toBeVisible();
+  await actor.click(screen.getByRole('button', { name: 'Ran 1 command' }));
+  await actor.click(screen.getByRole('button', { name: /Call second/ }));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByLabelText('Recorded output')).toHaveTextContent('Finished output');
+
+  rerender(draw([{ ...first, status: 'failed' }, second]));
+  expect(screen.getByRole('dialog')).toBe(dialog);
+  expect(within(dialog).getByLabelText('Recorded output')).toHaveTextContent('Finished output');
+  await actor.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Call second/ })).toHaveFocus();
+  expect(screen.getAllByRole('article', { name: /^Tool call:/ })).toHaveLength(2);
 });
 
 describe('ToolCallGroup', () => {
@@ -144,7 +193,7 @@ describe('ToolCallGroup', () => {
     expect(within(originalPlan).getByText('Current step 2: Check the example')).toBeVisible();
 
     await actor.keyboard('{Enter}');
-    const dialog = screen.getByRole('dialog', { name: 'Call b' });
+    const dialog = screen.getByRole('dialog', { name: 'Tool details' });
     expect(within(dialog).getByText('Exit code 7')).toBeVisible();
     expect(within(dialog).getByLabelText('Recorded output')).toHaveTextContent('Example output');
     await actor.keyboard('{Escape}');
@@ -273,7 +322,7 @@ it('shows a concise failure while keeping the full recorded output behind row ex
   expect(row).not.toHaveTextContent('Exit code 7');
   expect(row).not.toHaveTextContent('last three');
   fireEvent.click(within(row).getByRole('button', { name: /Call failure/ }));
-  const dialog = screen.getByRole('dialog', { name: 'Call failure' });
+  const dialog = screen.getByRole('dialog', { name: 'Tool details' });
   expect(dialog).toHaveTextContent('Exit code 7');
   expect(dialog).toHaveTextContent('last three');
   expect(within(dialog).getByLabelText('Recorded output')).toHaveTextContent(

@@ -151,6 +151,10 @@
   font: var(--dsw-alias-workspace-tool-font);
 }
 
+.inlineDetails {
+  padding-inline: var(--space-3);
+}
+
 .liveOutput {
   margin-inline: var(--space-3);
   max-height: 100px;
@@ -176,7 +180,8 @@
 @media (pointer: coarse), (max-width: 30rem) {
   .line,
   .screenLine,
-  .line > button {
+  .line > button,
+  .screenLine > button {
     min-height: 44px;
   }
 }

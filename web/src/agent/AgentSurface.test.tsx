@@ -407,7 +407,7 @@ it('names the full lineage and exposes messages, approvals, tools, reasoning, us
   const tool = screen.getByRole('article', { name: 'Tool call: Typecheck' });
   expect(within(tool).getByRole('img', { name: 'Completed' })).toBeInTheDocument();
   await actor.click(within(tool).getByRole('button', { name: /Typecheck/ }));
-  const details = screen.getByRole('dialog', { name: 'Typecheck' });
+  const details = screen.getByRole('dialog', { name: 'Tool details' });
   expect(within(details).getByText('Typecheck', { selector: 'pre' })).toBeVisible();
   expect(within(tool).queryByTitle('Recorded tool interval')).not.toBeInTheDocument();
   await actor.keyboard('{Escape}');

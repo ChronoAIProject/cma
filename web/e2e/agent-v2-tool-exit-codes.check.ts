@@ -52,7 +52,7 @@ for (const width of [390, 1600]) {
             await expect(tool.getByRole('img', { name: 'Failed', exact: true })).toBeVisible();
             const details = tool.getByRole('button', { name: new RegExp(title) });
             await details.click();
-            const dialog = page.getByRole('dialog', { name: title, exact: true });
+            const dialog = page.getByRole('dialog', { name: 'Tool details', exact: true });
             await expect(dialog.getByLabel('Recorded output')).toHaveText(output);
             if (code === undefined) await expect(dialog.getByText(/Exit code/)).toHaveCount(0);
             else await expect(dialog.getByText(`Exit code ${code}`, { exact: true })).toBeVisible();
@@ -150,9 +150,40 @@ for (const width of [1440, 390]) {
       const row = page.getByRole('article', { name: 'Tool call: Second example', exact: true });
       const details = row.getByRole('button', { name: /Second example/ });
       await details.focus();
+      await page.keyboard.press('Shift+Tab');
+      await page.keyboard.press('Tab');
+      await expect(details).toBeFocused();
+      await expect(details).not.toHaveCSS('box-shadow', 'none');
+      const minimumHeight = width === 390 ? 44 : 40;
+      expect((await details.boundingBox())!.height).toBeGreaterThanOrEqual(minimumHeight);
+      if (width === 390) {
+        const operations = row.getByRole('button', { name: 'View in Operations' });
+        expect((await operations.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      }
+      const roles = await row.evaluate((element) => {
+        const failure = element.querySelector('[role="img"]')!;
+        const label = element.querySelector('[title="Second example"]')!;
+        const expected = document.createElement('span');
+        expected.style.color = 'var(--dsw-alias-state-error-primary)';
+        expected.style.borderTopColor = 'var(--dsw-alias-border-l1)';
+        expected.style.font = 'var(--dsw-alias-workspace-tool-font)';
+        element.append(expected);
+        const expectedStyle = getComputedStyle(expected);
+        const labelStyle = getComputedStyle(label);
+        const actual = {
+          failure: getComputedStyle(failure).color === expectedStyle.color,
+          border: getComputedStyle(element).borderTopColor === expectedStyle.borderTopColor,
+          font:
+            labelStyle.fontFamily === expectedStyle.fontFamily &&
+            labelStyle.fontSize === expectedStyle.fontSize,
+        };
+        expected.remove();
+        return actual;
+      });
+      expect(roles).toEqual({ failure: true, border: true, font: true });
       const expandedTop = await planTop();
       await details.press('Enter');
-      const dialog = page.getByRole('dialog', { name: 'Second example', exact: true });
+      const dialog = page.getByRole('dialog', { name: 'Tool details', exact: true });
       await expect(dialog).toBeVisible();
       const output = 'Checking the example\n'.repeat(100) + 'Check failed';
       fixture.append({

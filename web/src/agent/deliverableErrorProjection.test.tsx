@@ -52,7 +52,7 @@ it.each([
     fireEvent.click(
       within(row).getByRole('button', { name: /mcp\.cma_access\.describe_deliverable/ }),
     );
-    const dialog = screen.getByRole('dialog', { name: title });
+    const dialog = screen.getByRole('dialog', { name: 'Tool details' });
     expect(within(dialog).getByLabelText('Recorded output')).toHaveTextContent(text);
     view.unmount();
   }

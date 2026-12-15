@@ -54,7 +54,7 @@ test('LOCAL long tool paths preserve visible status at desktop and mobile widths
       .toEqual({ rowFits: true, statusFits: true, pageFits: true });
     const detailsButton = tool.getByRole('button', { name: /Read file/ });
     await detailsButton.click();
-    const dialog = page.getByRole('dialog', { name: title, exact: true });
+    const dialog = page.getByRole('dialog', { name: 'Tool details', exact: true });
     const details = dialog.locator('pre');
     await expect(details).toHaveText(title);
     await expect
