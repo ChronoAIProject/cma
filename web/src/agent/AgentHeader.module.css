@@ -1,0 +1,7 @@
+@media (max-width: 29.999rem) {
+  .titlePlacement {
+    display: grid;
+    align-content: center;
+    min-block-size: var(--hit);
+  }
+}
