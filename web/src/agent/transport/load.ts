@@ -181,7 +181,7 @@ export async function loadV2Agent(
     const idleHeadCoveredByPreview =
       earlyPreview &&
       head.active_turn === null &&
-      head.externalApprovalProjection === undefined &&
+      !head.externalApprovalProjection?.supported &&
       conversation.cursor <= earlyPreview.conversation.cursor;
     if (
       !idleHeadCoveredByPreview &&
