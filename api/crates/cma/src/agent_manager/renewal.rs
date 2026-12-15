@@ -1,7 +1,7 @@
 //! Renewal deadlines progress independently of retirement and receiver IO.
 use super::*;
 use layer2_core::agent_ownership::{
-    Authority, MembershipUpdate, OwnershipError, HEARTBEAT_INTERVAL_MS,
+    Authority, MembershipUpdate, OwnershipError, HEARTBEAT_INTERVAL_MS, MEMBER_LEASE_MS,
 };
 use std::future::Future;
 
@@ -12,6 +12,12 @@ struct RenewalFailure {
 }
 
 pub(super) fn spawn(manager: &Arc<AgentManager>) -> tokio::task::JoinHandle<Result<(), ()>> {
+    tracing::info!(
+        parent: None,
+        member_lease_ms = MEMBER_LEASE_MS,
+        heartbeat_interval_ms = HEARTBEAT_INTERVAL_MS,
+        "Agent Manager membership timing"
+    );
     let weak = Arc::downgrade(manager);
     let dependency = crate::startup::Dependency::current();
     let coordinator = manager.coordinator.clone();

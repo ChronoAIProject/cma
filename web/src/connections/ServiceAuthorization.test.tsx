@@ -161,8 +161,9 @@ it.each(['provider outage', 'blocked window'] as const)(
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument(), {
       timeout: 3500,
     });
+    const draft = await screen.findByRole('textbox', { name: 'Draft' });
     expect(submit).not.toHaveBeenCalled();
-    expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue('Review the repository');
+    expect(draft).toHaveValue('Review the repository');
 
     fireEvent.click(screen.getByRole('button', { name: 'Send draft' }));
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());

@@ -7,6 +7,71 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::time::Instant;
 
+#[test]
+fn membership_timing_matches_proven_defaults() {
+    assert_eq!(
+        (
+            MEMBER_LEASE_MS,
+            HEARTBEAT_INTERVAL_MS,
+            layer2_core::agent_ownership::STORE_DEADLINE_MS
+        ),
+        (15_000, 3_000, 2_000)
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires a disposable Mongo replica set"]
+async fn membership_registration_and_renewal_leave_fifteen_seconds_on_store_clock() {
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").expect("use disposable Mongo");
+    let client = Client::with_uri_str(&uri).await.unwrap();
+    let name = format!("cma_member_timing_{}", uuid::Uuid::new_v4().simple());
+    let store = MongoAgentOwnership::open(&client, &name).await.unwrap();
+    let id = "timing-member";
+    let fast_peer = "fast-profile-peer";
+    store.register(member(fast_peer)).await.unwrap();
+    let fast_expiry = store.server_now().await.unwrap() + 3_600;
+    store
+        .members
+        .update_one(
+            doc! {"_id": fast_peer},
+            doc! {"$set": {"expires_at": mongodb::bson::DateTime::from_millis(fast_expiry)}},
+        )
+        .await
+        .unwrap();
+    let mut remaining = Vec::new();
+    for registration in [true, false] {
+        let before = store.server_now().await.unwrap();
+        let membership = if registration {
+            store.register(member(id)).await.unwrap()
+        } else {
+            store
+                .heartbeat_until(id, Instant::now() + Duration::from_secs(2))
+                .await
+                .unwrap()
+        };
+        let after = store.server_now().await.unwrap();
+        let row = membership
+            .members
+            .iter()
+            .find(|row| row.instance_id == id)
+            .unwrap();
+        let peer = membership
+            .members
+            .iter()
+            .find(|row| row.instance_id == fast_peer)
+            .unwrap();
+        assert_eq!(peer.expires_at_ms, fast_expiry);
+        remaining.push((row.expires_at_ms - after, row.expires_at_ms - before));
+    }
+    store.database.drop().await.unwrap();
+    for (lower, upper) in remaining {
+        assert!(
+            (14_500..=15_000).contains(&lower) && (15_000..=15_500).contains(&upper),
+            "membership lifetime bracket: {lower}..={upper} ms"
+        );
+    }
+}
+
 // Only the faulted member's maintenance heartbeat uses the tagged client. Its
 // renewals, effects, cleanup drain and the peer's whole membership use an
 // unaffected connection pool.
@@ -101,6 +166,7 @@ impl Fixture {
         for index in 0..128 {
             let id = AgentId(format!("heartbeat-agent-{index}"));
             if preferred(&store, &id).await == faulted.instance_id {
+                seed_fixture_agent(&store, &id).await;
                 let owner = faulted.acquire(&id).await.unwrap().unwrap();
                 owned = Some((id, owner));
                 break;
