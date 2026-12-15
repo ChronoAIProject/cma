@@ -1,13 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
-import {
-  emulateHidden,
-  heldResponse,
-  layoutResult,
-  recordLayout,
-  watchLandmarks,
-} from './fe-auth-reads.fixture';
+import { emulateHidden, heldResponse } from './fe-auth-reads.fixture';
 
 const hash = 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad';
 const first = {
@@ -276,7 +270,6 @@ for (const viewport of [
     async ({ page, baseURL }, testInfo) => {
       await page.setViewportSize(viewport);
       await tabReturnConversation().route(page, baseURL!);
-      await recordLayout(page);
       const account = holdNextRead();
       const proof = holdNextRead();
       const metadata = holdNextRead();
@@ -324,13 +317,10 @@ for (const viewport of [
         const group = original.parentElement;
         const article = original.closest('article');
         const following = article?.nextElementSibling;
-        let viewport = article?.parentElement;
-        while (viewport && !['auto', 'scroll'].includes(getComputedStyle(viewport).overflowY))
-          viewport = viewport.parentElement;
+        const viewport = article?.closest<HTMLElement>('.agent-surface__conversation');
         if (!row || !group || !following || !viewport) throw new Error('Missing delivery geometry');
         viewport.scrollTop +=
           group.getBoundingClientRect().top - viewport.getBoundingClientRect().top - 12;
-        const height = group.getBoundingClientRect().height;
         const top = following.getBoundingClientRect().top;
         const bounds = viewport.getBoundingClientRect();
         if (
@@ -340,12 +330,21 @@ for (const viewport of [
         )
           throw new Error('The following message must be visible in an unpinned conversation');
 
-        const originalAncestors = new Set<Node>([row, original]);
+        const originalAncestors = new Set<Node>([row, original, following]);
         for (let node: HTMLElement | null = group; node; node = node.parentElement)
           originalAncestors.add(node);
+        const measure = () => ({
+          listHeight: original.getBoundingClientRect().height,
+          groupHeight: group.getBoundingClientRect().height,
+          scrollTop: viewport.scrollTop,
+          followingTop:
+            following.getBoundingClientRect().top - viewport.getBoundingClientRect().top,
+        });
+        const before = measure();
+        const deviation = { listHeight: 0, groupHeight: 0, scrollTop: 0, followingTop: 0 };
+        const dimensions = ['listHeight', 'groupHeight', 'scrollTop', 'followingTop'] as const;
         let removed = false;
         let checking = false;
-        let deviation = 0;
         let frame = 0;
         const inspect = (records: MutationRecord[]) => {
           for (const record of records) {
@@ -357,11 +356,12 @@ for (const viewport of [
         const observer = new MutationObserver(inspect);
         observer.observe(document.body, { childList: true, subtree: true });
         const sample = () => {
-          deviation = Math.max(
-            deviation,
-            Math.abs(group.getBoundingClientRect().height - height),
-            Math.abs(following.getBoundingClientRect().top - top),
-          );
+          const current = measure();
+          for (const dimension of dimensions)
+            deviation[dimension] = Math.max(
+              deviation[dimension],
+              Math.abs(current[dimension] - before[dimension]),
+            );
         };
         const tick = () => {
           sample();
@@ -380,7 +380,6 @@ for (const viewport of [
         };
       });
       try {
-        await watchLandmarks(page, []);
         await hideAndReturn(page, () => {
           returning = true;
         });
@@ -391,13 +390,13 @@ for (const viewport of [
             .soft(await list.count(), 'mounted list while authorization or metadata is pending')
             .toBe(1);
           if (await list.count()) await expect(download).toBeDisabled();
+          await page.evaluate(() => new Promise(requestAnimationFrame));
           checkpoint.hold.release();
         }
         await expect(download).toBeEnabled();
         const result = await audit.evaluate((value) => value.finish());
-        const { cls } = await layoutResult(page);
         await testInfo.attach('tab-return-layout.json', {
-          body: JSON.stringify({ ...result, cls }),
+          body: JSON.stringify(result),
           contentType: 'application/json',
         });
         expect(result, 'original list and row survive the entire tab return').toMatchObject({
@@ -405,8 +404,8 @@ for (const viewport of [
           checking: false,
           sameRow: true,
         });
-        expect(result.deviation).toBeLessThanOrEqual(1);
-        expect(cls).toBeLessThanOrEqual(0.01);
+        for (const [dimension, pixels] of Object.entries(result.deviation))
+          expect(pixels, dimension).toBeLessThanOrEqual(1);
       } finally {
         for (const checkpoint of [account, proof, metadata]) checkpoint.hold.release();
         await audit.dispose();
