@@ -164,7 +164,7 @@ test('LOCAL confirmed Stop keeps the same turn active until durable cancellation
   }
 });
 
-test('LOCAL a task keeps its partial answer after Stop and reload', async ({ page, baseURL }) => {
+test('LOCAL a recorded partial answer survives Stop and reload', async ({ page, baseURL }) => {
   if (baseURL === undefined) throw new Error('A loopback preview is required.');
   const fixture = new LocalAgentV2();
   const task = 'Summarize the checklist.';
@@ -172,16 +172,25 @@ test('LOCAL a task keeps its partial answer after Stop and reload', async ({ pag
   const agentPath = `/agents/${fixture.boundary.agent.id}`;
   const operation = 'stop-reload-task';
   const creations: unknown[] = [];
+  const cancellationRequests: string[] = [];
   const progress = page.getByRole('region', { name: 'What the agent is working through' });
-  const answer = page.getByRole('article', { name: 'Chrono Agent' }).getByText(partial, {
-    exact: true,
+  const partialReply = page.getByRole('article', { name: 'Chrono Agent' }).filter({
+    has: page.getByText(partial, { exact: true }),
   });
+  const answer = partialReply.getByText(partial, { exact: true });
   const composer = page.getByRole('textbox', { name: 'Message', exact: true });
   const stop = page.getByRole('button', { name: 'Stop response', exact: true });
   const header = page.locator('[data-agent-toolbar]');
 
   try {
+    page.on('request', (request) => {
+      const path = new URL(request.url()).pathname;
+      if (request.method() === 'POST' && /\/responses\/[^/]+\/controls$/.test(path)) {
+        cancellationRequests.push(path);
+      }
+    });
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await fixture.route(page, baseURL);
     await page.route('**/api/v2/ui/task-experience', (route) =>
       route.fulfill({
@@ -265,17 +274,24 @@ test('LOCAL a task keeps its partial answer after Stop and reload', async ({ pag
       await expect(header.getByText('Ready', { exact: true })).toBeVisible();
     });
 
-    await test.step('Reload and recover the same partial answer', async () => {
+    await test.step('Reload and copy the recorded partial answer', async () => {
       const snapshots = fixture.snapshots;
       await page.reload();
       await expect.poll(() => fixture.snapshots).toBeGreaterThan(snapshots);
+      await expect.poll(() => fixture.streams.size).toBe(1);
       await expect(answer).toHaveCount(1);
       await expect(answer).toBeVisible();
       await expect(header.getByText('Ready', { exact: true })).toBeVisible();
       await expect(progress).toHaveCount(0);
       await expect(stop).toHaveCount(0);
       await expect(composer).toBeEditable();
-      await composer.press('Escape');
+      const copy = partialReply.getByRole('button', { name: 'Copy content', exact: true });
+      await copy.click();
+      await expect(copy).toHaveAttribute('title', 'Copied');
+      await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(partial);
+      expect(cancellationRequests).toEqual([
+        '/api/v2/agents/agt_contract/responses/resp_1/controls',
+      ]);
       expect(fixture.writes).toHaveLength(1);
       expect(creations).toHaveLength(1);
       expect(fixture.errors).toEqual([]);
