@@ -37,6 +37,15 @@ export function useOptimisticMessages(
     };
   }, [scope]);
   const rows = stored.scope === scope && enabled ? stored.rows : [];
+  const restoredInput = (receipt: MessageAcceptance | null | undefined, original: string) => {
+    if (!session || !receipt || !('commandId' in receipt)) return original;
+    try {
+      const edit = session.journal.queuedInputs.confirmedEdits().get(receipt.commandId);
+      return edit?.responseId === receipt.responseId ? edit.text : original;
+    } catch {
+      return original;
+    }
+  };
   const update = (change: (rows: readonly OptimisticMessage[]) => readonly OptimisticMessage[]) => {
     if (!enabled || active.current !== scope) return;
     setStored((current) => ({ scope, rows: change(current.scope === scope ? current.rows : []) }));
@@ -99,7 +108,7 @@ export function useOptimisticMessages(
             {
               id: previous.key,
               key: previous.key,
-              content: previous.input,
+              content: restoredInput(previous.receipt, previous.input),
               state: 'accepted' as const,
               receipt: previous.receipt ?? undefined,
               source,
@@ -202,7 +211,7 @@ export function useOptimisticMessages(
           {
             id: record.key,
             key: record.key,
-            content: record.input,
+            content: restoredInput(record.receipt, record.input),
             state: record.state === 'pending' ? ('unconfirmed' as const) : ('accepted' as const),
             receipt: record.receipt ?? undefined,
             source,
