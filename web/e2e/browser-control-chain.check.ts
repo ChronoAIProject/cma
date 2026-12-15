@@ -70,6 +70,21 @@ test('real Web input exclusively controls the native Agent browser through publi
       },
     }),
   );
+  await page.route('**/api/v2/ui/task-experience', (route) =>
+    route.fulfill({
+      json: {
+        object: 'cma.ui.task_experience',
+        schema_version: 1,
+        account_id: 'owner-a',
+        capabilities: {
+          task_home_admission: false,
+          suggested_followup_admission: false,
+          desktop_enable: true,
+          browser_takeover: true,
+        },
+      },
+    }),
+  );
   let access = 'owner';
   let drop: string | undefined;
   const mutations: BrowserControlChange[] = [];
