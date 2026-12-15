@@ -39,7 +39,7 @@ export function thinkingProgressKey(state: ConversationState): string {
 export type TurnPhase =
   | 'Running a tool'
   | 'Responding'
-  | 'Thinking'
+  | 'Reasoning'
   | 'Waiting for more activity'
   | 'Waiting for a response';
 
@@ -117,7 +117,7 @@ export function recordedTurnActivity(
       ? []
       : reasoning
           .filter((item) => item.status === 'streaming')
-          .map((item) => ({ item, phase: 'Thinking' as const }))),
+          .map((item) => ({ item, phase: 'Reasoning' as const }))),
   ]
     .map(({ item, phase }) => ({ phase, progress: item.liveProgress, at: streamTime(item) }))
     .filter(({ progress, at }) => followsSettlements(progress, at))

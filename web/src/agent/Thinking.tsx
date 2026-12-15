@@ -72,7 +72,8 @@ export function Thinking({
     : undefined;
 
   const stalled = status === 'activity' && observationAge >= THINKING_NO_PROGRESS_THRESHOLD_MS;
-  const phase = recordedActivity?.phase;
+  const recordedPhase = recordedActivity?.phase;
+  const phase = recordedPhase === 'Reasoning' ? 'Thinking' : recordedPhase;
   const label =
     status === 'stopping'
       ? 'Stopping…'
@@ -141,7 +142,7 @@ export function Thinking({
           {recordedActivity === undefined ? null : (
             <dl className="thinking__facts">
               <dt>Current phase</dt>
-              <dd>{recordedActivity.phase}</dd>
+              <dd>{phase}</dd>
               <dt>Phase started</dt>
               <dd>
                 <ActivityTime value={recordedActivity.since} now={now} />
