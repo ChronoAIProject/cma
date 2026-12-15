@@ -81,7 +81,7 @@ it('keeps Thinking below new text and moves concurrent tools into separate compl
   expect(toggle).not.toHaveTextContent('Inspecting dependencies');
   expect(
     screen.getByRole('region', { name: 'What the agent is working through' }),
-  ).toHaveTextContent('Running a tool');
+  ).toHaveTextContent('Running 2 tools');
   expect(document.querySelector('.active-thinking .agent-mascot')).toBeNull();
   fireEvent.click(toggle);
   const dock = screen.getByRole('region', { name: 'What the agent is working through' });
@@ -98,6 +98,7 @@ it('keeps Thinking below new text and moves concurrent tools into separate compl
   state = live(state, 'TOOL_CALL_END', { toolCallId: 'fast', result: 'package.json read' });
   rerender(draw(state));
   expect(screen.getByRole('button', { name: 'View activity' })).toBe(toggle);
+  expect(within(dock).getByRole('status')).toHaveTextContent('Running a tool');
   expect(within(dock).getAllByRole('listitem')).toHaveLength(1);
   expect(within(dock).queryByText(/Read package/)).not.toBeInTheDocument();
   const completed = screen.getByRole('button', { name: /^Read package/ });
@@ -133,6 +134,7 @@ it('keeps Thinking below new text and moves concurrent tools into separate compl
   fireEvent.click(within(cards[1]!).getByRole('button', { name: /Run tests/ }));
   expect(within(cards[1]!).getAllByText('One assertion failed')[0]).toBeVisible();
   expect(within(dock).queryByRole('list')).not.toBeInTheDocument();
+  expect(within(dock).getByRole('status')).not.toHaveTextContent(/Running.*tool/);
   expect(toggle).toHaveAttribute('aria-expanded', 'true');
 
   vi.useFakeTimers();
