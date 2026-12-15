@@ -129,7 +129,10 @@
       "LOCAL answer deliveries retain versions and save verified bytes at 1440px in light",
       "LOCAL answer deliveries retain versions and save verified bytes at 390px in dark",
       "LOCAL answer deliveries retain versions and save verified bytes at 390px in light",
-      "LOCAL long history fetches visible references only and keeps the reader still when metadata arrives"
+      "LOCAL confirmed refusal on tab return clears answer deliveries and preview",
+      "LOCAL long history fetches visible references only and keeps the reader still when metadata arrives",
+      "LOCAL tab return keeps mounted answer deliveries at 1440px",
+      "LOCAL tab return keeps mounted answer deliveries at 390px"
     ]
   },
   {
