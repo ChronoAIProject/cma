@@ -264,14 +264,17 @@ for (const [theme, width] of [
       await expect(preview.getByText('This file exceeds the 1 MiB preview limit.')).toBeVisible();
       await expect(iframe).toHaveCount(0);
       if (width === 1440) {
-        await page.getByRole('button', { name: 'Show Agent details', exact: true }).click();
-        await page.getByRole('button', { name: 'Browse files' }).click();
-        const files = page.getByRole('dialog', { name: 'Files', exact: true });
-        await files.getByRole('button', { name: entry.name, exact: true }).click();
-        const nestedExpand = files.getByRole('button', { name: 'Expand preview' });
-        await nestedExpand.click();
+        await preview.getByRole('tab', { name: 'Code' }).click();
+        await editor.fill(source);
+        await computer.getByRole('button', { name: 'Close computer', exact: true }).click();
+        const opener = page.getByRole('button', { name: 'Show Agent files', exact: true });
+        await expect(opener).toBeFocused();
+        await opener.click();
+        await row.click();
+        await expect(frame.getByRole('heading', { name: 'Static report' })).toBeVisible();
+        await expand.click();
         await dialog.getByRole('button', { name: 'Exit expanded view' }).press('Escape');
-        await expect(nestedExpand).toBeFocused();
+        await expect(expand).toBeFocused();
       }
     });
   });
