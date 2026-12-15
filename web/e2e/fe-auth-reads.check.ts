@@ -7,6 +7,7 @@ import { recordReadActivity } from './fe-auth-reads.diagnostics';
 import { registerQueueRenewalCases } from './fe-auth-reads-queue.cases';
 import {
   agentPath,
+  checkConnectionDialogLayout,
   checkIdleReadBudget,
   heldResponse,
   layoutResult,
@@ -398,16 +399,7 @@ test.describe('layout and false-status regressions', () => {
           await expect(dialog).toBeVisible();
           await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
           const conversation = await layoutResult(page);
-          await watchLandmarks(page, ['[role="dialog"][aria-label="Connect your accounts"]']);
-          const before = await dialog.boundingBox();
-          await wait(800);
-          resumeConnection();
-          await expect(
-            dialog.getByRole('button', { name: 'Sign in to your ChatGPT subscription again' }),
-          ).toBeEnabled();
-          const after = await dialog.boundingBox();
-          expect(after).toEqual(before);
-          const connection = await layoutResult(page);
+          const connection = await checkConnectionDialogLayout(page, dialog, resumeConnection);
           await dialog.getByRole('button', { name: 'Close', exact: true }).click();
           await expect(dialog).toBeHidden();
           activity.expectCancellation('sandbox-navigation');
