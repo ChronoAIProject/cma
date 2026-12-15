@@ -31,6 +31,34 @@ const page = () =>
     data: [entry(1)],
     next_after: null,
   });
+
+it('keeps a stream hint on observer replacement through a compatibility 404', async () => {
+  const h = reconciliationHarness();
+  const hook = renderHook(
+    ({ enabled, revision }) => useQueuedInputs(h.session, enabled, true, revision, identity),
+    { initialProps: { enabled: true, revision: '0' } },
+  );
+  await advance();
+  expect(h.list).toHaveBeenCalledOnce();
+  hook.rerender({ enabled: false, revision: '0' });
+
+  h.setRows([2]);
+  h.list.mockResolvedValueOnce(unavailable(404));
+  hook.rerender({ enabled: true, revision: '1' });
+  await advance();
+  expect(h.list).toHaveBeenCalledTimes(2);
+
+  await advance(1999);
+  expect(h.list).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.items).toEqual([]);
+
+  await advance(101);
+  expect(h.list).toHaveBeenCalledTimes(3);
+  expect(hook.result.current.items.map(({ input }) => input)).toEqual(['Message 2']);
+  expect(h.fetch.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  hook.unmount();
+});
+
 function mutationHarness() {
   const h = reconciliationHarness();
   h.setRows([1]);

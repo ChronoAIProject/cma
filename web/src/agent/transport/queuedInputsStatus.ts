@@ -92,6 +92,7 @@ export function useQueuedInputs(
     setReviewRevision((revision) => revision + 1);
   }, [setReviewRevision]);
   const observed = useRef({
+    tracker,
     lifetime,
     eventRevision,
     activeTurn,
@@ -248,16 +249,25 @@ export function useQueuedInputs(
 
   useEffect(() => {
     const previous = observed.current;
-    observed.current = { lifetime, eventRevision, activeTurn, requestRevision, reconnectRevision };
-    if (!lifetime || previous.lifetime !== lifetime) return;
+    if (!lifetime && previous.tracker === tracker) return;
+    observed.current = {
+      tracker,
+      lifetime,
+      eventRevision,
+      activeTurn,
+      requestRevision,
+      reconnectRevision,
+    };
+    if (!lifetime || previous.tracker !== tracker) return;
     if (
-      previous.requestRevision !== requestRevision ||
-      previous.activeTurn !== activeTurn ||
-      previous.reconnectRevision !== reconnectRevision
+      previous.lifetime === lifetime &&
+      (previous.requestRevision !== requestRevision ||
+        previous.activeTurn !== activeTurn ||
+        previous.reconnectRevision !== reconnectRevision)
     ) {
       schedule.current?.('mutation');
     } else if (previous.eventRevision !== eventRevision) schedule.current?.('event');
-  }, [lifetime, eventRevision, activeTurn, requestRevision, reconnectRevision]);
+  }, [tracker, lifetime, eventRevision, activeTurn, requestRevision, reconnectRevision]);
 
   let intents: readonly QueuedInputIntent[] = [];
   let unappliedEdits: readonly QueuedInputIntent[] = [];
