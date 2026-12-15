@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
 import { AgentFileError, type AgentFileContent } from '../../api/agentFiles';
 import {
   fileSaveConflict,
@@ -20,6 +20,7 @@ export function useFileWorkspaceSave({
   draft,
   mutation,
   setContent,
+  setDraft,
   setError,
   setNotice,
   failure,
@@ -35,6 +36,7 @@ export function useFileWorkspaceSave({
   readonly draft: string | undefined;
   readonly mutation: RefObject<boolean>;
   readonly setContent: (next: AgentFileContent) => void;
+  readonly setDraft: (text: string) => void;
   readonly setError: (message?: string) => void;
   readonly setNotice: (message?: string) => void;
   readonly failure: (cause: unknown) => void;
@@ -58,6 +60,14 @@ export function useFileWorkspaceSave({
   if (canRetain && record?.kind === 'pending' && !retained) setRetained(true);
   if (retained && !canRetain) setRetained(false);
 
+  const reportConflict = useCallback(
+    (originalDigest: string) => {
+      recoveredDigest.current = originalDigest;
+      failure(new AgentFileError(fileSaveConflict, 409, 'file_conflict'));
+    },
+    [failure],
+  );
+
   useEffect(() => {
     if (
       !record ||
@@ -79,26 +89,35 @@ export function useFileWorkspaceSave({
       const parent = outcome.content.path.split('/').slice(0, -1).join('/');
       if (active && visible && parent === directory && lifetime.current)
         void load(parent, lifetime.current.signal);
-    } else if (outcome.kind === 'rejected') {
-      const denied = isFileSaveDenial(outcome.error);
-      if (record.feedback === 'inline' || denied) failure(outcome.error);
-      if (denied) owner?.clear(scope, record.input.path, record.id);
+    } else if (outcome.kind === 'rejected' && isFileSaveDenial(outcome.error)) {
+      failure(outcome.error);
+      owner?.clear(scope, record.input.path, record.id);
+    } else if (
+      content &&
+      content.sha256 !== record.input.originalDigest &&
+      textContent(content) !== record.input.text
+    ) {
+      setDraft(record.input.text);
+      reportConflict(record.input.originalDigest);
     } else if (record.feedback === 'inline') {
-      setError(unconfirmedFileSave);
+      if (outcome.kind === 'rejected') failure(outcome.error);
+      else setError(unconfirmedFileSave);
     }
   }, [
     active,
-    content?.sha256,
+    content,
     enabled,
     failure,
     hasEditor,
     owner,
     record,
+    reportConflict,
     directory,
     lifetime,
     load,
     scope,
     setContent,
+    setDraft,
     setError,
     setNotice,
     visible,
@@ -138,8 +157,7 @@ export function useFileWorkspaceSave({
     }
     applied.current = record.id;
     if (value.sha256 !== record.input.originalDigest) {
-      recoveredDigest.current = record.input.originalDigest;
-      failure(new AgentFileError(fileSaveConflict, 409, 'file_conflict'));
+      reportConflict(record.input.originalDigest);
     } else if (record.feedback === 'inline' && record.outcome.kind === 'rejected') {
       failure(record.outcome.error);
     }

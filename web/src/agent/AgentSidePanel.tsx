@@ -238,19 +238,33 @@ export function AgentSidePanel({
       (environment.state.status === 'ready' && features?.files.state !== 'forbidden'));
   if (filesOpen && mayRead && !visited)
     setVisitedScope({ client, agentId, subject, generation: (visitedScope?.generation ?? 0) + 1 });
+  const filesFeature = features?.files;
+  const fileAccessWithdrawn =
+    filesFeature !== undefined &&
+    filesFeature.state !== 'available' &&
+    filesFeature.state !== 'temporarily_unavailable';
+  const checkingFileWrites =
+    filesFeature?.state === 'temporarily_unavailable' ||
+    (filesFeature?.state === 'available' &&
+      (!filesFeature.writable || filesFeature.reason === 'runtime_not_ready'));
   const mayWrite =
+    !checkingFileWrites &&
     (!shared || authorized?.capabilities.includes('operate_agent') === true) &&
-    (features?.files.writable ?? (!client.files?.environment || environmentReady));
-  const withdrawSave = useFileSaveOwner()?.withdraw;
+    (filesFeature?.writable ?? (!client.files?.environment || environmentReady));
   const checkingSandbox = resourceAvailability?.state === 'checking';
   const saveAccessWithdrawn =
     (lifecycleHeld && !checkingSandbox) ||
     (shared &&
       access.state.status === 'ready' &&
       !authorized?.capabilities.includes('operate_agent')) ||
-    (features !== undefined &&
-      (features.files.state !== 'available' || !features.files.writable)) ||
+    fileAccessWithdrawn ||
     (environment.state.status === 'error' && !environment.state.transient);
+  const saveAvailability = saveAccessWithdrawn
+    ? 'withdrawn'
+    : checkingSandbox || checkingFileWrites
+      ? 'checking'
+      : 'available';
+  const withdrawSave = useFileSaveOwner()?.withdraw;
   useLayoutEffect(() => {
     if (client.files)
       withdrawSave?.(
@@ -262,15 +276,14 @@ export function AgentSidePanel({
           runtimeVersion,
           incarnation: runtime?.incarnation,
         },
-        saveAccessWithdrawn ? 'withdrawn' : checkingSandbox ? 'checking' : 'available',
+        saveAvailability,
       );
   }, [
     agentId,
-    checkingSandbox,
     client.files,
     runtime?.incarnation,
     runtimeVersion,
-    saveAccessWithdrawn,
+    saveAvailability,
     shared,
     subject,
     withdrawSave,

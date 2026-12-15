@@ -68,8 +68,9 @@ function pendingSave(records: ReadonlyMap<string, SaveRecord>, scope: FileSaveSc
   );
 }
 
-const sameRuntime = (a: FileSaveScope, b: FileSaveScope) =>
-  a.runtimeVersion === b.runtimeVersion &&
+const sameRuntime = (a: FileSaveScope, b: FileSaveScope, checking = false) =>
+  (a.runtimeVersion === b.runtimeVersion ||
+    (checking && (a.runtimeVersion === undefined || b.runtimeVersion === undefined))) &&
   (!a.incarnation || !b.incarnation || a.incarnation === b.incarnation);
 
 export function isFileSaveDenial(error: AgentFileError) {
@@ -244,7 +245,7 @@ export function FileSaveProvider({
         if (
           availability === 'withdrawn' ||
           workspaceKey(record.scope) !== workspaceKey(scope) ||
-          (availability === 'available' && !sameRuntime(record.scope, scope))
+          !sameRuntime(record.scope, scope, availability === 'checking')
         ) {
           clear(record.scope, record.input.path, record.id);
           invalidateToasts({ resource: toastResource });

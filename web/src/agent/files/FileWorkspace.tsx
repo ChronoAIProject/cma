@@ -185,6 +185,7 @@ export function FileWorkspace({
     draft,
     mutation,
     setContent,
+    setDraft,
     setError,
     setNotice,
     failure,
