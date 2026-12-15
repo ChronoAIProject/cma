@@ -1,9 +1,17 @@
 //! Owner-only consent admission. Runtime tools can propose but cannot approve.
-use crate::store::{agent_access_requests::ConnectionApprovalBinding, MongoSandboxStore};
+use crate::store::{
+    agent_access_requests::{
+        ApprovalCatalog, ApprovalSelection, CatalogAdmission, ConnectionApprovalBinding,
+    },
+    MongoSandboxStore,
+};
 use crate::trigger::GITHUB_SERVICE;
 use layer2_core::resource_access::{CallerContext, CredentialSource, ResourceActor};
 use layer2_core::sandbox::agent_access::{
     AgentAccessError, AgentAccessRequest, AgentAccessRequests, GithubConnectionApproval,
+};
+use layer2_core::sandbox::agent_access_catalog::{
+    CatalogLookup, CatalogSearch, RequestableCatalogSource,
 };
 use layer2_core::sandbox::agent_access_tool::{
     AgentAccessProposal, AgentAccessRequester, AgentAccessToolAdmission,
@@ -14,6 +22,8 @@ use layer2_core::sandbox::agent_io::{
 use layer2_core::sandbox::{SandboxPolicySource, ServiceConnectionSelection};
 use layer2_core::trigger_domain::ServiceConnectionError;
 use layer2_core::{AgentId, Caller, Capability, ServiceId};
+
+mod catalog_approval;
 use std::sync::Arc;
 
 pub(crate) struct AgentAccessService {
@@ -21,6 +31,8 @@ pub(crate) struct AgentAccessService {
     authority: Arc<dyn PersonalCommandAdmissionAuthority>,
     policy: Arc<dyn SandboxPolicySource>,
     github_approval: Option<GithubApprovalProvider>,
+    requestable_catalog: Option<Arc<dyn RequestableCatalogSource>>,
+    catalog_enabled: bool,
 }
 
 struct GithubApprovalProvider {
@@ -38,7 +50,21 @@ impl AgentAccessService {
             authority,
             policy,
             github_approval: None,
+            requestable_catalog: None,
+            catalog_enabled: false,
         })
+    }
+
+    pub(crate) fn with_requestable_catalog(
+        mut self: Arc<Self>,
+        catalog: Arc<dyn RequestableCatalogSource>,
+        enabled: bool,
+    ) -> Arc<Self> {
+        let service = Arc::get_mut(&mut self)
+            .expect("catalog configuration precedes request service sharing");
+        service.requestable_catalog = Some(catalog);
+        service.catalog_enabled = enabled;
+        self
     }
 
     pub(crate) fn with_github_approval(
@@ -54,14 +80,92 @@ impl AgentAccessService {
 }
 #[async_trait::async_trait]
 impl AgentAccessToolAdmission for AgentAccessService {
+    fn supports_catalog_lookup(&self) -> bool {
+        self.catalog_enabled
+    }
+
+    async fn search_catalog(
+        &self,
+        requester: AgentAccessRequester,
+        lookup: CatalogLookup,
+    ) -> Result<CatalogSearch, AgentAccessError> {
+        lookup.validate()?;
+        if !self.catalog_enabled {
+            return Err(AgentAccessError::Unavailable);
+        }
+        let source = self
+            .requestable_catalog
+            .as_ref()
+            .ok_or(AgentAccessError::Unavailable)?;
+        let catalog = source.requestable_catalog(&requester.owner, None).await;
+        let effective = self
+            .store
+            .agent_access_effective_services(&requester)
+            .await?;
+        catalog?.lookup(&lookup, &effective)
+    }
+
     async fn request(
         &self,
         requester: AgentAccessRequester,
         proposal: AgentAccessProposal,
     ) -> Result<AgentAccessRequest, AgentAccessError> {
+        let Some(source) = self
+            .requestable_catalog
+            .as_ref()
+            .filter(|_| self.catalog_enabled)
+        else {
+            return Ok(self
+                .store
+                .request_agent_access(requester, proposal)
+                .await?
+                .view());
+        };
+        if let Some(record) = self
+            .store
+            .agent_access_proposal_replay(&requester, &proposal)
+            .await?
+        {
+            return Ok(record.view());
+        }
+        let effective = self
+            .store
+            .agent_access_effective_services(&requester)
+            .await?;
+        let services = proposal
+            .services
+            .iter()
+            .map(ServiceId::new)
+            .collect::<Vec<_>>();
+        let bindings = if services.iter().all(|service| effective.contains(service)) {
+            Ok(Vec::new())
+        } else {
+            match source.requestable_catalog(&requester.owner, None).await {
+                Ok(catalog) => catalog.bind_missing(&services, &effective),
+                Err(_) => Err(AgentAccessError::CatalogUnavailable),
+            }
+        };
+        let bindings = match bindings {
+            Ok(bindings) => bindings,
+            Err(error) => {
+                return self
+                    .store
+                    .agent_access_proposal_replay(&requester, &proposal)
+                    .await?
+                    .map(|record| record.view())
+                    .ok_or(error);
+            }
+        };
         Ok(self
             .store
-            .request_agent_access(requester, proposal)
+            .request_agent_access_with_catalog(
+                requester,
+                proposal,
+                Some(CatalogAdmission {
+                    effective,
+                    bindings,
+                }),
+            )
             .await?
             .view())
     }
@@ -110,6 +214,28 @@ impl AgentAccessRequests for AgentAccessService {
     ) -> Result<AgentAccessRequest, AgentAccessError> {
         let authorization =
             retained_owner_authority(context, credential, self.authority.as_ref()).await?;
+        layer2_core::sandbox::agent_access::validate_access_services(&services)?;
+        let mut scope = services.iter().map(ServiceId::new).collect::<Vec<_>>();
+        scope.sort();
+        if scope.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(AgentAccessError::Invalid);
+        }
+        let owner = &context.caller.subject;
+        let selection = ApprovalSelection {
+            owner,
+            agent,
+            request,
+            scope: &scope,
+            connection: None,
+            binding: None,
+            key,
+        };
+        let check = self.check_approval_catalog(&selection).await?;
+        let catalog = match check {
+            ApprovalCatalog::Replay(record) => return Ok(record.view()),
+            ApprovalCatalog::Legacy => None,
+            ApprovalCatalog::Bound(catalog) => Some(catalog),
+        };
         self.authority
             .confirm_owner_service_scope(context, credential, &services)
             .await?;
@@ -121,15 +247,7 @@ impl AgentAccessRequests for AgentAccessService {
             .baseline_services;
         let record = self
             .store
-            .approve_agent_access(
-                &context.caller.subject,
-                agent,
-                request,
-                services.into_iter().map(ServiceId::new).collect(),
-                &baseline,
-                authorization,
-                key,
-            )
+            .approve_agent_access_with_catalog(&selection, &baseline, authorization, catalog)
             .await?;
         self.store.access_admitted.notify_one();
         Ok(record.view())
@@ -200,13 +318,20 @@ impl AgentAccessRequests for AgentAccessService {
             scope_revision: choice.scope_revision,
             credential_generation: choice.credential_generation,
         };
-        if let Some(record) = self
-            .store
-            .github_approval_replay(owner, agent, request, &scope, &connection, &binding, key)
-            .await?
-        {
-            return Ok(record.view());
-        }
+        let selection = ApprovalSelection {
+            owner,
+            agent,
+            request,
+            scope: &scope,
+            connection: Some(&connection),
+            binding: Some(&binding),
+            key,
+        };
+        let catalog = match self.check_approval_catalog(&selection).await? {
+            ApprovalCatalog::Replay(record) => return Ok(record.view()),
+            ApprovalCatalog::Legacy => None,
+            ApprovalCatalog::Bound(catalog) => Some(catalog),
+        };
         let other_services: Vec<_> = services
             .iter()
             .filter(|service| service.as_str() != GITHUB_SERVICE)
@@ -240,17 +365,7 @@ impl AgentAccessRequests for AgentAccessService {
             .baseline_services;
         let record = self
             .store
-            .approve_agent_access_bound(
-                owner,
-                agent,
-                request,
-                scope,
-                Some(connection),
-                Some(binding),
-                &baseline,
-                authorization,
-                key,
-            )
+            .approve_agent_access_with_catalog(&selection, &baseline, authorization, catalog)
             .await?;
         self.store.access_admitted.notify_one();
         Ok(record.view())

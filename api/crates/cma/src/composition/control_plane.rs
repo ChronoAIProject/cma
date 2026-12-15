@@ -104,7 +104,8 @@ impl ControlPlaneComposition {
             Arc::new(layer2_core::sandbox::colors::SystemColorRandom::new()),
         ));
         let (recorder, activity_worker) = activity::compose(config, &activity, &stores);
-        let profile_authoring = profiles::authoring_router(config, &auth, authoring_bounds)?;
+        let profile_authoring =
+            profiles::authoring_router(config, &auth, authoring_bounds, &broker)?;
         let credential_authority =
             credentials::managed_credential_authority(config, auth.clone(), &stores);
         let credentials::SandboxCredentials {
@@ -311,6 +312,7 @@ impl ControlPlaneComposition {
                 public_origin: config.public_url.clone(),
                 task_experience: config.task_experience.clone(),
                 github_connection_approval: config.features.github_connection_approval,
+                requestable_service_catalog: config.features.requestable_service_catalog_v1,
                 runtime_adapter: adapter.clone(),
                 computer_recovery_enabled: config.features.computer_recovery_enabled,
                 recovery_desktop_admitted: config.agent_manager_replicas.is_some(),

@@ -49,7 +49,7 @@
     {"path": "image_secrets/native_json_key_view.py", "sha256": "5bc618d2d9cd2b272feacf36a3c25c102a334986e4a589308be13adeddb70a8d", "bytes": 3803, "lines": 79, "mode": "0o644"},
     {"path": "image_secrets/nested_certificates.py", "sha256": "0871ea0272e58d96cba04651963062927c5a4566c68e7e3f64627033f75b19ee", "bytes": 452, "lines": 13, "mode": "0o644"},
     {"path": "image_secrets/npm_help_template.py", "sha256": "6449a00a8613f6146f1f04af02f6a99640fcb23ee2c4c067a1d4f02123b49a54", "bytes": 3228, "lines": 72, "mode": "0o644"},
-    {"path": "image_secrets/nyxid_format_labels.py", "sha256": "98a215fc1350341c74a54c29e33bee9b12f8ff1610eabd835160f57f4ef0c5c4", "bytes": 3586, "lines": 72, "mode": "0o644"},
+    {"path": "image_secrets/nyxid_format_labels.py", "sha256": "0a2d15c95e7f9eef5ba2b99f61acbf3a1279097412709381b2994bb2fdadf5df", "bytes": 4069, "lines": 84, "mode": "0o644"},
     {"path": "image_secrets/openpgp.py", "sha256": "f4710d01307b488543e7fb3d018a29acd43bd5a0f409d983d023d2f3d0a6987b", "bytes": 2485, "lines": 73, "mode": "0o644"},
     {"path": "image_secrets/package_evidence.py", "sha256": "e9d8f29a1e24e767d807e32153de2b0b5d7d8d1853e08e545e4a9ca739386a66", "bytes": 21956, "lines": 363, "mode": "0o644"},
     {"path": "image_secrets/package_occurrences.py", "sha256": "90545689c94c0cc67b61c2db8553bc1284f6ea52ea7100044fc5184ac3afb85c", "bytes": 25967, "lines": 480, "mode": "0o644"},

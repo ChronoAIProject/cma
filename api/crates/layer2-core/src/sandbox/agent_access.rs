@@ -2,6 +2,8 @@
 use crate::{resource_access::CallerContext, AgentId, Caller, SandboxId};
 use serde::{Deserialize, Serialize};
 
+pub const CATALOG_SLUG_COLLISION_CODE: &str = "agent_access_catalog_slug_collision";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AgentAccessStatus {
@@ -20,6 +22,8 @@ pub struct AgentAccessRequest {
     pub status: AgentAccessStatus,
     pub services: Vec<String>,
     pub reason: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conversation_sequence: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retry_of: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -64,6 +68,16 @@ pub enum AgentAccessError {
     Conflict,
     #[error("GitHub access changed before approval. Review the current Sandbox and choose a connection again.")]
     StaleGithubApproval,
+    #[error("the service is no longer listed for access requests")]
+    CatalogUnlisted,
+    #[error("the service listing changed before access was approved")]
+    CatalogChanged,
+    #[error(
+        "Remove the conflicting personal service before granting access to the official service."
+    )]
+    CatalogSlugCollision,
+    #[error("the requestable service catalog is temporarily unavailable")]
+    CatalogUnavailable,
     #[error("service access is temporarily unavailable")]
     Unavailable,
 }
