@@ -82,8 +82,9 @@ export function ActiveAgentSurface(
   const [selectedMode, setSteeringMode] = useState<SteeringMode>('queue');
   const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
   const surfaceRef = useComposerViewport();
+  const ownerAccess = useOwnerAgentAccess(props);
   const { state, source, provenance, originLabel, owner, readOnly, connection, feedback } =
-    useOwnerAgentAccess(props);
+    ownerAccess;
   const funding = useSandboxFunding();
   const ownerFunding =
     viewerId !== undefined && viewerId === owner && !readOnly ? funding : undefined;
@@ -317,10 +318,7 @@ export function ActiveAgentSurface(
           <OwnerMessageStream
             taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
             onTaskDeliveryConfirmed={controller.refreshDetail}
-            client={lifecycleClient}
-            agentId={agentId}
-            viewerId={viewerId}
-            authorized={!accessUncertain && accessAuthorized}
+            {...ownerAccess.streamAccess}
             feedback={feedback}
             user={user}
             viewPosition={viewPosition}

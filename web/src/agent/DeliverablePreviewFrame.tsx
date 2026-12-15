@@ -43,8 +43,10 @@ export function DeliverablePreviewFrame({
     setDetailsOpen(props.detailsOpen);
     if (scope !== previewScope || props.detailsOpen) setSelected(undefined);
   }
-  const invalidate = useCallback((access: DeliverableSelection['access']) => {
-    setSelected((current) => (current?.access === access ? undefined : current));
+  const invalidate = useCallback((access: DeliverableSelection['access'], answerId: string) => {
+    setSelected((current) =>
+      current?.access === access && current.answerId === answerId ? undefined : current,
+    );
   }, []);
   const { onDetailsClose } = props;
   const close = useCallback(() => {

@@ -22,7 +22,7 @@ import { MessageFooter } from './MessageFooter';
 import type { MessageFeedbackControls } from './useMessageFeedback';
 import { Button } from '../ui/Button';
 import { MessageMediaContext, type MessageMediaAccess } from './mediaSources';
-import { AnswerDeliveryContext, type AnswerDeliveryAccess } from './answerDeliveries';
+import { AnswerDeliveryContext, type AnswerDeliveryScope } from './answerDeliveries';
 import { ConversationEmpty } from './ConversationEmpty';
 import type { ResourceStatus } from '../vocabulary/status';
 import { messageStreamKey } from './streamTimeline';
@@ -56,7 +56,7 @@ interface MessageStreamProps {
   readonly arrivalsEnabled?: boolean;
   readonly feedback?: MessageFeedbackControls;
   readonly media?: MessageMediaAccess;
-  readonly deliverables?: AnswerDeliveryAccess;
+  readonly deliverables?: AnswerDeliveryScope;
   /** Local interrupt admission is pending; terminal state still comes from the event stream. */
   readonly stopping?: boolean;
   readonly stopPresentation?: StopDisplay;
@@ -104,18 +104,20 @@ export function MessageStream({
     !(lastMessage?.role === 'user' && lastMessage.runId !== latestTurnId) &&
     latestTurnId !== undefined &&
     conversation.turnOutcomes?.[latestTurnId] === 'completed';
-  const {
-    agentId: deliveryAgent,
-    viewerId,
-    client: deliveryClient,
-    authority,
-  } = deliverables ?? {};
+  const { agentId: deliveryAgent, viewerId } = deliverables ?? {};
+  const live = deliverables && 'client' in deliverables ? deliverables : undefined;
+  const sourceId = deliverables && 'kind' in deliverables ? deliverables.sourceId : undefined;
+  const { client: deliveryClient, authority } = live ?? {};
   const deliveryAccess = useMemo(
     () =>
-      deliveryAgent && viewerId && deliveryClient
-        ? { agentId: deliveryAgent, viewerId, client: deliveryClient, authority }
+      deliveryAgent && viewerId
+        ? deliveryClient
+          ? { agentId: deliveryAgent, viewerId, client: deliveryClient, authority }
+          : sourceId !== undefined
+            ? { kind: 'rechecking' as const, agentId: deliveryAgent, viewerId, sourceId }
+            : undefined
         : undefined,
-    [deliveryAgent, viewerId, deliveryClient, authority],
+    [deliveryAgent, viewerId, deliveryClient, authority, sourceId],
   );
   const [projectTimeline] = useState(createStreamTimeline);
   const retained = useRetainedOutput(retainedOutput, conversation);
@@ -331,7 +333,7 @@ function MessageResources({
 }: {
   readonly children: ReactNode;
   readonly media?: MessageMediaAccess;
-  readonly deliverables?: AnswerDeliveryAccess;
+  readonly deliverables?: AnswerDeliveryScope;
 }) {
   return (
     <AnswerDeliveryContext.Provider value={deliverables}>
