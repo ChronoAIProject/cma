@@ -101,14 +101,11 @@ export function SharedAgent({
   const { beforeSend, registerBeforeSend } = useSettingsBeforeSend();
   const conversation = basis !== undefined && live?.basis === basis ? live.conversation : undefined;
   const observedLoaded = live?.basis === basis && live?.historyLoaded === true;
+  const { toolCalls, activeRunId } = conversation ?? {};
   useLayoutEffect(() => {
-    computerObservation?.publish(
-      conversation?.toolCalls,
-      conversation?.activeRunId,
-      observedLoaded,
-    );
+    computerObservation?.publish(toolCalls, activeRunId, observedLoaded);
     return () => computerObservation?.publish(undefined);
-  }, [computerObservation, conversation?.toolCalls, conversation?.activeRunId, observedLoaded]);
+  }, [computerObservation, toolCalls, activeRunId, observedLoaded]);
   const [historyError, setHistoryError] = useState<{
     readonly basis: typeof basis;
     readonly revision: number;

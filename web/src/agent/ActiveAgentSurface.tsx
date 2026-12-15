@@ -236,6 +236,7 @@ export function ActiveAgentSurface(
   const commandPending = actionsBusy || controller.pending !== undefined;
   const inputPending =
     controller.pendingMessage !== undefined || controller.pendingControl === true;
+  const canOpenScreen = detail.id === agentId && detail.desktop === true && !accessUncertain;
   const canReviewRetry = turnRetryAvailable(controller, canUseConnection, draft, actionsBusy);
   return (
     <ComputerContext value={computerObservation}>
@@ -256,11 +257,7 @@ export function ActiveAgentSurface(
           requestPending={commandPending}
           historyIncomplete={state.historyLoading === true || !controlReady}
           filesOpen={filesOpen}
-          onFilesOpenChange={
-            detail.id === agentId && detail.desktop === true && !accessUncertain
-              ? onFilesOpenChange
-              : undefined
-          }
+          onFilesOpenChange={canOpenScreen ? onFilesOpenChange : undefined}
           onOpenFiles={canReadFiles ? onOpenFiles : undefined}
           onOpenTerminal={showTerminal ? computerObservation?.openOperations : undefined}
           title={agentDisplayTitle(detail)}

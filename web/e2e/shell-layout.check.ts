@@ -104,10 +104,9 @@ for (const width of [390, 360, 320]) {
           expect(bounds.height).toBeGreaterThanOrEqual(44);
         }
         await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
-        await expect(
-          page.getByRole('button', { name: 'Close computer', exact: true }),
-        ).toBeVisible();
-        await page.getByRole('button', { name: 'Close computer', exact: true }).click();
+        const closeFiles = page.getByRole('button', { name: 'Close computer', exact: true });
+        await expect(closeFiles).toBeVisible();
+        await closeFiles.click();
         await expect(field).toHaveValue('Keep this draft while resizing the full shell.');
         await settleShell(page, width, rail(width));
         await insideViewport(field);
