@@ -86,6 +86,7 @@ function TaskHomeContent({
 }: TaskHomeWithCapacity & { readonly checks: TaskHomeChecks }) {
   const funding = useContext(SandboxFundingContext);
   const { policy, support } = checks;
+  const contextual = Boolean(workspaceId || sandboxId);
   const titleModeSupported = useTaskTitleModeSupport(client);
   const [checkingCapacity, setCheckingCapacity] = useState(false);
   const mounted = useRef(true);
@@ -125,7 +126,6 @@ function TaskHomeContent({
     setValidation(undefined),
   );
   const { supported, repositorySupported } = support;
-  const contextual = Boolean(workspaceId || sandboxId);
   const retainedRepository = Boolean(draft.repositoryUrl || draft.repositoryRef);
   const showRepository = retainedRepository || contextual || repositorySupported !== false;
   const repository = useRepositoryControls({
