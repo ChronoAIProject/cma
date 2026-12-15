@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 use tokio::sync::Mutex;
 
 mod relogin;
+mod resource_path;
 
 const DRIVE: &str = "00000000-0000-4000-8000-000000000001";
 const GITHUB: &str = "00000000-0000-4000-8000-000000000002";
@@ -70,19 +71,30 @@ async fn introspect(
 }
 impl Fixture {
     async fn new() -> Self {
+        Self::with_origins(
+            "https://identity.example",
+            "https://api.identity.example",
+            "https://login.identity.example",
+        )
+        .await
+    }
+
+    async fn with_origins(issuer: &str, api_origin: &str, browser_origin: &str) -> Self {
+        let mut verified_identity = identity();
+        verified_identity["iss"] = json!(issuer);
         let peer = Arc::new(Peer {
             discovery: Mutex::new(json!({
-                "issuer":"https://identity.example", "authorization_endpoint":"https://login.identity.example/oauth/authorize",
-                "token_endpoint":"https://api.identity.example/oauth/token", "introspection_endpoint":"https://api.identity.example/oauth/introspect",
-                "userinfo_endpoint":"https://api.identity.example/oauth/userinfo"})),
+                "issuer":issuer, "authorization_endpoint":format!("{browser_origin}/oauth/authorize"),
+                "token_endpoint":format!("{api_origin}/oauth/token"), "introspection_endpoint":format!("{api_origin}/oauth/introspect"),
+                "userinfo_endpoint":format!("{api_origin}/oauth/userinfo")})),
             consents: Mutex::new(json!({"consents":[grant(&[DRIVE],None)]})),
             services: Mutex::new(
                 json!({"services":[service(DRIVE,"api-drive"),service(GITHUB,"api-github")]}),
             ),
             status: Mutex::new(StatusCode::OK),
             exchange: Mutex::new(Vec::new()),
-            identity: Mutex::new(identity()),
-            retained_identity: Mutex::new(identity()),
+            identity: Mutex::new(verified_identity.clone()),
+            retained_identity: Mutex::new(verified_identity),
             exchanged_access: Mutex::new("exchanged-fixture".into()),
         });
         let app =
@@ -146,14 +158,14 @@ impl Fixture {
             },
             None,
             store.clone(),
-            Some("https://login.identity.example".into()),
+            Some(browser_origin.into()),
         )
         .with_browser_origins(&["https://app.example".parse().unwrap()])
         .with_service_authorization(
             true,
             Some(&cma_am_auth::service_config::ServiceAuthorizationConfig {
-                issuer: Url::parse("https://identity.example/").unwrap(),
-                api_origin: Url::parse("https://api.identity.example/").unwrap(),
+                issuer: Url::parse(issuer).unwrap(),
+                api_origin: Url::parse(api_origin).unwrap(),
             }),
         );
         store

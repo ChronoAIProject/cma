@@ -223,8 +223,10 @@ pub(super) enum CredentialSource {
 pub(super) fn resolve(
     required: &BTreeSet<ServiceId>,
     rows: Vec<Service>,
-    issuer: &Url,
+    api_origin: &Url,
 ) -> Result<BTreeMap<ServiceId, Service>, StoreError> {
+    let origin = api_origin.origin();
+    let proxy_base = format!("{}/api/v1/proxy/s", origin.ascii_serialization());
     required
         .iter()
         .map(|id| {
@@ -242,11 +244,17 @@ pub(super) fn resolve(
                     CredentialSource::Org { allowed: false }
                 )
                 || uuid::Uuid::parse_str(&row.id).is_err()
-                || resource.origin() != issuer.origin()
+                || resource.origin() != origin
                 || !resource.username().is_empty()
                 || resource.password().is_some()
                 || resource.query().is_some()
                 || resource.fragment().is_some()
+                || row.slug.is_empty()
+                || !row
+                    .slug
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
+                || row.resource_uri != format!("{proxy_base}/{}", row.slug)
             {
                 return Err(unavailable());
             }
