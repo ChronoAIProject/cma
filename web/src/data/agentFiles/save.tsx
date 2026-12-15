@@ -55,8 +55,18 @@ type SaveRecord = {
     }
 );
 
-const saveKey = ({ client, viewerId, shared, agentId }: FileSaveScope) =>
-  JSON.stringify([resourceScopeId(client), viewerId, shared, agentId]);
+const workspaceIdentity = ({ client, viewerId, shared, agentId }: FileSaveScope) =>
+  [resourceScopeId(client), viewerId, shared, agentId] as const;
+const workspaceKey = (scope: FileSaveScope) => JSON.stringify(workspaceIdentity(scope));
+const saveKey = (scope: FileSaveScope, path: string) =>
+  JSON.stringify([...workspaceIdentity(scope), path]);
+
+function pendingSave(records: ReadonlyMap<string, SaveRecord>, scope: FileSaveScope) {
+  const key = workspaceKey(scope);
+  return [...records.values()].find(
+    (record) => record.kind === 'pending' && workspaceKey(record.scope) === key,
+  );
+}
 
 const sameRuntime = (a: FileSaveScope, b: FileSaveScope) =>
   a.runtimeVersion === b.runtimeVersion &&
@@ -114,10 +124,14 @@ async function writeFile(
 
 interface FileSaves {
   readonly records: ReadonlyMap<string, SaveRecord>;
+  readonly read: (scope: FileSaveScope, path: string) => SaveRecord | undefined;
   readonly start: (scope: FileSaveScope, input: FileSaveInput) => boolean;
-  readonly clear: (scope: FileSaveScope, id: string) => void;
-  readonly withdraw: (scope: FileSaveScope, denied: boolean) => void;
-  readonly observe: (scope: FileSaveScope, path: string, visible: boolean) => () => void;
+  readonly clear: (scope: FileSaveScope, path: string, id: string) => void;
+  readonly withdraw: (
+    scope: FileSaveScope,
+    availability: 'checking' | 'available' | 'withdrawn',
+  ) => void;
+  readonly observe: (scope: FileSaveScope, path: string, readyForFeedback: boolean) => () => void;
   readonly isPending: (scope: FileSaveScope) => boolean;
 }
 
@@ -138,7 +152,8 @@ export function FileSaveProvider({
   const [state, setState] = useState({ authority, records: emptyRecords });
   const records = state.authority === authority ? state.records : emptyRecords;
   const current = useRef(records);
-  const observers = useRef(new Set<{ key: string; path: string; visible: boolean }>());
+  const currentAuthority = useRef<typeof authority | undefined>(undefined);
+  const observers = useRef(new Set<{ key: string; readyForFeedback: boolean }>());
   const saveRecord = useCallback(
     (key: string, record?: SaveRecord) => {
       const next = new Map(current.current);
@@ -150,8 +165,8 @@ export function FileSaveProvider({
     [authority],
   );
   const clear = useCallback(
-    (scope: FileSaveScope, id: string) => {
-      const key = saveKey(scope);
+    (scope: FileSaveScope, path: string, id: string) => {
+      const key = saveKey(scope, path);
       const record = current.current.get(key);
       if (record?.id !== id) return;
       if (record.kind === 'pending') record.cancel();
@@ -160,13 +175,23 @@ export function FileSaveProvider({
     [saveRecord],
   );
 
-  useLayoutEffect(
-    () => () => {
+  useLayoutEffect(() => {
+    currentAuthority.current = authority;
+    return () => {
+      currentAuthority.current = undefined;
       for (const record of current.current.values()) {
         if (record.kind === 'pending') record.cancel();
       }
       current.current = new Map();
       invalidateToasts({ resource: toastResource });
+    };
+  }, [authority]);
+
+  const read = useCallback(
+    (scope: FileSaveScope, path: string) => {
+      if (currentAuthority.current !== authority) return undefined;
+      const record = current.current.get(saveKey(scope, path));
+      return record && sameRuntime(record.scope, scope) ? record : undefined;
     },
     [authority],
   );
@@ -175,8 +200,8 @@ export function FileSaveProvider({
     (scope: FileSaveScope, input: FileSaveInput) => {
       if (!enabled || scope.client !== client || (subject && scope.viewerId !== subject))
         return false;
-      const key = saveKey(scope);
-      if (current.current.get(key)?.kind === 'pending') return false;
+      const key = saveKey(scope, input.path);
+      if (pendingSave(current.current, scope)) return false;
       const id = crypto.randomUUID();
       let cancel = () => {};
       saveRecord(key, { id, scope, input, kind: 'pending', cancel: () => cancel() });
@@ -211,17 +236,17 @@ export function FileSaveProvider({
     [client, enabled, saveRecord, startCommand, subject],
   );
 
-  const withdraw = useCallback(
-    (scope: FileSaveScope, denied: boolean) => {
+  const withdraw = useCallback<FileSaves['withdraw']>(
+    (scope, availability) => {
       for (const record of current.current.values()) {
         if (record.scope.agentId !== scope.agentId || record.scope.shared !== scope.shared)
           continue;
         if (
-          denied ||
-          saveKey(record.scope) !== saveKey(scope) ||
-          !sameRuntime(record.scope, scope)
+          availability === 'withdrawn' ||
+          workspaceKey(record.scope) !== workspaceKey(scope) ||
+          (availability === 'available' && !sameRuntime(record.scope, scope))
         ) {
-          clear(record.scope, record.id);
+          clear(record.scope, record.input.path, record.id);
           invalidateToasts({ resource: toastResource });
         }
       }
@@ -230,11 +255,11 @@ export function FileSaveProvider({
   );
 
   const isPending = useCallback(
-    (scope: FileSaveScope) => current.current.get(saveKey(scope))?.kind === 'pending',
+    (scope: FileSaveScope) => pendingSave(current.current, scope) !== undefined,
     [],
   );
-  const observe = useCallback((scope: FileSaveScope, path: string, visible: boolean) => {
-    const observer = { key: saveKey(scope), path, visible };
+  const observe = useCallback((scope: FileSaveScope, path: string, readyForFeedback: boolean) => {
+    const observer = { key: saveKey(scope, path), readyForFeedback };
     observers.current.add(observer);
     return () => {
       observers.current.delete(observer);
@@ -245,10 +270,8 @@ export function FileSaveProvider({
     if (!enabled) return;
     for (const [key, record] of current.current) {
       if (record.kind !== 'settled' || record.feedback !== 'waiting') continue;
-      const matching = [...observers.current].filter(
-        (observer) => observer.key === key && observer.path === record.input.path,
-      );
-      const inline = matching.some((observer) => observer.visible);
+      const matching = [...observers.current].filter((observer) => observer.key === key);
+      const inline = matching.some((observer) => observer.readyForFeedback);
       if (!inline) {
         const scope = {
           viewerId: subject ?? record.scope.viewerId ?? null,
@@ -281,8 +304,8 @@ export function FileSaveProvider({
   }, [enabled, epoch, records, saveRecord, subject]);
 
   const value = useMemo(
-    () => ({ records, start, clear, withdraw, observe, isPending }),
-    [records, start, clear, withdraw, observe, isPending],
+    () => ({ records, read, start, clear, withdraw, observe, isPending }),
+    [records, read, start, clear, withdraw, observe, isPending],
   );
   return <FileSaveContext value={value}>{children}</FileSaveContext>;
 }
@@ -294,19 +317,21 @@ export function useFileSaveOwner() {
 export function useFileSaveRecord(
   scope: FileSaveScope,
   path: string | undefined,
-  visible: boolean,
+  readyForFeedback: boolean,
 ) {
   const owner = useFileSaveOwner();
   const { subject, enabled } = useResourceAuthority();
   const matchesViewer = !subject || scope.viewerId === subject;
-  const record = owner?.records.get(saveKey(scope));
+  const record = path === undefined ? undefined : owner?.records.get(saveKey(scope, path));
+  const pending = owner && matchesViewer ? pendingSave(owner.records, scope) : undefined;
   const observe = owner?.observe;
   useLayoutEffect(() => {
-    if (observe && enabled && matchesViewer && path) return observe(scope, path, visible);
-  }, [observe, scope, path, visible, enabled, matchesViewer]);
+    if (observe && enabled && matchesViewer && path) return observe(scope, path, readyForFeedback);
+  }, [observe, scope, path, readyForFeedback, enabled, matchesViewer]);
   return {
     owner,
     record: matchesViewer && record && sameRuntime(record.scope, scope) ? record : undefined,
+    pendingPath: pending?.input.path,
     enabled,
   };
 }

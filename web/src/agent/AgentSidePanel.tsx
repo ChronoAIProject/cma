@@ -236,8 +236,9 @@ export function AgentSidePanel({
     (!shared || authorized?.capabilities.includes('operate_agent') === true) &&
     (features?.files.writable ?? (!client.files?.environment || environmentReady));
   const withdrawSave = useFileSaveOwner()?.withdraw;
+  const checkingSandbox = resourceAvailability?.state === 'checking';
   const saveAccessWithdrawn =
-    lifecycleHeld ||
+    (lifecycleHeld && !checkingSandbox) ||
     (shared &&
       access.state.status === 'ready' &&
       !authorized?.capabilities.includes('operate_agent')) ||
@@ -255,10 +256,11 @@ export function AgentSidePanel({
           runtimeVersion,
           incarnation: runtime?.incarnation,
         },
-        saveAccessWithdrawn,
+        saveAccessWithdrawn ? 'withdrawn' : checkingSandbox ? 'checking' : 'available',
       );
   }, [
     agentId,
+    checkingSandbox,
     client.files,
     runtime?.incarnation,
     runtimeVersion,

@@ -44,15 +44,18 @@ export function useFileWorkspaceSave({
     readonly load: (path: string, signal?: AbortSignal) => Promise<boolean>;
   };
 }) {
-  const { owner, record, enabled } = useFileSaveRecord(scope, path, visible && active);
-  const pending = record?.kind === 'pending';
+  const hasEditor = path !== undefined && content?.path === path && draft !== undefined;
+  const { owner, record, enabled, pendingPath } = useFileSaveRecord(
+    scope,
+    path,
+    visible && active && hasEditor,
+  );
+  const pending = pendingPath !== undefined;
   const [retained, setRetained] = useState(false);
   const recoveredDigest = useRef<string | undefined>(undefined);
   const applied = useRef<string | undefined>(undefined);
-  const sameFile = record !== undefined && record.input.path === path;
-  const hasEditor = sameFile && content !== undefined && draft !== undefined;
   const canRetain = retainable && content !== undefined && draft !== undefined;
-  if (canRetain && hasEditor && pending && !retained) setRetained(true);
+  if (canRetain && hasEditor && record?.kind === 'pending' && !retained) setRetained(true);
   if (retained && (!canRetain || (active && visible && !pending))) setRetained(false);
 
   useEffect(() => {
@@ -71,7 +74,7 @@ export function useFileWorkspaceSave({
       if (record.input.originalDigest === (recoveredDigest.current ?? content?.sha256))
         setContent(outcome.content);
       recoveredDigest.current = undefined;
-      owner?.clear(scope, record.id);
+      owner?.clear(scope, record.input.path, record.id);
       if (record.feedback === 'inline') setNotice('File saved.');
       const parent = outcome.content.path.split('/').slice(0, -1).join('/');
       if (active && visible && parent === directory && lifetime.current)
@@ -79,7 +82,7 @@ export function useFileWorkspaceSave({
     } else if (outcome.kind === 'rejected') {
       const denied = isFileSaveDenial(outcome.error);
       if (record.feedback === 'inline' || denied) failure(outcome.error);
-      if (denied) owner?.clear(scope, record.id);
+      if (denied) owner?.clear(scope, record.input.path, record.id);
     } else if (record.feedback === 'inline') {
       setError(unconfirmedFileSave);
     }
@@ -104,6 +107,7 @@ export function useFileWorkspaceSave({
   function readDraft(value: AgentFileContent) {
     const text = textContent(value);
     if (!enabled) return text;
+    const record = owner?.read(scope, value.path);
     if (
       record?.kind === 'pending' &&
       record.input.path === value.path &&
@@ -121,7 +125,7 @@ export function useFileWorkspaceSave({
       record.input.text === text ||
       (record.outcome.kind === 'rejected' && isFileSaveDenial(record.outcome.error))
     ) {
-      owner?.clear(scope, record.id);
+      owner?.clear(scope, value.path, record.id);
       return text;
     }
     applied.current = record.id;
@@ -136,8 +140,9 @@ export function useFileWorkspaceSave({
 
   function discard(filePath: string | undefined) {
     recoveredDigest.current = undefined;
-    if (record?.kind === 'settled' && record.input.path === filePath)
-      owner?.clear(scope, record.id);
+    if (filePath === undefined) return;
+    const current = owner?.read(scope, filePath);
+    if (current?.kind === 'settled') owner?.clear(scope, filePath, current.id);
   }
 
   function save() {
@@ -171,7 +176,7 @@ export function useFileWorkspaceSave({
     readDraft,
     discard,
     pending,
-    pendingPath: pending ? record.input.path : undefined,
+    pendingPath,
     isPending: () => owner?.isPending(scope) ?? false,
     retainEditor: canRetain && retained,
   };

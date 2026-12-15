@@ -10,6 +10,7 @@ import { deferred } from '../../data/testing/deferred.test-support';
 import { renderWithQueryClient } from '../../test/query';
 import { ToastRegion } from '../../ui/ToastRegion';
 import { AgentSidePanel, type AgentPanel } from '../AgentSidePanel';
+import type { SandboxResourceAvailability } from '../sandboxInput';
 
 const file = {
   path: 'notes.txt',
@@ -20,9 +21,13 @@ const file = {
 } as const;
 const digest = 'a'.repeat(64);
 const savedDigest = 'b'.repeat(64);
+const checking: SandboxResourceAvailability = {
+  state: 'checking',
+  notice: 'Checking Sandbox resources.',
+};
 const encode = (text: string) => fileBase64(new TextEncoder().encode(text));
-const content = (text: string, sha256: string) => ({
-  path: file.path,
+const content = (text: string, sha256: string, path: string = file.path) => ({
+  path,
   sha256,
   size_bytes: text.length,
   content_base64: encode(text),
@@ -32,15 +37,21 @@ const save = () => screen.getByRole('button', { name: /^Save$/ });
 const select = async () =>
   userEvent.click(await screen.findByRole('button', { name: 'notes.txt' }));
 
-async function fixture() {
+async function fixture(availability?: SandboxResourceAvailability) {
   const pending = deferred<Awaited<ReturnType<AgentFilesClient['write']>>>();
-  const read = vi.fn(async () => content('original', digest));
-  const list = vi.fn(async () => [file]);
+  const read = vi.fn<AgentFilesClient['read']>(async () => content('original', digest));
+  const list = vi.fn<AgentFilesClient['list']>(async () => [file]);
   const write = vi.fn<AgentFilesClient['write']>(() => pending.promise);
   const remove = vi.fn<AgentFilesClient['remove']>(async () => {});
   const files: AgentFilesClient = { list, read, write, remove, download: vi.fn() };
   const client = { ...unavailableClient, files };
-  const view = (panel: AgentPanel | 'home', viewerId = 'owner', epoch = 0, ready = true) => (
+  const view = (
+    panel: AgentPanel | 'home',
+    viewerId = 'owner',
+    epoch = 0,
+    ready = true,
+    resourceAvailability = availability,
+  ) => (
     <CmaClientProvider client={client}>
       <ToastRegion />
       <QueryAuthorityEpoch value={epoch}>
@@ -54,6 +65,7 @@ async function fixture() {
                 viewerId={viewerId}
                 shared={false}
                 panel={panel}
+                resourceAvailability={resourceAvailability}
                 onClose={() => {}}
                 onAccessChanged={() => {}}
               />
@@ -74,8 +86,7 @@ async function fixture() {
     read,
     list,
     remove,
-    show: (panel: AgentPanel | 'home', viewer?: string, epoch?: number, ready?: boolean) =>
-      rerender(view(panel, viewer, epoch, ready)),
+    show: (...args: Parameters<typeof view>) => rerender(view(...args)),
   };
 }
 
@@ -263,6 +274,80 @@ it('acknowledges a receipt if the restored editor already read the committed byt
   expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled();
   await act(async () => pending.resolve(receipt));
   await screen.findByText('File saved.');
+  expect(save()).toBeDisabled();
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('keeps the save admitted while a returning panel checks the same Sandbox runtime', async () => {
+  const live = {
+    state: 'live',
+    runtimeVersion: 'runtime-one',
+  } satisfies SandboxResourceAvailability;
+  const { show, pending, write } = await fixture(live);
+  show('home');
+  show('files', 'owner', 0, true, checking);
+  expect(screen.queryByRole('textbox', { name: 'Contents of notes.txt' })).toBeNull();
+  expect(write.mock.calls[0]?.[2]?.signal?.aborted).toBe(false);
+  show('files');
+  await select();
+  expect(await editor()).toHaveValue('edited');
+  await act(async () => pending.resolve(receipt));
+  await screen.findByText('File saved.');
+  expect(save()).toBeDisabled();
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('recovers an uncertain submission after saving a different file in the same workspace', async () => {
+  const other = { ...file, path: 'other.txt', name: 'other.txt' };
+  const { show, pending, write, list, read } = await fixture();
+  show('home');
+  await act(async () => pending.reject(new TypeError('Synthetic transport loss')));
+  list.mockResolvedValue([file, other]);
+  read.mockImplementation(async (_agent, path) => content('original', digest, path));
+  write.mockResolvedValueOnce({ ...receipt, path: other.path });
+  show('files');
+  await userEvent.click(await screen.findByRole('button', { name: other.name }));
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Contents of other.txt' }), {
+    target: { value: 'second' },
+  });
+  fireEvent.click(save());
+  await screen.findByText('File saved.');
+  await select();
+  expect(await editor()).toHaveValue('edited');
+  expect(save()).toBeEnabled();
+  expect(write).toHaveBeenCalledTimes(2);
+});
+
+it('announces a receipt while the returning editor is still loading', async () => {
+  const { show, pending, read, write } = await fixture();
+  const returningRead = deferred<Awaited<ReturnType<AgentFilesClient['read']>>>();
+  show('home');
+  read.mockReturnValueOnce(returningRead.promise);
+  show('files');
+  await select();
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole('textbox', { name: 'Contents of notes.txt' })).toBeNull();
+  await act(async () => pending.resolve(receipt));
+  await screen.findByText('File saved.', { selector: 'li *' });
+  await act(async () => returningRead.resolve(content('edited', savedDigest)));
+  expect(await editor()).toHaveValue('edited');
+  expect(save()).toBeDisabled();
+  expect(write).toHaveBeenCalledTimes(1);
+});
+
+it('reloads the server version after explicitly discarding a conflicted draft', async () => {
+  const { pending, read, write } = await fixture();
+  await act(async () =>
+    pending.reject(new AgentFileError('Synthetic conflict', 409, 'file_conflict')),
+  );
+  await screen.findByText('The file changed; refresh before saving.');
+  const reload = deferred<Awaited<ReturnType<AgentFilesClient['read']>>>();
+  read.mockReturnValueOnce(reload.promise);
+  await userEvent.click(screen.getByRole('button', { name: 'Reload file' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  await act(async () => reload.resolve(content('server edit', 'c'.repeat(64))));
+  expect(await editor()).toHaveValue('server edit');
   expect(save()).toBeDisabled();
   expect(write).toHaveBeenCalledTimes(1);
 });
