@@ -1,4 +1,5 @@
 use super::*;
+use crate::runtime_request_audit::tests::LogCapture;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
@@ -202,5 +203,292 @@ async fn mongo_heads_timeout_returns_unavailable_and_does_not_change_the_command
             .unwrap(),
         command
     );
+    client.database(&name).drop().await.unwrap();
+}
+
+async fn agent_budget_rows(store: &MongoSandboxStore, agent: &Agent) -> Vec<Document> {
+    store
+        .model_budget
+        .find(doc! {"record.agent_id": agent.id.as_str()})
+        .sort(doc! {"_id": 1})
+        .await
+        .unwrap()
+        .try_collect()
+        .await
+        .unwrap()
+}
+
+async fn run_dispatched(
+    worker: &AgentCommandWorker,
+    id: &AgentCommandId,
+    log: &LogCapture,
+) -> Result<Duration, CommandLedgerError> {
+    use tracing::instrument::WithSubscriber;
+
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(log.clone())
+        .finish();
+    crate::telemetry::command_reconcile::observe_dispatched(id, worker.run_scheduled(id))
+        .with_subscriber(subscriber)
+        .await
+}
+
+fn assert_no_reconciliation_retry(log: &LogCapture) {
+    let log = log.text();
+    assert!(!log.contains("Agent command work failed"), "{log}");
+    assert!(
+        !log.contains("Dispatched command reconciliation failed; scheduling retry"),
+        "{log}"
+    );
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn absent_agent_defers_dispatched_work_across_polls_and_restart() {
+    use crate::store::agent_commands::reconcile_park::FIELD;
+
+    let (client, name) = database("reconcile_absent_restart").await;
+    let (store, agent, command, execution) = working(&client, &name, 40, false).await;
+    let worker =
+        AgentCommandWorker::new(store.clone(), execution.clone(), "before-restart".into()).unwrap();
+    let page = PageRequest::default();
+    let id = &command.receipt.envelope.command_id;
+    assert_eq!(
+        worker.discover(&page).await.unwrap().items,
+        vec![command.clone()]
+    );
+    assert_eq!(
+        store
+            .agents
+            .delete_one(doc! {"_id": agent.id.as_str()})
+            .await
+            .unwrap()
+            .deleted_count,
+        1
+    );
+
+    let log = LogCapture::default();
+    assert_eq!(run_dispatched(&worker, id, &log).await, Ok(Duration::ZERO));
+    let filter = doc! {"_id": id.as_str()};
+    let row = store
+        .agent_commands
+        .find_one(filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let marker = row.get_document(FIELD).unwrap();
+    assert_eq!(marker.get_str("reason").unwrap(), "missing_agent");
+    assert!(!marker.get_bool("parked").unwrap());
+    assert_eq!(
+        marker
+            .get_datetime("retry_after")
+            .unwrap()
+            .timestamp_millis()
+            - marker.get_datetime("first_at").unwrap().timestamp_millis(),
+        60_000
+    );
+    for _ in 0..3 {
+        assert!(worker.discover(&page).await.unwrap().items.is_empty());
+    }
+    drop(worker);
+    let reopened = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let worker =
+        AgentCommandWorker::new(reopened.clone(), execution, "after-restart".into()).unwrap();
+    assert!(worker.discover(&page).await.unwrap().items.is_empty());
+    assert_eq!(run_dispatched(&worker, id, &log).await, Ok(Duration::ZERO));
+    assert_eq!(
+        reopened.agent_commands.find_one(filter).await.unwrap(),
+        Some(row)
+    );
+    assert_eq!(reopened.get_command(id).await.unwrap(), Some(command));
+    assert_eq!(
+        log.text()
+            .matches("event=\"agent_command_reconciliation_blocked\"")
+            .count(),
+        1
+    );
+    assert_no_reconciliation_retry(&log);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn vanished_command_drops_only_the_stale_candidate() {
+    let (client, name) = database("reconcile_vanished_command").await;
+    let (store, agent, command, execution) = working(&client, &name, 40, false).await;
+    let id = &command.receipt.envelope.command_id;
+    let lane_filter = doc! {"_id": agent.id.as_str()};
+    let lane = store
+        .agent_command_orders
+        .find_one(lane_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let filter = doc! {"_id": id.as_str()};
+    let commands = store.agent_commands.clone();
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        let CommandEvent::Started(event) = event else {
+            return;
+        };
+        // The first transactional read gives the deletion a deterministic boundary
+        // after the worker has loaded the command and before Mongo takes its snapshot.
+        if event.command_name == "find"
+            && event.command.get_str("find").ok() == Some(commands.name())
+            && event.command.get_bool("startTransaction").ok() == Some(true)
+            && event.command.get_document("filter").ok() == Some(&filter)
+        {
+            tokio::task::block_in_place(|| {
+                tokio::runtime::Handle::current().block_on(async {
+                    assert_eq!(
+                        commands
+                            .delete_one(filter.clone())
+                            .await
+                            .unwrap()
+                            .deleted_count,
+                        1
+                    );
+                });
+            });
+        }
+    }));
+    let monitored_client = Client::with_options(options).unwrap();
+    let monitored = Arc::new(
+        MongoSandboxStore::open(&monitored_client, &name)
+            .await
+            .unwrap(),
+    );
+    let worker =
+        AgentCommandWorker::new(monitored, execution.clone(), "command-vanishes".into()).unwrap();
+    let page = PageRequest::default();
+    let discovered = worker.discover(&page).await.unwrap();
+    assert_eq!(discovered.items.as_slice(), std::slice::from_ref(&command));
+    let id = &discovered.items[0].receipt.envelope.command_id;
+    let log = LogCapture::default();
+    let interleaved = run_dispatched(&worker, id, &log).await;
+
+    assert_eq!(
+        store.reconcile_command(id).await,
+        Err(CommandLedgerError::NotFound)
+    );
+    let replay =
+        AgentCommandWorker::new(store.clone(), execution, "stale-candidate".into()).unwrap();
+    assert_eq!(run_dispatched(&replay, id, &log).await, Ok(Duration::ZERO));
+    assert_eq!(store.get_command(id).await.unwrap(), None);
+    assert_eq!(
+        store
+            .agent_command_orders
+            .find_one(lane_filter)
+            .await
+            .unwrap(),
+        Some(lane)
+    );
+    assert!(replay.discover(&page).await.unwrap().items.is_empty());
+    client.database(&name).drop().await.unwrap();
+
+    assert_eq!(interleaved, Ok(Duration::ZERO));
+    assert_no_reconciliation_retry(&log);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn restored_deleted_agent_settles_without_losing_dispatch_evidence() {
+    use crate::store::agent_commands::reconcile_park::FIELD;
+
+    let (client, name) = database("reconcile_retained_deletion").await;
+    let (store, agent, command, execution) = working(&client, &name, 40, false).await;
+    let id = &command.receipt.envelope.command_id;
+    let agent_filter = doc! {"_id": agent.id.as_str()};
+    let original = store
+        .agents
+        .find_one(agent_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let lane = store
+        .agent_command_orders
+        .find_one(agent_filter.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let budget = agent_budget_rows(&store, &agent).await;
+
+    let worker =
+        AgentCommandWorker::new(store.clone(), execution, "retained-deletion".into()).unwrap();
+    let page = PageRequest::default();
+    assert_eq!(
+        worker.discover(&page).await.unwrap().items,
+        vec![command.clone()]
+    );
+    assert_eq!(
+        store
+            .agents
+            .delete_one(agent_filter.clone())
+            .await
+            .unwrap()
+            .deleted_count,
+        1
+    );
+    let log = LogCapture::default();
+    assert_eq!(run_dispatched(&worker, id, &log).await, Ok(Duration::ZERO));
+    assert_eq!(store.get_command(id).await.unwrap(), Some(command.clone()));
+    assert_eq!(
+        store
+            .agent_command_orders
+            .find_one(agent_filter.clone())
+            .await
+            .unwrap(),
+        Some(lane)
+    );
+    assert_eq!(agent_budget_rows(&store, &agent).await, budget);
+
+    store.agents.insert_one(original).await.unwrap();
+    let deleted_at = layer2_core::now_rfc3339();
+    let mut deleted = store.get_agent(&agent.id).await.unwrap().unwrap();
+    let revision = deleted.revision;
+    deleted.status = AgentStatus::Deleted;
+    deleted.deleted_at = Some(deleted_at.clone());
+    deleted.revision += 1;
+    store.save_agent(revision, deleted).await.unwrap();
+    let deletion = store
+        .append_agent_log(&agent.id, deleted_at, AgentLogKind::Deleted)
+        .await
+        .unwrap();
+    assert_eq!(
+        store.agent_commands.update_one(
+            doc! {"_id": id.as_str()},
+            doc! {"$set": {format!("{FIELD}.retry_after"): mongodb::bson::DateTime::from_millis(0)}},
+        ).await.unwrap().modified_count,
+        1
+    );
+    assert_eq!(
+        worker.discover(&page).await.unwrap().items,
+        vec![command.clone()]
+    );
+    assert_eq!(run_dispatched(&worker, id, &log).await, Ok(Duration::ZERO));
+
+    let settled = store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(settled.revision, command.revision + 1);
+    assert_eq!(settled.status, AgentResponseStatus::Failed);
+    assert_eq!(
+        settled.work.failure.as_ref().unwrap().code,
+        CommandFailureCode::RuntimeLost
+    );
+    assert_eq!(settled.work.dispatch, command.work.dispatch);
+    let observation = settled.work.observation.as_ref().unwrap();
+    assert_eq!(observation.delivery, AgentOperationDelivery::WriteConfirmed);
+    assert_eq!(
+        observation.delivery,
+        command.work.observation.as_ref().unwrap().delivery
+    );
+    assert_eq!(observation.event_cursor, deletion.seq);
+    assert_eq!(agent_budget_rows(&store, &agent).await, budget);
+    assert!(worker.discover(&page).await.unwrap().items.is_empty());
+    assert_eq!(run_dispatched(&worker, id, &log).await, Ok(Duration::ZERO));
+    assert_eq!(store.get_command(id).await.unwrap(), Some(settled));
+    assert_no_reconciliation_retry(&log);
     client.database(&name).drop().await.unwrap();
 }
