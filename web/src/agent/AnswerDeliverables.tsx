@@ -119,22 +119,29 @@ function DeliveryRow({
   const [hadConfirmation, setHadConfirmation] = useState(false);
   if (current && hadConfirmation !== canConfirm) setHadConfirmation(canConfirm);
 
-  const lifetime = useMemo(() => current && { current, taskId }, [current, taskId]);
-  const committed = useRef<{ lifetime: NonNullable<typeof lifetime>; signal: AbortSignal }>(
-    undefined,
-  );
+  const committed = useRef<{ attempt: ListAttempt; signal: AbortSignal }>(undefined);
+  const confirmation = useRef<{ taskId: string; signal: AbortSignal }>(undefined);
   const active = useRef<AbortSignal>(undefined);
   useLayoutEffect(() => {
-    if (!lifetime) return;
+    if (!current) return;
     const controller = new AbortController();
-    const session = lifetime.current.session;
+    const session = current.session;
     const signal = session ? AbortSignal.any([session, controller.signal]) : controller.signal;
-    committed.current = { lifetime, signal };
+    committed.current = { attempt: current, signal };
     return () => {
       controller.abort();
       committed.current = undefined;
     };
-  }, [lifetime]);
+  }, [current]);
+  useLayoutEffect(() => {
+    if (!taskId) return;
+    const controller = new AbortController();
+    confirmation.current = { taskId, signal: controller.signal };
+    return () => {
+      controller.abort();
+      confirmation.current = undefined;
+    };
+  }, [taskId]);
 
   const command = useCommand({
     send: async (
@@ -146,7 +153,7 @@ function DeliveryRow({
         action: DeliveryAction;
         access: AnswerDeliveryAccess;
         signal: AbortSignal;
-        lifetime: NonNullable<typeof lifetime>;
+        attempt: ListAttempt;
       },
       { signal: commandSignal },
     ) => {
@@ -174,12 +181,12 @@ function DeliveryRow({
       return result.item;
     },
   });
-  const acting = command.isPending && command.input?.lifetime === lifetime;
+  const acting = command.isPending && command.input?.attempt === current;
+  const pendingLabel = command.input?.action.kind === 'download' ? 'Downloading…' : 'Verifying…';
   const canRetry = item.status !== 'ready' || error !== undefined;
   const currentAuthority = () => {
     const authority = committed.current;
-    if (!access || !authority || authority.lifetime !== lifetime || authority.signal.aborted)
-      return;
+    if (!access || !authority || authority.attempt !== current || authority.signal.aborted) return;
     return { access, ...authority };
   };
   async function run(action: DeliveryAction) {
@@ -188,20 +195,24 @@ function DeliveryRow({
       !admitted ||
       (active.current !== undefined && !active.current.aborted) ||
       (action.kind === 'download' && !canDownload) ||
-      (action.kind === 'verify' && !canRetry) ||
-      (action.kind === 'confirm' && (!canConfirm || action.taskId !== taskId))
+      (action.kind === 'verify' && !canRetry)
     )
       return;
-    active.current = admitted.signal;
+    let signal = admitted.signal;
+    if (action.kind === 'confirm') {
+      const task = confirmation.current;
+      if (!canConfirm || task?.taskId !== action.taskId || task.signal.aborted) return;
+      signal = AbortSignal.any([signal, task.signal]);
+    }
+    active.current = signal;
     setOverride({ loaded, item });
     try {
-      const updated = await command.run({ action, ...admitted });
-      if (admitted.signal.aborted) return;
+      const updated = await command.run({ action, ...admitted, signal });
+      if (signal.aborted) return;
       if (updated) setOverride({ loaded, item: updated });
       if (action.kind === 'confirm') onTaskDeliveryConfirmed?.();
     } catch (cause) {
-      if (admitted.signal.aborted || (cause instanceof DOMException && cause.name === 'AbortError'))
-        return;
+      if (signal.aborted || (cause instanceof DOMException && cause.name === 'AbortError')) return;
       const status = action.kind === 'download' ? downloadFailureStatus(cause) : undefined;
       if (status) setOverride({ loaded, item: { ...item, status } });
       else
@@ -212,7 +223,7 @@ function DeliveryRow({
             action.kind === 'download' ? 'Download failed; retry' : 'Verification failed; retry',
         });
     } finally {
-      if (active.current === admitted.signal) active.current = undefined;
+      if (active.current === signal) active.current = undefined;
     }
   }
   return (
@@ -258,12 +269,7 @@ function DeliveryRow({
           · {item.reference.size_bytes.toLocaleString()} bytes
         </span>
         <AsyncStatus as="span" className="answer-deliveries__status" live="polite">
-          {error ??
-            (acting
-              ? command.input?.action.kind === 'download'
-                ? 'Downloading…'
-                : 'Verifying…'
-              : statusText[item.status])}
+          {error ?? (acting ? pendingLabel : statusText[item.status])}
         </AsyncStatus>
       </div>
       <div className="answer-deliveries__actions">
