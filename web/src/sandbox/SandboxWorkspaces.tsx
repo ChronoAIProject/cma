@@ -7,6 +7,7 @@ import type { TreeAction, TreePermissions } from '../shell/Tree';
 import { ResourceLink } from '../resources/ResourceLink';
 import type { SandboxContents } from '../resources/retainedOwnerViews';
 import { SandboxChildBadge } from './SandboxChildBadge';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { ListRow } from '../ui/ListRow';
@@ -177,6 +178,9 @@ export function SandboxWorkspaces({
                     />
                   );
                 const completeFailure = index === 0 && workspaces.length === 0;
+                const description = completeFailure
+                  ? 'A current workspace list is unavailable.'
+                  : 'Details unavailable.';
                 return (
                   <ListRow
                     key={id}
@@ -187,11 +191,13 @@ export function SandboxWorkspaces({
                         : environmentName(name, id, 'Workspace')
                     }
                     description={
-                      <span role="status">
-                        {completeFailure
-                          ? 'A current workspace list is unavailable.'
-                          : 'Details unavailable.'}
-                      </span>
+                      index === 0 ? (
+                        <AsyncStatus as="span" live="polite">
+                          {description}
+                        </AsyncStatus>
+                      ) : (
+                        description
+                      )
                     }
                     trailing={
                       index === 0 && (

@@ -47,6 +47,32 @@ it('shows the empty Workspace guidance after the list is confirmed', () => {
   expect(screen.queryByText('No workspaces yet')).not.toBeInTheDocument();
 });
 
+it('announces a failed workspace list once while keeping each unresolved row visible', () => {
+  const sandbox = sandboxFixture();
+  const onRetry = vi.fn();
+  render(
+    <SandboxWorkspaces
+      sandbox={{
+        ...sandbox,
+        workspaces: [...sandbox.workspaces, { ...workspaceFixture(), id: 'wks_other' }],
+      }}
+      contents={{ workspaces: [], agents: [], failed: true }}
+      permissions={permissions}
+      onRetry={onRetry}
+      onAction={vi.fn()}
+      onNavigate={vi.fn()}
+    />,
+  );
+  const list = within(screen.getByRole('region', { name: 'Workspace list' }));
+  expect(list.getByText('A current workspace list is unavailable.')).toBeVisible();
+  expect(list.getByText('Details unavailable.')).toBeVisible();
+  expect(list.getAllByRole('status')).toHaveLength(1);
+  expect(list.getByRole('status')).toHaveAttribute('aria-live', 'polite');
+  expect(list.getByRole('status')).toHaveTextContent('A current workspace list is unavailable.');
+  fireEvent.click(list.getByRole('button', { name: 'Retry loading workspaces' }));
+  expect(onRetry).toHaveBeenCalledOnce();
+});
+
 it('keeps resource reads and repository snapshot facts on Machine without exposing internal IDs', async () => {
   const readAgentResources = vi.fn(() => new Promise<never>(() => {}));
   const client = agentClient({ readAgentResources });

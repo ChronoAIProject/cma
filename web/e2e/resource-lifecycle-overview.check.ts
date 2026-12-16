@@ -345,7 +345,7 @@ for (const width of [1440, 390]) {
         await expect(currentRuntime).toBeVisible();
         await expect(runtime.getByText(boundary.sandbox.id, { exact: true })).toHaveCount(0);
         const copy = runtime.getByRole('button', { name: 'Copy technical details', exact: true });
-        await expect(copy).toHaveCSS('min-height', width === 1440 ? '36px' : '44px');
+        expect((await copy.boundingBox())!.height).toBeGreaterThanOrEqual(width === 1440 ? 36 : 44);
         await copy.click();
         const fallback = runtime.getByRole('textbox', { name: 'Technical details to copy' });
         await expect(fallback).toBeFocused();
