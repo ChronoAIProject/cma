@@ -2,6 +2,7 @@ import { expect, test } from '@playwright/test';
 import type { Locator } from '@playwright/test';
 import { publisherFixture } from './public-journeys.fixture';
 import { expectFieldError, expectFieldErrorCleared } from './field-error';
+import { emulateHidden } from './fe-auth-reads.fixture';
 
 const longSourceUrl = 'https://example.org/release?name=' + 'x'.repeat(460) + '#intro';
 
@@ -289,7 +290,8 @@ for (const theme of ['light', 'dark'] as const) {
       (response) => new URL(response.url()).pathname === '/auth/session',
     );
     try {
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      await emulateHidden(page, true);
+      await emulateHidden(page, false);
       await started;
       await expect(heading).toBeVisible();
       await expect(picker).toBeFocused();

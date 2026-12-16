@@ -33,6 +33,8 @@ for (const theme of ['light', 'dark'] as const) {
       await page.getByLabel('Your task', { exact: true }).fill('Synthetic setup recovery');
       await page.getByRole('button', { name: 'Start task', exact: true }).press('Enter');
       const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+      const setupDetails = preparation.getByText('Setup details', { exact: true });
+      await setupDetails.click();
       const elapsed = preparation.getByText(/^Setup elapsed:/);
       await expect(elapsed).toBeVisible();
       local.bind();
@@ -40,6 +42,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(
         preparation.getByText('Synthetic setup recovery', { exact: true }),
       ).toBeVisible();
+      await setupDetails.click();
       await page.clock.fastForward(209_000);
       await expect
         .poll(async () => secondsOfElapsed(await elapsed.textContent()))
@@ -63,6 +66,7 @@ for (const theme of ['light', 'dark'] as const) {
       unavailable = false;
       await page.getByRole('button', { name: 'Try again', exact: true }).press('Enter');
       await expect(page).toHaveURL(agentPath);
+      await setupDetails.click();
       await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
       await expect
         .poll(async () => secondsOfElapsed(await elapsed.textContent()))
@@ -118,9 +122,12 @@ for (const theme of ['light', 'dark'] as const) {
         await page.getByRole('button', { name: 'Start task', exact: true }).click();
         await expect(page).toHaveURL(new RegExp(`/agents/${local.boundary.agent.id}$`));
         const preparation = page.getByRole('region', { name: 'Task preparation' });
-        const summary = preparation.getByRole('list', { name: 'Task preparation steps' });
+        const disclosure = preparation.locator('details').filter({
+          has: page.getByText('Setup details', { exact: true }),
+        });
+        await disclosure.locator('summary').click();
         const detail = preparation.getByRole('region', { name: 'Agent provisioning progress' });
-        await expect(summary.getByText('Cloud computer ready')).toBeVisible();
+        await expect(disclosure.getByText('Cloud computer ready', { exact: true })).toBeVisible();
         await expect(detail.getByRole('status')).toHaveText('Starting the Agent.');
         const rows = detail.getByRole('list', { name: 'Agent setup steps' });
         for (const [label, seconds] of [
@@ -138,7 +145,7 @@ for (const theme of ['light', 'dark'] as const) {
         const elapsedSeconds = async () =>
           Number((await elapsed.textContent())?.match(/(\d+)s$/)?.[1]);
         await expect.poll(elapsedSeconds).toBeGreaterThanOrEqual(longest);
-        const time = summary.locator(`time[datetime="${acceptedAt}"]`);
+        const time = disclosure.locator(`time[datetime="${acceptedAt}"]`);
         await time.focus();
         const before = await elapsedSeconds();
         await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(
@@ -168,7 +175,7 @@ for (const theme of ['light', 'dark'] as const) {
         const beforeLateStartup = await startupSeconds();
         const late = at(longest + 1);
         local.report('agent_startup', 'running', late);
-        await expect(summary.locator(`time[datetime="${late}"]`)).toBeVisible();
+        await expect(disclosure.locator(`time[datetime="${late}"]`)).toBeVisible();
         expect(await elapsedSeconds()).toBeGreaterThanOrEqual(beforeLateProgress);
         expect(await startupSeconds()).toBeGreaterThanOrEqual(beforeLateStartup);
         await page.clock.runFor(7_000);

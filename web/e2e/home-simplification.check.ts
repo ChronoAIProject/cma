@@ -96,7 +96,7 @@ for (const theme of ['dark', 'light']) {
         await page.clock.runFor(200);
         await page.evaluate(() => document.fonts.ready);
         if (state === 'crew' || state === 'empty') {
-          await expect(page.getByRole('link', { name: 'Help starting a task' })).toBeVisible();
+          await expect(page.getByRole('link', { name: 'Help starting a task' })).toHaveCount(0);
           await expect(
             page.getByRole('button', { name: 'Research', exact: true }),
           ).toHaveAccessibleDescription('Sources & summary');

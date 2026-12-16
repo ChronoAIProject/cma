@@ -5,7 +5,7 @@ import { CmaClientProvider } from '../api/context';
 import type { AgentLifecycleOperationView } from '../api/client';
 import { createRestWebClient } from '../api/rest';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from '../test/agent';
-import type { Failure } from '../api/types';
+import type { Failure, SandboxDetail } from '../api/types';
 import { sandboxFixture, workspaceFixture } from '../test/hierarchy';
 import { lifecycleRecoveryKey } from '../create/lifecycleIntentStorage';
 import { retainPreparationDraftOwner } from '../preparation/preparationDraftIdentity';
@@ -62,6 +62,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
   let operation = queued;
   const create = vi.fn();
   const send = vi.fn();
+  const onNavigate = vi.fn();
   const read = vi.fn(readStatus ?? (async () => operation));
   const client = agentClient({ readAgentLifecycle: read, createAgentLifecycle: create });
   const detail = {
@@ -81,6 +82,9 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
     environmentReady = false,
     failure,
     sandboxFailure,
+    observedSandbox,
+    stale = false,
+    deleteSandbox = true,
     authority,
     owner = 'owner',
     authEpoch = 7,
@@ -90,6 +94,9 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
     readonly environmentReady?: boolean;
     readonly failure?: Failure;
     readonly sandboxFailure?: Failure;
+    readonly observedSandbox?: SandboxDetail;
+    readonly stale?: boolean;
+    readonly deleteSandbox?: boolean;
     readonly authority?: { readonly startedAt: number; readonly authEpoch?: number };
     readonly owner?: string;
     readonly authEpoch?: number;
@@ -120,7 +127,17 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
           draft={draft}
           accessAuthorized
 
-          onNavigate={vi.fn()}
+          onNavigate={onNavigate}
+          permissions={{
+            createWorkspace: false,
+            createAgent: false,
+            pauseSandbox: false,
+            deleteSandbox,
+            removeWorkspace: false,
+            stopAgent: false,
+            deleteAgent: false,
+            exportHistory: false,
+          }}
           firstSendContext={{ authEpoch, visible: true }}
           controller={controller(state, undefined, {
             send,
@@ -143,7 +160,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
                   },
                   stale: false,
                 }
-              : undefined,
+              : observedSandbox && { sandbox: observedSandbox, stale },
           })}
         />
       </CmaClientProvider>
@@ -155,6 +172,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
     send,
     read,
     connection,
+    onNavigate,
     succeed: () => {
       operation = { ...queued, status: 'succeeded' };
     },
@@ -199,6 +217,12 @@ function interruptedDesktop() {
 
 const advance = (ms: number) => act(async () => vi.advanceTimersByTimeAsync(ms));
 const retrySetup = () => screen.getByRole('button', { name: 'Retry setup status' });
+function openSetupDetails() {
+  const details = screen.getByText('Setup details').closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  return details;
+}
 const setupStep = (label: string) =>
   within(screen.getByRole('list', { name: 'Agent setup steps' }))
     .getByText(label)
@@ -249,6 +273,7 @@ it('resumes Shared Desktop setup after a fresh authorized read and coalesces a r
   const h = interruptedDesktop();
   const view = render(<h.Host />);
   await advance(0);
+  openSetupDetails();
   expect(setupStep('Service access')).toHaveTextContent('In progress');
   await advance(200);
   const beganBeforeRefusal = performance.now();
@@ -300,6 +325,7 @@ it('honors Retry-After and requires explicit recovery after a repeated refusal',
   fireEvent.click(retrySetup());
   await advance(0);
   expect(h.fetcher).toHaveBeenCalledTimes(4);
+  openSetupDetails();
   expect(setupStep('Agent startup')).toHaveTextContent('Ready');
   expect(h.create).not.toHaveBeenCalled();
 });
@@ -323,7 +349,8 @@ it('ignores evidence from a different auth epoch and drops recovery on an owner 
   expect(h.fetcher).toHaveBeenCalledTimes(3);
   view.rerender(<h.Host owner="different-owner" />);
   await act(async () => finish(h.complete()));
-  expect(setupStep('Agent startup')).toHaveTextContent('Not reported');
+  openSetupDetails();
+  expect(screen.queryByRole('list', { name: 'Agent setup steps' })).toBeNull();
   expect(h.fetcher.mock.calls[2]?.[1]?.signal?.aborted).toBe(true);
   expect(h.create).not.toHaveBeenCalled();
 });
@@ -334,17 +361,34 @@ it('shows confirmed Agent and worktree progress when reopened before the first r
   render(<h.Host environmentReady />);
 
   expect(screen.getByRole('heading', { name: 'Cloud computer ready' })).toBeVisible();
-  expect(screen.getByText('Checking whether your original message has started.')).toBeVisible();
+  expect(screen.getByText('Setup details').closest('details')).not.toHaveAttribute('open');
+  openSetupDetails();
   const history = screen.getByRole('region', { name: 'Recorded setup progress' });
   expect(history).toBeVisible();
   expect(within(history).getByText('Creating worktree').closest('li')).toHaveTextContent('Done');
   expect(within(history).getByText('Preparing the agent').closest('li')).toHaveTextContent('Done');
 
-  const phases = screen.getByRole('list', { name: 'Agent setup steps' });
-  expect(within(phases).getAllByText('Not reported')).toHaveLength(4);
-  expect(within(phases).queryByText('Waiting')).toBeNull();
-  expect(phases.querySelector('.statedot__ping')).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Agent setup steps' })).toBeNull();
   expect(h.read).not.toHaveBeenCalled();
+  expect(h.send).not.toHaveBeenCalled();
+});
+
+it('offers navigation to cancellation review inside setup details for a fresh owned Sandbox', () => {
+  const h = fixture();
+  const observedSandbox = { ...sandboxFixture('provisioning'), owner: 'owner' };
+  const view = render(<h.Host observedSandbox={observedSandbox} />);
+  expect(screen.queryByRole('button', { name: 'View cancellation options' })).toBeNull();
+  const details = openSetupDetails();
+  fireEvent.click(within(details).getByRole('button', { name: 'View cancellation options' }));
+  expect(h.onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'sandbox', sandboxId: 'sbx_1' });
+  expect(screen.queryByText(/removes the environment and all Agents/)).toBeNull();
+  view.rerender(<h.Host observedSandbox={observedSandbox} stale />);
+  expect(screen.queryByRole('button', { name: 'View cancellation options' })).toBeNull();
+  view.rerender(<h.Host observedSandbox={observedSandbox} deleteSandbox={false} />);
+  expect(screen.queryByRole('button', { name: 'View cancellation options' })).toBeNull();
+  view.rerender(<h.Host observedSandbox={{ ...observedSandbox, owner: 'different-owner' }} />);
+  expect(screen.queryByRole('button', { name: 'View cancellation options' })).toBeNull();
+  expect(h.create).not.toHaveBeenCalled();
   expect(h.send).not.toHaveBeenCalled();
 });
 
@@ -363,7 +407,7 @@ it.each(['failure', 'sandboxFailure'] as const)(
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Review its environment before trying again.',
     );
-    expect(screen.getByText('Task hasn’t started')).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('Setup needs attention');
     const field = screen.getByRole('textbox', { name: 'Follow-up message' });
     expect(field).toHaveAttribute('placeholder', 'Keep or copy your draft');
     expect(field).toHaveAccessibleDescription(
@@ -386,6 +430,8 @@ it('uses one bound preparation view and transfers only the follow-up into the mo
   expect(screen.getAllByRole('heading', { name: 'Untitled task' })).toHaveLength(1);
   expect(document.title).toBe('Untitled task · CMA');
   expect(screen.getByRole('region', { name: 'Original request' }).textContent).toBe(original);
+  expect(screen.getByText('Setup details').closest('details')).not.toHaveAttribute('open');
+  openSetupDetails();
   expect(screen.getByRole('list', { name: 'Agent setup steps' })).toBeVisible();
   expect(screen.getAllByRole('region', { name: 'Agent provisioning progress' })).toHaveLength(1);
   expect(screen.getByLabelText('Follow-up message')).toHaveValue(text);

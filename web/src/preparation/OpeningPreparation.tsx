@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { AgentLifecycleOperationView } from '../api/client';
 import { PreparationView, type PreparationMotionContext } from './PreparationView';
 import { derivePreparationView } from './preparationPresentation';
+import type { PreparationDisclosure } from './usePreparationDisclosure';
 
 export function OpeningPreparation({
   opening,
@@ -9,12 +10,14 @@ export function OpeningPreparation({
   failure,
   motion,
   actions,
+  disclosure,
 }: {
   readonly opening: AgentLifecycleOperationView;
   readonly observed?: AgentLifecycleOperationView;
   readonly failure?: string;
   readonly motion: PreparationMotionContext & { readonly requestKey?: string };
   readonly actions?: ReactNode;
+  readonly disclosure?: PreparationDisclosure;
 }) {
   return (
     <section className="agent-surface agent-preparation">
@@ -31,6 +34,7 @@ export function OpeningPreparation({
           agentId: opening.agent_id,
         }}
         actions={actions}
+        disclosure={disclosure}
       />
     </section>
   );
@@ -39,6 +43,9 @@ export function OpeningPreparation({
 export function openingPreparationFallback(
   opening: AgentLifecycleOperationView | undefined,
   motion: PreparationMotionContext,
+  disclosure: PreparationDisclosure,
 ) {
-  return opening ? <OpeningPreparation opening={opening} motion={motion} /> : undefined;
+  return opening ? (
+    <OpeningPreparation opening={opening} motion={motion} disclosure={disclosure} />
+  ) : undefined;
 }

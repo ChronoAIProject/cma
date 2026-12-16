@@ -76,7 +76,11 @@ it('updates complete preview text without moving focus or announcing each edit',
   expect(preview.closest('[aria-live], [role="status"], [role="alert"]')).toBeNull();
   expect(screen.getByLabelText('Audience')).toHaveFocus();
   expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
-  expect(screen.getByText(/↵ to run/)).toBeVisible();
+  expect(screen.queryByText(/↵ to run/)).toBeNull();
+  expect(preview).toHaveAttribute(
+    'aria-keyshortcuts',
+    expect.stringMatching(/^(Meta|Control)\+Enter$/),
+  );
   fireEvent.keyDown(screen.getByLabelText('Audience'), { key: 'Enter', ctrlKey: true });
   await waitFor(() => expect(create).toHaveBeenCalledOnce());
   expect(create.mock.calls[0]![0].initial_message).toBe(preview.textContent);

@@ -84,7 +84,7 @@ it.each([false, true])(
     render(<TaskHome {...props} />);
     expect(screen.queryByRole('button', { name: /^Cloud computer/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByText('Setup details'));
-    expect(screen.getByRole('definition')).toHaveTextContent(
+    expect(await screen.findByRole('definition')).toHaveTextContent(
       machine ? 'Shared desktop' : 'Cloud computer',
     );
     expect(

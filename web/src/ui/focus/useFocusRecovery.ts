@@ -2,14 +2,14 @@ import { useCallback, useLayoutEffect, useRef, type RefCallback, type RefObject 
 import { canRecoverFocusWithin, focusable, isFocusAvailable } from '../plate';
 import { recoveryOrder } from './recoveryPolicy';
 
-export interface FocusRecoveryOptions<K extends string> {
+export interface FocusRecoveryOptions<K> {
   readonly rootRef: RefObject<HTMLElement | null>;
   readonly keys: readonly K[];
-  readonly fallbackRef: RefObject<HTMLElement | null>;
+  readonly fallbackRef?: RefObject<HTMLElement | null>;
   readonly active?: boolean;
 }
 
-export interface FocusRecovery<K extends string> {
+export interface FocusRecovery<K> {
   readonly itemRef: (key: K) => RefCallback<HTMLElement>;
 }
 
@@ -19,7 +19,7 @@ interface FocusOwner<K> {
   readonly order: readonly K[];
 }
 
-export function useFocusRecovery<K extends string>({
+export function useFocusRecovery<K>({
   rootRef,
   keys,
   fallbackRef,
@@ -83,15 +83,16 @@ export function useFocusRecovery<K extends string>({
         return;
       }
 
-      owner.current = undefined;
       if (
         !canRecoverFocusWithin(root) ||
         (focused &&
           focused !== document.body &&
           focused !== document.documentElement &&
           focused !== previous.element)
-      )
+      ) {
+        owner.current = undefined;
         return;
+      }
 
       for (const key of recoveryOrder(previous.key, previous.order, keys)) {
         const item = items.current.get(key);
@@ -100,11 +101,15 @@ export function useFocusRecovery<K extends string>({
           (element) => !element.closest('[aria-disabled="true"]'),
         );
         if (target) {
+          owner.current = undefined;
           target.focus();
           if (document.activeElement === target) return;
         }
       }
 
+      if (!fallbackRef && keys.includes(previous.key)) return;
+      owner.current = undefined;
+      if (!fallbackRef) return;
       const fallback = fallbackRef.current;
       if (fallback && root.contains(fallback) && isFocusAvailable(fallback)) {
         fallback.focus();

@@ -309,7 +309,11 @@ it('keeps contextual Agent creation in the selected workspace and recovers only 
   global.unmount();
   draw();
   await user.click(screen.getByRole('button', { name: 'Recover original task' }));
-  await screen.findByRole('region', { name: 'Agent provisioning progress' });
+  const details = screen.getByText('Setup details');
+  expect(details.closest('details')).not.toHaveAttribute('open');
+  expect(screen.queryByRole('region', { name: 'Agent provisioning progress' })).toBeNull();
+  await user.click(details);
+  expect(await screen.findByRole('region', { name: 'Agent provisioning progress' })).toBeVisible();
   expect(create.mock.calls[1]?.[0]).toEqual(body);
   expect(create.mock.calls[1]?.[1].idempotencyKey).toBe(options.idempotencyKey);
 });

@@ -104,6 +104,7 @@ for (const { theme, narrow, templates } of [
       await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), theme);
       await page.goto('/');
       await settle(page);
+      await expect(page.getByRole('group', { name: 'Task templates' })).toBeVisible();
       await selectHomeTemplate(page, item.name);
       const first = page.getByLabel(item.fields[0][0], { exact: true });
       await expect(first).toBeFocused();
@@ -155,7 +156,11 @@ for (const { theme, narrow, templates } of [
         await expect(preview).toHaveText(
           'Build a one-page website for synthetic project. Deliver a standalone index.html file that I can download and open directly in my browser.',
         );
-      await expect(page.getByText(/↵ to run/)).toBeVisible();
+      await expect(page.getByText(/↵ to run/)).toHaveCount(0);
+      await expect(preview).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+Enter$/);
+      await start.hover();
+      await expect(page.getByRole('tooltip')).toHaveText(/^Start task \((?:⌘|Ctrl) ↵\)$/);
+      await preview.hover();
       await expect(preview).not.toHaveAttribute('aria-live');
       expect(
         await preview.evaluate(
@@ -189,7 +194,8 @@ for (const { theme, narrow, templates } of [
       await (theme === 'dark' ? preview : first).press(
         theme === 'dark' ? 'Meta+Enter' : 'Control+Enter',
       );
-      await expect(page.getByRole('button', { name: 'Recover original task' })).toBeVisible();
+      const recover = page.getByRole('button', { name: 'Recover original task' });
+      await expect(recover).toBeEnabled();
       expect(writes).toHaveLength(1);
       expect(writes[0]!.body).toEqual({
         name: 'New task',

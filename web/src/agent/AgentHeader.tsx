@@ -24,7 +24,6 @@ import {
 } from '../ui/icons';
 import './AgentHeader.css';
 import headerStyles from './AgentHeader.module.css';
-import { SETUP_ENVIRONMENT_NOTICE } from './setupEnvironment';
 import { OPEN_RUNTIME_UPDATE, OPEN_SANDBOX_TO_RESUME } from '../shell/treeActions';
 import { taskWords } from '../shell/taskStatus';
 import { statusLabel } from '../vocabulary/status';
@@ -150,9 +149,7 @@ export function AgentHeader({
       'Export raw history',
       'History export is unavailable with this access.',
     ),
-    ...(onReviewEnvironment
-      ? [{ id: 'view_environment', label: 'Review environment', reason: SETUP_ENVIRONMENT_NOTICE }]
-      : []),
+    ...(onReviewEnvironment ? [{ id: 'view_environment', label: 'Review environment' }] : []),
     ...(resume ? [resume] : []),
     ...(runtimeUpdate ? [runtimeUpdate] : []),
     ...(onOpenProgress
