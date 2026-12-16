@@ -1523,3 +1523,48 @@ impl crate::warm_pool_qualification::ClaimCreatedHook for ClaimRecorder {
         });
     }
 }
+
+#[tokio::test]
+async fn live_zero_confirmation_requires_the_current_generation_and_both_uids() {
+    let f = Fixture::new().await;
+    let spec = v2_spec();
+    let req = PoolReconcileSpec {
+        config_sha256: model::digest(&f.client.config, &spec).unwrap(),
+        spec,
+        pod_policy: NativePoolPodPolicy::from(&f.client.config),
+        target_replicas: 0,
+        fence: PoolFenceMetadata {
+            op_id: "zero".into(),
+            op_fence: 4,
+            release_seq: 1,
+        },
+    };
+    let binding = f
+        .client
+        .reconcile_pool_target_v2(&req, &mut PoolReconcileTrace::default())
+        .await
+        .unwrap()
+        .binding;
+    let publish = |ready: u32, current: bool| {
+        f.edit("sandboxwarmpools", &binding.name, |row| {
+            let generation = if current {
+                row["metadata"]["generation"].clone()
+            } else {
+                json!(0)
+            };
+            row["status"] = json!({"observedGeneration":generation,"readyReplicas":ready});
+        });
+    };
+    publish(1, true);
+    assert!(!f.client.confirm_bound_zero(&binding).await.unwrap());
+    publish(0, false);
+    assert!(!f.client.confirm_bound_zero(&binding).await.unwrap());
+    publish(0, true);
+    assert!(f.client.confirm_bound_zero(&binding).await.unwrap());
+    let mut replaced = binding.clone();
+    replaced.template_uid.push_str("-different");
+    assert!(!f.client.confirm_bound_zero(&replaced).await.unwrap());
+    let mut replaced = binding;
+    replaced.uid.push_str("-different");
+    assert!(!f.client.confirm_bound_zero(&replaced).await.unwrap());
+}

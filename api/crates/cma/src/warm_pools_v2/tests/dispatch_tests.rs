@@ -49,6 +49,7 @@ async fn hold_member_a(
 
 async fn begin_draining(harness: &Harness, pool_id: &str, now_ms: i64) {
     let edge = PoolTransition {
+        expected_selected: None,
         pool_id,
         expected_revision: harness.store.target(pool_id).revision,
         from: WarmPoolStatus::Active,
@@ -169,6 +170,7 @@ async fn removal_waits_for_an_admitted_reconcile_until_it_settles() {
         assert_eq!(step, PoolStep::WaitingForMutation);
     }
     let removing = PoolTransition {
+        expected_selected: None,
         pool_id: &pool_id,
         expected_revision: harness.store.target(&pool_id).revision,
         from: WarmPoolStatus::Draining,
@@ -235,6 +237,7 @@ async fn removal_waits_for_a_held_permit_although_the_pool_already_carries_its_f
         assert_eq!(step, PoolStep::WaitingForMutation);
     }
     let removing = PoolTransition {
+        expected_selected: None,
         pool_id: &pool_id,
         expected_revision: harness.store.target(&pool_id).revision,
         from: WarmPoolStatus::Draining,
@@ -279,6 +282,7 @@ async fn a_cancelled_reconcile_keeps_removal_waiting_although_the_pool_shows_its
     assert_still_waiting(&harness, &pool_id, &permit, 0);
 
     let shown = ProviderPool {
+        binding: None,
         desired: permit.target_replicas,
         ready: 1,
         op_fence: permit.op_fence,
@@ -319,6 +323,7 @@ async fn an_unanswered_create_keeps_its_permit_and_blocks_removal() {
             assert_eq!(step, PoolStep::WaitingForMutation, "{create:?}");
         }
         let removing = PoolTransition {
+            expected_selected: None,
             pool_id: &pool_id,
             expected_revision: harness.store.target(&pool_id).revision,
             from: WarmPoolStatus::Draining,
@@ -331,6 +336,7 @@ async fn an_unanswered_create_keeps_its_permit_and_blocks_removal() {
         assert_still_waiting(&harness, &pool_id, &permit, 1);
 
         let landed = ProviderPool {
+            binding: None,
             desired: permit.target_replicas,
             ready: 0,
             op_fence: permit.op_fence,

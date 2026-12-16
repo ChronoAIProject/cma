@@ -78,6 +78,9 @@ pub trait NativePoolControlV2: Send + Sync {
     fn inventory_cached(&self) -> Option<Vec<NativePoolStatus>>;
     fn watch_changed(&self) -> Option<Arc<Notify>>;
 
+    /// Confirm current-generation zero on the named, live pool and template.
+    async fn confirm_bound_zero(&self, binding: &NativePoolBinding) -> Result<bool>;
+
     // --- PoolOp 1 / 3 / 4: Idempotent Static NetPol + Template + Pool Reconcile ---
     /// Reconcile the static policy, template and pool to `req`. Every
     /// implementation records into `trace` each provider mutation it attempts,
@@ -135,6 +138,27 @@ impl NativePoolControlV2 for AgentSandboxPools {
 
     fn watch_changed(&self) -> Option<Arc<Notify>> {
         self.reflector.as_deref().map(PoolReflectorCache::changed)
+    }
+
+    async fn confirm_bound_zero(&self, binding: &NativePoolBinding) -> Result<bool> {
+        let (pool, template) = tokio::try_join!(
+            self.pools.get_opt(&binding.name),
+            self.templates.get_opt(&binding.template_name),
+        )
+        .map_err(api_error)?;
+        let (Some(pool), Some(template)) = (pool, template) else {
+            return Ok(false);
+        };
+        if pool.metadata.deletion_timestamp.is_some()
+            || template.metadata.deletion_timestamp.is_some()
+        {
+            return Ok(false);
+        }
+        let status = super::discovery::verify_cached_pool(&self.config, &pool, Some(&template))?;
+        Ok(status.binding == *binding
+            && status.observed
+            && status.desired_replicas == 0
+            && status.ready_replicas == 0)
     }
 
     async fn reconcile_pool_target_v2(
