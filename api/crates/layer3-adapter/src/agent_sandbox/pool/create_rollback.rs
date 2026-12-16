@@ -188,7 +188,11 @@ impl AgentSandboxPools {
         claim_name: &str,
         claim_object: &AllocationObject,
     ) -> Result<Option<CreateAllocationFinality>> {
-        if self.cleanup_parents(next, Some(guard)).await?.is_some() {
+        if self
+            .cleanup_parents(next, super::cleanup::CleanupCause::CreateRollback(guard))
+            .await?
+            .is_some()
+        {
             return Ok(None);
         }
         let Some(claim_list_version) = self.absent_create_claim(claim_name).await? else {
