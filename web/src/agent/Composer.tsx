@@ -25,7 +25,6 @@ import { ResponseStop, useResponseStop } from './ResponseStop';
 import { ComposerSuggestionEditor } from './ComposerSuggestionEditor';
 import type { ComposerProps } from './ComposerProps';
 import { useComposerResize } from './useComposerResize';
-import styles from './Composer.module.css';
 export function Composer(props: ComposerProps) {
   const {
     editorRef,

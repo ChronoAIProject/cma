@@ -39,6 +39,7 @@ import { useComposerViewport } from './useComposerViewport';
 import { OwnerConversation } from './OwnerConversation';
 import { OwnerInputStack } from './OwnerInputStack';
 import styles from './AgentSurfaceStates.module.css';
+import timeline from './TurnLayout.module.css';
 const SIGN_IN_AGAIN = 'subscription-sign-in';
 const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
 export function ActiveAgentSurface(
