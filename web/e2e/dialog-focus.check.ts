@@ -224,12 +224,11 @@ operationsAccessibilityTest(
     const recovery = page.locator('summary[data-deletion-recovery]');
     const focusTarget = page.viewportSize()?.width === 390 ? trigger : recovery;
     const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
-    await trigger.focus();
     for (const receipt of [
       { sandbox: completed, title: 'Sandbox deleted', dismiss: 'Done' },
       { sandbox: stopped, title: 'Sandbox deletion stopped', dismiss: 'Close' },
     ]) {
-      await page.keyboard.press('Enter');
+      await trigger.press('Enter');
       const row = progress.getByRole('listitem').filter({ hasText: receipt.sandbox.name });
       await expect(row.getByText(receipt.sandbox.name, { exact: true })).toBeVisible();
       confirmCompletion = true;
