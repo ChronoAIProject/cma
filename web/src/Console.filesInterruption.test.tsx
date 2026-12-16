@@ -6,6 +6,7 @@ import { fileBase64, type AgentFilesClient } from './api/agentFiles';
 import { AuthContextProvider } from './auth/context';
 import type { AuthProvider, AuthState } from './auth/types';
 import { QueryIdentityProvider, ReadRuntimeProvider } from './data/QueryIdentityProvider';
+import { FileSaveProvider } from './data/agentFiles/save';
 import { bindAuthRuntime, createReadRuntime } from './data/readRuntime';
 import { deferred } from './data/testing/deferred.test-support';
 import { consoleDraftFixture, personalDraftAccess } from './test/consoleDraft.fixture';
@@ -57,7 +58,12 @@ it.each(['renewed', 'withdrawn'] as const)(
     render(
       <ReadRuntimeProvider runtime={runtime}>
         <AuthContextProvider provider={provider}>
-          <QueryIdentityProvider epoch={0}>{f.show('owner', id)}</QueryIdentityProvider>
+          <QueryIdentityProvider epoch={0}>
+            <FileSaveProvider client={f.client.files}>
+              {f.show('owner', id)}
+              <ToastRegion />
+            </FileSaveProvider>
+          </QueryIdentityProvider>
         </AuthContextProvider>
       </ReadRuntimeProvider>,
     );

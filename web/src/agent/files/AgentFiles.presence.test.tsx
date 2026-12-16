@@ -6,7 +6,9 @@ import { unavailableClient } from '../../api/client';
 import { fileBase64, type AgentFilesClient } from '../../api/agentFiles';
 import { AgentSidePanel } from '../AgentSidePanel';
 import { available, environment } from '../AgentSidePanel.availability.fixture';
+import { FileSaveProvider } from '../../data/agentFiles/save';
 import { deferred } from '../../data/testing/deferred.test-support';
+import { ToastRegion } from '../../ui/ToastRegion';
 import { requestNavigation } from '../../routing/navigationGuard';
 
 function fixture(fileEnvironment?: AgentFilesClient['environment']) {
@@ -28,13 +30,16 @@ function fixture(fileEnvironment?: AgentFilesClient['environment']) {
   const client = { ...unavailableClient, files };
   const view = (active = true, agentId = 'agent-one') => (
     <CmaClientProvider client={client}>
-      <AgentSidePanel
-        agentId={agentId}
-        shared={false}
-        panel={active ? 'files' : undefined}
-        onClose={vi.fn()}
-        onAccessChanged={vi.fn()}
-      />
+      <FileSaveProvider client={files}>
+        <ToastRegion />
+        <AgentSidePanel
+          agentId={agentId}
+          shared={false}
+          panel={active ? 'files' : undefined}
+          onClose={vi.fn()}
+          onAccessChanged={vi.fn()}
+        />
+      </FileSaveProvider>
     </CmaClientProvider>
   );
   return { files, view, ...render(view()) };
