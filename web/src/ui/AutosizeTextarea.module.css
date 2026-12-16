@@ -13,6 +13,41 @@
   resize: none;
 }
 
+.endInset.endInset {
+  padding-block-end: var(--space-3);
+  scroll-padding-block-end: var(--space-3);
+}
+
+.insetPanel {
+  --textarea-panel-inset: var(--space-2);
+
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  padding-block-start: var(--textarea-panel-inset);
+  border: 1px solid var(--textarea-panel-border, var(--dsw-alias-border-l2));
+  border-radius: var(--textarea-panel-radius, var(--radius));
+  background: var(--textarea-panel-background, var(--dsw-alias-bg-layer-1));
+}
+
+.insetPanel > .endInset {
+  display: block;
+  min-height: calc(var(--textarea-panel-min-height) - var(--textarea-panel-inset) - 2px);
+  padding-block-start: 0;
+  border: 0;
+  border-radius: 0 0 var(--textarea-panel-radius, var(--radius))
+    var(--textarea-panel-radius, var(--radius));
+  background: transparent;
+}
+
+.insetPanel > .endInset:focus-visible {
+  box-shadow: none;
+}
+
+.insetPanel:has(> .endInset:focus-visible) {
+  box-shadow: var(--textarea-panel-focus-ring, var(--focus-ring));
+}
+
 .resizable {
   box-sizing: border-box;
   min-height: 96px;

@@ -13,6 +13,8 @@
 }
 
 [data-active-conversation] > .inputStack {
+  margin-block-start: calc(-1 * var(--space-1));
+  padding-block-start: var(--space-1);
   overflow-y: auto;
   scroll-padding-block: 4px;
 }
@@ -20,8 +22,8 @@
 /* Anchor the editor at the bottom when the queue and editor cannot both fit. */
 @media (max-height: 440px) {
   .composer .composerDraft {
-    height: calc(2 * var(--dsw-font-xs-13-line-height) + var(--space-1));
-    padding-block: calc(var(--space-1) / 2);
+    height: calc(2 * var(--dsw-font-xs-13-line-height) + var(--space-1) / 2);
+    padding-block-end: calc(var(--space-1) / 2);
     line-height: var(--dsw-font-xs-13-line-height);
   }
 
@@ -55,15 +57,57 @@
   scrollbar-gutter: stable;
 }
 
+.composerBox {
+  --composer-draft-inset: var(--space-3);
+  padding-block-start: var(--composer-draft-inset);
+}
+
+.composer .composerBox:focus-within {
+  border-color: var(--dsw-alias-border-l2);
+  outline: none;
+}
+
+.composer .composerBox:has(> .composerDraft:focus-visible) {
+  box-shadow: var(--dsw-specific-task-focus-ring);
+}
+
+@media (forced-colors: active) {
+  .composer .composerBox:has(> .composerDraft:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+.composer .composerDraft,
+.composer .composerMeasure {
+  padding-block-start: 0;
+}
+
 .composerDraft {
   margin-block-end: var(--space-1);
   scrollbar-gutter: stable;
 }
 
+@media (max-height: 440px) {
+  .composerBox {
+    --composer-draft-inset: calc(var(--space-1) / 2);
+  }
+}
+
 @media (height > 440px) {
+  .composer .composerDraft {
+    padding-block-end: var(--space-3);
+    scroll-padding-block-end: var(--space-3);
+  }
+
   .composerDraft {
-    --composer-draft-height: 72px;
-    height: clamp(72px, var(--composer-draft-height, 72px), min(240px, 32vh));
+    --composer-draft-min-height: calc(72px - var(--composer-draft-inset));
+    --composer-draft-height: var(--composer-draft-min-height);
+    height: clamp(
+      var(--composer-draft-min-height),
+      var(--composer-draft-height),
+      calc(min(240px, 32vh) - var(--composer-draft-inset))
+    );
   }
 
   .viewport:has(> .activity) + .inputStack .composerBox {
@@ -75,14 +119,19 @@
     flex-shrink: 1;
   }
 
-  [data-compact-composer] .composerDraft {
-    height: calc(2 * var(--dsw-font-xs-13-line-height) + var(--space-1));
-    padding-block: calc(var(--space-1) / 2);
+  [data-compact-composer] .composerBox {
+    --composer-draft-inset: calc(var(--space-1) / 2);
+  }
+
+  [data-compact-composer] .composer .composerDraft {
+    height: calc(2 * var(--dsw-font-xs-13-line-height) + var(--space-1) / 2);
+    padding-block-end: calc(var(--space-1) / 2);
     line-height: var(--dsw-font-xs-13-line-height);
   }
 }
 
 .composer .composerMeasure {
+  padding-block-end: var(--space-3);
   position: fixed;
   height: 0;
   overflow: hidden;
@@ -175,10 +224,14 @@
     display: none;
   }
 
+  .composer.composer .composerBox {
+    --composer-draft-inset: var(--space-1);
+  }
+
   .composer.composer .composerDraft {
     /* The compact field can show both wrapped placeholder lines at Larger text. */
-    block-size: calc(2lh + var(--space-2));
-    padding-block: var(--space-1);
+    block-size: calc(2lh + var(--space-1));
+    padding-block-end: var(--space-1);
     line-height: 1.2;
   }
 
@@ -187,7 +240,7 @@
     padding-block-end: env(safe-area-inset-bottom);
 
     .composerDraft {
-      block-size: calc(3lh + var(--space-2));
+      block-size: calc(3lh + var(--space-1));
       padding-inline: var(--space-1);
     }
   }
@@ -197,9 +250,13 @@
     .composer {
     padding-block: var(--space-1) env(safe-area-inset-bottom);
 
+    .composerBox {
+      --composer-draft-inset: calc(var(--space-1) / 2);
+    }
+
     .composerDraft {
-      block-size: calc(3lh + var(--space-1));
-      padding-block: calc(var(--space-1) / 2);
+      block-size: calc(3lh + var(--space-1) / 2);
+      padding-block-end: calc(var(--space-1) / 2);
       line-height: 1.1;
     }
   }
@@ -211,7 +268,7 @@
 
 @media (min-height: 441px) and (max-width: 390px) {
   [data-system-text-size='large'] .composerDraft:not([data-compact-composer] *) {
-    min-block-size: calc(3lh + var(--space-4) + var(--space-1));
+    min-block-size: calc(3lh + var(--space-4) + var(--space-1) - var(--composer-draft-inset));
   }
 }
 

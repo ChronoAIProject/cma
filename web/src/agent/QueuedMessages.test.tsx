@@ -109,7 +109,7 @@ it('locks only an unresolved row and keeps its edit available for explicit recov
   rerender(draw([pending, second]));
   expect(row(1).getByRole('textbox')).toBeDisabled();
   expect(row(1).getByRole('textbox')).toHaveValue('Recover this edit');
-  expect(row(1).getByRole('button', { name: /Remove queued message/ })).toBeDisabled();
+  expect(row(1).queryByRole('button', { name: /Remove queued message/ })).not.toBeInTheDocument();
   expect(row(2).getByRole('button', { name: /Remove queued message/ })).toBeEnabled();
   await userEvent.click(row(1).getByRole('button', { name: 'Retry removal' }));
   expect(recover).toHaveBeenCalledExactlyOnceWith(pending);
