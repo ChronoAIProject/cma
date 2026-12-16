@@ -4,6 +4,7 @@ import { binding, cursor, LocalAgentV2 } from './agent-v2.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
 import { PerformanceObserver } from './ui-performance-observer';
+import { startUsageResizeEvidence } from './usage-resize-evidence';
 
 declare global {
   interface Window {
@@ -216,6 +217,10 @@ test('Agent open, send, active stream and cached return', async ({ page, baseURL
 
 for (const flow of ['operations', 'usage']) {
   test(`${flow} shell, content and filters`, async ({ page, baseURL }, info) => {
+    const recordResize =
+      flow === 'usage' && info.project.name === 'webkit'
+        ? await startUsageResizeEvidence(page, info)
+        : undefined;
     await page.addInitScript(() => {
       const selector = 'link[rel="modulepreload"][href]';
       const hints: string[] = [];
@@ -263,6 +268,7 @@ for (const flow of ['operations', 'usage']) {
       (entryUrl) => window.observedModulePreloads.filter((url) => url === entryUrl),
       entry,
     );
+    await recordResize?.();
     expect.soft(entryHints, 'modulepreload links for the running entry module').toEqual([]);
     expect(metrics.creates).toHaveLength(1);
     expect(boundary.errors).toEqual([]);
