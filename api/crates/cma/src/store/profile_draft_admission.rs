@@ -40,6 +40,7 @@ pub(super) enum Mutation {
         filter: Document,
         pipeline: Vec<Document>,
         upsert: bool,
+        audit: Option<super::activity::ActivityDoc>,
     },
 }
 
@@ -70,6 +71,7 @@ impl Mutation {
 
     async fn apply(
         &self,
+        db: &Database,
         session: &mut mongodb::ClientSession,
     ) -> mongodb::error::Result<Option<Document>> {
         match self {
@@ -110,13 +112,24 @@ impl Mutation {
                 filter,
                 pipeline,
                 upsert,
+                audit,
             } => {
-                collection
+                let updated = collection
                     .find_one_and_update(filter.clone(), pipeline.clone())
                     .return_document(mongodb::options::ReturnDocument::After)
                     .upsert(*upsert)
-                    .session(session)
-                    .await
+                    .session(&mut *session)
+                    .await?;
+                if let (Some(_), Some(entry)) = (&updated, audit) {
+                    db.collection::<super::activity::ActivityDoc>(super::activity::ACTIVITY)
+                        .insert_one(entry)
+                        .session(session)
+                        .await
+                        .map_err(|_| {
+                            mongodb::error::Error::custom("platform Configure audit insert failed")
+                        })?;
+                }
+                Ok(updated)
             }
         }
     }
@@ -155,7 +168,7 @@ pub(super) async fn transact_in(
             return Err(Error::Driver(error));
         }
     }
-    let result = match mutation.apply(session).await {
+    let result = match mutation.apply(db, session).await {
         Ok(Some(value)) => value,
         Ok(None) => {
             let _ = session.abort_guarded().await;

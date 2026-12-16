@@ -24,20 +24,14 @@ pub struct StoredPlatformSettings {
 #[async_trait::async_trait]
 pub trait PlatformSettingsStore: Send + Sync {
     async fn read(&self) -> Result<StoredPlatformSettings, StoreError>;
-    async fn replace(
+    /// Commit the revision, field attribution and Configure activity together.
+    async fn replace_audited(
         &self,
         expected_revision: u64,
         settings: &PlatformSettings,
+        changes: &PlatformSettingChanges,
+        audit: &ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError>;
-
-    async fn replace_with_changes(
-        &self,
-        expected_revision: u64,
-        settings: &PlatformSettings,
-        _changes: &PlatformSettingChanges,
-    ) -> Result<StoredPlatformSettings, StoreError> {
-        self.replace(expected_revision, settings).await
-    }
 }
 
 pub struct PlatformSettingsService {
@@ -110,14 +104,14 @@ impl PlatformSettingsService {
     pub async fn read(&self, caller: &Caller) -> Result<StoredPlatformSettings, CoreError> {
         caller.require(Capability::ConfigurePlatform)?;
         let stored = self.current().await?;
-        self.audit(
+        let audit = activity(
             caller,
             ActivityAction::Read,
             SETTINGS_TARGET,
             stored.revision,
             None,
-        )
-        .await?;
+        );
+        self.record(&audit).await?;
         Ok(stored)
     }
 
@@ -169,20 +163,17 @@ impl PlatformSettingsService {
             }));
         }
         let changes = changes::changes(&current, &effective, caller);
-        let stored = self
-            .store
-            .replace_with_changes(expected_revision, &effective, &changes)
-            .await
-            .map_err(mutation_failed)?;
-        self.audit(
+        let audit = activity(
             caller,
             ActivityAction::Configure,
             SETTINGS_TARGET,
-            stored.revision,
+            expected_revision.saturating_add(1),
             Some((DetailKey::Setting, SETTINGS_TARGET)),
-        )
-        .await?;
-        Ok(stored)
+        );
+        self.store
+            .replace_audited(expected_revision, &effective, &changes, &audit)
+            .await
+            .map_err(mutation_failed)
     }
 
     pub async fn pause_triggers(
@@ -208,8 +199,20 @@ impl PlatformSettingsService {
     ) -> Result<StoredPlatformSettings, CoreError> {
         for _ in 0..TRIGGER_CAS_ATTEMPTS {
             let current = self.current().await?;
-            if current.settings.triggers.orchestration_paused == paused {
-                self.audit_trigger_control(caller, &current, paused).await?;
+            let unchanged = current.settings.triggers.orchestration_paused == paused;
+            let audit = activity(
+                caller,
+                ActivityAction::Configure,
+                TRIGGERS_TARGET,
+                if unchanged {
+                    current.revision
+                } else {
+                    current.revision.saturating_add(1)
+                },
+                Some((DetailKey::Status, if paused { "paused" } else { "running" })),
+            );
+            if unchanged {
+                self.record(&audit).await?;
                 return Ok(current);
             }
             let mut settings = current.settings.clone();
@@ -217,13 +220,10 @@ impl PlatformSettingsService {
             let changes = changes::changes(&current, &settings, caller);
             match self
                 .store
-                .replace_with_changes(current.revision, &settings, &changes)
+                .replace_audited(current.revision, &settings, &changes, &audit)
                 .await
             {
-                Ok(stored) => {
-                    self.audit_trigger_control(caller, &stored, paused).await?;
-                    return Ok(stored);
-                }
+                Ok(stored) => return Ok(stored),
                 Err(StoreError::RevisionConflict { .. }) => continue,
                 Err(error) => return Err(mutation_failed(error)),
             }
@@ -233,44 +233,31 @@ impl PlatformSettingsService {
         ))
     }
 
-    async fn audit_trigger_control(
-        &self,
-        caller: &Caller,
-        stored: &StoredPlatformSettings,
-        paused: bool,
-    ) -> Result<(), CoreError> {
-        self.audit(
-            caller,
-            ActivityAction::Configure,
-            TRIGGERS_TARGET,
-            stored.revision,
-            Some((DetailKey::Status, if paused { "paused" } else { "running" })),
-        )
-        .await
-    }
-
-    async fn audit(
-        &self,
-        caller: &Caller,
-        action: ActivityAction,
-        target: &str,
-        revision: u64,
-        detail: Option<(DetailKey, &str)>,
-    ) -> Result<(), CoreError> {
-        let mut record = ActivityRecord::new(action, ActivityOutcome::Succeeded)
-            .by(caller.subject.clone())
-            .on(ActivityTarget::Resource(target.into()));
-        record
-            .detail
-            .record(DetailKey::Revision, revision.to_string());
-        if let Some((key, value)) = detail {
-            record.detail.record(key, value);
-        }
+    async fn record(&self, audit: &ActivityRecord) -> Result<(), CoreError> {
         self.activity
-            .record(&record)
+            .record(audit)
             .await
             .map_err(|error| CoreError::RuntimeUnavailable(error.to_string()))
     }
+}
+
+fn activity(
+    caller: &Caller,
+    action: ActivityAction,
+    target: &str,
+    revision: u64,
+    detail: Option<(DetailKey, &str)>,
+) -> ActivityRecord {
+    let mut record = ActivityRecord::new(action, ActivityOutcome::Succeeded)
+        .by(caller.subject.clone())
+        .on(ActivityTarget::Resource(target.into()));
+    record
+        .detail
+        .record(DetailKey::Revision, revision.to_string());
+    if let Some((key, value)) = detail {
+        record.detail.record(key, value);
+    }
+    record
 }
 
 fn mutation_failed(error: StoreError) -> CoreError {

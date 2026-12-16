@@ -15,10 +15,12 @@ impl PlatformSettingsStore for MemorySettings {
         Ok(self.0.lock().unwrap().clone())
     }
 
-    async fn replace(
+    async fn replace_audited(
         &self,
         _expected_revision: u64,
         _settings: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         unreachable!("policy reads never replace platform settings")
     }

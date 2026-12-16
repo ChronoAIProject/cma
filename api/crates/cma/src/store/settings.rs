@@ -39,6 +39,16 @@ struct SettingChanges {
 }
 
 pub(super) fn read_settings(document: Document) -> Result<StoredPlatformSettings, StoreError> {
+    // Moved fields live beside the predecessor's strictly decoded settings body.
+    // Older writers update named fields and preserve the entire extension document.
+    if document
+        .get("operator_settings")
+        .is_some_and(|value| value.as_document().is_none())
+    {
+        return Err(StoreError::Malformed(
+            "operator settings must be a document".into(),
+        ));
+    }
     let document = mongodb::bson::deserialize_from_document(document)
         .map_err(|error| StoreError::Malformed(format!("platform settings: {error}")))?;
     let stored = from_doc(document)?;
@@ -183,32 +193,46 @@ impl PlatformSettingsStore for MongoPlatformSettingsStore {
             })
     }
 
-    async fn replace(
-        &self,
-        expected_revision: u64,
-        settings: &PlatformSettings,
-    ) -> Result<StoredPlatformSettings, StoreError> {
-        self.replace_settings(expected_revision, settings, None)
-            .await
-    }
-
-    async fn replace_with_changes(
+    async fn replace_audited(
         &self,
         expected_revision: u64,
         settings: &PlatformSettings,
         changes: &PlatformSettingChanges,
+        audit: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
-        self.replace_settings(expected_revision, settings, Some(changes))
+        self.replace_settings(expected_revision, settings, Some(changes), Some(audit))
             .await
     }
 }
 
 impl MongoPlatformSettingsStore {
+    #[cfg(test)]
+    pub(crate) async fn replace(
+        &self,
+        expected_revision: u64,
+        settings: &PlatformSettings,
+    ) -> Result<StoredPlatformSettings, StoreError> {
+        self.replace_settings(expected_revision, settings, None, None)
+            .await
+    }
+
+    #[cfg(test)]
+    pub(crate) async fn replace_with_changes(
+        &self,
+        expected_revision: u64,
+        settings: &PlatformSettings,
+        changes: &PlatformSettingChanges,
+    ) -> Result<StoredPlatformSettings, StoreError> {
+        self.replace_settings(expected_revision, settings, Some(changes), None)
+            .await
+    }
+
     async fn replace_settings(
         &self,
         expected_revision: u64,
         settings: &PlatformSettings,
         changes: Option<&PlatformSettingChanges>,
+        audit: Option<&layer2_core::ActivityRecord>,
     ) -> Result<StoredPlatformSettings, StoreError> {
         let expected =
             i64::try_from(expected_revision).map_err(|_| StoreError::RevisionConflict {
@@ -233,6 +257,7 @@ impl MongoPlatformSettingsStore {
                     changes.map(|entries| (expected_revision + 1, entries)),
                 )?,
                 upsert: expected_revision == 0,
+                audit: audit.map(super::activity::ActivityDoc::from_record),
             },
         )
         .await;
@@ -276,6 +301,10 @@ fn is_duplicate_key(error: &Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod transactions {
+        include!("settings_transaction_tests.rs");
+    }
 
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]

@@ -44,10 +44,12 @@ impl PlatformSettingsStore for Settings {
         Ok(self.0.lock().unwrap().clone())
     }
 
-    async fn replace(
+    async fn replace_audited(
         &self,
         _: u64,
         _: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         panic!("sandbox admission must not mutate platform settings")
     }
