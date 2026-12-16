@@ -80,7 +80,7 @@ it('never renders the unavailable fallback while the initial policy read is pend
   expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
 });
 
-it('keeps the task form in place and adds the fallback when Home navigation settles', async () => {
+it('keeps the task form in place without a duplicate fallback when Home navigation settles', async () => {
   const policy = pendingPolicy();
   const props = {
     client: policy.client,
@@ -96,8 +96,8 @@ it('keeps the task form in place and adds the fallback when Home navigation sett
   view.rerender(<TaskHome {...props} home={{ navigation: { status: 'ready', items: [] } }} />);
   expect(screen.getByRole('textbox', { name: 'Your task' })).toBe(input);
   expect(input).toHaveValue('Keep this task');
-  const recovery = screen.getByRole('button', { name: 'New agent' });
-  expect(input.compareDocumentPosition(recovery) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  noFallback();
+  expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
 });
 
 it.each(['focus', 'visibilitychange', 'online'])(

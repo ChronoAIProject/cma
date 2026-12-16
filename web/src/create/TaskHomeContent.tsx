@@ -78,7 +78,14 @@ export function TaskHomeContent({
     viewerId,
     canCreateSandbox && !contextual && home?.visible !== false && !home?.scope,
   );
-  const draft = useTaskDraft(viewerId, workspaceId, sandboxId, allowTemplateV2, prefill, titleModeSupported);
+  const draft = useTaskDraft(
+    viewerId,
+    workspaceId,
+    sandboxId,
+    allowTemplateV2,
+    prefill,
+    titleModeSupported,
+  );
   const websiteAvailability = useTaskTemplateAvailability(
     client,
     3,

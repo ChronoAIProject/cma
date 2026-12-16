@@ -55,7 +55,7 @@ button.composerTool {
 }
 
 .composerRunTarget[aria-expanded='true'] {
-  outline: 1.5px solid var(--dsw-alias-border-focus);
+  outline: 1.5px solid var(--dsw-alias-brand-primary);
   color: var(--dsw-specific-task-primary);
 }
 

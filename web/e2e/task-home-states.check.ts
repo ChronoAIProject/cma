@@ -123,11 +123,11 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(task).toHaveCount(0);
       releases[1]!();
       await expect(task).toBeVisible();
+      await expect(page.getByRole('link', { name: 'Help starting a task' })).toHaveCount(0);
       const anchors = () =>
         Promise.all([
           page.locator('.task-home__composer').boundingBox(),
           page.locator('.task-home__footer').boundingBox(),
-          page.getByRole('link', { name: 'Help starting a task' }).boundingBox(),
         ]);
       const beforeHome = await anchors();
       await settle(page, width);
@@ -223,6 +223,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(progress).toBeHidden();
       await expect(summary).toBeFocused();
       expect(writes).toBe(1);
+      const taskAlert = page.getByRole('main').getByRole('alert');
       outcome = 'uncertain';
       await reset();
       await task.fill('Keep this exact task if the connection is lost.');
@@ -245,14 +246,11 @@ for (const theme of ['light', 'dark'] as const) {
       ).toHaveCount(0);
       await capture('failed');
       await reset();
-      // Form-level validation still guards direct submission of a blank task.
       await page.getByLabel('Your task').fill('   ');
       await page
         .getByLabel('Your task')
         .evaluate((node: HTMLTextAreaElement) => node.form!.requestSubmit());
-      await expect(page.locator('.task-home').getByRole('alert')).toHaveText(
-        'Describe a task before starting.',
-      );
+      await expect(taskAlert).toHaveText('Describe a task before starting.');
       await showFeedback();
       await capture('validation');
       await page.evaluate(() => sessionStorage.clear());

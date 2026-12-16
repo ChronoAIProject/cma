@@ -262,7 +262,11 @@ export function DocumentRegistry({
         </Alert>
       ) : null}
       {intent && !create ? (
-        <Alert placement={styles.alertPlacement} tone="warning" title={`Creation request: ${intent.title}`}>
+        <Alert
+          placement={styles.alertPlacement}
+          tone="warning"
+          title={`Creation request: ${intent.title}`}
+        >
           {recovery?.unsent
             ? 'This request hasn’t been sent.'
             : refused
