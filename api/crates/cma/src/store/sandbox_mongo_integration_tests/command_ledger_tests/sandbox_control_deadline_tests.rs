@@ -1,3 +1,6 @@
+#[path = "sandbox_control_deadline_tests/settlement_tests.rs"]
+mod settlement_tests;
+
 use super::*;
 use layer2_core::sandbox::{SandboxLifecycleResult, SandboxLifecycleResultState};
 
