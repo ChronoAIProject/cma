@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { IdentityChangedError } from './agent/transport/identity';
@@ -242,6 +242,42 @@ it('keeps New agent available while returning to an Agent whose access is being 
   expect(screen.getByRole('button', { name: 'New agent' })).toBeInTheDocument();
   unmount();
 });
+
+it.each([403, 404])(
+  'uses the same New agent description and announcement for an unavailable task (HTTP %s)',
+  async (status) => {
+    const test = fixture();
+    const onCreate = vi.fn();
+    const guidance = 'Open Agent Manager to create an Agent.';
+    test.readProof.mockRejectedValue(new ApiError(status, 'Private upstream details'));
+    render(
+      <CmaClientProvider client={test.client}>
+        <Console
+          user={{
+            id: 'owner',
+            handle: 'owner',
+            visitor: false,
+            capabilities: ['use_own_sandboxes'],
+          }}
+          route={{ kind: 'agent', agentId: 'agt_1' }}
+          onNavigate={vi.fn()}
+          onSignOut={vi.fn()}
+          onCreate={onCreate}
+        />
+      </CmaClientProvider>,
+    );
+
+    await screen.findByRole('heading', { name: 'Task unavailable in this account' });
+    const sidebar = within(screen.getByRole('complementary', { name: 'Application navigation' }));
+    const create = sidebar.getByRole('button', { name: 'New agent' });
+    expect(create).toHaveAttribute('aria-disabled', 'true');
+    expect.soft(create).toHaveAccessibleDescription(guidance);
+    const announcements = sidebar.getAllByRole('status').map((region) => region.textContent);
+    expect(announcements.filter(Boolean)).toEqual([guidance]);
+    fireEvent.click(create);
+    expect(onCreate).not.toHaveBeenCalled();
+  },
+);
 
 it.each([401, 403, 404, 'identity'] as const)(
   'removes retained history on explicit %s refusal and does not resurrect it during a retry',
