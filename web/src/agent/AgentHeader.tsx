@@ -242,6 +242,7 @@ export function AgentHeader({
             }
             className={`agent-toolbar__pill ${styles.sandboxStatus}`}
             data-sandbox-status={sandbox?.status ?? 'unknown'}
+            data-rechecking={rechecking || undefined}
             data-tone={sandboxTone}
           >
             {toneDot(sandboxTone)}

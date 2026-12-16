@@ -127,7 +127,8 @@ test('resumes an interrupted share-link list in the same dialog', async ({ page,
   const release = gate();
   let reads = 0;
   await page.route('**/api/v1/organizations', (route) => route.fulfill({ json: { items: [] } }));
-  await page.route('**/api/v1/agents/agt_contract/share-links**', async (route) => {
+  await page.route(`**/api/v1/agents/${agent}/share-links`, async (route) => {
+    expect(route.request().method()).toBe('GET');
     if (++reads === 1) {
       initial.release();
       await release.pending;
@@ -142,13 +143,14 @@ test('resumes an interrupted share-link list in the same dialog', async ({ page,
   await page.getByRole('option', { name: 'Organization members', exact: true }).click();
   try {
     await refocus(async () => {
-      await expect(page.getByText('Checking Agent access.', { exact: false })).toBeVisible();
+      await expect(dialog).toBeHidden();
       expect(reads).toBe(1);
     });
     await expect(dialog.getByText('No active links.')).toBeVisible();
     await expect(dialog.getByRole('button', { name: 'Share audience' })).toHaveText(
       'Organization members',
     );
+    await expect(dialog.getByRole('button', { name: 'Share permission' })).toHaveText('View only');
     expect(reads).toBe(2);
   } finally {
     release.release();
