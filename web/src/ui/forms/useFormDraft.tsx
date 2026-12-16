@@ -1,10 +1,19 @@
-import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import type { FieldValues, UseFormReturn } from 'react-hook-form';
 import {
   registerNavigationGuard,
   type NavigationConfirmation,
   type NavigationTarget,
 } from '../../routing/navigationGuard';
+import { ServiceBodyVisibility } from '../../routing/serviceBodyVisibility';
 import { useDraftReloadWarning } from '../../routing/useDraftReloadWarning';
 import { formDraftKey, type createDraftsStore } from '../../state/drafts';
 import { Button } from '../Button';
@@ -47,6 +56,8 @@ export function useFormDraft<Fields extends FieldValues, Output extends FieldVal
     subscribe,
     formState: { isDirty },
   } = form;
+  const visible = useContext(ServiceBodyVisibility);
+  const shouldWarn = visible && isDirty;
   const pendingSave = useRef<
     { timer: ReturnType<typeof setTimeout>; write: () => void } | undefined
   >(undefined);
@@ -96,16 +107,16 @@ export function useFormDraft<Fields extends FieldValues, Output extends FieldVal
   }, [subscribe, store, key, debounceMs, cancelSave, flush]);
 
   useLayoutEffect(() => {
-    if (!isDirty) return;
+    if (!shouldWarn) return;
     const from = new URL(window.location.href);
     return registerNavigationGuard({
       leaves: (target) => leavesForm(target, from),
       showConfirmation: setConfirmation,
       beforeLeave: flush,
     });
-  }, [isDirty, key, store, flush]);
+  }, [shouldWarn, key, store, flush]);
 
-  useDraftReloadWarning(isDirty);
+  useDraftReloadWarning(shouldWarn);
   return {
     /** Call after reset on a confirmed submit or explicit discard. */
     clearDraft: () => {
@@ -114,7 +125,7 @@ export function useFormDraft<Fields extends FieldValues, Output extends FieldVal
     },
     navigationPrompt: (
       <Modal
-        open={confirmation !== undefined && isDirty}
+        open={shouldWarn && confirmation !== undefined}
         title="Leave without saving?"
         description="Your changes have not been submitted."
         onClose={() => confirmation?.stay()}

@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError, type TriggerDocument } from '@cma/client';
@@ -8,9 +8,16 @@ import {
   needsNavigationConfirmation,
   registerNavigationGuard,
   releaseNavigationGuard,
+  requestNavigation,
 } from '../routing/navigationGuard';
+import { ServiceBody } from '../services/ServiceBody';
+import { createDraftsStore, formDraftKey } from '../state/drafts';
 import { clearPersistedOnSignOut } from '../state/persisted';
-import { readTriggerCreate, retainTriggerCreate } from '../state/triggerCreateRecovery';
+import {
+  newTriggerDraftScope,
+  readTriggerCreate,
+  retainTriggerCreate,
+} from '../state/triggerCreateRecovery';
 import { deferred } from '../data/testing/deferred.test-support';
 import { triggerContent } from '../api-client/trigger-authoring/types';
 import { agentClient } from '../test/agent';
@@ -70,6 +77,73 @@ it('advances on Enter in a field, keeps invalid indexed rows focused, and retrie
   await actor.click(screen.getByRole('button', { name: 'Next' }));
   expect(screen.getByRole('heading', { name: 'Where it lives' })).toHaveFocus();
   expect(fixture.triggers.create).not.toHaveBeenCalled();
+});
+
+it('pauses prompts while a kept-alive Trigger draft is hidden and resumes them on return', async () => {
+  const fixture = publisherFixture();
+  const actor = userEvent.setup({ delay: null });
+  const owner = 'fixture-owner';
+  const navigate = vi.fn();
+  const page = (visible: boolean) => (
+    <ServiceBody visible={visible}>
+      <TriggerPublisherPage owner={owner} client={fixture.client} onNavigate={navigate} />
+    </ServiceBody>
+  );
+  const originalUrl = window.location.href;
+  window.history.replaceState(null, '', '/triggers/manage');
+  const view = render(page(true));
+  const gateway = { url: '/event-gateway', state: null };
+  const dialog = () => screen.queryByRole('dialog', { name: 'Leave without saving?' });
+  const unloadAllowed = () => fireEvent(window, new Event('beforeunload', { cancelable: true }));
+  try {
+    const prompt = await screen.findByRole('textbox', { name: 'System prompt' });
+    await actor.type(prompt, 'Synthetic draft');
+    expect(unloadAllowed()).toBe(false);
+
+    const leave = vi.fn(() => {
+      window.history.replaceState(null, '', gateway.url);
+      view.rerender(page(false));
+    });
+    await act(() => requestNavigation(gateway, leave));
+    await actor.click(screen.getByRole('button', { name: 'Stay' }));
+    expect(dialog()).not.toBeInTheDocument();
+    expect(leave).not.toHaveBeenCalled();
+    expect(prompt).toHaveValue('Synthetic draft');
+
+    await act(() => requestNavigation(gateway, leave));
+    await actor.click(screen.getByRole('button', { name: 'Leave without saving' }));
+    expect(leave).toHaveBeenCalledOnce();
+    expect(prompt).not.toBeVisible();
+
+    const next = vi.fn();
+    await act(() => requestNavigation({ url: '/bots', state: null }, next));
+    expect(next).toHaveBeenCalledOnce();
+    expect(dialog()).not.toBeInTheDocument();
+    expect(unloadAllowed()).toBe(true);
+
+    const persisted = createDraftsStore(owner);
+    try {
+      expect(persisted.getState().byScope[formDraftKey(newTriggerDraftScope)]).toContain(
+        'Synthetic draft',
+      );
+    } finally {
+      persisted.close();
+    }
+
+    window.history.replaceState(null, '', '/triggers/manage');
+    view.rerender(page(true));
+    expect(prompt).toBeVisible();
+    expect(prompt).toHaveValue('Synthetic draft');
+    expect(unloadAllowed()).toBe(false);
+    await act(() => requestNavigation(gateway, leave));
+    expect(dialog()).toBeVisible();
+    await actor.keyboard('{Escape}');
+    expect(dialog()).not.toBeInTheDocument();
+    expect(leave).toHaveBeenCalledOnce();
+    expect(prompt).toHaveValue('Synthetic draft');
+  } finally {
+    window.history.replaceState(null, '', originalUrl);
+  }
 });
 
 it('confirms a same-route new Trigger before discarding the local draft', async () => {

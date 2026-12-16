@@ -1,5 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { readFileSync } from 'node:fs';
+import { channelCapabilities, cmaSession, gatewaySession } from '../build/fixtures/eventGateway';
 import { publisherFixture } from './public-journeys.fixture';
 import { expectFieldError, expectFieldErrorCleared } from './field-error';
 
@@ -307,4 +308,93 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(selector).toHaveCSS('font-size', '14px');
     await expect(selector).toHaveCSS('line-height', '22px');
   });
+}
+
+for (const width of [1440, 390]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Trigger leave warning pauses across services at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const { boundary, harness } = await publisherFixture(page, baseURL!, 'owner');
+      await page.route(`${baseURL}/auth/session`, (route) =>
+        route.fulfill({
+          json: { ...cmaSession, capabilities: [...cmaSession.capabilities, 'publish_triggers'] },
+        }),
+      );
+      await page.route(
+        (url) => url.origin === baseURL && url.pathname === '/api/v1/bots',
+        (route) =>
+          route.request().method() === 'GET'
+            ? route.fulfill({ json: { items: [], next_after: null } })
+            : route.fallback(),
+      );
+      await page.route(`${baseURL}/api/event-gateway/**`, (route) => {
+        if (route.request().method() !== 'GET') return route.fallback();
+        const path = new URL(route.request().url()).pathname;
+        if (path.endsWith('/auth/session')) return route.fulfill({ json: gatewaySession });
+        if (path.endsWith('/v1/channel-capabilities'))
+          return route.fulfill({ json: channelCapabilities });
+        if (path.endsWith('/v1/channels') || path.endsWith('/v1/connections'))
+          return route.fulfill({ json: { items: [], next_cursor: null } });
+        return route.fallback();
+      });
+
+      const button = (name: string) => page.getByRole('button', { name, exact: true });
+      const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
+      const openNavigation = async () => {
+        if (width === 390 && !(await drawer.isVisible())) await button('Show navigation').click();
+      };
+      const follow = async (name: string) => {
+        await openNavigation();
+        await page.getByRole('link', { name, exact: true }).click();
+      };
+      const reloadWarns = () =>
+        page.evaluate(() => !window.dispatchEvent(new Event('beforeunload', { cancelable: true })));
+      const dialog = page.getByRole('dialog', { name: 'Leave without saving?', exact: true });
+      const systemPrompt = page.getByRole('textbox', { name: 'System prompt', exact: true });
+
+      await page.goto('/triggers/manage');
+      await systemPrompt.fill('Synthetic draft');
+      await expect.poll(reloadWarns).toBe(true);
+      await follow('Event Gateway');
+      await expect(dialog).toBeVisible();
+      await button('Stay').click();
+      await expect(dialog).toBeHidden();
+      await expect(page).toHaveURL(/\/triggers\/manage$/);
+      await expect(systemPrompt).toHaveValue('Synthetic draft');
+
+      await follow('Event Gateway');
+      await button('Leave without saving').click();
+      await expect(page.getByRole('heading', { name: 'Connect events to action' })).toBeVisible();
+      await openNavigation();
+      await button('Consumers').click();
+      await expect(page).toHaveURL(/\/bots$/);
+      await expect(page.getByRole('heading', { name: 'An agent for every event' })).toBeVisible();
+      await expect(dialog).toBeHidden();
+      await expect.poll(reloadWarns).toBe(false);
+      await openNavigation();
+      await button('Channels').click();
+      await expect(page).toHaveURL(/\/event-gateway$/);
+      await follow('Agent Manager');
+      await expect(page).toHaveURL(/\/triggers\/manage$/);
+      await expect(systemPrompt).toBeVisible();
+      await expect(systemPrompt).toHaveValue('Synthetic draft');
+      await expect.poll(reloadWarns).toBe(true);
+
+      await follow('Event Gateway');
+      await expect(dialog).toBeVisible();
+      await page.keyboard.press('Escape');
+      await expect(dialog).toBeHidden();
+      await expect(page).toHaveURL(/\/triggers\/manage$/);
+      await expect(systemPrompt).toHaveValue('Synthetic draft');
+      expect(harness.commands).toEqual([]);
+      expect(boundary.writes).toEqual([]);
+      expect(boundary.errors).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+    });
+  }
 }
