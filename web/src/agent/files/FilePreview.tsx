@@ -1,4 +1,12 @@
-import { useContext, useRef, type ComponentProps, type MouseEventHandler, type Ref } from 'react';
+import {
+  useCallback,
+  useContext,
+  useRef,
+  useState,
+  type ComponentProps,
+  type MouseEventHandler,
+  type Ref,
+} from 'react';
 import {
   PREVIEW_BYTES,
   MAX_FILE_BYTES,
@@ -41,6 +49,30 @@ export function imageType(name: string): string | undefined {
 }
 export function canPreviewFile(file: AgentFileEntry): boolean {
   return file.size_bytes <= (imageType(file.name) ? MAX_FILE_BYTES : PREVIEW_BYTES);
+}
+
+export function useFileImagePreview(file?: AgentFileEntry, content?: AgentFileContent) {
+  const [largeImage, setLargeImage] = useState<Blob>();
+  const [view, setView] = useState<'inline' | 'expanded' | 'returned'>('inline');
+  const mime = file && imageType(file.name);
+  const source =
+    largeImage ?? (mime && content ? `data:${mime};base64,${content.content_base64}` : undefined);
+  const reset = useCallback(() => {
+    setLargeImage(undefined);
+    setView('inline');
+  }, []);
+  const expanded =
+    view === 'expanded' && file && source
+      ? { title: file.name, source, onClose: () => setView('returned') }
+      : undefined;
+  return {
+    source,
+    expanded,
+    returned: view === 'returned',
+    setLargeImage,
+    reset,
+    expand: () => setView('expanded'),
+  };
 }
 
 export function FilePreview({

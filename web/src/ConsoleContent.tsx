@@ -8,7 +8,7 @@ import { canOpenOperations } from './operator/capabilities';
 import { AgentViewPositions } from './agent/viewPosition';
 import { useAgentDraft } from './agent/draft';
 import { AgentSidePanel } from './agent/AgentSidePanel';
-import { computerAvailability, prepareComputerReview, useConsoleComputer } from './ConsoleComputer';
+import { prepareComputerReview, useConsoleComputer } from './ConsoleComputer';
 import { affectsCurrentAgent, affectsCurrentDetail } from './agent/resourceChange';
 import { useAgentController } from './agent/controller';
 import type { ConsoleProps } from './ConsoleTypes';
@@ -175,7 +175,7 @@ export function ConsoleContent({
   );
   const canOpenTriggers = !user.visitor && user.capabilities.includes('publish_triggers');
   const [commandsOpen, setCommandsOpen] = useState(false);
-  const hasAgentPanel = !agent.retained && Boolean(personalAgentId ?? (!accessUncertain && shared));
+  const hasAgentPanel = !agent.retained && Boolean(personalAgentId ?? access.sharedPanel);
   useConsoleTitle(route, (personalAgentId ?? shared) !== undefined);
   const taskPreparation = useTaskPreparationHandoff(
     { client, viewerId: user.id, authEpoch, agentId: selectedAgent },
@@ -350,10 +350,12 @@ export function ConsoleContent({
         details={
           route.kind === 'agent' && hasAgentPanel ? (
             <AgentSidePanel
-              key={`${route.agentId}:${authEpoch}`}
+              key={`${route.agentId}:${authEpoch}:${access.sharedPanel}`}
               agentId={route.agentId}
               viewerId={user.id}
-              shared={shared !== undefined}
+              shared={access.sharedPanel}
+              sharedAccess={access.sharedPanel ? agentAccess : undefined}
+              accessChecking={accessUncertain}
               detail={panelDetail}
               onStopForControl={agent.interruptForControl}
               onPrepareComputerReview={prepareComputerReview(
@@ -362,7 +364,7 @@ export function ConsoleContent({
                 personalAgentId,
                 !accessUncertain,
               )}
-              resourceAvailability={computerAvailability(access, agent.resourceAvailability)}
+              resourceAvailability={access.sharedPanel ? undefined : agent.resourceAvailability}
               canManageSandbox={permissions.pauseSandbox}
               panel={panel}
               onSelect={setPanel}
@@ -374,9 +376,7 @@ export function ConsoleContent({
               historyLoading={historyIncomplete}
               controlReady={agent.controlBaselineReady}
               onOpenSandbox={
-                ready === undefined
-                  ? undefined
-                  : () => onNavigate({ kind: 'sandbox', sandboxId: ready.detail.sandbox.id })
+                ready && (() => onNavigate({ kind: 'sandbox', sandboxId: ready.detail.sandbox.id }))
               }
             />
           ) : undefined

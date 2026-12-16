@@ -1,13 +1,17 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
 import { unavailableClient } from '../../api/client';
-import { fileBase64, type AgentFilesClient } from '../../api/agentFiles';
+import { AgentFileError, fileBase64, type AgentFilesClient } from '../../api/agentFiles';
 import { AgentSidePanel } from '../AgentSidePanel';
 import { available, environment } from '../AgentSidePanel.availability.fixture';
-import { FileSaveProvider } from '../../data/agentFiles/save';
 import { deferred } from '../../data/testing/deferred.test-support';
+import {
+  FileSaveProvider,
+  fileSaveConflict,
+  unconfirmedFileSave,
+} from '../../data/agentFiles/save';
 import { ToastRegion } from '../../ui/ToastRegion';
 import { requestNavigation } from '../../routing/navigationGuard';
 
@@ -82,8 +86,7 @@ it('finishes an admitted save when the computer closes for a deliverable preview
   expect(editor).toBeInTheDocument();
 
   rerender(view());
-  const notifications = await screen.findByRole('list', { name: 'Current notifications' });
-  expect(within(notifications).getByText('File saved.')).toBeVisible();
+  expect(await screen.findByText('File saved.', { selector: 'li *' })).toBeVisible();
   expect(screen.getByRole('textbox', { name: 'Contents of draft.txt' })).toBe(editor);
   expect(editor).toHaveValue('saved edit');
   expect(write).toHaveBeenCalledTimes(1);
@@ -116,8 +119,7 @@ it('keeps a pending save alive while the reopened computer checks file access', 
   expect(signal?.aborted).toBe(false);
   await act(async () => receipt.resolve());
   await act(async () => recheck.resolve(allowed));
-  const notifications = await screen.findByRole('list', { name: 'Current notifications' });
-  expect(within(notifications).getByText('File saved.')).toBeVisible();
+  expect(await screen.findByText('File saved.', { selector: 'li *' })).toBeVisible();
   expect(screen.getByRole('textbox', { name: 'Contents of draft.txt' })).toHaveValue('saved edit');
   expect(write).toHaveBeenCalledOnce();
 });
@@ -156,7 +158,7 @@ it('guards reload and navigation while a closed Files save is pending or fails',
   );
 });
 
-it('releases the leave warning on a confirmed write while the directory is refreshing', async () => {
+it('ends the save warning on receipt and discards a listing superseded by a delete', async () => {
   const { files } = fixture();
   const receipt = deferred<Awaited<ReturnType<AgentFilesClient['write']>>>();
   const listing = deferred<Awaited<ReturnType<AgentFilesClient['list']>>>();
@@ -169,7 +171,7 @@ it('releases the leave warning on a confirmed write while the directory is refre
   const reloadBlocked = () => !fireEvent(window, new Event('beforeunload', { cancelable: true }));
   expect(reloadBlocked()).toBe(true);
   const listCount = vi.mocked(files.list).mock.calls.length;
-  vi.mocked(files.list).mockReturnValue(listing.promise);
+  vi.mocked(files.list).mockReturnValueOnce(listing.promise).mockResolvedValueOnce([]);
   await act(async () =>
     receipt.resolve({ path: 'draft.txt', size_bytes: 10, sha256: 'b'.repeat(64) }),
   );
@@ -180,10 +182,76 @@ it('releases the leave warning on a confirmed write while the directory is refre
   act(() => requestNavigation({ url: '/agents/agent-two', state: null }, proceed));
   expect(proceed).toHaveBeenCalledOnce();
   expect(screen.queryByRole('dialog')).toBeNull();
-  await act(async () => listing.resolve([]));
+  await userEvent.click(screen.getByRole('button', { name: 'Delete file' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await screen.findByText('Deleted.');
+  await vi.waitFor(() => {
+    expect(files.remove).toHaveBeenCalledOnce();
+    expect(files.list).toHaveBeenCalledTimes(listCount + 2);
+    expect(screen.queryByRole('button', { name: 'draft.txt' })).toBeNull();
+  });
+  await act(async () =>
+    listing.resolve([
+      { path: 'draft.txt', name: 'draft.txt', kind: 'file', size_bytes: 10, hidden: false },
+    ]),
+  );
+  expect(screen.queryByRole('button', { name: 'draft.txt' })).toBeNull();
 });
 
-it('keeps a hidden save on its original Agent when the selected Agent changes', async () => {
+it.each([
+  [404, 'file_not_found'],
+  [409, 'file_conflict'],
+  [413, 'file_too_large'],
+  [429, 'rate_limited'],
+  [503, 'file_unavailable'],
+] as const)('keeps the draft and leave warning after a save returns %i', async (status, code) => {
+  const { files } = fixture();
+  const problem = 'The file could not be saved.';
+  const write = vi
+    .mocked(files.write)
+    .mockRejectedValueOnce(new AgentFileError(problem, status, code));
+  await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
+  const draft = await screen.findByRole('textbox', { name: 'Contents of draft.txt' });
+  fireEvent.change(draft, { target: { value: 'unsaved edit' } });
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const feedback =
+    status === 409 ? fileSaveConflict : status >= 500 ? unconfirmedFileSave : problem;
+  await screen.findByText(feedback, { exact: true });
+  expect(draft).toHaveValue('unsaved edit');
+  expect(fireEvent(window, new Event('beforeunload', { cancelable: true }))).toBe(false);
+  expect(write).toHaveBeenCalledOnce();
+});
+
+it('cancels an admitted save when the renewed runtime explicitly removes write access', async () => {
+  const allowed = { ...environment, agent_id: 'agent-one', files: available };
+  const check = vi.fn(async () => allowed);
+  const { files, view, rerender } = fixture(check);
+  const receipt = deferred<Awaited<ReturnType<AgentFilesClient['write']>>>();
+  const write = vi.mocked(files.write).mockReturnValue(receipt.promise);
+  await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
+  const editor = await screen.findByRole('textbox', { name: 'Contents of draft.txt' });
+  fireEvent.change(editor, { target: { value: 'saved edit' } });
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const signal = write.mock.calls[0]?.[2]?.signal;
+  rerender(view(false));
+  expect(signal?.aborted).toBe(false);
+  check.mockResolvedValue({
+    ...allowed,
+    policy_revision: allowed.policy_revision + 1,
+    files: { ...available, writable: false },
+  });
+  rerender(view());
+  await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+  await act(async () =>
+    receipt.resolve({ path: 'draft.txt', size_bytes: 10, sha256: 'b'.repeat(64) }),
+  );
+  const draft = await screen.findByRole('textbox', { name: 'Contents of draft.txt' });
+  expect(draft).toHaveValue('saved edit');
+  expect(draft).toHaveAttribute('readonly');
+  expect(screen.queryByText('File saved.')).toBeNull();
+});
+
+it('cancels a hidden save when the Agent changes', async () => {
   const { files, view, rerender } = fixture();
   const receipt = deferred<void>();
   const write = vi.mocked(files.write).mockImplementation(async (_agent, { path }, options) => {
@@ -201,13 +269,9 @@ it('keeps a hidden save on its original Agent when the selected Agent changes', 
   rerender(view(false));
   expect(signal?.aborted).toBe(false);
   rerender(view(false, 'agent-two'));
-  expect(signal?.aborted).toBe(false);
-  expect(screen.queryByRole('textbox', { name: 'Contents of draft.txt', hidden: true })).toBeNull();
+  expect(signal?.aborted).toBe(true);
   await act(async () => receipt.resolve());
-  const notifications = await screen.findByRole('list', { name: 'Current notifications' });
-  expect(within(notifications).getByText('File saved.')).toBeVisible();
-  expect(write).toHaveBeenCalledTimes(1);
-  expect(write.mock.calls[0]?.[0]).toBe('agent-one');
+  expect(screen.queryByText('File saved.')).not.toBeInTheDocument();
 });
 
 it('clears old previews and cancels requests immediately when the Agent changes', async () => {

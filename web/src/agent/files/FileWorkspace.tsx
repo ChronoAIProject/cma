@@ -1,7 +1,6 @@
 import { createRequestCancellation } from '@cma/client';
-import type { FileSaveScope } from '../../data/agentFiles/save';
+import { useWithdrawFileSaves, type FileSaveScope } from '../../data/agentFiles/save';
 import { useAgentFileCommand } from '../../data/agentFiles/commands';
-import { AsyncStatus } from '../../ui/AsyncStatus';
 import { restoreOpenerFocus } from '../../ui/focus';
 import { useAgentFileReadProgress, type useAgentFileReads } from '../../data/agentFiles/reads';
 import type { FileExplorerProps } from './FileExplorer';
@@ -18,7 +17,7 @@ import {
   type AgentFileEntry,
   type AgentFileError,
 } from '../../api/agentFiles';
-import { useFileAccessState } from './fileAccessState';
+import { fileAccessErrorMessage, useFileAccessState } from './fileAccessState';
 import { fileNameIssue } from './FileCreateForm';
 import { FileExplorerControls } from './FileExplorerControls';
 import {
@@ -28,15 +27,24 @@ import {
   type FileConfirmation,
 } from './FileExplorerFrame';
 import { FileRail } from './FileRail';
-import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
+import {
+  canPreviewFile,
+  FilePreview,
+  imageType,
+  textContent,
+  useFileImagePreview,
+} from './FilePreview';
 import { useFileCreation } from './useFileCreation';
+import { useFileDirectoryListings } from './useFileDirectoryListings';
 import { useFileDownload } from './useFileDownload';
 import { useFileDeletePermission } from './useFileDeletePermission';
 import { useInitialFileListing } from './useInitialFileListing';
 import { useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
-import { useFileDraftNavigation } from './useFileDraftNavigation';
 import { useFileWorkspaceSave } from './useFileWorkspaceSave';
+import { useFileDraftNavigation } from './useFileDraftNavigation';
+import { FileDraftAccessPending } from './FileDraftAccessPending';
+import { useFileSaveReadAccess } from './useFileSaveReadAccess';
 import './AgentFiles.css';
 
 export function FileWorkspace({
@@ -82,8 +90,8 @@ export function FileWorkspace({
   }>();
   const selected = selection?.file;
   const [content, setContent] = useState<AgentFileContent>();
-  const [largeImage, setLargeImage] = useState<Blob>();
-  const [imageView, setImageView] = useState<'inline' | 'expanded' | 'returned'>('inline');
+  const image = useFileImagePreview(selected, content);
+  const resetImage = image.reset;
   const [draft, setDraft] = useState<string>();
   const command = useAgentFileCommand();
   const { recovery, dismissRecovery, upload } = useFileUpload(client, agentId, viewerId);
@@ -113,15 +121,16 @@ export function FileWorkspace({
       cancelPreview();
       setSelection(next);
       setContent(undefined);
-      setLargeImage(undefined);
-      setImageView('inline');
+      resetImage();
       setDraft(undefined);
     },
-    [cancelPreview],
+    [cancelPreview, resetImage],
   );
+  const withdrawSaves = useWithdrawFileSaves(saveScope);
   const handleDenied = useCallback(
     (cause: AgentFileError, download: boolean) => {
       lifetime.current?.abort();
+      withdrawSaves();
       cancelInitialListing();
       dismissInteractive();
       setDirectories(new Map());
@@ -129,14 +138,14 @@ export function FileWorkspace({
       if (download) onAccessChanged?.(cause.message);
       else onAccessChanged?.();
     },
-    [cancelInitialListing, selectPreview, dismissInteractive, onAccessChanged],
+    [cancelInitialListing, selectPreview, dismissInteractive, onAccessChanged, withdrawSaves],
   );
   const {
     denied,
     error,
     renameRefreshPath,
     blockReason,
-    blocked,
+    blocked: accessBlocked,
     setError,
     markRuntimeReady,
     markListingSuccess,
@@ -147,34 +156,19 @@ export function FileWorkspace({
     onDenied: handleDenied,
     onRuntimeUnavailable: dismissInteractive,
   });
+  const saveRead = useFileSaveReadAccess({ active, content, reads, onReadDenied: failure });
+  const blocked = accessBlocked || saveRead.readOnly;
   const canWrite = active && !blocked;
   const writeAllowed = useRef(canWrite);
   useFileDeletePermission(canWrite, writeAllowed, confirm?.kind, setConfirm);
 
   const dirty = draft !== undefined && content !== undefined && draft !== textContent(content);
-  const imageMime = selected && imageType(selected.name);
-  const imageSource =
-    largeImage ??
-    (imageMime && content ? `data:${imageMime};base64,${content.content_base64}` : undefined);
-  const closeImage = () => setImageView('returned');
-  const load = useCallback(
-    async (path: string, signal?: AbortSignal, reason?: 'rename') => {
-      if (signal?.aborted) return false;
-      try {
-        const entries = await reads.list(path, signal);
-        if (!signal?.aborted) {
-          setDirectories((value) => new Map(value).set(path, entries));
-          markListingSuccess(path);
-        }
-        return !signal?.aborted;
-      } catch (cause) {
-        if (!signal?.aborted && !(cause instanceof DOMException && cause.name === 'AbortError'))
-          markListingFailure(path, cause, reason === 'rename');
-        return false;
-      }
-    },
-    [reads, markListingFailure, markListingSuccess],
-  );
+  const { load, removeDirectory } = useFileDirectoryListings({
+    reads,
+    setDirectories,
+    markListingSuccess,
+    markListingFailure,
+  });
   const saving = useFileWorkspaceSave({
     scope: saveScope,
     active,
@@ -190,6 +184,11 @@ export function FileWorkspace({
     setError,
     setNotice,
     failure,
+    onWriteRefused: (original, cause) => {
+      saveRead.verify(original);
+      setError(fileAccessErrorMessage(cause));
+      onAccessChanged?.();
+    },
     listing: { directory, load, lifetime },
   });
   const { navigationPrompt } = useFileDraftNavigation(dirty, saving.pending);
@@ -242,7 +241,7 @@ export function FileWorkspace({
         const blob = await reads.image(file.path);
         if (revision === previewRevision.current) {
           markRuntimeReady();
-          setLargeImage(blob.slice(0, blob.size, mime));
+          image.setLargeImage(blob.slice(0, blob.size, mime));
         }
         return;
       }
@@ -279,7 +278,7 @@ export function FileWorkspace({
   };
   const download = useFileDownload({
     read: reads.download,
-    run,
+    run: (action) => run(action, true),
     markRuntimeReady,
     setNotice,
     setError,
@@ -308,10 +307,7 @@ export function FileWorkspace({
       const parent = path.split('/').slice(0, -1).join('/');
       if (folder) {
         setDirectory(parent);
-        setDirectories(
-          (current) =>
-            new Map([...current].filter(([k]) => k !== path && !k.startsWith(`${path}/`))),
-        );
+        removeDirectory(path);
       }
       setNotice('Deleted.');
       await load(parent, signal);
@@ -360,12 +356,13 @@ export function FileWorkspace({
         setNotice(`${files.length} file${files.length === 1 ? '' : 's'} uploaded.`);
     });
   };
-  if (!active && !saving.retainEditor)
+  const hideRefusedDraft = saveRead.conceal || (saving.writeRefused && !saveRead.readOnly);
+  if (hideRefusedDraft || (!active && !saving.retainEditor))
     return (
-      <>
-        {navigationPrompt}
-        <AsyncStatus kind="loading" message="Checking file access. Your unsaved changes are kept." />
-      </>
+      <FileDraftAccessPending
+        navigationPrompt={navigationPrompt}
+        retry={active ? saveRead.retry : undefined}
+      />
     );
   return (
     <FileExplorerFrame
@@ -374,11 +371,7 @@ export function FileWorkspace({
       embedded={embedded}
       busy={busy}
       onClose={() => guardDraft(onClose)}
-      expanded={
-        active && imageView === 'expanded' && selected && imageSource
-          ? { title: selected.name, source: imageSource, onClose: closeImage }
-          : undefined
-      }
+      expanded={active ? image.expanded : undefined}
     >
       {navigationPrompt}
       <FileRoots directory={knownDirectory} />
@@ -474,9 +467,9 @@ export function FileWorkspace({
           loading={reading}
           busy={busy}
           readOnly={blocked}
-          imageSource={imageSource}
-          focusExpandImage={!panel && imageView === 'returned'}
-          onExpandImage={() => setImageView('expanded')}
+          imageSource={image.source}
+          focusExpandImage={!panel && image.returned}
+          onExpandImage={image.expand}
           onDraft={setDraft}
           onSave={saving.save}
           hiddenEditor={!readActive}

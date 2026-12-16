@@ -10,6 +10,7 @@ import { observedAccess } from '../auth/accessPolicy';
 import { parseRoute, type AppRouter } from '../routing/routes';
 import { useQuerySession } from '../data/queryIdentity';
 import { usePageFocused } from '../data/pageFocus';
+import { useFileSaveOwner } from '../data/agentFiles/save';
 import { useFileDownloadNotice } from './useFileDownloadNotice';
 
 /** Keep personal routing and retained origin data inside the same access boundary. */
@@ -36,6 +37,16 @@ export function useConsoleAgentAccess(
   const denied = gate.state === 'forbidden' || gate.reason === 'missing';
   const identityUncertain = useIdentityUncertain();
   const mayRedirect = visible && !identityUncertain;
+  const clearAgentSaves = useFileSaveOwner()?.clearAgent;
+  useEffect(() => {
+    if (
+      agentId !== undefined &&
+      agentAccess.state.status === 'error' &&
+      !agentAccess.state.transient
+    )
+      clearAgentSaves?.(agentId);
+  }, [agentAccess.state, agentId, clearAgentSaves]);
+
   useEffect(() => {
     if (import.meta.env.VITE_DENIED_AGENT_HOME_ENABLED !== 'true' || !mayRedirect || !denied)
       return;
@@ -69,7 +80,6 @@ export function useConsoleAgentAccess(
   });
   if (opening.scope !== downloadScope)
     setOpening({ scope: downloadScope, retained: agentAccess.personalReady });
-  const accessUncertain = !visible || identityUncertain || agentAccess.personalReadOnly;
   useEffect(() => {
     if (
       agentId !== undefined &&
@@ -83,6 +93,15 @@ export function useConsoleAgentAccess(
     agentAccess.state.status === 'ready' && agentAccess.state.value.detail.access === 'shared'
       ? agentAccess.state.value.detail
       : undefined;
+  const [previousSharedScope, setPreviousSharedScope] = useState<typeof downloadScope>();
+  const checking =
+    agentAccess.state.status === 'loading' ||
+    (agentAccess.state.status === 'error' && agentAccess.state.transient === true);
+  const sharedPanel = shared !== undefined || (checking && previousSharedScope === downloadScope);
+  const sharedScope = sharedPanel ? downloadScope : undefined;
+  if (sharedScope !== previousSharedScope) setPreviousSharedScope(sharedScope);
+  const accessUncertain =
+    !visible || identityUncertain || agentAccess.personalReadOnly || (!shared && sharedPanel);
   const personalAgentId =
     client.resourceViews === undefined || agentAccess.personalReady ? agentId : undefined;
   const detail = agentAccess.state.status === 'ready' ? agentAccess.state.value.detail : undefined;
@@ -133,6 +152,7 @@ export function useConsoleAgentAccess(
       agentAccess.personalReadOnly &&
       agentAccess.state.status === 'loading',
     shared,
+    sharedPanel,
     personalAgentId,
     fileDownload,
     selectedAgent: agentId,
