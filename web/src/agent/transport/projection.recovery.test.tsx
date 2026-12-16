@@ -121,9 +121,7 @@ it.each(terminals)('retains partial output and finite diagnostics after %s', (ty
   expect(state.liveGapRuns?.has('1')).not.toBe(true);
   expect(state.messages[0]?.content).toBe('Visible partial reply');
   expect(state.recovery.filter((notice) => notice.clearsOn)).toHaveLength(0);
-  expect(state.recovery.filter((notice) => notice.title === 'Reply incomplete')).toHaveLength(
-    1,
-  );
+  expect(state.recovery.filter((notice) => notice.title === 'Reply incomplete')).toHaveLength(1);
   expect(state.recovery).toContainEqual(
     expect.objectContaining({ title: 'Incomplete conversation history' }),
   );
@@ -165,9 +163,7 @@ it.each(terminals)('reconciles terminal %s snapshots without losing partial outp
   expect(state.liveGapRuns?.has('1')).not.toBe(true);
   expect(state.messages[0]?.content).toBe('Visible partial reply');
   expect(state.recovery.filter((notice) => notice.clearsOn)).toHaveLength(0);
-  expect(state.recovery.filter((notice) => notice.title === 'Reply incomplete')).toHaveLength(
-    1,
-  );
+  expect(state.recovery.filter((notice) => notice.title === 'Reply incomplete')).toHaveLength(1);
   const view = render(<MessageStream conversation={state} onApproval={vi.fn()} />);
   expect(view.getByText('Visible partial reply')).toBeVisible();
   expect(view.getByText('Reply incomplete')).toBeVisible();

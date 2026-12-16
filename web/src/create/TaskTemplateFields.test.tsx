@@ -347,40 +347,37 @@ describe.each([
     fields: { language: 'JavaScript', behavior: codeBehavior },
     legacy: `Write a JavaScript script that ${codeBehavior}.`,
   },
-] as const)(
-  '$name before template support settles',
-  ({ id, name, values, fields, legacy }) => {
-    it.each([true, false])(
-      'keeps the saved v1 preview and request when v2 support resolves to %s',
-      async (supportsV2) => {
-        let finishDiscovery!: (supported: boolean) => void;
-        const { create } = setup({
-          readTaskTemplateV2Support: () =>
-            new Promise<boolean>((resolve) => {
-              finishDiscovery = resolve;
-            }),
-        });
-        await ready();
-        selectTaskTemplate(name);
-        for (const [label, value] of values) fill(label, value);
-        const preview = screen.getByRole('region', { name: 'Task preview · read-only' });
-        const start = screen.getByRole('button', { name: 'Start task' });
-        expect(preview.textContent).toBe(legacy);
-        expect(start).toBeEnabled();
-        const savedDraft = JSON.parse(sessionStorage.getItem(taskDraftStorageKey('owner'))!);
+] as const)('$name before template support settles', ({ id, name, values, fields, legacy }) => {
+  it.each([true, false])(
+    'keeps the saved v1 preview and request when v2 support resolves to %s',
+    async (supportsV2) => {
+      let finishDiscovery!: (supported: boolean) => void;
+      const { create } = setup({
+        readTaskTemplateV2Support: () =>
+          new Promise<boolean>((resolve) => {
+            finishDiscovery = resolve;
+          }),
+      });
+      await ready();
+      selectTaskTemplate(name);
+      for (const [label, value] of values) fill(label, value);
+      const preview = screen.getByRole('region', { name: 'Task preview · read-only' });
+      const start = screen.getByRole('button', { name: 'Start task' });
+      expect(preview.textContent).toBe(legacy);
+      expect(start).toBeEnabled();
+      const savedDraft = JSON.parse(sessionStorage.getItem(taskDraftStorageKey('owner'))!);
 
-        await act(async () => finishDiscovery(supportsV2));
-        expect(preview.textContent).toBe(legacy);
-        expect(start).toBeEnabled();
-        fireEvent.click(start);
-        await waitFor(() => expect(create).toHaveBeenCalledOnce());
-        expect(create.mock.calls[0]![0]).toMatchObject({
-          initial_message: legacy,
-          template: { id, version: 1, fields },
-        });
-        expect(create.mock.calls[0]![1].idempotencyKey).toBe(savedDraft.revision);
-        expect(JSON.parse(sessionStorage.getItem(taskDraftStorageKey('owner'))!)).toEqual(savedDraft);
-      },
-    );
-  },
-);
+      await act(async () => finishDiscovery(supportsV2));
+      expect(preview.textContent).toBe(legacy);
+      expect(start).toBeEnabled();
+      fireEvent.click(start);
+      await waitFor(() => expect(create).toHaveBeenCalledOnce());
+      expect(create.mock.calls[0]![0]).toMatchObject({
+        initial_message: legacy,
+        template: { id, version: 1, fields },
+      });
+      expect(create.mock.calls[0]![1].idempotencyKey).toBe(savedDraft.revision);
+      expect(JSON.parse(sessionStorage.getItem(taskDraftStorageKey('owner'))!)).toEqual(savedDraft);
+    },
+  );
+});
