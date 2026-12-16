@@ -2,7 +2,7 @@ import { ApiError } from '@cma/client';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeAll, expect, it, vi } from 'vitest';
-import { fileBase64, type AgentFilesClient } from './api/agentFiles';
+import { AgentFileError, fileBase64, type AgentFilesClient } from './api/agentFiles';
 import { AuthContextProvider, useAuthenticatedSubject } from './auth/context';
 import type { AuthProvider, AuthState } from './auth/types';
 import { QueryIdentityProvider, ReadRuntimeProvider } from './data/QueryIdentityProvider';
@@ -22,6 +22,8 @@ it.each([
   { sharing: 'shared', outcome: 'withdrawn' },
   { sharing: 'shared', outcome: 'withdrawing file access' },
   { sharing: 'shared', outcome: 'downgraded to read only' },
+  { sharing: 'shared', outcome: 'read allowed after the write is refused' },
+  { sharing: 'shared', outcome: 'read refused after the write is refused' },
   { sharing: 'shared', outcome: 'replaced by another account' },
 ] as const)(
   'holds an admitted Files save until $sharing Agent access is $outcome',
@@ -38,15 +40,17 @@ it.each([
     const list = vi.fn<AgentFilesClient['list']>(async () => [
       { path: filename, name: filename, kind: 'file', size_bytes: 5, hidden: false },
     ]);
+    const original = {
+      path: filename,
+      size_bytes: 5,
+      sha256: 'a'.repeat(64),
+      content_base64: fileBase64(new TextEncoder().encode('hello')),
+    };
+    const read = vi.fn<AgentFilesClient['read']>().mockResolvedValue(original);
     const f = consoleDraftFixture({
       files: {
         list,
-        read: async () => ({
-          path: filename,
-          size_bytes: 5,
-          sha256: 'a'.repeat(64),
-          content_base64: fileBase64(new TextEncoder().encode('hello')),
-        }),
+        read,
         download: vi.fn(),
         write,
         remove: vi.fn(),
@@ -133,6 +137,42 @@ it.each([
     expect(reloadBlocked()).toBe(true);
     expect(list).toHaveBeenCalledTimes(listsBeforeRenewal);
 
+    if (
+      outcome === 'read allowed after the write is refused' ||
+      outcome === 'read refused after the write is refused'
+    ) {
+      const verification = deferred<typeof original>();
+      read.mockReturnValueOnce(verification.promise);
+      await act(async () =>
+        receipt.reject(new AgentFileError('Could not edit the file.', 403, 'resource_forbidden')),
+      );
+      expect(reloadBlocked()).toBe(true);
+      expect(read).toHaveBeenCalledOnce();
+      expect(screen.queryByRole('textbox', { name: `Contents of ${filename}` })).toBeNull();
+      await act(async () =>
+        proof.resolve({ ...grant, capabilities: ['view_details', 'view_history', 'view_files'] }),
+      );
+      await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+      expect(reloadBlocked()).toBe(true);
+      expect(screen.queryByRole('textbox', { name: `Contents of ${filename}` })).toBeNull();
+
+      if (outcome === 'read allowed after the write is refused') {
+        await act(async () => verification.resolve(original));
+        const draft = await screen.findByRole('textbox', { name: `Contents of ${filename}` });
+        expect(draft).toHaveValue('saved edit');
+        expect(draft).toHaveAttribute('readonly');
+        expect(reloadBlocked()).toBe(true);
+      } else {
+        await act(async () =>
+          verification.reject(
+            new AgentFileError('Could not read the file.', 403, 'resource_forbidden'),
+          ),
+        );
+        expect(screen.queryByRole('textbox', { name: `Contents of ${filename}` })).toBeNull();
+        expect(reloadBlocked()).toBe(false);
+      }
+      return;
+    }
     if (outcome !== 'renewed') {
       await act(async () => {
         if (outcome === 'withdrawn') proof.reject(new ApiError(403, 'Access withdrawn'));

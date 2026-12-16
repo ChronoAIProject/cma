@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
 import { unavailableClient } from '../../api/client';
-import { fileBase64, type AgentFilesClient } from '../../api/agentFiles';
+import { AgentFileError, fileBase64, type AgentFilesClient } from '../../api/agentFiles';
 import { AgentSidePanel } from '../AgentSidePanel';
 import { available, environment } from '../AgentSidePanel.availability.fixture';
 import { deferred } from '../../data/testing/deferred.test-support';
@@ -187,6 +187,28 @@ it('ends the save warning on receipt and discards a listing superseded by a dele
     ]),
   );
   expect(screen.queryByRole('button', { name: 'draft.txt' })).toBeNull();
+});
+
+it.each([
+  [404, 'file_not_found'],
+  [409, 'file_conflict'],
+  [413, 'file_too_large'],
+  [429, 'rate_limited'],
+  [503, 'file_unavailable'],
+] as const)('keeps the draft and leave warning after a save returns %i', async (status, code) => {
+  const { files } = fixture();
+  const problem = 'The file could not be saved.';
+  const write = vi
+    .mocked(files.write)
+    .mockRejectedValueOnce(new AgentFileError(problem, status, code));
+  await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
+  const draft = await screen.findByRole('textbox', { name: 'Contents of draft.txt' });
+  fireEvent.change(draft, { target: { value: 'unsaved edit' } });
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await screen.findByText(problem, { exact: true });
+  expect(draft).toHaveValue('unsaved edit');
+  expect(fireEvent(window, new Event('beforeunload', { cancelable: true }))).toBe(false);
+  expect(write).toHaveBeenCalledOnce();
 });
 
 it('cancels an admitted save when the renewed runtime explicitly removes write access', async () => {

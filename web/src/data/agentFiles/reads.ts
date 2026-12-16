@@ -95,8 +95,8 @@ export function useAgentFileReads(
         read(signal ? 'directory' : 'standalone-directory', path, signal, (scoped) =>
           api.list(agentId, path, { signal: scoped }),
         ),
-      content: (path: string) =>
-        read('preview', path, undefined, (scoped) => api.read(agentId, path, { signal: scoped })),
+      content: (path: string, signal?: AbortSignal) =>
+        read('preview', path, signal, (scoped) => api.read(agentId, path, { signal: scoped })),
       image: (path: string) =>
         read('preview', path, undefined, (scoped) =>
           api.download(agentId, path, { signal: scoped }),

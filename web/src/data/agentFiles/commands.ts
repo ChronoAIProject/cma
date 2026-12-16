@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { fileBase64, type AgentFileContent, type AgentFilesClient } from '../../api/agentFiles';
 import { useCommand, useConcurrentCommands } from '../command';
 
@@ -18,11 +18,14 @@ export function useAgentFileCommand() {
   });
 }
 
-export function useAgentFileSaveCommand() {
+export function useAgentFileSaveCommand(writeRevoked: boolean) {
   const start = useConcurrentCommands(undefined, { finishAdmittedOnReadRefresh: true });
   const active = useRef<{ cancel: () => void }>(undefined);
   const [isPending, setPending] = useState(false);
   const cancel = useCallback(() => active.current?.cancel(), []);
+  useLayoutEffect(() => {
+    if (writeRevoked) cancel();
+  }, [writeRevoked, cancel]);
   const run = async (action: FileCommand['action']) => {
     const attempt = start(action);
     active.current = attempt;

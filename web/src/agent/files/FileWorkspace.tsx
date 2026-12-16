@@ -4,7 +4,6 @@ import {
   useAgentFileCommand,
   useAgentFileSaveCommand,
 } from '../../data/agentFiles/commands';
-import { AsyncStatus } from '../../ui/AsyncStatus';
 import { restoreOpenerFocus } from '../../ui/focus';
 import { useAgentFileReadProgress, type useAgentFileReads } from '../../data/agentFiles/reads';
 import type { FileExplorerProps } from './FileExplorer';
@@ -14,14 +13,14 @@ import { FileRoots } from './FilePaths';
 import { absoluteFilePath } from './filePath';
 import { homeFilePath } from '../fileChanges';
 import { ChangedFiles } from './ChangedFiles';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   PREVIEW_BYTES,
   type AgentFileContent,
   type AgentFileEntry,
   type AgentFileError,
 } from '../../api/agentFiles';
-import { useFileAccessState } from './fileAccessState';
+import { fileAccessErrorMessage, isAccessDeniedError, useFileAccessState } from './fileAccessState';
 import { fileNameIssue } from './FileCreateForm';
 import { FileExplorerControls } from './FileExplorerControls';
 import {
@@ -40,6 +39,8 @@ import { useInitialFileListing } from './useInitialFileListing';
 import { useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
 import { useFileDraftNavigation } from './useFileDraftNavigation';
+import { FileDraftAccessPending } from './FileDraftAccessPending';
+import { useFileSaveReadAccess } from './useFileSaveReadAccess';
 import './AgentFiles.css';
 
 export function FileWorkspace({
@@ -87,7 +88,7 @@ export function FileWorkspace({
   const [imageView, setImageView] = useState<'inline' | 'expanded' | 'returned'>('inline');
   const [draft, setDraft] = useState<string>();
   const command = useAgentFileCommand();
-  const saveCommand = useAgentFileSaveCommand();
+  const saveCommand = useAgentFileSaveCommand(writeRevoked);
   const busy = command.isPending || saveCommand.isPending;
   const downloading = command.isPending && command.input?.download === true;
   const { recovery, dismissRecovery, upload } = useFileUpload(client, agentId, viewerId);
@@ -102,9 +103,6 @@ export function FileWorkspace({
   >();
   const lifetime = useRef<AbortController | undefined>(undefined);
   const cancelSave = saveCommand.cancel;
-  useLayoutEffect(() => {
-    if (writeRevoked) cancelSave();
-  }, [writeRevoked, cancelSave]);
   const previewRevision = useRef(0);
   const cancelInitialListing = useCallback(() => reads.cancel('standalone-directory'), [reads]);
   const cancelPreview = useCallback(() => {
@@ -145,7 +143,7 @@ export function FileWorkspace({
     error,
     renameRefreshPath,
     blockReason,
-    blocked,
+    blocked: accessBlocked,
     setError,
     markRuntimeReady,
     markListingSuccess,
@@ -156,6 +154,8 @@ export function FileWorkspace({
     onDenied: handleDenied,
     onRuntimeUnavailable: dismissInteractive,
   });
+  const saveRead = useFileSaveReadAccess({ active, content, reads, onReadDenied: failure });
+  const blocked = accessBlocked || saveRead.readOnly;
   const canWrite = active && !blocked;
   const writeAllowed = useRef(canWrite);
   useFileDeletePermission(canWrite, writeAllowed, confirm?.kind, setConfirm);
@@ -240,7 +240,11 @@ export function FileWorkspace({
       if (kind === 'save') await saveCommand.run(action);
       else await command.run({ action, lifetime: signal, download: kind === 'download' });
     } catch (cause) {
-      if (kind === 'save' || !signal.aborted) failure(cause, kind === 'download');
+      if (kind === 'save' && content && isAccessDeniedError(cause)) {
+        saveRead.verify(content);
+        setError(fileAccessErrorMessage(cause));
+        onAccessChanged?.();
+      } else if (kind === 'save' || !signal.aborted) failure(cause, kind === 'download');
     } finally {
       mutation.current = false;
     }
@@ -341,14 +345,11 @@ export function FileWorkspace({
         setNotice(`${files.length} file${files.length === 1 ? '' : 's'} uploaded.`);
     });
   };
-  if (!active && (!concealed || draft === undefined))
+  if (saveRead.conceal || (!active && (!concealed || draft === undefined)))
     return (
       <>
         {navigationPrompt}
-        <AsyncStatus
-          kind="loading"
-          message="Checking file access. Your unsaved changes are kept."
-        />
+        <FileDraftAccessPending retry={active ? saveRead.retry : undefined} />
       </>
     );
   return (
