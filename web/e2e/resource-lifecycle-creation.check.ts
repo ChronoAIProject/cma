@@ -105,7 +105,8 @@ for (const viewport of lifecycleViewports) {
     // This action has a real parent and a modal; global New agent is a page.
     await page.goto(`/sandboxes/${boundary.sandbox.id}`);
     await page.getByRole('tab', { name: 'Machine', exact: true }).click();
-    const open = page.getByRole('button', { name: 'New workspace', exact: true });
+    const workspaces = page.getByRole('region', { name: 'Workspaces', exact: true });
+    const open = workspaces.getByRole('button', { name: 'Add workspace', exact: true });
     await open.click();
     const dialog = page.getByRole('dialog', { name: 'New workspace', exact: true });
     await expect(dialog.locator('.modal__body')).toBeVisible();
