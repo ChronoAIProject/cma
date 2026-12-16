@@ -91,17 +91,15 @@ export function PreparationView({
             playback={{ scope, enabled: model.animate && Boolean(viewerId) }}
           />
         </span>
-        <div>
-          <h2>
-            {open && hasProgress ? (
-              model.headline
-            ) : (
-              <AsyncStatus as="span" live="polite">
-                {model.headline}
-              </AsyncStatus>
-            )}
-          </h2>
-        </div>
+        {open && hasProgress ? (
+          <div>
+            <h2>{model.headline}</h2>
+          </div>
+        ) : (
+          <AsyncStatus live="polite">
+            <h2>{model.headline}</h2>
+          </AsyncStatus>
+        )}
       </div>
       {model.error ? (
         <p className="preparation__error" role="alert">
