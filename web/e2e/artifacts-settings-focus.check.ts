@@ -202,7 +202,7 @@ test('LOCAL Platform settings retry keeps loading and recovered controls in keyb
   await page.goto('/operations?tab=settings&section=service-configuration');
   const settings = page.getByRole('region', { name: 'Platform settings' });
   const heading = settings.getByRole('heading', {
-    name: 'Service configuration and spend',
+    name: 'Service Configuration and Spend',
     exact: true,
   });
   const loading = settings.getByRole('status', { name: 'Loading settings' });
@@ -222,7 +222,7 @@ test('LOCAL Platform settings retry keeps loading and recovered controls in keyb
     await expectKeyboardFocus(heading);
     await page.keyboard.press('Tab');
     await expectKeyboardFocus(
-      attempt === 2 ? retry : settings.getByRole('link', { name: 'Spend controls', exact: true }),
+      attempt === 2 ? retry : settings.getByRole('link', { name: 'Spend Controls', exact: true }),
     );
   }
   await expect(
