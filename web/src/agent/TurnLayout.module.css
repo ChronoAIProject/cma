@@ -204,7 +204,7 @@
 
 @container agent-conversation (max-width: 16rem) {
   @media (max-height: 440px) {
-    [data-active-conversation]:has(.activity) .activePhase[data-tone='active'] {
+    .conversation:has(.activity) .activePhase[data-tone='active'] {
       display: none;
     }
   }
