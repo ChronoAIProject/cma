@@ -51,6 +51,7 @@ interface RiskConfirmationProps {
   /** Current command state, announced politely and held in the dialog. */
   readonly status?: string;
   readonly reserveStatusSpace?: boolean;
+  readonly getReturnFocus?: () => HTMLElement | null;
 }
 
 export function RiskConfirmation({
@@ -70,6 +71,7 @@ export function RiskConfirmation({
   failure,
   status,
   reserveStatusSpace = false,
+  getReturnFocus,
 }: RiskConfirmationProps) {
   const [acknowledged, setAcknowledged] = useState(false);
   const unavailable = busy || confirmDisabled || !acknowledged;
@@ -105,9 +107,14 @@ export function RiskConfirmation({
       title={title}
       placement={actionEmphasis === 'cancel' ? 'risk risk--retain' : 'risk'}
       dismissible={dismissible}
+      getReturnFocus={getReturnFocus}
       onClose={close}
       footer={
-        <div className="risk__actions">
+        <div
+          className={
+            actionEmphasis === 'cancel' ? `risk__actions ${styles.retainActions}` : 'risk__actions'
+          }
+        >
           <Button
             variant={actionEmphasis === 'cancel' ? 'primary' : 'outline'}
             placement="risk__cancel"

@@ -71,7 +71,9 @@ for (const outcome of [
     const releaseResource = heldResponse();
     const confirm = page.getByRole('dialog', { name: 'Delete Sandbox', exact: true });
     const progress = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
-    const progressChecking = progress.getByText('Checking your sign-in...', { exact: true });
+    const progressChecking = progress
+      .getByRole('region', { name: 'Deletion status' })
+      .getByText('Checking your sign-in...', { exact: true });
     const submit = confirm.getByRole('button', { name: 'Request deletion' });
     const acknowledge = confirm.getByRole('checkbox');
     const checking = confirm.getByText('Checking your sign-in...', { exact: true });

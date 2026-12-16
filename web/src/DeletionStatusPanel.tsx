@@ -4,9 +4,11 @@ import { routePath } from './routing/routes';
 import { ProvisioningProgress } from './sandbox/ProvisioningProgress';
 import { LiveActivity } from './sandbox/LiveActivity';
 import { activityEntries } from './sandbox/activity';
+import { AsyncStatus } from './ui/AsyncStatus';
 import { Button, PressButton } from './ui/Button';
 import { IconCheckOutline16, IconCopyOutline16, IconWarningOutline16 } from './ui/icons';
 import './DeletionPresentation.css';
+import styles from './DeletionStatusPanel.module.css';
 import {
   blockedBeforeDelete,
   deleteMayHaveBeenSent,
@@ -114,6 +116,7 @@ export function DeletionStatusPanel({
   observation,
   complete = observation?.complete === true,
   sending,
+  checkingSignIn = false,
   readError,
   commandError,
 }: {
@@ -122,6 +125,7 @@ export function DeletionStatusPanel({
   readonly needsVerification?: boolean;
   readonly complete?: boolean;
   readonly sending: boolean;
+  readonly checkingSignIn?: boolean;
   readonly readError?: string;
   readonly commandError?: string;
 }) {
@@ -158,9 +162,20 @@ export function DeletionStatusPanel({
                         : 'Request unconfirmed';
   return (
     <section className="deletion-status" aria-label="Deletion status">
-      <span className="deletion-status__badge" data-complete={complete}>
+      <span
+        className={
+          sending || checkingSignIn
+            ? `deletion-status__badge ${styles.pendingBadge}`
+            : 'deletion-status__badge'
+        }
+        data-complete={complete}
+      >
         {complete ? <IconCheckOutline16 /> : <IconWarningOutline16 />}
-        {state}
+        {checkingSignIn ? (
+          <AsyncStatus as="span" kind="refresh" message="Checking your sign-in..." />
+        ) : (
+          state
+        )}
       </span>
       <p role="status">
         {complete

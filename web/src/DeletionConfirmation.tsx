@@ -12,6 +12,7 @@ export function DeletionConfirmation({
   checkingSignIn = false,
   readError,
   commandError,
+  getReturnFocus,
   onCancel,
   onConfirm,
 }: {
@@ -23,6 +24,7 @@ export function DeletionConfirmation({
   readonly checkingSignIn?: boolean;
   readonly readError: string | undefined;
   readonly commandError: string | undefined;
+  readonly getReturnFocus?: () => HTMLElement | null;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }) {
@@ -31,7 +33,10 @@ export function DeletionConfirmation({
     <RiskConfirmation
       open
       reserveStatusSpace
-      preserveConfirmFocus={action.kind === 'delete_agent'}
+      getReturnFocus={getReturnFocus}
+      preserveConfirmFocus={
+        action.kind === 'delete_agent' || (action.kind === 'delete_sandbox' && !enabled)
+      }
       title={`Delete ${target}`}
       description={
         <DeletionImpactSummary

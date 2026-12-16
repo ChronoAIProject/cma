@@ -39,7 +39,6 @@ import {
 } from './DeletionStatusPanel';
 import { deletionCommandError, deletionDisplayName } from './deletionDisplayName';
 import { useSessionReadSignal } from './auth/context';
-import { AsyncStatus } from './ui/AsyncStatus';
 import { useDeletionObservation } from './useDeletionObservation';
 
 export function DeletionDialog({
@@ -424,6 +423,7 @@ export function DeletionDialog({
         observation={observation}
         enabled={enabled && !sending && (!sessionSignal || observationScope === scope)}
         checkingSignIn={checkingSignIn}
+        getReturnFocus={getReturnFocus}
         readError={readError}
         commandError={commandError}
         onCancel={close}
@@ -477,13 +477,13 @@ export function DeletionDialog({
         />
       }
     >
-      {checkingSignIn && <AsyncStatus kind="refresh" message="Checking your sign-in..." />}
       <DeletionStatusPanel
         request={request}
         needsVerification={needsVerification}
         observation={observation}
         complete={complete}
         sending={sending}
+        checkingSignIn={checkingSignIn}
         commandError={commandError}
         readError={readError}
       />

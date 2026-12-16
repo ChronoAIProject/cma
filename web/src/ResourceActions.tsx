@@ -279,7 +279,11 @@ export function useResourceActions(
       getReturnFocus: deletionReturnFocus(),
     });
   };
-  const select = (action: TreeAction, eligibility?: AbortSignal) => {
+  const select = (
+    action: TreeAction,
+    eligibility?: AbortSignal,
+    getReturnFocus?: () => HTMLElement | null,
+  ) => {
     if (!authorized) return;
     if (action.kind === 'new_agent' || action.kind === 'new_workspace') {
       onCreate?.(action);
@@ -305,7 +309,7 @@ export function useResourceActions(
       setError(undefined);
       const same = findReceipt(action);
       if (!same?.accepted && !deleteAllowed(action)) return;
-      if (same) return reopenDeletion(same);
+      if (same) return reopenDeletion(same, getReturnFocus);
       setDeletion(
         retained === undefined || retained.accepted || retained.stop?.phase === 'blocked'
           ? {
@@ -316,8 +320,9 @@ export function useResourceActions(
               },
               restored: false,
               owner: viewerId,
+              getReturnFocus,
             }
-          : { request: retained, restored: true, owner: viewerId },
+          : { request: retained, restored: true, owner: viewerId, getReturnFocus },
       );
     } else if (action.kind === 'revive_sandbox') {
       if (eligibility?.aborted) return;

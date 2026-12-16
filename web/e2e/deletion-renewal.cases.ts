@@ -52,10 +52,10 @@ async function openDeletion(
   });
   await expect(async () => {
     if (await page.getByRole('menu').isVisible()) await page.keyboard.press('Escape');
-    await more.click({ timeout: 800 });
+    await more.press('Enter', { timeout: 800 });
     await expect(remove).toBeEnabled({ timeout: 500 });
   }).toPass({ timeout: 5000 });
-  await remove.click();
+  await remove.press('Enter');
   const dialog = page.getByRole('dialog', {
     name: target === 'agent' ? 'Delete Agent' : 'Delete Sandbox',
     exact: true,
@@ -66,16 +66,22 @@ async function openDeletion(
   });
   await dialog.getByRole('checkbox').check();
   await expect(confirm).toBeEnabled();
-  return { fixture, commands, confirm, stop, serverPath };
+  return { fixture, commands, dialog, confirm, more, stop, serverPath };
 }
 
-async function holdAccount(page: Page) {
+async function holdAccount(page: Page, result: 'success' | 'unavailable' = 'success') {
   const account = requestGate();
   await page.route(
     '**/auth/session',
     async (route) => {
       account.started.release();
       await account.release.ready;
+      if (result === 'unavailable') {
+        return route.fulfill({
+          status: 503,
+          json: { code: 'identity_unavailable', retryable: true },
+        });
+      }
       await route.fallback();
     },
     { times: 1 },
@@ -132,6 +138,66 @@ test('LOCAL deletion confirmation stays in place during sign-in renewal', async 
   }
 });
 
+for (const { width, height } of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+  { width: 320, height: 568 },
+]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL Sandbox deletion keeps keyboard focus through sign-in renewal at ${width} ${theme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ colorScheme: theme });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      const { commands, dialog, confirm, more } = await openDeletion(page, baseURL!, 'sandbox');
+      const checking = dialog.getByText('Checking your sign-in...', { exact: true });
+      await expect(dialog.getByText('Preview of known resources;', { exact: false })).toBeVisible();
+      await dialog.getByRole('checkbox').focus();
+      await page.keyboard.press('Tab');
+      await expect(dialog.getByRole('button', { name: 'Keep environment' })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(confirm).toBeFocused();
+      await paint(page);
+      if (width <= 390) {
+        const clearance = await confirm.evaluate((button) => {
+          const panel = button.closest('[role="dialog"]');
+          if (!panel) throw new Error('Confirmation button is outside the dialog');
+          return panel.getBoundingClientRect().bottom - button.getBoundingClientRect().bottom;
+        });
+        expect.soft(clearance).toBeGreaterThanOrEqual(4);
+      }
+
+      const failed = await holdAccount(page, 'unavailable');
+      try {
+        await foreground(page);
+        await failed.started.ready;
+        await expect(checking).toBeVisible();
+        await expect(confirm).toBeDisabled();
+        await expect.soft(confirm).toBeFocused({ timeout: 1000 });
+        const retry = await holdAccount(page);
+        try {
+          failed.release.release();
+          await retry.started.ready;
+          await expect(confirm).toBeDisabled();
+          await expect.soft(confirm).toBeFocused({ timeout: 1000 });
+        } finally {
+          retry.release.release();
+        }
+        await expect(confirm).toBeEnabled();
+        await expect.soft(confirm).toBeFocused({ timeout: 1000 });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toBeHidden();
+        await expect(more).toBeFocused();
+        expect(commands).toEqual([]);
+      } finally {
+        failed.release.release();
+      }
+    });
+  }
+}
+
 for (const target of ['agent', 'sandbox'] as const) {
   for (const input of ['Space', 'Enter', 'mouse', 'touch'] as const) {
     test(`LOCAL deletion renewal rejects a held ${input} press for ${target}`, async ({
@@ -149,7 +215,7 @@ for (const target of ['agent', 'sandbox'] as const) {
         await foreground(page);
         await account.started.ready;
         await expect(confirm).toBeDisabled();
-        if (target === 'agent') await expect(confirm).toBeFocused();
+        await expect(confirm).toBeFocused();
         const point = await center(confirm);
         if (input === 'Space' || input === 'Enter') await page.keyboard.down(input);
         else if (input === 'mouse') {
@@ -163,6 +229,7 @@ for (const target of ['agent', 'sandbox'] as const) {
         }
         account.release.release();
         await expect(confirm).toBeEnabled();
+        await expect(confirm).toBeFocused();
         if (input === 'Enter') await page.keyboard.down(input);
         if (input === 'Space' || input === 'Enter') await page.keyboard.up(input);
         else if (input === 'mouse') await page.mouse.up();
