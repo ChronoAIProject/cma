@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import userEvent from '@testing-library/user-event';
 import { accessRequests, type AgentAccessRequest } from './accessRequests';
@@ -6,9 +6,11 @@ import { AgentAccessRequests } from './AgentAccessRequests';
 import { connectionClient } from '../connections/client';
 
 const catalog = vi.hoisted(() => ({ listServices: vi.fn() }));
+const detailClient = vi.hoisted(() => ({ readAgent: vi.fn() }));
 vi.mock('../api/context', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/context')>()),
   useProfileViewsClient: () => ({ authoring: catalog }),
+  useCmaClient: () => detailClient,
 }));
 const request: AgentAccessRequest = {
   id: 'access-one',
@@ -36,14 +38,10 @@ afterEach(() => {
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
-function show() {
+function show(granted = ['chrono-llm-public', 'ornn-api']) {
+  detailClient.readAgent.mockResolvedValue({ id: request.agent_id, reach: granted });
   return render(
-    <AgentAccessRequests
-      agentId="agent-one"
-      owner="owner"
-      granted={['chrono-llm-public', 'ornn-api']}
-      enabled
-    />,
+    <AgentAccessRequests agentId="agent-one" owner="owner" granted={granted} enabled />,
   );
 }
 it('requires the owner to choose a repo-capable connection and replays the exact choice', async () => {
@@ -107,8 +105,16 @@ it('requires the owner to choose a repo-capable connection and replays the exact
       }),
     ),
   );
-  const first = show();
+  const first = show(['chrono-llm-public', 'ornn-api', 'api-github']);
   expect(await screen.findByText(/Shared workspace/)).toBeVisible();
+  const additions = await screen.findByRole('list', { name: 'Services to approve' });
+  expect(await within(additions).findByText('GitHub', { exact: true })).toBeVisible();
+  const disclosure = await screen.findByText('Already granted (2)');
+  expect(disclosure.closest('details')).not.toHaveAttribute('open');
+  await userEvent.click(disclosure);
+  const granted = within(screen.getByRole('list', { name: 'Already granted services' }));
+  expect(granted.queryByText('GitHub', { exact: true })).toBeNull();
+  await userEvent.click(disclosure);
   expect(screen.getByText('agent-two')).toBeVisible();
   expect(await screen.findByText(/Current applied connection · Profile access/)).toBeVisible();
   expect(await screen.findAllByText('GitHub account @repository-owner')).toHaveLength(2);

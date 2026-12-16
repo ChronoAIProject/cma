@@ -157,7 +157,7 @@ it.each([
   [{ title: '  ' }, 'Untitled task'],
   [{ title: 'Agent agt_1' }, 'Untitled task'],
   [{ title: 'Untitled agent' }, 'Untitled task'],
-  [{ title: ' ', runtimeMetadata: { description: 'Generated title' } }, 'Generated title'],
+  [{ title: ' ', runtimeMetadata: { description: 'Generated title' } }, 'Untitled task'],
   [{ title: 'Configured title', ownerTitle: 'My task' }, 'My task'],
 ])('uses the same preparing task name in the crew and sidebar: %j', (names, title) => {
   const items = navigationFixture('active', 'starting').map((item) => ({

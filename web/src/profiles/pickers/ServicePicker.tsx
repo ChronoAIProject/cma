@@ -23,6 +23,7 @@ export function ServicePicker({
   value,
   onChange,
   disabled,
+  excluded = [],
   fixed = [],
   optionalTools = false,
   granted = [],
@@ -37,6 +38,7 @@ export function ServicePicker({
   readonly disabled: boolean;
   readonly help?: string;
   readonly scopeHelp?: string;
+  readonly excluded?: readonly string[];
   readonly fixed?: readonly { readonly id: string; readonly reason: string }[];
   readonly optionalTools?: boolean;
   readonly granted?: readonly string[];
@@ -61,7 +63,7 @@ export function ServicePicker({
     return { kind, retry, retryAfterMs, message: 'Available tools could not be loaded.' };
   }, [services.error, optionalTools]);
   const unavailable = catalog === undefined || services.loading || error !== undefined;
-  const catalogEntries = services.data ?? [];
+  const catalogEntries = (services.data ?? []).filter(({ id }) => !excluded.includes(id));
   const { catalogIds, hasSearchableServices, matchCount, visibleEntries } = projectServicePicker({
     entries: optionalTools
       ? catalogEntries.map((entry) => ({
