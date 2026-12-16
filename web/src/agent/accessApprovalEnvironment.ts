@@ -4,7 +4,7 @@ import type { AgentSurfaceProps } from './AgentSurfaceProps';
 
 export interface AccessApprovalResume {
   readonly busy: boolean;
-  readonly run: (eligibility: AbortSignal) => void;
+  readonly run: () => void | (() => void);
 }
 
 export function accessApprovalEnvironment(
@@ -25,7 +25,7 @@ export function accessApprovalEnvironment(
     })
       ? {
           busy: Boolean(actionsBusy || busySandboxIds?.has(current.id)),
-          run: (signal) => onAgentAction({ kind: 'revive_sandbox', sandboxId: current.id }, signal),
+          run: () => onAgentAction({ kind: 'revive_sandbox', sandboxId: current.id }),
         }
       : undefined;
   return { sandboxStatus: current?.status, resume };

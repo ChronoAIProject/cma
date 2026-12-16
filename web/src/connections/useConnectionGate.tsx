@@ -147,6 +147,9 @@ export function useConnectionGate(
     run,
     checkAndRun,
     cancel,
+    cancelFor: (target: ConnectionTarget) => {
+      if (active.current?.target === target) cancel();
+    },
     dialog,
     pending: enabled && actionView !== undefined,
     error,

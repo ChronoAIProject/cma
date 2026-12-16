@@ -23,13 +23,13 @@ export function AccessApprovalSaved({
   readonly onClose: () => void;
   readonly getReturnFocus: () => HTMLElement | null;
 }) {
-  const [attempt, setAttempt] = useState<AbortController>();
-  const submitted = useRef<AbortController>(undefined);
+  const [attempt, setAttempt] = useState(false);
+  const cancelAttempt = useRef<() => void>(undefined);
   const eligible = !failure && sandboxStatus === 'paused' && resume !== undefined;
-  if (attempt && (!eligible || !resume.busy)) setAttempt(undefined);
-  useLayoutEffect(() => () => submitted.current?.abort(), [eligible]);
+  if (attempt && (!eligible || !resume.busy)) setAttempt(false);
+  useLayoutEffect(() => () => cancelAttempt.current?.(), [eligible]);
   useLayoutEffect(() => {
-    if (!attempt) submitted.current = undefined;
+    if (!attempt) cancelAttempt.current = undefined;
   }, [attempt]);
   const title = failure
     ? 'Access update failed'
@@ -83,15 +83,16 @@ export function AccessApprovalSaved({
           <PressButton
             variant="primary"
             size="responsive"
-            aria-disabled={attempt !== undefined || undefined}
-            busy={attempt !== undefined || undefined}
-            data-visible-pending={attempt !== undefined || undefined}
+            aria-disabled={attempt || undefined}
+            busy={attempt || undefined}
+            data-visible-pending={attempt || undefined}
             onPress={() => {
-              if (resume.busy || submitted.current) return;
-              const controller = new AbortController();
-              submitted.current = controller;
-              setAttempt(controller);
-              resume.run(controller.signal);
+              if (resume.busy || cancelAttempt.current) return;
+              const cancel = resume.run();
+              if (cancel) {
+                cancelAttempt.current = cancel;
+                setAttempt(true);
+              }
             }}
           >
             {attempt ? 'Resuming…' : 'Resume'}
