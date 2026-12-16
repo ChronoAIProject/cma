@@ -249,10 +249,19 @@ it.each(['inline', 'dialog'] as const)(
 it('one Connect all action verifies every service in sequence before continuing once', async () => {
   const { client, connected } = fixture();
   const ready = vi.fn();
-  render(<ConnectionWizard target={target} client={client} onReady={ready} />);
+  const description =
+    'CMA automatically continues opening your Sandbox once required connections are verified.';
+  render(
+    <ConnectionWizard target={target} client={client} onReady={ready} description={description} />,
+  );
   await flush();
+  expect(screen.getByText(description)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
   await flush();
+  expect(screen.getByText(description)).toBeVisible();
+  expect(
+    screen.queryByText('After authorizing, retry your original action.'),
+  ).not.toBeInTheDocument();
   expect(popup.location.href).toContain('api-github');
   expect(ready).not.toHaveBeenCalled();
   for (const service of services) {

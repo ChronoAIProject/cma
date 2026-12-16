@@ -102,7 +102,10 @@ export function ConnectionWizardView({
   resumeRequired,
   repositoryRepair: repositoryTarget,
 }: ViewProps) {
-  const description = resumeRequired ? undefined : verificationDescription;
+  const description =
+    resumeRequired && verificationDescription !== connectionCopy.retryAfterAuthorization
+      ? undefined
+      : verificationDescription;
   const formId = useId();
   const [scroll, setScroll] = useState<HTMLElement | null>(null);
   const [overflows, setOverflows] = useState(false);

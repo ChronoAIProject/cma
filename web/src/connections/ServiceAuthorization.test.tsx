@@ -12,6 +12,8 @@ vi.mock('../auth/serviceAuthorization', async (load) => ({
 const target = { type: 'sandbox', id: 'sandbox-a' } as const;
 const draftKey = taskDraftStorageKey('owner-a');
 const consentUrl = 'https://provider.example/approve';
+const automatic = 'Your requested action continues automatically after verification.';
+const retry = 'After authorizing, retry your original action.';
 
 function Draft({ submit }: { readonly submit: () => void }) {
   const connection = useConnectionGate();
@@ -101,8 +103,12 @@ it('preserves the draft when the authorization window is closed before consent l
         finish = resolve;
       }),
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Authorize required services' }));
+  const authorize = await screen.findByRole('button', { name: 'Authorize required services' });
+  expect(screen.getByText(automatic)).toBeVisible();
+  fireEvent.click(authorize);
   await waitFor(() => expect(finish).toBeTypeOf('function'));
+  expect(screen.getByText(retry)).toBeVisible();
+  expect(screen.queryByText(automatic)).not.toBeInTheDocument();
   popup.closed = true;
   await act(async () => finish(Response.json({ owner: 'owner-a', hosted_url: consentUrl })));
   expect(navigateToServiceAuthorization).not.toHaveBeenCalled();
@@ -157,6 +163,8 @@ it.each(['provider outage', 'blocked window'] as const)(
 
     fireEvent.click(await screen.findByRole('button', { name: 'Authorize required services' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Your draft is still here.');
+    expect(screen.getByText(retry)).toBeVisible();
+    expect(screen.queryByText(automatic)).not.toBeInTheDocument();
     connect();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument(), {
       timeout: 3500,

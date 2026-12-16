@@ -8,6 +8,7 @@ export const connectionCopy = {
     'CMA automatically continues opening your Sandbox once required connections are verified.',
   continueCreatingSandbox:
     'CMA automatically continues creating your Sandbox once required connections are verified.',
+  retryAfterAuthorization: 'After authorizing, retry your original action.',
   verifyAll: 'Verify connections',
   title: (name: string) => `Connect ${name}`,
   connect: 'Connect',

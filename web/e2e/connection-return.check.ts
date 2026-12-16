@@ -128,6 +128,78 @@ test('LOCAL Connect all reuses the returned popup and resumes the pending messag
   expect(boundary.unexpected).toEqual([]);
 });
 
+for (const scenario of ['authorization failure', 'blocked popup'] as const) {
+  test(`LOCAL separate authorization corrects continuation guidance on ${scenario}`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    const boundary = new LocalStartup();
+    let ready = true;
+    let authorizations = 0;
+    await boundary.route(page, baseURL!);
+    await page.route('**/api/v1/resource-access/agent/agt_contract', (route) =>
+      route.fulfill({
+        json: {
+          capabilities: ['view_details', 'view_history', 'interact'],
+          revalidate_at: null,
+          policy_revision: 1,
+        },
+      }),
+    );
+    await page.route('**/auth/connections/check', (route) =>
+      route.fulfill({
+        json: {
+          owner: 'local-owner',
+          ready,
+          checked_at: localTime,
+          service_authorization_recovery: true,
+          services: [
+            {
+              service: 'fixture-registry',
+              display_name: 'Example Skill Registry',
+              kind: 'nyxid',
+              state: ready ? 'satisfied' : 'missing',
+              connection_mode: 'hosted',
+            },
+          ],
+        },
+      }),
+    );
+    await page.route('**/auth/service-authorization/start', (route) => {
+      authorizations++;
+      return route.fulfill({ status: 503, json: { detail: 'Authorization unavailable' } });
+    });
+    if (scenario === 'blocked popup') await page.addInitScript(() => (window.open = () => null));
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
+    await page.addInitScript(() => localStorage.setItem('cma:appearance', 'light'));
+    await page.goto('/agents/agt_contract');
+    const input = page.getByRole('textbox', { name: 'Message', exact: true });
+    await input.fill('Keep my draft while I connect accounts');
+    const send = page.getByRole('button', { name: 'Send message', exact: true });
+    await expect(send).toBeEnabled();
+    ready = false;
+    await send.click();
+    const dialog = page.getByRole('dialog', { name: 'Connect your accounts' });
+    const automatic = dialog.getByText(
+      'Your requested action continues automatically after verification.',
+    );
+    await expect(automatic).toBeVisible();
+    await dialog.getByRole('button', { name: 'Authorize required services' }).click();
+    await expect(dialog.getByText('After authorizing, retry your original action.')).toBeInViewport(
+      { ratio: 1 },
+    );
+    await expect(automatic).toHaveCount(0);
+    await expect(dialog.getByRole('alert')).toContainText('Your draft is still here.');
+    if (scenario === 'blocked popup')
+      await page.screenshot({ path: info.outputPath('authorization-guidance-390.png') });
+    expect(authorizations).toBe(scenario === 'blocked popup' ? 0 : 1);
+    await dialog.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(input).toHaveValue('Keep my draft while I connect accounts');
+    expect(boundary.writes).toEqual([]);
+  });
+}
+
 for (const [width, height] of [
   [1440, 900],
   [390, 844],
