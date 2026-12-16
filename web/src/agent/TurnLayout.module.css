@@ -309,7 +309,6 @@
 
 .phase {
   min-inline-size: 0;
-  order: 1;
 }
 
 @container agent-conversation (max-width: 16rem) {

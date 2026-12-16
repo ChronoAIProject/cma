@@ -101,14 +101,6 @@ export function Thinking({
   return (
     <section className={`thinking ${timeline.turn}`} aria-label="What the agent is working through">
       <div className="thinking__key">
-        <span className={timeline.phase}>
-          <AsyncStatus as="span" live="polite">
-            {stopStatusText(stopPresentation, status === 'stopping') ?? label}
-          </AsyncStatus>
-          {stalled ? (
-            <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
-          ) : null}
-        </span>
         {showCheckStatus ? (
           <button
             type="button"
@@ -134,6 +126,14 @@ export function Thinking({
           View activity
         </button>
         <span aria-hidden="true">·</span>
+        <span className={timeline.phase}>
+          <AsyncStatus as="span" live="polite">
+            {stopStatusText(stopPresentation, status === 'stopping') ?? label}
+          </AsyncStatus>
+          {stalled ? (
+            <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
+          ) : null}
+        </span>
       </div>
       {open ? (
         <div id={bodyId} className={timeline.details}>
