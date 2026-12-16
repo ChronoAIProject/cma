@@ -483,7 +483,7 @@ export function ConsoleContent({
               managesTitle={consoleManagesTitle(route)}
               withdrawnTitle={access.taskUnavailable ? taskUnavailableTitle : undefined}
               fallback={openingPreparationFallback(
-                taskPreparation.operation,
+                taskPreparation.fallback,
                 { client, viewerId: user.id, authEpoch, visible },
                 taskPreparation.disclosure,
               )}

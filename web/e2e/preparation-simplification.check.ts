@@ -4,6 +4,57 @@ import { acceptedAt, preparationFixture, progressAt } from './preparation-simpli
 const original = '  Original request 中文\n' + 'Keep this exact line and its spacing.\n'.repeat(8);
 const followup = '  Separate follow-up 草稿\nNever send automatically  ';
 
+test('LOCAL desktop setup keeps the header, reading width and composer in place', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  const local = await preparationFixture(page, baseURL!);
+  await page.route('**/api/v1/agui/events?*', () => {});
+  await page.goto('/agent-manager');
+  await page
+    .getByRole('textbox', { name: 'Your task', exact: true })
+    .fill('Review the sample plan.');
+  await page.getByRole('button', { name: 'Start task', exact: true }).click();
+  const geometry = () =>
+    page.evaluate(() => {
+      const preparation = [...document.querySelectorAll('[data-preparation-frame]')].find(
+        (element) => element.getClientRects().length > 0,
+      );
+      const ready = document.querySelector('[data-active-conversation]');
+      const header = preparation?.querySelector('header') ?? ready?.querySelector('header');
+      const composer =
+        preparation?.querySelector('[data-preparation-composer]') ??
+        ready?.querySelector('.agent-composer__box');
+      const column =
+        preparation?.querySelector('[data-preparation-column]') ??
+        ready?.querySelector('.message-stream');
+      if (!header || !composer || !column) return null;
+      const bounds = header.getBoundingClientRect();
+      const reading = column.getBoundingClientRect();
+      const padding = getComputedStyle(column);
+      return {
+        header: [bounds.x, bounds.y, bounds.width, bounds.height],
+        composerTop: composer.getBoundingClientRect().y,
+        columnWidth:
+          reading.width - parseFloat(padding.paddingLeft) - parseFloat(padding.paddingRight),
+      };
+    });
+  await expect.poll(geometry).not.toBeNull();
+  const start = await geometry();
+  for (let ms = 250; ms <= 16_000; ms += 250) {
+    if (ms === 4_000) local.bind();
+    if (ms === 9_000) local.complete();
+    await page.clock.runFor(250);
+    expect(await geometry(), `Geometry at ${ms} ms`).toEqual(start);
+    if (await page.getByRole('textbox', { name: 'Message', exact: true }).isVisible()) break;
+  }
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeVisible();
+  await expect(page.getByText(/removes the environment and all Agents/)).toHaveCount(0);
+  expect(local.creates).toHaveLength(1);
+});
+
 for (const [width, theme] of [
   [1440, 'light'],
   [390, 'dark'],
@@ -31,6 +82,7 @@ for (const [width, theme] of [
         );
       });
     const minHeight = width === 390 ? 84 : 96;
+    const followupMinHeight = width === 390 ? minHeight : 72;
     const longText = 'One line of a synthetic draft.\n'.repeat(30);
 
     await expect.poll(taskHeight).toBe(minHeight);
@@ -77,7 +129,7 @@ for (const [width, theme] of [
     await task.fill('Start a sample task.');
     await expect.poll(taskHeight).toBe(minHeight);
     await page.getByRole('button', { name: 'Start task', exact: true }).click();
-    await expect.poll(() => height(draft)).toBe(minHeight);
+    await expect.poll(() => height(draft)).toBe(followupMinHeight);
     await draft.fill(longText);
     await expect.poll(() => height(draft)).toBe(240);
     await expect
@@ -92,7 +144,7 @@ for (const [width, theme] of [
     await draft.fill('');
     await expect.poll(() => height(draft)).toBe(80);
     await page.setViewportSize({ width, height: 900 });
-    await expect.poll(() => height(draft)).toBe(minHeight);
+    await expect.poll(() => height(draft)).toBe(followupMinHeight);
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
     expect(local.creates).toHaveLength(1);
     expect(local.boundary.writes).toEqual([]);

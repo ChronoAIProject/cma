@@ -55,6 +55,7 @@ export function TaskCreationStatus({
   draft,
   titleId,
   focusHeading,
+  framed,
   hasFollowUp,
   onDiscardWaiting,
 }: {
@@ -71,6 +72,7 @@ export function TaskCreationStatus({
   readonly draft?: PreparationDraftValue;
   readonly titleId?: string;
   readonly focusHeading?: boolean;
+  readonly framed?: boolean;
 }) {
   if (!intent) return null;
   const operation =
@@ -80,6 +82,7 @@ export function TaskCreationStatus({
       : undefined;
   return (
     <PreparationView
+      framed={framed}
       titleId={titleId}
       focusHeading={focusHeading}
       motion={motion && { ...motion, requestKey: intent.key, agentId: intent.agentId }}
