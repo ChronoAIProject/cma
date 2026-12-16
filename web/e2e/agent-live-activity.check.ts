@@ -1,0 +1,185 @@
+import { expect, test } from '@playwright/test';
+import { binding, cursor, LocalAgentV2 } from './agent-v2.fixture';
+import { emulateHidden, heldResponse } from './fe-auth-reads.fixture';
+
+const cases = [
+  'held history',
+  'history completes',
+  'tab return',
+  'history unavailable',
+  'turn ends',
+] as const;
+
+for (const scenario of cases) {
+  test(`LOCAL verified live activity with ${scenario}`, async ({ page, baseURL }) => {
+    const fixture = new LocalAgentV2();
+    const history = heldResponse();
+    const request = 'Recorded request while older activity loads';
+    const command = 'Check the synthetic fixture';
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    fixture.append({ type: 'message', role: 'user', content: request });
+    const snapshot = [...fixture.items];
+    const incarnation = 'a'.repeat(64);
+    const base = {
+      schema_version: 1,
+      agent_id: 'agt_contract',
+      incarnation,
+      through_cursor: cursor(snapshot.length),
+    };
+    let continuationReads = 0;
+    let latestHead = base.through_cursor;
+    let observedHead: string | undefined;
+    try {
+      await fixture.route(page, baseURL!);
+      await page.route('**/api/v2/agents/agt_contract/events/head', (route) => {
+        observedHead = latestHead;
+        return route.fulfill({
+          json: {
+            ...base,
+            through_cursor: latestHead,
+            object: 'cma.agent.event_head',
+            active_turn: snapshot[0],
+          },
+        });
+      });
+      await page.route('**/api/v1/agents/agt_contract/transcript', (route) =>
+        route.fulfill({
+          json: {
+            agent_id: 'agt_contract',
+            through_seq: snapshot.length,
+            turns: [
+              {
+                turn_sequence: 1,
+                started_at: fixture.started,
+                owner_message: request,
+                messages: [
+                  { sequence: 2, role: 'user', content: request, appended_at: fixture.started },
+                ],
+                agent_messages: [],
+                outcome: { type: 'active' },
+              },
+            ],
+          },
+        }),
+      );
+      await page.route('**/api/v2/agents/agt_contract/events/snapshot**', async (route) => {
+        const pageCursor = new URL(route.request().url()).searchParams.get('page_cursor');
+        const continuation = pageCursor !== null;
+        const through = Number((pageCursor ?? latestHead).split('.').at(continuation ? -2 : -1));
+        if (continuation) {
+          continuationReads++;
+          await history.ready;
+          if (scenario === 'history unavailable')
+            return route.fulfill({
+              status: 503,
+              json: {
+                error: {
+                  type: 'server_error',
+                  code: 'agent_read_unavailable',
+                  message: 'Synthetic temporary history failure',
+                  param: null,
+                },
+              },
+            });
+        }
+        return route.fulfill({
+          json: {
+            ...base,
+            through_cursor: cursor(through),
+            object: 'cma.agent.event_page',
+            items: continuation ? fixture.items.slice(1, through) : snapshot.slice(0, 1),
+            next_page_cursor: continuation ? null : `ags1.${incarnation}.${through}.1`,
+          },
+        });
+      });
+      await page.goto('/agents/agt_contract');
+      const main = page.getByRole('main');
+      const task = page
+        .getByRole('tree', { name: 'Personal Agents' })
+        .getByRole('treeitem')
+        .first();
+      const header = main.locator('.agent-toolbar__status');
+      const loading = main.getByText('Loading conversation activity.', { exact: true });
+      const activity = main.getByRole('button', { name: 'View activity', exact: true });
+      const activityPanel = main.getByRole('region', {
+        name: 'What the agent is working through',
+      });
+      const running = activityPanel.getByText(`execute - ${command} - running - ongoing`, {
+        exact: true,
+      });
+      await expect.poll(() => continuationReads).toBe(1);
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      await expect(main.getByText(request, { exact: true })).toBeVisible();
+      await expect(loading).toBeAttached();
+      await expect(header.getByText('Working', { exact: true })).toBeVisible();
+      await expect(task).toHaveAccessibleName(/Working/);
+      fixture.append({
+        type: 'tool_started',
+        call_id: 'live-command',
+        title: command,
+        kind: 'execute',
+        status: 'running',
+      });
+      await expect(activity).toHaveAttribute('aria-expanded', 'false');
+      await expect(main.getByText(command, { exact: true })).toHaveCount(0);
+      await activity.click();
+      await expect(running).toHaveCount(1);
+      await expect(running).toBeVisible();
+
+      if (scenario === 'history completes') {
+        history.release();
+        await expect(loading).toHaveCount(0);
+        await expect(running).toHaveCount(1);
+        await expect(running).toBeVisible();
+      }
+      if (scenario === 'tab return') {
+        latestHead = cursor(fixture.items.length);
+        await emulateHidden(page, true);
+        await expect.poll(() => fixture.streams.size).toBe(0);
+        await emulateHidden(page, false);
+        await expect.poll(() => observedHead).toBe(latestHead);
+        await expect.poll(() => continuationReads).toBe(2);
+        await expect(loading).toBeAttached();
+        await expect(activity).toBeVisible();
+        if ((await activity.getAttribute('aria-expanded')) === 'false') await activity.click();
+        await expect(running).toHaveCount(1);
+        await expect(running).toBeVisible();
+        fixture.append({
+          type: 'tool_updated',
+          call_id: 'live-command',
+          title: null,
+          status: 'completed',
+        });
+        await expect(running).toHaveCount(0);
+      }
+      if (scenario === 'history unavailable') {
+        history.release();
+        await expect(
+          main.getByText('Earlier activity could not be loaded. Retrying…'),
+        ).toBeVisible();
+        await expect(header.getByText('Working', { exact: true })).toBeVisible();
+        await expect(task).toHaveAccessibleName(/Working/);
+        await expect(running).toHaveCount(1);
+        await expect(running).toBeVisible();
+      }
+      if (scenario === 'turn ends') {
+        fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+        await expect(loading).toBeAttached();
+        await expect(running).toHaveCount(0);
+        await expect(activity).toHaveCount(0);
+        await expect(header.getByText('Ready', { exact: true })).toBeVisible();
+        await expect(task).toHaveAccessibleName(/Turn ended/);
+        history.release();
+        await expect(loading).toHaveCount(0);
+        await expect(running).toHaveCount(0);
+      }
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.boundary.writes).toEqual([]);
+      expect(fixture.errors).toEqual([]);
+      expect(fixture.boundary.errors).toEqual([]);
+    } finally {
+      history.release();
+      await fixture.close(page);
+    }
+  });
+}

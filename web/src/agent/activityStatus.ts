@@ -14,8 +14,10 @@ export function observedActivity(
   const { detail, conversation } = state;
   const status = currentAgentStatus(detail, conversation, summary);
   if (status !== 'ready' && status !== 'working' && status !== 'waiting_approval') return undefined;
-  if (state.historyLoading) return 'loading';
-  if (state.historyUnavailable) return 'unknown';
+  if (state.v2 === undefined || conversation.agentCursor === undefined) {
+    if (state.historyLoading) return 'loading';
+    if (state.historyUnavailable) return 'unknown';
+  }
   if (currentExternalApproval(conversation)) return 'waiting_approval';
   const runId = conversation.activeRunId ?? conversation.latestTurnId;
   if (runId === undefined) return undefined;

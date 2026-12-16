@@ -22,7 +22,7 @@ function running(): ReadyAgent {
   };
 }
 
-it('withholds a completed label until history loads and preserves a failed read as unknown', () => {
+it('waits for evidence when older history is incomplete and no live head was verified', () => {
   const state = running();
   expect(observedActivity({ ...state, historyLoading: true })).toBe('loading');
   expect(observedActivity({ ...state, historyUnavailable: true })).toBe('unknown');

@@ -80,11 +80,29 @@ export class ConversationHydration extends HydrationEvents {
     return next;
   }
 
-  override merge(snapshot: ConversationState, agent: string, complete: boolean) {
+  override merge(
+    snapshot: ConversationState,
+    agent: string,
+    complete: boolean,
+    current?: ConversationState,
+  ) {
     if (this.approvalOverflow) throw new ApprovalBaselineRequired('overflow');
     if (!complete) {
       if (snapshot.agentIncarnation === undefined) this.transcript = snapshot;
-      else this.baseline = snapshot;
+      else {
+        // A repeated head can confirm the same turn and cursor without repeating its tools.
+        this.baseline =
+          snapshot.agentCursor !== undefined &&
+          current?.agentCursor === snapshot.agentCursor &&
+          current?.agentIncarnation === snapshot.agentIncarnation &&
+          snapshot.activeRunId !== undefined &&
+          current?.activeRunId === snapshot.activeRunId
+            ? {
+                ...snapshot,
+                toolCalls: current.toolCalls.filter((tool) => tool.runId === snapshot.activeRunId),
+              }
+            : snapshot;
+      }
       if (this.baseline !== undefined) {
         snapshot = this.baseline;
         if (this.transcript !== undefined) {

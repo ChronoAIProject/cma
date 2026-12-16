@@ -85,11 +85,13 @@ export function useOpenAgent({
   const owner = subject ?? viewerId ?? null;
   const visit = JSON.stringify([owner, epoch, agentId, revision, lineage]);
   const loaded = useRef<{ client: CmaWebClient; visit: string }>(undefined);
+  const opening = useRef<typeof loaded.current>(undefined);
   useEffect(() => {
     if (suspended || !enabled) return;
     setPending(undefined);
     if (agentId === undefined) {
       loaded.current = undefined;
+      opening.current = undefined;
       setState({ status: 'idle' });
       return;
     }
@@ -104,7 +106,15 @@ export function useOpenAgent({
     const repairing = retained.status === 'ready' && retained.historyUnavailable === true;
     const reopening =
       retained.status === 'ready' && !retained.historyLoading && !retained.historyUnavailable;
-    if (!repairing) hydration.current.reset(reopening ? retained.conversation : undefined);
+    const resuming =
+      opening.current?.client === client &&
+      opening.current.visit === visit &&
+      retained.status === 'ready' &&
+      retained.v2 !== undefined &&
+      retained.historyLoading === true;
+    opening.current = { client, visit };
+    if (!repairing && !resuming)
+      hydration.current.reset(reopening ? retained.conversation : undefined);
     if (reopening) liveCursorRef.current = retained.conversation.cursor;
     setActionError(undefined);
     setStreamError(undefined);
@@ -195,6 +205,11 @@ export function useOpenAgent({
                       snapshot,
                       agentId,
                       !ready.historyLoading && !ready.historyUnavailable,
+                      resuming &&
+                        current.status === 'ready' &&
+                        current.v2?.owner === ready.v2?.owner
+                        ? current.conversation
+                        : undefined,
                     );
               liveCursorRef.current = conversation.cursor;
               return {
