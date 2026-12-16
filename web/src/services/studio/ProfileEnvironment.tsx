@@ -75,6 +75,8 @@ export function ProfileEnvironment({
               depth={depth + 1}
             />
             <Button
+              variant="danger"
+              size="sm"
               aria-label={`Remove ${label} ${type === 'list' ? index + 1 : key}`}
               onClick={() =>
                 type === 'list' ? list.remove(index) : onChange(without(object(value), [key]))
@@ -95,6 +97,8 @@ export function ProfileEnvironment({
             onChange={setNewType}
           />
           <Button
+            variant="outline"
+            size="sm"
             ref={addButton}
             disabled={type === 'object' && (!newKey.trim() || Object.hasOwn(object(value), newKey))}
             onClick={() => {

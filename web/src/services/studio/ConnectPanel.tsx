@@ -237,7 +237,11 @@ export function ConnectFields({
                 facts.capabilities.managedConnections?.length === 0 && (
                   <p>No eligible managed connections.</p>
                 )}
-              {facts.more && <Button onClick={facts.more}>Load more connections</Button>}
+              {facts.more && (
+                <Button variant="outline" size="sm" onClick={facts.more}>
+                  Load more connections
+                </Button>
+              )}
               <AdmissionFields
                 {...field('/connection_admission', 'Connection admission')}
                 restrictNewScope={false}
@@ -260,6 +264,8 @@ export function ConnectFields({
       {!managed && current && (
         <div className="service-actions">
           <Button
+            variant="outline"
+            size="sm"
             ref={addSource}
             disabled={!nextSource(gateway, rows, provider)}
             onClick={() => select(rows.length)}
@@ -268,6 +274,8 @@ export function ConnectFields({
           </Button>
           {rows.length > 1 && (
             <Button
+              variant="danger"
+              size="sm"
               onClick={() => {
                 select(Math.max(0, index - 1));
                 const variants = remembered.current;

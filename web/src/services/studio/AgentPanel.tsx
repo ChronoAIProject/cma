@@ -107,7 +107,9 @@ function ExistingAgent({
         <p>Agent ID is outside the listed Agents. Check that you can use this Agent.</p>
       )}
       {!manual && rows.length > 0 && (!id || available) ? (
-        <Button onClick={() => setManual(true)}>Enter Agent ID</Button>
+        <Button variant="outline" size="sm" onClick={() => setManual(true)}>
+          Enter Agent ID
+        </Button>
       ) : (
         <TextField
           label="Agent ID"
@@ -206,7 +208,11 @@ export function AgentPanel({
             </p>
             <AdvancedFields title="Customize grouping & access">
               <GroupingFields value={value} onChange={onChange} />
-              {onEditAccess && <Button onClick={onEditAccess}>Edit sender access</Button>}
+              {onEditAccess && (
+                <Button variant="outline" size="sm" onClick={onEditAccess}>
+                  Edit sender access
+                </Button>
+              )}
               <ReplyFields value={value} onChange={onChange} />
               {records(object(value.reply).sinks).some(({ type }) => type === 'result_webhook') && (
                 <CredentialsFields

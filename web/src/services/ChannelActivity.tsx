@@ -303,6 +303,8 @@ function ActivityHistory({ channelId, owner }: { channelId: string; owner: strin
         </>
       ) : null}
       <Button
+        variant="outline"
+        size="sm"
         aria-disabled={inactive}
         onClick={() => {
           if (!inactive) action();

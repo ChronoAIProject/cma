@@ -71,16 +71,20 @@ export function PreviousDeliveryReceipt({
       </AsyncStatus>
       <DeliveryReference id={receipt.delivery_id} />
       {error ? <Alert tone="warning">{error}</Alert> : null}
-      {status.check ? (
-        <Button disabled={pending} onClick={() => void check()}>
-          Check previous delivery status
-        </Button>
-      ) : null}
-      {status.newMessage ? (
-        <Button disabled={pending} onClick={() => retain()}>
-          Dismiss previous delivery
-        </Button>
-      ) : null}
+      {(status.check || status.newMessage) && (
+        <div className="channel-form-actions">
+          {status.check ? (
+            <Button variant="outline" size="sm" disabled={pending} onClick={() => void check()}>
+              Check previous delivery status
+            </Button>
+          ) : null}
+          {status.newMessage ? (
+            <Button variant="outline" size="sm" disabled={pending} onClick={() => retain()}>
+              Dismiss previous delivery
+            </Button>
+          ) : null}
+        </div>
+      )}
     </section>
   );
 }

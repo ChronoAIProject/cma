@@ -34,7 +34,9 @@ export function RelayDiscoveryNotice() {
         ? 'Checking available verification modes…'
         : 'Existing settings are retained. Raw-event verification needs capability confirmation from this gateway.'}
       {discovery.status === 'failed' && discovery.retry ? (
-        <Button onClick={discovery.retry}>Retry capability check</Button>
+        <Button variant="outline" size="sm" onClick={discovery.retry}>
+          Retry capability check
+        </Button>
       ) : null}
     </AsyncStatus>
   );

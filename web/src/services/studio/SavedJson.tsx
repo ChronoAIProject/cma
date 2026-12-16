@@ -23,7 +23,9 @@ function JsonCard({ title, context, value }: { title: string; context: string; v
       <h3>{title}</h3>
       <p>{context} · Read-only · Credentials and private fields omitted</p>
       <pre>{preview}</pre>
-      <Button onClick={() => void copy()}>Copy redacted JSON</Button>
+      <Button variant="outline" size="sm" onClick={() => void copy()}>
+        Copy redacted JSON
+      </Button>
       <AsyncStatus as="p" live="polite" className={status ? undefined : 'sr-only'}>
         {status}
       </AsyncStatus>

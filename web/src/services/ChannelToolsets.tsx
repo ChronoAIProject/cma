@@ -136,7 +136,9 @@ export function ChannelToolsets({ channel }: { readonly channel: Channel }) {
                   ? 'Agent tool availability could not be loaded.'
                   : 'Tool availability is not reported by this gateway.'}
             {discovery.status === 'failed' && discovery.retry ? (
-              <Button onClick={discovery.retry}>Retry capability check</Button>
+              <Button variant="outline" size="sm" onClick={discovery.retry}>
+                Retry capability check
+              </Button>
             ) : null}
           </AsyncStatus>
         )}

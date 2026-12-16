@@ -303,6 +303,8 @@ export function ChannelPartitionRecovery({
         </div>
         <div>
           <Button
+            variant="outline"
+            size="sm"
             ref={inspectButton}
             disabled={!partition.enabled || !consumer || !validPartitionKey(target.key)}
             aria-disabled={busy || undefined}
