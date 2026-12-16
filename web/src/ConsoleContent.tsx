@@ -180,6 +180,7 @@ export function ConsoleContent({
   const taskPreparation = useTaskPreparationHandoff(
     { client, viewerId: user.id, authEpoch, agentId: selectedAgent },
     { accessUncertain, access: agentAccess.state, agent },
+    surfaceRef,
   );
   const pendingAccess = client.resourceViews && !personalAgentId && !taskPreparation.operation;
   const content =
@@ -233,6 +234,7 @@ export function ConsoleContent({
         user={user}
         lifecycleClient={client}
         openingSetupOperation={taskPreparation.operation}
+        setupDisclosure={taskPreparation.disclosure}
         draft={draft}
         agentId={route.agentId}
         viewerId={user.id}
@@ -481,12 +483,11 @@ export function ConsoleContent({
             <RouteBoundary
               route={route}
               managesTitle={consoleManagesTitle(route)}
-              fallback={openingPreparationFallback(taskPreparation.operation, {
-                client,
-                viewerId: user.id,
-                authEpoch,
-                visible,
-              })}
+              fallback={openingPreparationFallback(
+                taskPreparation.operation,
+                { client, viewerId: user.id, authEpoch, visible },
+                taskPreparation.disclosure,
+              )}
             >
               {content}
             </RouteBoundary>

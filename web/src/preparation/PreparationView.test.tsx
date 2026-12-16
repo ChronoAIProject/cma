@@ -32,6 +32,9 @@ it('shows one original request and keeps recovery actions outside collapsed setu
   );
   expect(screen.getAllByText('The exact original request')).toHaveLength(1);
   expect(screen.getByRole('heading', { level: 1, name: 'New agent' })).toBeVisible();
+  expect(
+    screen.getByRole('heading', { level: 2, name: 'Setup updates interrupted' }),
+  ).toBeVisible();
   expect(screen.getByText('Setup details').closest('details')).not.toHaveAttribute('open');
   expect(screen.getByRole('status')).toHaveTextContent('Setup updates interrupted');
   expect(screen.queryByRole('list', { name: 'Task preparation steps' })).toBeNull();
