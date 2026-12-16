@@ -158,8 +158,20 @@ impl ActivityStore for MongoActivityStore {
         self.entries
             .insert_one(ActivityDoc::from_record(record))
             .await
-            .map_err(|error| StoreError::Unavailable(format!("append activity: {error}")))?;
+            .map_err(|error| write_failure("append", error))?;
         Ok(())
+    }
+
+    async fn reserve_attempts(&self, records: &[ActivityRecord]) -> Result<(), StoreError> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        self.entries
+            .insert_many(records.iter().map(ActivityDoc::from_record))
+            .ordered(false)
+            .await
+            .map(|_| ())
+            .map_err(|error| write_failure("reserve", error))
     }
 
     async fn attempt(&self, id: &ActivityId) -> Result<Option<ActivityRecord>, StoreError> {
@@ -172,6 +184,31 @@ impl ActivityStore for MongoActivityStore {
                 Ok(entry.record)
             })
             .transpose()
+    }
+
+    async fn attempts(&self, ids: &[ActivityId]) -> Result<Vec<ActivityRecord>, StoreError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let keys: Vec<_> = ids.iter().map(|id| id.0.as_str()).collect();
+        let mut cursor = self
+            .entries
+            .find(doc! {"_id": {"$in": keys}})
+            .await
+            .map_err(|_| StoreError::Unavailable("activity lookup unavailable".into()))?;
+        let mut records = Vec::with_capacity(ids.len());
+        while let Some(entry) = cursor
+            .try_next()
+            .await
+            .map_err(|_| StoreError::Unavailable("activity lookup unavailable".into()))?
+        {
+            if entry.id == entry.record.id.0
+                && document_schema::require_current(entry.document_schema_version).is_ok()
+            {
+                records.push(entry.record);
+            }
+        }
+        Ok(records)
     }
 
     async fn identify_attempt(&self, record: &ActivityRecord) -> Result<(), StoreError> {
@@ -232,9 +269,7 @@ impl ActivityStore for MongoActivityStore {
         {
             Ok(_) => Ok(()),
             Err(error) if duplicate_batch(&error) => Ok(()),
-            Err(error) => Err(StoreError::Unavailable(format!(
-                "append activity batch: {error}"
-            ))),
+            Err(error) => Err(write_failure("batch", error)),
         }
     }
 
@@ -297,9 +332,7 @@ impl MongoActivityStore {
             .entries
             .update_one(filter, doc! {"$set": update})
             .await
-            .map_err(|error| {
-                StoreError::Unavailable(format!("update activity attempt: {error}"))
-            })?;
+            .map_err(|error| write_failure("update", error))?;
         if result.matched_count == 1 {
             Ok(())
         } else {
@@ -488,6 +521,19 @@ impl MongoActivityStore {
             next_cursor,
         ))
     }
+}
+
+fn write_failure(operation: &'static str, error: mongodb::error::Error) -> StoreError {
+    let driver_code = match error.kind.as_ref() {
+        mongodb::error::ErrorKind::InsertMany(batch) => batch
+            .write_concern_error
+            .as_ref()
+            .map(|e| e.code)
+            .or_else(|| batch.write_errors.as_ref()?.first().map(|e| e.code)),
+        _ => super::driver_code(&error),
+    };
+    tracing::warn!(operation, driver_code, "Activity write unconfirmed");
+    StoreError::Unavailable("activity write unconfirmed".into())
 }
 
 fn duplicate_batch(error: &mongodb::error::Error) -> bool {

@@ -43,22 +43,6 @@ impl Fixture {
     pub fn take_commands(&self) -> Vec<Document> {
         std::mem::take(&mut *self.commands.lock().unwrap())
     }
-
-    pub async fn boundary(&self, key: &str, offset_ms: i64) {
-        self.database
-            .collection::<Document>(COLLECTION)
-            .update_one(
-                doc! {"_id": key},
-                vec![doc! {"$set": {
-                    "document_schema_version": 1,
-                    "tat": {"$add": [{"$toLong": "$$NOW"}, offset_ms]},
-                    "expires_at": {"$add": ["$$NOW", 120_000]},
-                }}],
-            )
-            .upsert(true)
-            .await
-            .unwrap();
-    }
 }
 
 pub(super) fn normalized(mut commands: Vec<Document>) -> Vec<Document> {

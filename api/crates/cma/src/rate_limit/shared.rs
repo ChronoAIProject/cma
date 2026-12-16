@@ -39,9 +39,7 @@ impl RateLimiters {
             RateKey::Client(ClientKey::Unidentified) => "unidentified".into(),
         };
         let key = format!("{tier}:{:x}", Sha256::digest(identity.as_bytes()));
-        if matches!(budget, Budget::Default | Budget::Input | Budget::Control)
-            && config.default_lease_enabled
-        {
+        if matches!(budget, Budget::Default) && config.default_lease_enabled {
             return self
                 .default_leases
                 .check(store.as_ref(), &key, limit.get())
@@ -50,10 +48,7 @@ impl RateLimiters {
         let outcome = match store.check(&key, limit.get()).await {
             Ok(None) => Ok(()),
             Ok(Some(delay)) => Err(Refusal::Limited(delay)),
-            Err(error) => {
-                tracing::warn!(%error, "shared request budget unavailable");
-                Err(Refusal::Unavailable)
-            }
+            Err(_) => Err(Refusal::Unavailable),
         };
         if matches!(budget, Budget::Default) {
             lease::record(match &outcome {

@@ -142,11 +142,14 @@ fn is_recovery_lookup(method: &Method, path: &str) -> bool {
 /// changes buckets based on ambient credentials and can be used to exhaust a
 /// subject's protected-route allowance.
 pub(super) fn uses_client_operation_key(path: &str) -> bool {
-    // These authenticated endpoints coordinate one owner's connections. Keep
-    // users behind the same network from consuming each other's login budget.
+    // Session and connection operations use the verified subject when present.
+    // Signed-out requests still fall back to the client network.
     if matches!(
         path,
-        "/auth/connections/check"
+        "/auth/session"
+            | "/auth/service-authorization"
+            | "/auth/service-authorization/start"
+            | "/auth/connections/check"
             | "/auth/connections/start"
             | "/auth/connections/cancel"
             | "/auth/connections/repository-access"

@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use crate::agent_manager::relay::{ChargedQueuedCancellation, DeferQueuedCancellationActivity};
+use crate::{
+    agent_manager::relay::{ChargedQueuedCancellation, DeferQueuedCancellationActivity},
+    startup::admission::{unavailable, PostDispatch},
+};
 use axum::{
     extract::{MatchedPath, Request, State},
     http::{Method, StatusCode},
@@ -19,6 +22,22 @@ pub(crate) mod gateway;
 pub(crate) mod ingress;
 mod policy;
 pub(crate) mod queue;
+
+/// Bound only the read handler. The ingress audit still owns admission,
+/// verified identity binding and final disposition under generation custody.
+#[derive(Clone, Copy)]
+pub(crate) struct ReadDeadline(pub(crate) tokio::time::Instant);
+
+async fn dispatch(request: Request, next: Next) -> Response {
+    let Some(&ReadDeadline(until)) = request.extensions().get::<ReadDeadline>() else {
+        return next.run(request).await;
+    };
+    tokio::select! {
+        biased;
+        _ = tokio::time::sleep_until(until) => unavailable("deadline"),
+        response = next.run(request) => response,
+    }
+}
 
 pub struct ActivityRecorder {
     activity: Arc<ActivityService>,
@@ -150,13 +169,16 @@ pub async fn record(
     request: Request,
     next: Next,
 ) -> Response {
+    if !PostDispatch::start_if_live(&request) {
+        return unavailable("deadline");
+    }
     if cma_am_auth::request_audit::active()
         || request
             .extensions()
             .get::<ingress::AuditedPeerHop>()
             .is_some()
     {
-        return next.run(request).await;
+        return dispatch(request, next).await;
     }
     if request
         .extensions()
@@ -203,7 +225,7 @@ pub async fn record(
         at: layer2_core::now_rfc3339(),
         actor,
     };
-    let mut response = next.run(request).await;
+    let mut response = dispatch(request, next).await;
     if pending.is_usage_view_probe(&response) {
         return response;
     }

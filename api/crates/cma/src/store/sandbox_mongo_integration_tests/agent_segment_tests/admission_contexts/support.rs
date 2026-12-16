@@ -1,6 +1,5 @@
 use super::super::super::command_ledger_tests::request;
 use super::super::retained_assessment::ready_source;
-use super::super::worker_discovery::finish_legacy_connection;
 use super::*;
 use crate::store::agent_log_segments::{publication, writer_gate as gate};
 use crate::store::sandbox_mongo::{commit_transaction, CommitOutcome};
@@ -114,7 +113,7 @@ pub(in super::super) async fn active(
         .await
         .unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
-    let ready = finish_legacy_connection(&store, ready_source(&store, suffix).await).await;
+    let ready = ready_source(&store, suffix).await;
     let parent = store.get_sandbox(&ready.sandbox_id).await.unwrap().unwrap();
     let source = record(
         store

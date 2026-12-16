@@ -1,6 +1,14 @@
 //! Authorization boundary for the retained activity log.
 
-use std::{sync::Arc, time::Duration};
+use futures_util::{
+    future::{BoxFuture, Shared, WeakShared},
+    FutureExt,
+};
+use std::{
+    sync::{Arc, Mutex, Weak},
+    time::Duration,
+};
+use tokio::time::Instant;
 
 use crate::{
     ActivityId, ActivityOutcome, ActivityPage, ActivityQuery, ActivityRecord, ActivityRetention,
@@ -15,10 +23,28 @@ pub trait ActivityStore: Send + Sync {
     }
 
     async fn append(&self, record: &ActivityRecord) -> Result<(), StoreError>;
+    /// Acknowledges every distinct attempt. Duplicate IDs and partial writes
+    /// require each caller to prove its own record before dispatch.
+    async fn reserve_attempts(&self, records: &[ActivityRecord]) -> Result<(), StoreError> {
+        for record in records {
+            self.append(record).await?;
+        }
+        Ok(())
+    }
     async fn attempt(&self, _id: &ActivityId) -> Result<Option<ActivityRecord>, StoreError> {
         Err(StoreError::Unavailable(
             "activity lookup unavailable".into(),
         ))
+    }
+    /// Return current records for these IDs. Absence never proves a write.
+    async fn attempts(&self, ids: &[ActivityId]) -> Result<Vec<ActivityRecord>, StoreError> {
+        let mut rows = Vec::new();
+        for id in ids {
+            if let Some(row) = self.attempt(id).await? {
+                rows.push(row);
+            }
+        }
+        Ok(rows)
     }
     async fn identify_attempt(&self, _record: &ActivityRecord) -> Result<(), StoreError> {
         Err(StoreError::Unavailable(
@@ -47,10 +73,7 @@ pub trait ActivityStore: Send + Sync {
     }
     /// Adapters may batch this operation; retries must preserve record IDs.
     async fn append_many(&self, records: &[ActivityRecord]) -> Result<(), StoreError> {
-        for record in records {
-            self.append(record).await?;
-        }
-        Ok(())
+        self.reserve_attempts(records).await
     }
     async fn list(&self, query: &ActivityQuery) -> Result<Page<ActivityRecord>, StoreError>;
     /// Compatibility adapters may project after loading; persisted adapters should narrow the read.
@@ -68,19 +91,116 @@ pub trait ActivityStore: Send + Sync {
 
 pub struct ActivityService {
     store: Arc<dyn ActivityStore>,
+    pending: Batch<ActivityRecord, ()>,
+    confirmations: Batch<ActivityId, Arc<Vec<ActivityRecord>>>,
+}
+
+type Batch<I, O> = Arc<Mutex<Option<Pending<I, O>>>>;
+type Response<T> = BoxFuture<'static, Result<T, StoreError>>;
+struct Pending<I, O> {
+    rows: Vec<Weak<(Instant, I)>>,
+    result: WeakShared<Response<O>>,
 }
 
 impl ActivityService {
     pub fn new(store: Arc<dyn ActivityStore>) -> Arc<Self> {
-        Arc::new(Self { store })
+        Arc::new(Self {
+            store,
+            pending: Arc::default(),
+            confirmations: Arc::default(),
+        })
     }
 
     pub async fn record(&self, record: &ActivityRecord) -> Result<(), StoreError> {
         self.store.append(record).await
     }
 
+    /// Only for simultaneous HTTP reservations already holding storage permits.
+    /// Every waiter drives the same write; cancelling one never strands peers.
+    pub async fn reserve_concurrent(
+        &self,
+        record: &ActivityRecord,
+        until: Instant,
+    ) -> Result<(), StoreError> {
+        let row = Arc::new((until, record.clone()));
+        let store = self.store.clone();
+        let batch = Self::join(&self.pending, &row, move |rows| async move {
+            match rows.as_slice() {
+                [] => Ok(()),
+                [single] => store.append(single).await,
+                _ => store.reserve_attempts(&rows).await,
+            }
+        });
+        // Yield per caller. Yielding inside the shared write lets the second
+        // caller start it before the other ready reservations can join.
+        tokio::task::yield_now().await;
+        let result = batch.await;
+        if Instant::now() >= row.0 {
+            return Err(StoreError::Unavailable(
+                "activity reservation expired".into(),
+            ));
+        }
+        result
+    }
+
+    fn join<I, O, F>(
+        queue: &Batch<I, O>,
+        row: &Arc<(Instant, I)>,
+        run: impl FnOnce(Vec<I>) -> F + Send + 'static,
+    ) -> Shared<Response<O>>
+    where
+        I: Clone + Send + Sync + 'static,
+        O: Clone + Send + Sync + 'static,
+        F: std::future::Future<Output = Result<O, StoreError>> + Send + 'static,
+    {
+        let row = Arc::downgrade(row);
+        let mut pending = queue.lock().unwrap();
+        if let Some(batch) = pending.as_mut() {
+            if let Some(result) = batch.result.upgrade() {
+                batch.rows.push(row);
+                return result;
+            }
+        }
+        let next = queue.clone();
+        let result = async move {
+            let batch = next.lock().unwrap().take().expect("live activity batch");
+            let rows: Vec<_> = batch
+                .rows
+                .into_iter()
+                .filter_map(|row| row.upgrade())
+                .filter(|row| Instant::now() < row.0)
+                .map(|row| row.1.clone())
+                .collect();
+            run(rows).await
+        }
+        .boxed()
+        .shared();
+        *pending = Some(Pending {
+            rows: vec![row],
+            result: result.downgrade().expect("unpolled activity batch"),
+        });
+        result
+    }
+
     pub async fn attempt(&self, id: &ActivityId) -> Result<Option<ActivityRecord>, StoreError> {
         self.store.attempt(id).await
+    }
+
+    /// Read simultaneous uncertain attempts together. A match is always for
+    /// this exact occurrence, including its outcome and actor.
+    pub async fn confirm_reservation(
+        &self,
+        record: &ActivityRecord,
+        until: Instant,
+    ) -> Result<bool, StoreError> {
+        let row = Arc::new((until, record.id.clone()));
+        let store = self.store.clone();
+        let batch = Self::join(&self.confirmations, &row, move |ids| async move {
+            store.attempts(&ids).await.map(Arc::new)
+        });
+        tokio::task::yield_now().await;
+        let records = batch.await?;
+        Ok(Instant::now() < row.0 && records.contains(record))
     }
 
     pub async fn identify_attempt(&self, record: &ActivityRecord) -> Result<(), StoreError> {
