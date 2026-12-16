@@ -1,0 +1,41 @@
+.draftPanel {
+  --textarea-panel-focus-ring: none;
+  --textarea-panel-min-height: 88px;
+  --textarea-panel-radius: var(--radius-md);
+  --textarea-panel-background: var(--dsw-alias-bg-base);
+  --textarea-panel-border: var(--dsw-alias-border-l1);
+
+  position: relative;
+}
+
+.draftPanel:has(> textarea:focus-visible)::after {
+  content: '';
+  position: absolute;
+  inset: var(--space-1);
+  border-radius: calc(var(--textarea-panel-radius) - 1px - var(--space-1));
+  box-shadow: var(--dsw-specific-task-focus-ring);
+  pointer-events: none;
+}
+
+@media (forced-colors: active) {
+  .draftPanel:has(> textarea:focus-visible)::after {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+.editActions.editActions {
+  flex-wrap: nowrap;
+}
+
+.editButtons {
+  display: flex;
+  gap: var(--space-2);
+  margin-inline-start: auto;
+}
+
+@media (height > 440px) {
+  .editingQueue.editingQueue {
+    max-height: min(224px, 40dvh);
+  }
+}

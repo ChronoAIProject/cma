@@ -1,0 +1,17 @@
+.systemPrompt.systemPrompt {
+  --textarea-panel-inset: var(--space-3);
+  --textarea-panel-min-height: 44px;
+  --textarea-panel-radius: var(--radius-md);
+  --textarea-panel-focus-ring: var(--dsw-specific-task-focus-ring);
+}
+
+.systemPrompt > textarea {
+  max-height: calc(520px - var(--textarea-panel-inset) - 2px);
+}
+
+@media (forced-colors: active) {
+  .systemPrompt:has(> textarea:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
