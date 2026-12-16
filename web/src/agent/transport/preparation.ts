@@ -11,6 +11,8 @@ export interface AgentTransportPreparation {
 }
 
 export interface AgentOpeningPreparation extends AgentTransportPreparation {
+  /** Speculative reads can transfer only with their exact transport selection. */
+  readonly canAdoptNavigation?: () => boolean;
   /** Only a classified personal route may admit reads before selection finishes. */
   readonly authorizeRead: (signal: AbortSignal) => Promise<{
     readonly owner: string;
@@ -50,6 +52,10 @@ export function createTransportPreparation(
     const lease = {};
     value.leases.add(lease);
     return {
+      canAdoptNavigation:
+        kind === 'navigation'
+          ? () => prepared === value && value.transferred && !value.request.signal.aborted
+          : undefined,
       async authorizeRead(signal) {
         const current = AbortSignal.any([signal, value.request.signal]);
         current.throwIfAborted();
