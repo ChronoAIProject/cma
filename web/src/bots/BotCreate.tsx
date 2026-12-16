@@ -9,6 +9,7 @@ import type { CreateBot } from '@cma/client';
 import { routePath, type AppRoute } from '../routing/routes';
 import type { CreationClient, CreationProfile } from '../create/client';
 import '../create/Create.css';
+import styles from './BotCreate.module.css';
 import { Button } from '../ui/Button';
 import { IconRefreshOutline16 } from '../ui/icons';
 import { Form } from '../ui/Form';
@@ -364,7 +365,7 @@ export function BotCreate({
               <label className="bots__field">
                 System prompt
                 <textarea
-                  className="profile-textarea"
+                  className={`profile-textarea ${styles.systemPrompt}`}
                   rows={4}
                   value={systemPrompt}
                   onChange={(event) => setValue('systemPrompt', event.target.value)}

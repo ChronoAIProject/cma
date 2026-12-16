@@ -1,0 +1,6 @@
+.draftPanel {
+  --textarea-panel-min-height: 88px;
+  --textarea-panel-radius: var(--radius-md);
+  --textarea-panel-background: var(--dsw-alias-bg-base);
+  --textarea-panel-border: var(--dsw-alias-border-l1);
+}

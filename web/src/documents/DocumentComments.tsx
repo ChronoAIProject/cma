@@ -13,6 +13,7 @@ import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Alert } from '../ui/Alert';
 import { presenceAttributes, usePresence } from '../ui/Presence';
 import sizing from '../ui/AutosizeTextarea.module.css';
+import styles from './DocumentComments.module.css';
 
 import { useDocumentQuery } from '../data/documents/query';
 import {
@@ -229,17 +230,19 @@ export function DocumentComments({
             void post();
           }}
         >
-          <textarea
-            className={sizing.endInset}
-            ref={input}
-            aria-label="Add a comment"
-            placeholder="Add a comment…"
-            value={text}
-            aria-invalid={exceedsLimit || undefined}
-            aria-describedby={exceedsLimit ? lengthErrorId : undefined}
-            disabled={busy || intent !== undefined}
-            onChange={(event) => setText(event.target.value)}
-          />
+          <div className={`${sizing.insetPanel} ${styles.draftPanel}`}>
+            <textarea
+              className={sizing.endInset}
+              ref={input}
+              aria-label="Add a comment"
+              placeholder="Add a comment…"
+              value={text}
+              aria-invalid={exceedsLimit || undefined}
+              aria-describedby={exceedsLimit ? lengthErrorId : undefined}
+              disabled={busy || intent !== undefined}
+              onChange={(event) => setText(event.target.value)}
+            />
+          </div>
           {exceedsLimit ? (
             <p id={lengthErrorId} role="alert">
               Shorten your comment to 8 KiB or less.

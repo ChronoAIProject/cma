@@ -18,6 +18,7 @@ import {
 import { ComposerAttachmentPicker, ComposerAttachments } from './ComposerAttachments';
 import { useComposerAttachments } from './useComposerAttachments';
 import sizing from '../ui/AutosizeTextarea.module.css';
+import styles from './QueuedMessageEditor.module.css';
 
 /** Existing attachments remain server-issued references; only new files are uploaded. */
 export function QueuedMessageEditor({
@@ -142,42 +143,44 @@ export function QueuedMessageEditor({
       <label className="sr-only" htmlFor={label}>
         {unavailable ? 'Retained draft' : 'Queued message'}
       </label>
-      <textarea
-        className={sizing.endInset}
-        autoFocus
-        id={label}
-        value={text}
-        rows={3}
-        disabled={unavailable ? localLocked : locked}
-        readOnly={unavailable}
-        onChange={(event) => setText(event.target.value)}
-        onCompositionStart={() => {
-          composing.current = true;
-        }}
-        onCompositionEnd={() => {
-          composing.current = false;
-        }}
-        onBlur={() => {
-          composing.current = false;
-        }}
-        onKeyDown={(event) => {
-          if (
-            composing.current ||
-            event.nativeEvent.isComposing ||
-            event.nativeEvent.keyCode === 229
-          )
-            return;
-          if (event.key === 'Escape' && !(unavailable ? localLocked : locked)) {
-            event.preventDefault();
-            event.stopPropagation();
-            onCancel();
-          }
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            void save();
-          }
-        }}
-      />
+      <div className={`${sizing.insetPanel} ${styles.draftPanel}`}>
+        <textarea
+          className={sizing.endInset}
+          autoFocus
+          id={label}
+          value={text}
+          rows={3}
+          disabled={unavailable ? localLocked : locked}
+          readOnly={unavailable}
+          onChange={(event) => setText(event.target.value)}
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={() => {
+            composing.current = false;
+          }}
+          onBlur={() => {
+            composing.current = false;
+          }}
+          onKeyDown={(event) => {
+            if (
+              composing.current ||
+              event.nativeEvent.isComposing ||
+              event.nativeEvent.keyCode === 229
+            )
+              return;
+            if (event.key === 'Escape' && !(unavailable ? localLocked : locked)) {
+              event.preventDefault();
+              event.stopPropagation();
+              onCancel();
+            }
+            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault();
+              void save();
+            }
+          }}
+        />
+      </div>
       {existing.length ? (
         <ul className="queued-message-editor__files" aria-label="Saved attachments">
           {existing.map((file, index) => (

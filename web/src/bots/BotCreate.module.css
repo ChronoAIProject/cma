@@ -1,0 +1,11 @@
+.systemPrompt.systemPrompt:focus-visible {
+  border-color: var(--dsw-alias-border-l2);
+  box-shadow: var(--dsw-specific-task-focus-ring);
+}
+
+@media (forced-colors: active) {
+  .systemPrompt.systemPrompt:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
