@@ -1,11 +1,17 @@
 textarea.field {
-  --textarea-max-height: 40vh;
+  --textarea-max-height: max(0px, calc(40vh - var(--space-4)));
+  min-height: min(calc(var(--textarea-min-height) - var(--space-4)), var(--textarea-max-height));
+  padding-block-start: 0;
 }
 
 @supports (height: 40dvh) {
   textarea.field {
-    --textarea-max-height: 40dvh;
+    --textarea-max-height: max(0px, calc(40dvh - var(--space-4)));
   }
+}
+
+.composer:has(.field) {
+  padding-block-start: var(--space-4);
 }
 
 .composer:has(.field:focus-visible) {

@@ -12,7 +12,8 @@ for (const [width, theme] of [
     page,
     baseURL,
   }) => {
-    await page.setViewportSize({ width, height: 900 });
+    const viewportHeight = width === 390 ? 844 : 900;
+    await page.setViewportSize({ width, height: viewportHeight });
     await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
     const local = await preparationFixture(page, baseURL!);
     await page.goto('/agent-manager');
@@ -21,10 +22,18 @@ for (const [width, theme] of [
     const draft = page.getByRole('textbox', { name: 'Follow-up message' });
     const height = (field: typeof task) =>
       field.evaluate((node) => node.getBoundingClientRect().height);
+    const taskHeight = () =>
+      task.evaluate((node) => {
+        const panel = node.closest('.task-home__composer');
+        if (!panel) throw new Error('Expected a task composer');
+        return (
+          node.getBoundingClientRect().bottom - panel.getBoundingClientRect().top - panel.clientTop
+        );
+      });
     const minHeight = width === 390 ? 84 : 96;
     const longText = 'One line of a synthetic draft.\n'.repeat(30);
 
-    await expect.poll(() => height(task)).toBe(minHeight);
+    await expect.poll(taskHeight).toBe(minHeight);
     const resting = await composer.evaluate((node) => {
       const style = getComputedStyle(node);
       return { border: style.borderColor, shadow: style.boxShadow };
@@ -39,14 +48,23 @@ for (const [width, theme] of [
     });
     expect(fourLines.inset).toBeGreaterThanOrEqual(12);
     expect(fourLines.fits).toBe(true);
+    await expect.poll(taskHeight).toBe(132);
     await task.fill(Array.from({ length: 30 }, (_, i) => `Draft line ${i + 1}`).join('\n'));
-    await expect.poll(() => height(task)).toBe(360);
-    expect(
-      await task.evaluate((node) => {
-        node.scrollTop = node.scrollHeight;
-        return node.scrollTop;
-      }),
-    ).toBeGreaterThan(0);
+    await expect
+      .poll(async () => Math.round(await taskHeight()))
+      .toBe(Math.round(viewportHeight * 0.4));
+    const scrolled = await task.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+      const panel = node.closest('.task-home__composer');
+      if (!panel) throw new Error('Expected a task composer');
+      return {
+        scroll: node.scrollTop,
+        inset:
+          node.getBoundingClientRect().top - panel.getBoundingClientRect().top - panel.clientTop,
+      };
+    });
+    expect(scrolled.scroll).toBeGreaterThan(0);
+    expect(scrolled.inset).toBe(16);
     await expect(task).toHaveCSS('padding-bottom', '12px');
     await expect(composer).toHaveCSS('border-color', resting.border);
     await expect(composer).toHaveCSS('outline-style', 'none');
@@ -57,7 +75,7 @@ for (const [width, theme] of [
     await expect(composer).toHaveCSS('outline-offset', '2px');
     await page.emulateMedia({ forcedColors: 'none' });
     await task.fill('Start a sample task.');
-    await expect.poll(() => height(task)).toBe(minHeight);
+    await expect.poll(taskHeight).toBe(minHeight);
     await page.getByRole('button', { name: 'Start task', exact: true }).click();
     await expect.poll(() => height(draft)).toBe(minHeight);
     await draft.fill(longText);
