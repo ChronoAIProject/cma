@@ -8,7 +8,7 @@ import type { PrepareComputerReview } from './agent/environment/ComputerRecovery
 export function useConsoleComputer(
   { client, subject, agentId, authEpoch }: AgentComputerObservation['scope'],
   surface: RefObject<HTMLElement | null>,
-  desktop: boolean,
+  { desktop, accessConfirmed }: { readonly desktop: boolean; readonly accessConfirmed: boolean },
 ) {
   const { setPanel, openOperations, ...panel } = useAgentPanel(subject, agentId, surface, desktop);
   const computerObservation = useMemo(
@@ -18,7 +18,13 @@ export function useConsoleComputer(
       ),
     [client, subject, agentId, authEpoch, openOperations, setPanel],
   );
-  return { ...panel, setPanel, openOperations, computerObservation };
+  return {
+    ...panel,
+    panel: accessConfirmed ? panel.panel : undefined,
+    setPanel,
+    openOperations,
+    computerObservation,
+  };
 }
 
 export function prepareComputerReview(

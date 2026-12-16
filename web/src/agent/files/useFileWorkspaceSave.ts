@@ -24,6 +24,7 @@ export function useFileWorkspaceSave({
   setError,
   setNotice,
   failure,
+  onWriteRefused,
   listing: { directory, load, lifetime },
 }: {
   readonly scope: FileSaveScope;
@@ -40,6 +41,7 @@ export function useFileWorkspaceSave({
   readonly setError: (message?: string) => void;
   readonly setNotice: (message?: string) => void;
   readonly failure: (cause: unknown) => void;
+  readonly onWriteRefused: (original: AgentFileContent, error: AgentFileError) => void;
   readonly listing: {
     readonly directory: string;
     readonly lifetime: RefObject<AbortController | undefined>;
@@ -89,9 +91,8 @@ export function useFileWorkspaceSave({
       const parent = outcome.content.path.split('/').slice(0, -1).join('/');
       if (active && visible && parent === directory && lifetime.current)
         void load(parent, lifetime.current.signal);
-    } else if (outcome.kind === 'rejected' && isFileSaveDenial(outcome.error)) {
-      failure(outcome.error);
-      owner?.clear(scope, record.input.path, record.id);
+    } else if (outcome.kind === 'rejected' && isFileSaveDenial(outcome.error) && content) {
+      onWriteRefused(content, outcome.error);
     } else if (
       content &&
       content.sha256 !== record.input.originalDigest &&
@@ -115,6 +116,7 @@ export function useFileWorkspaceSave({
     directory,
     lifetime,
     load,
+    onWriteRefused,
     scope,
     setContent,
     setDraft,
@@ -148,10 +150,12 @@ export function useFileWorkspaceSave({
       record.feedback === 'waiting'
     )
       return text;
-    if (
-      record.input.text === text ||
-      (record.outcome.kind === 'rejected' && isFileSaveDenial(record.outcome.error))
-    ) {
+    if (record.outcome.kind === 'rejected' && isFileSaveDenial(record.outcome.error)) {
+      applied.current = record.id;
+      onWriteRefused(value, record.outcome.error);
+      return record.input.text;
+    }
+    if (record.input.text === text) {
       owner?.clear(scope, value.path, record.id);
       return text;
     }
@@ -202,6 +206,10 @@ export function useFileWorkspaceSave({
     applyTextRead,
     discard,
     pending,
+    writeRefused:
+      record?.kind === 'settled' &&
+      record.outcome.kind === 'rejected' &&
+      isFileSaveDenial(record.outcome.error),
     pendingPath,
     isPending: () => owner?.isPending(scope) ?? false,
     retainEditor: canRetain && retained,

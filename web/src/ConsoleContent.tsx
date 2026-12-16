@@ -132,7 +132,7 @@ export function ConsoleContent({
   const { panel, setPanel, computerObservation, ...panels } = useConsoleComputer(
     { client, subject: user.id, agentId: selectedAgent, authEpoch },
     surfaceRef,
-    panelDetail?.desktop === true,
+    { desktop: panelDetail?.desktop === true, accessConfirmed: !accessUncertain },
   );
   const historyIncomplete = ready?.historyLoading || Boolean(ready?.historyUnavailable);
   useConsoleDraftAccess(user.id, access, agent.state, draft.recoveryBlocked);
@@ -168,7 +168,7 @@ export function ConsoleContent({
   const canOpenTriggers = !user.visitor && user.capabilities.includes('publish_triggers');
   const [commandsOpen, setCommandsOpen] = useState(false);
   const newAgent = useCallback(() => onCreate?.({ kind: 'new_agent' }), [onCreate]);
-  const showAgentPanel = !accessUncertain && !agent.retained && Boolean(personalAgentId ?? shared);
+  const hasAgentPanel = !agent.retained && Boolean(personalAgentId ?? access.sharedPanel);
   useConsoleTitle(route, (personalAgentId ?? shared) !== undefined);
   const taskPreparation = useTaskPreparationHandoff(
     { client, viewerId: user.id, authEpoch, agentId: selectedAgent },
@@ -335,17 +335,19 @@ export function ConsoleContent({
         mainContent={{ id: 'agent-manager-main', path: selectedAgent && routePath(route) }}
         taskLayout
         workspaceDetails
-        detailsOpen={showAgentPanel && panel !== undefined}
+        detailsOpen={hasAgentPanel && panel !== undefined}
         detailsExpanded={panels.computerExpanded}
         compactDetailsOverlay
         onDetailsClose={panels.dismissDetails}
         details={
-          route.kind === 'agent' && showAgentPanel ? (
+          route.kind === 'agent' && hasAgentPanel ? (
             <AgentSidePanel
-              key={route.agentId}
+              key={`${route.agentId}:${authEpoch}:${access.sharedPanel}`}
               agentId={route.agentId}
               viewerId={user.id}
-              shared={shared !== undefined}
+              shared={access.sharedPanel}
+              sharedAccess={access.sharedPanel ? agentAccess : undefined}
+              accessChecking={accessUncertain}
               detail={panelDetail}
               onStopForControl={agent.interruptForControl}
               onPrepareComputerReview={prepareComputerReview(
@@ -354,7 +356,7 @@ export function ConsoleContent({
                 personalAgentId,
                 !accessUncertain,
               )}
-              resourceAvailability={shared === undefined ? agent.resourceAvailability : undefined}
+              resourceAvailability={access.sharedPanel ? undefined : agent.resourceAvailability}
               canManageSandbox={permissions.pauseSandbox}
               panel={panel}
               onSelect={setPanel}
@@ -366,9 +368,7 @@ export function ConsoleContent({
               historyLoading={historyIncomplete}
               controlReady={agent.controlBaselineReady}
               onOpenSandbox={
-                ready === undefined
-                  ? undefined
-                  : () => onNavigate({ kind: 'sandbox', sandboxId: ready.detail.sandbox.id })
+                ready && (() => onNavigate({ kind: 'sandbox', sandboxId: ready.detail.sandbox.id }))
               }
             />
           ) : undefined

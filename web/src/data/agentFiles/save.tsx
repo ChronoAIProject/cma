@@ -128,13 +128,14 @@ interface FileSaves {
   readonly read: (scope: FileSaveScope, path: string) => SaveRecord | undefined;
   readonly start: (scope: FileSaveScope, input: FileSaveInput) => boolean;
   readonly clear: (scope: FileSaveScope, path: string, id: string) => void;
-  readonly withdraw: (
-    scope: FileSaveScope,
-    availability: 'checking' | 'available' | 'withdrawn',
-  ) => void;
+  readonly withdraw: (scope: FileSaveScope, availability: FileSaveAvailability) => void;
+  readonly clearAgent: (agentId: string) => void;
+  readonly selectAgent: (agentId: string) => void;
   readonly observe: (scope: FileSaveScope, path: string, readyForFeedback: boolean) => () => void;
   readonly isPending: (scope: FileSaveScope) => boolean;
 }
+
+type FileSaveAvailability = 'checking' | 'available' | 'write-withdrawn' | 'withdrawn';
 
 const FileSaveContext = createContext<FileSaves | undefined>(undefined);
 const toastResource = 'files-save';
@@ -215,14 +216,10 @@ export function FileSaveProvider({
       }
       const finish = (outcome: Outcome) => {
         if (command.signal.aborted || current.current.get(key)?.id !== id) return;
-        const retained =
-          outcome.kind === 'rejected' && isFileSaveDenial(outcome.error)
-            ? { ...input, text: '' }
-            : input;
         saveRecord(key, {
           id,
           scope,
-          input: retained,
+          input,
           kind: 'settled',
           outcome,
           feedback: 'waiting',
@@ -249,8 +246,24 @@ export function FileSaveProvider({
         ) {
           clear(record.scope, record.input.path, record.id);
           invalidateToasts({ resource: toastResource });
+        } else if (availability === 'write-withdrawn' && record.kind === 'pending') {
+          clear(record.scope, record.input.path, record.id);
         }
       }
+    },
+    [clear],
+  );
+  const clearAgent = useCallback(
+    (agentId: string) => {
+      for (const record of current.current.values())
+        if (record.scope.agentId === agentId) clear(record.scope, record.input.path, record.id);
+    },
+    [clear],
+  );
+  const selectAgent = useCallback(
+    (agentId: string) => {
+      for (const record of current.current.values())
+        if (record.scope.agentId !== agentId) clear(record.scope, record.input.path, record.id);
     },
     [clear],
   );
@@ -294,25 +307,46 @@ export function FileSaveProvider({
                 : outcome.error.message,
         });
       }
-      if (
-        matching.length === 0 &&
-        (record.outcome.kind === 'saved' ||
-          (record.outcome.kind === 'rejected' && isFileSaveDenial(record.outcome.error)))
-      )
-        saveRecord(key);
+      if (matching.length === 0 && record.outcome.kind === 'saved') saveRecord(key);
       else saveRecord(key, { ...record, feedback: inline ? 'inline' : 'toast' });
     }
   }, [enabled, epoch, records, saveRecord, subject]);
 
   const value = useMemo(
-    () => ({ records, read, start, clear, withdraw, observe, isPending }),
-    [records, read, start, clear, withdraw, observe, isPending],
+    () => ({ records, read, start, clear, withdraw, clearAgent, selectAgent, observe, isPending }),
+    [records, read, start, clear, withdraw, clearAgent, selectAgent, observe, isPending],
   );
   return <FileSaveContext value={value}>{children}</FileSaveContext>;
 }
 
 export function useFileSaveOwner() {
   return useContext(FileSaveContext);
+}
+
+export function useWithdrawFileSaves(scope: FileSaveScope) {
+  const withdraw = useFileSaveOwner()?.withdraw;
+  return useCallback(() => withdraw?.(scope, 'withdrawn'), [scope, withdraw]);
+}
+
+export function useFileSaveAvailability(
+  {
+    client,
+    agentId,
+    viewerId,
+    shared,
+    runtimeVersion,
+    incarnation,
+  }: Omit<FileSaveScope, 'client'> & { readonly client?: AgentFilesClient },
+  availability: FileSaveAvailability,
+) {
+  const owner = useFileSaveOwner();
+  const withdraw = owner?.withdraw;
+  const selectAgent = owner?.selectAgent;
+  useLayoutEffect(() => selectAgent?.(agentId), [agentId, selectAgent]);
+  useLayoutEffect(() => {
+    if (client)
+      withdraw?.({ client, agentId, viewerId, shared, runtimeVersion, incarnation }, availability);
+  }, [client, agentId, viewerId, shared, runtimeVersion, incarnation, availability, withdraw]);
 }
 
 export function useFileSaveRecord(
@@ -331,7 +365,7 @@ export function useFileSaveRecord(
   }, [observe, scope, path, readyForFeedback, enabled, matchesViewer]);
   return {
     owner,
-    record: matchesViewer && record && sameRuntime(record.scope, scope) ? record : undefined,
+    record: matchesViewer && record && sameRuntime(record.scope, scope, true) ? record : undefined,
     pendingPath: pending?.input.path,
     enabled,
   };
