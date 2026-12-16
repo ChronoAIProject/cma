@@ -45,6 +45,7 @@ import {
 } from './intent';
 import { Landing } from './Landing';
 import { Progress } from './Progress';
+import { PublicRetryButton } from './PublicRetryButton';
 import { RepeatChoice } from './RepeatChoice';
 import './Public.css';
 import { RouteLoading } from '../routing/RouteBoundary';
@@ -470,19 +471,15 @@ function Entry({
                 }}
               />
             ) : preview === undefined && previewMissing ? null : (
-              <Button
-                variant="outline"
-                size="sm"
+              <PublicRetryButton
                 disabled={busy || recoveryBlocked}
-                onClick={() => {
-                  if (preview === undefined) {
-                    setError(undefined);
-                    setRevision((value) => value + 1);
-                  } else start();
+                previewUnavailable={preview === undefined}
+                onRetryPreview={() => {
+                  setError(undefined);
+                  setRevision((value) => value + 1);
                 }}
-              >
-                {publicCopy.retry}
-              </Button>
+                onRetryLaunch={start}
+              />
             )}
           </div>
         )}
