@@ -4,8 +4,8 @@ import { SkeletonRows } from '../ui/Skeleton';
 import { AgentDetailFailure } from './AgentDetailFailure';
 import { buttonClassName } from '../ui/Button';
 import { PageHeader } from '../ui/PageHeader';
-import { useLayoutEffect, useRef } from 'react';
-import { focusTarget } from '../ui/focus';
+import { useRef } from 'react';
+import { useFocusOnMount } from '../ui/focus/useFocusOnMount';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { ResourceLink } from '../resources/ResourceLink';
 import styles from '../resources/AgentInventory.module.css';
@@ -41,7 +41,7 @@ export function AgentAccessPending({
 function UnavailableTask({ onNavigate }: { readonly onNavigate: AppRouter['navigate'] }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useDocumentTitle(taskUnavailableTitle, 'task');
-  useLayoutEffect(() => focusTarget(heading.current, { preventScroll: true }), []);
+  useFocusOnMount(heading);
   return (
     <section className={styles.inventory} aria-labelledby="unavailable-task-title">
       <div className={styles.header}>

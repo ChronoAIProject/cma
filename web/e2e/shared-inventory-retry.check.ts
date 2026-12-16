@@ -1,7 +1,6 @@
 import { expect, test } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 
-const unavailable = 'CMA had a problem on its side. Try again in a moment.';
 const title = 'Shared investigation';
 
 for (const width of [390, 1600]) {

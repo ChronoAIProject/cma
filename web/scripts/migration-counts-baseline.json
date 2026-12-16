@@ -254,7 +254,7 @@
       "widgetRole": 0
     },
     "ui": {
-      "focus": 10,
+      "focus": 9,
       "statusRole": 0,
       "busyState": 0,
       "abortController": 0,
