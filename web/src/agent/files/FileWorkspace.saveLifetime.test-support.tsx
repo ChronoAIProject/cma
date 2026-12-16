@@ -1,10 +1,11 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useLayoutEffect } from 'react';
 import { expect, vi } from 'vitest';
 import { fileBase64, type AgentFilesClient } from '../../api/agentFiles';
 import { unavailableClient } from '../../api/client';
 import { QueryAuthorityEpoch, QueryIdentityReady } from '../../data/queryIdentity';
-import { FileSaveProvider } from '../../data/agentFiles/save';
+import { FileSaveProvider, useFileSaveOwner } from '../../data/agentFiles/save';
 import { CmaClientProvider } from '../../api/context';
 import { deferred } from '../../data/testing/deferred.test-support';
 import { renderWithQueryClient } from '../../test/query';
@@ -55,6 +56,14 @@ export async function fixture(
     download: vi.fn(),
   };
   const client = { ...unavailableClient, files };
+  let saveOwner: ReturnType<typeof useFileSaveOwner>;
+  function ObserveSaveOwner() {
+    const owner = useFileSaveOwner();
+    useLayoutEffect(() => {
+      saveOwner = owner;
+    }, [owner]);
+    return null;
+  }
   const view = (
     panel: AgentPanel | 'home',
     viewerId = 'owner',
@@ -67,6 +76,7 @@ export async function fixture(
       <QueryAuthorityEpoch value={epoch}>
         <QueryIdentityReady value={ready}>
           <FileSaveProvider client={files}>
+            <ObserveSaveOwner />
             {panel === 'home' ? (
               <main>Home</main>
             ) : (
@@ -96,6 +106,7 @@ export async function fixture(
     read,
     list,
     remove,
+    saveRecord: () => saveOwner?.records.values().next().value,
     show: (...args: Parameters<typeof view>) => rerender(view(...args)),
   };
 }
