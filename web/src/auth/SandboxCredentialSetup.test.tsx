@@ -65,7 +65,10 @@ async function setup(
       <AuthContextProvider provider={provider}>
         {surface === 'sandbox' ? (
           <NewSandboxCard
-            client={agentClient({ createSandbox: command })}
+            client={agentClient({
+              createSandbox: command,
+              readCreateAccount: async () => subject,
+            })}
             catalog={creationClient()}
             initial={{ ...CREATION_SANDBOX, requiresConfirmation: false }}
             onCreated={completed}
@@ -97,7 +100,7 @@ async function setup(
   if (surface === 'review' && screen.queryByRole('checkbox'))
     await actor.click(screen.getByRole('checkbox'));
   if (surface === 'sandbox')
-    fireEvent.change(screen.getByLabelText('Name (optional)'), {
+    fireEvent.change(await screen.findByLabelText('Name (optional)'), {
       target: { value: 'Keep my draft' },
     });
   const name =

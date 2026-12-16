@@ -1,9 +1,13 @@
 import { persist, type PersistStorage } from 'zustand/middleware';
 import { createStore } from 'zustand/vanilla';
 
+function rawTabStorage(): Storage {
+  return window.sessionStorage;
+}
+
 /** Read lazily so callers can handle a browser that denies tab storage access. */
 export function tabStorage(): Storage {
-  const storage = window.sessionStorage;
+  const storage = rawTabStorage();
   const pending = storage.getItem(cleanupMarker);
   if (pending === 'sign-out' || pending === 'owner-change' || pending === 'refresh-owner-change') {
     cleanupPending = strongestCleanup(pending);
@@ -26,6 +30,9 @@ export const documentShareHandoffPrefix = 'cma:document-share:';
 export const botSetupHandoffKey = 'cma:bot-father-draft:v2';
 export const legacyBotSetupHandoffKey = 'cma:bot-father-draft:v1';
 export const draftCredentialRecoveryPrefix = 'cma:draft-credential-recovery:';
+export const triggerCreateRecoveryPrefix = 'cma:trigger-create:user:';
+export const documentCreationRecoveryPrefix = 'cma:document-creation:';
+export const sandboxCreationRecoveryPrefix = 'cma:sandbox-creation:user:';
 export const recoveryOwnerNoticeKey = 'cma:recovery-owner-notice';
 const openStores = new Map<() => void, string>();
 type Cleanup = 'sign-out' | 'owner-change' | 'refresh-owner-change';
@@ -41,19 +48,20 @@ const taskCreateHoldPrefix = 'cma:task-create-hold:';
 const authKeys = new Set(['cma.auth.silent-attempt', 'cma.auth.confirmed-sign-out', cleanupMarker]);
 
 export function holdTaskCreateRecord(key: string) {
-  if (sessionStorage.getItem(key) !== null) sessionStorage.setItem(taskCreateHoldPrefix + key, '1');
+  const storage = rawTabStorage();
+  if (storage.getItem(key) !== null) storage.setItem(taskCreateHoldPrefix + key, '1');
 }
 
 export function releaseTaskCreateRecord(key: string) {
   try {
-    sessionStorage.removeItem(taskCreateHoldPrefix + key);
+    rawTabStorage().removeItem(taskCreateHoldPrefix + key);
   } catch {
     // A failed cleanup does not change the outcome of the create.
   }
 }
 
 export function isHeldTaskCreateRecord(key: string) {
-  return sessionStorage.getItem(taskCreateHoldPrefix + key) === '1';
+  return rawTabStorage().getItem(taskCreateHoldPrefix + key) === '1';
 }
 
 export function tabRecoveryGeneration() {
@@ -98,7 +106,7 @@ export function removeVerifiedHandoffRecord(storage: Storage, key: string) {
 
 function clearSessionRecords(reason: Cleanup) {
   try {
-    const storage = window.sessionStorage;
+    const storage = rawTabStorage();
     // Preserve the cleanup requirement across a reload if record removal fails.
     try {
       storage.setItem(cleanupMarker, reason);
@@ -130,7 +138,11 @@ function clearSessionRecords(reason: Cleanup) {
       // document replacement can still detect a subsequent sign-out.
       if (
         reason === 'refresh-owner-change' &&
-        (key.startsWith(draftCredentialRecoveryPrefix) || key === recoveryOwnerNoticeKey)
+        (key.startsWith(draftCredentialRecoveryPrefix) ||
+          key.startsWith(triggerCreateRecoveryPrefix) ||
+          key.startsWith(documentCreationRecoveryPrefix) ||
+          key.startsWith(sandboxCreationRecoveryPrefix) ||
+          key === recoveryOwnerNoticeKey)
       )
         continue;
       try {
