@@ -89,7 +89,7 @@ export function ConnectionWizardView({
   terminalError,
   done,
   forceSubscription,
-  description,
+  description: verificationDescription,
   presentation,
   dialogTitle,
   openWhileChecking,
@@ -102,6 +102,7 @@ export function ConnectionWizardView({
   resumeRequired,
   repositoryRepair: repositoryTarget,
 }: ViewProps) {
+  const description = resumeRequired ? undefined : verificationDescription;
   const formId = useId();
   const [scroll, setScroll] = useState<HTMLElement | null>(null);
   const [overflows, setOverflows] = useState(false);
@@ -282,7 +283,9 @@ export function ConnectionWizardView({
 
   const body = (
     <div className={styles.wizard}>
-      {presentation === 'inline' ? <p className={styles.description}>{description}</p> : null}
+      {presentation === 'inline' && description ? (
+        <p className={styles.description}>{description}</p>
+      ) : null}
       {waiting ? (
         <ConnectionRetryNotice key={retryFloor.notBefore} retryFloor={retryFloor} />
       ) : null}
@@ -438,6 +441,7 @@ export function ConnectionWizardView({
     <section
       ref={presentation === 'dialog' ? setScroll : undefined}
       className={presentation === 'dialog' ? styles.scroll : undefined}
+      data-connection-error={actionError !== undefined || terminalError ? '' : undefined}
       tabIndex={presentation === 'dialog' ? (overflows ? 0 : -1) : undefined}
       aria-label="Required connections"
       aria-busy={busy || checking}

@@ -3,6 +3,11 @@ export const connectionCopy = {
   explanation:
     'Connect every required service before CMA assigns your sandbox. Return to this page and select Verify after connecting in NyxID.',
   connected: 'Connected',
+  continueAutomatically: 'Your requested action continues automatically after verification.',
+  continueOpeningSandbox:
+    'CMA automatically continues opening your Sandbox once required connections are verified.',
+  continueCreatingSandbox:
+    'CMA automatically continues creating your Sandbox once required connections are verified.',
   verifyAll: 'Verify connections',
   title: (name: string) => `Connect ${name}`,
   connect: 'Connect',

@@ -101,6 +101,9 @@ test('LOCAL Connect all reuses the returned popup and resumes the pending messag
   requireConnections = true;
   await page.getByRole('button', { name: 'Send message', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Connect your accounts' });
+  await expect(
+    dialog.getByText('Your requested action continues automatically after verification.'),
+  ).toBeVisible();
   const popupPromise = page.waitForEvent('popup');
   await dialog.getByRole('button', { name: 'Connect all', exact: true }).click();
   const popup = await popupPromise;
@@ -129,9 +132,12 @@ for (const [width, height] of [
   [1440, 900],
   [390, 844],
   [320, 568],
+  [568, 280],
+  [568, 295],
+  [568, 320],
 ] as const) {
   for (const theme of ['light', 'dark'] as const) {
-    test(`LOCAL connection dialog fits and scrolls at ${width}px in ${theme}`, async ({
+    test(`LOCAL connection dialog fits and scrolls at ${width}x${height} in ${theme}`, async ({
       page,
       baseURL,
     }, info) => {
@@ -201,35 +207,50 @@ for (const [width, height] of [
       const cancel = dialog.getByRole('button', { name: 'Cancel', exact: true });
       const authorize = dialog.getByRole('button', { name: 'Authorize required services' });
       const connect = dialog.getByRole('button', { name: 'Connect all', exact: true });
+      const service = list.getByText('Example Skill Registry', { exact: true });
       const model = list.getByText('Your ChatGPT subscription', { exact: true });
+      const capture = (state: string) =>
+        page.screenshot({
+          path: info.outputPath(`connect-${width}x${height}-${theme}-${state}.png`),
+        });
       await expect(list.getByText('0 of 2 connections verified')).toBeVisible();
       await expect(close).toBeFocused();
       expect(await list.evaluate((element) => element.scrollWidth === element.clientWidth)).toBe(
         true,
       );
-      await expect(cancel).toBeInViewport({ ratio: 1 });
-      await expect(authorize).toBeInViewport({ ratio: 1 });
-      await expect(connect).toBeInViewport({ ratio: 1 });
       const box = await dialog.boundingBox();
       expect(box?.y).toBeGreaterThanOrEqual(15);
       expect((box?.y ?? height) + (box?.height ?? height)).toBeLessThanOrEqual(height - 15);
-      if (width >= 390) {
+      if (height <= 480) {
+        await expect(service).toBeInViewport();
+        await expect(connect).not.toBeInViewport();
+        await expect(list).toHaveAttribute('tabindex', '-1');
+        await capture('opening');
+        await model.scrollIntoViewIfNeeded();
+        await expect(model).toBeInViewport({ ratio: 1 });
+        expect(await dialog.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+        expect(await list.evaluate((element) => element.scrollTop)).toBe(0);
+        await capture('services');
+        await connect.scrollIntoViewIfNeeded();
+      } else if (width >= 390) {
         await expect
           .poll(() => list.evaluate((element) => element.scrollHeight === element.clientHeight))
           .toBe(true);
-        await expect(list.getByText('Example Skill Registry', { exact: true })).toBeInViewport({
-          ratio: 1,
-        });
+        await expect(service).toBeInViewport({ ratio: 1 });
         await expect(model).toBeInViewport({ ratio: 1 });
         await page.keyboard.press('Tab');
         await expect(authorize).toBeFocused();
       }
-      await page.screenshot({ path: info.outputPath(`connect-${width}-${theme}-new.png`) });
+      await expect(cancel).toBeInViewport({ ratio: 1 });
+      await expect(authorize).toBeInViewport({ ratio: 1 });
+      await expect(connect).toBeInViewport({ ratio: 1 });
+      await capture('new');
       if (width === 320) {
-        await page.setViewportSize({ width, height: 420 });
+        await page.setViewportSize({ width, height: 500 });
         await expect
           .poll(() => list.evaluate((element) => element.scrollHeight > element.clientHeight))
           .toBe(true);
+        await expect(list).toHaveAttribute('tabindex', '0');
         await close.focus();
         await page.keyboard.press('Tab');
         await expect(list).toBeFocused();
@@ -249,7 +270,7 @@ for (const [width, height] of [
       await expect(list.getByText('1 of 2 connections verified')).toBeVisible();
       await expect(close).toBeFocused();
       await expect(list.getByText('Connected', { exact: true })).toBeVisible();
-      await page.screenshot({ path: info.outputPath(`connect-${width}-${theme}-partial.png`) });
+      await capture('partial');
       const signIn = dialog.getByRole('button', {
         name: 'Sign in to your ChatGPT subscription',
         exact: true,
@@ -259,7 +280,13 @@ for (const [width, height] of [
       const alert = list.getByRole('alert');
       await alert.scrollIntoViewIfNeeded();
       await expect(alert).toBeInViewport();
-      await page.screenshot({ path: info.outputPath(`connect-${width}-${theme}-error.png`) });
+      if (width === 320) {
+        const row = service.locator('../../..');
+        await row.scrollIntoViewIfNeeded();
+        await expect(row).toBeInViewport({ ratio: 1 });
+        await expect(alert).toBeInViewport({ ratio: 1 });
+      }
+      await capture('error');
       expect(starts).toEqual([expect.objectContaining({ service_id: subscriptionService })]);
       await cancel.press('Enter');
       await expect(dialog).toHaveCount(0);
