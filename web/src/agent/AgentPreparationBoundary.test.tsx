@@ -68,6 +68,7 @@ function fixture(readStatus?: NonNullable<ReturnType<typeof agentClient>['readAg
   const detail = {
     ...AGENT_DETAIL,
     title: undefined,
+    runtimeMetadata: { description: original, descriptionSource: 'prompt_preview' as const },
     status: 'starting' as const,
     firstMessage: {
       state: 'queued' as const,

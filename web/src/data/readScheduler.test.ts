@@ -1,4 +1,4 @@
-import { act, renderHook } from '@testing-library/react';
+import { renderHook } from '@testing-library/react';
 import { focusManager } from '@tanstack/react-query';
 import { ApiError } from '@cma/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -414,7 +414,7 @@ it.each([undefined, 'event', 'mutation'] as const)(
   },
 );
 
-it('calls the current hook hidden callback once and releases it on unmount', () => {
+it('delivers a reentrant visibility notification to the current hook and releases it on unmount', () => {
   const read = vi.fn(async () => ({ value: 'ready' }));
   const previous = vi.fn();
   const current = vi.fn();
@@ -422,7 +422,11 @@ it('calls the current hook hidden callback once and releases it on unmount', () 
     initialProps: { onHidden: previous },
   });
   hook.rerender({ onHidden: current });
-  act(() => focusManager.setFocused(false));
+  // A browser visibility notification can reenter the scheduler during React work.
+  const onRecoverableError = vi.fn();
+  const notification = renderHook(() => focusManager.setFocused(false), { onRecoverableError });
+  notification.unmount();
+  expect(onRecoverableError).not.toHaveBeenCalled();
   expect(previous).not.toHaveBeenCalled();
   expect(current).toHaveBeenCalledOnce();
   hook.unmount();

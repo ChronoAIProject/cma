@@ -294,7 +294,10 @@ export interface CmaWebClient {
   ): Promise<ResourcePage<SandboxSummary>>;
   readSandbox(id: string, options?: ReadOptions): Promise<SandboxDetail>;
   readWorkspace(id: string, options?: ReadOptions): Promise<WorkspaceDetail>;
-  readAgent(id: string, options?: ReadOptions): Promise<AgentDetail>;
+  readAgent(
+    id: string,
+    options?: ReadOptions & { readonly cache?: RequestCache },
+  ): Promise<AgentDetail>;
   readAgentEvents(
     id: string,
     options?: PageOptions<number> & { readonly cache?: 'no-store' },

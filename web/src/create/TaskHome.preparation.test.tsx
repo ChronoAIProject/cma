@@ -51,7 +51,7 @@ it('renders one preparation host and keeps the original request separate from a 
   let view = render(h.draw());
   const input = await submit();
   await screen.findByText('Getting its cloud computer ready');
-  expect(screen.getAllByRole('heading', { name: 'New agent' })).toHaveLength(1);
+  expect(screen.getAllByRole('heading', { name: 'Untitled task' })).toHaveLength(1);
   expect(screen.queryByText('Task request')).not.toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Original request' }).textContent).toBe(request);
   expect(screen.getAllByText('Setup details')).toHaveLength(1);

@@ -150,3 +150,103 @@ for (const application of ['Browser', 'Desktop']) {
     }
   });
 }
+
+for (const scenario of [
+  {
+    name: 'mixed command and read',
+    tools: [
+      { title: 'Check fixture', kind: 'execute' },
+      { title: 'Read fixture', kind: 'read' },
+    ],
+    finish: '2026-11-05T14:33:00.020Z',
+    label: 'Ran 1 command · Read 1 file',
+    coverage: '<0.1s · 1/2 timed',
+    tooltip: 'Sum of recorded tool intervals · 1/2 timed',
+  },
+  {
+    name: 'Browser steps',
+    tools: [
+      { title: 'cma-browser navigate https://example.test', kind: 'execute' },
+      { title: `cma-browser input '{"kind":"click","x":40,"y":20}'`, kind: 'execute' },
+      { title: `cma-browser input '{"kind":"key","key":"Enter"}'`, kind: 'execute' },
+    ],
+    finish: '2026-11-05T14:33:19.000Z',
+    label: 'Checked it in Browser · 3 steps',
+    coverage: '19s · 1/3 timed',
+    tooltip: 'Recorded interval from earliest start to latest finish · 1/3 timed',
+  },
+]) {
+  test(`LOCAL tool timing keeps partial coverage visible for ${scenario.name} with Large text`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalAgentV2();
+    const start = '2026-11-05T14:33:00.000Z';
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    scenario.tools.forEach((tool, index) => {
+      fixture.append(
+        {
+          ...tool,
+          type: 'tool_started',
+          call_id: `tool-${index}`,
+          status: index === 0 ? 'running' : 'completed',
+        },
+        null,
+        start,
+      );
+    });
+    fixture.append(
+      { type: 'tool_updated', call_id: 'tool-0', title: null, status: 'completed' },
+      null,
+      scenario.finish,
+    );
+    fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.addInitScript(() => localStorage.setItem('cma:system-text-size', 'large'));
+      await fixture.route(page, baseURL!);
+      await page.goto('/agents/agt_contract');
+      await expect(page.locator('html')).toHaveAttribute('data-system-text-size', 'large');
+      const group = page.getByRole('button', {
+        name: `${scenario.label} ${scenario.coverage}`,
+        exact: true,
+      });
+      const timing = group.getByTitle(scenario.tooltip, { exact: true });
+      await expect(timing).toHaveText(scenario.coverage);
+      await expect(timing).toBeInViewport({ ratio: 1 });
+      await expect
+        .poll(() =>
+          timing.evaluate((element) => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            const bounds = range.getBoundingClientRect();
+            const button = element.closest('button')!.getBoundingClientRect();
+            return (
+              bounds.left >= button.left - 1 &&
+              bounds.right <= button.right + 1 &&
+              bounds.top >= button.top - 1 &&
+              bounds.bottom <= button.bottom + 1 &&
+              document.documentElement.scrollWidth <= innerWidth + 1
+            );
+          }),
+        )
+        .toBe(true);
+
+      await group.click();
+      const recorded = page.getByRole('article', {
+        name: `Tool call: ${scenario.tools[0]!.title}`,
+        exact: true,
+      });
+      await expect(recorded.getByTitle('Recorded tool interval')).toBeVisible();
+      for (const tool of scenario.tools.slice(1)) {
+        const untimed = page.getByRole('article', {
+          name: `Tool call: ${tool.title}`,
+          exact: true,
+        });
+        await expect(untimed.getByTitle('Recorded tool interval')).toHaveCount(0);
+      }
+    } finally {
+      await fixture.close(page);
+    }
+  });
+}

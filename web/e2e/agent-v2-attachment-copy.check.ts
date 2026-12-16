@@ -2,6 +2,61 @@ import { expect, test } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 
 for (const theme of ['light', 'dark']) {
+  test(`LOCAL ${theme}: user message Copy stays flush with the bubble edge`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    const fixture = new LocalAgentV2();
+    const text = 'Summarize the checklist.';
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    fixture.append({ type: 'message', role: 'user', content: text });
+    fixture.append({ type: 'message', role: 'assistant', content: 'First, confirm the schedule.' });
+    fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+
+    try {
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+      await fixture.route(page, baseURL!);
+      const message = page.getByRole('article').filter({ hasText: text });
+      const bubble = message.getByText(text, { exact: true });
+      const copy = message.getByRole('button', { name: 'Copy content', exact: true });
+      const timestamp = message.locator('time');
+
+      for (const width of [1440, 390]) {
+        await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+        await page.mouse.move(0, 0);
+        await page.goto('/agents/agt_contract');
+        await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+        await expect(bubble).toBeInViewport();
+        await expect(copy).toBeEnabled();
+        await expect(timestamp).toHaveCSS('opacity', '0');
+        const restedCopy = (await copy.boundingBox())!;
+        const bubbleBox = (await bubble.boundingBox())!;
+        expect(restedCopy.x + restedCopy.width - (bubbleBox.x + bubbleBox.width)).toBe(0);
+        await page.screenshot({ path: info.outputPath(`copy-${width}-${theme}-rest.png`) });
+
+        await bubble.hover();
+        await expect(timestamp).toHaveCSS('opacity', '1');
+        const timeBox = (await timestamp.boundingBox())!;
+        expect(timeBox.x + timeBox.width).toBeLessThan(restedCopy.x);
+        expect(await copy.boundingBox()).toEqual(restedCopy);
+        await page.screenshot({ path: info.outputPath(`copy-${width}-${theme}-hover.png`) });
+
+        await page.mouse.move(0, 0);
+        await expect(timestamp).toHaveCSS('opacity', '0');
+        await copy.focus();
+        await page.keyboard.press('Shift+Tab');
+        await expect(copy).not.toBeFocused();
+        await page.keyboard.press('Tab');
+        await expect(copy).toBeFocused();
+        await expect(timestamp).toHaveCSS('opacity', '1');
+        expect(await copy.boundingBox()).toEqual(restedCopy);
+      }
+    } finally {
+      await fixture.close(page);
+    }
+  });
+
   test(`LOCAL ${theme}: copy an attachment caption before and after reload`, async ({
     page,
     baseURL,

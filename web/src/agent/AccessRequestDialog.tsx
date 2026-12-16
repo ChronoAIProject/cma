@@ -1,5 +1,5 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useMemo, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useProfileViewsClient } from '../api/context';
 import { usePickerServices } from '../data/profiles/pickers';
 import { useAgentAccessDecision } from '../data/agentAuxiliary/accessDecision';
@@ -9,7 +9,7 @@ import { canSelectGitHubGrant } from '../connections/githubConnectionPresenter';
 import { useGithubConnectionReport } from '../connections/useGithubConnectionReport';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
-import { ScopePicker } from './ScopePicker';
+import { ServicePicker } from '../profiles/pickers/ServicePicker';
 import { REQUIRED_AGENT_SCOPES } from './requiredScopes';
 import {
   AgentAccessError,
@@ -20,14 +20,22 @@ import {
 import { loadAccessDecision, saveAccessDecision } from './accessDecisionStorage';
 import type { SandboxStatus } from '../api/types';
 import { useScopeConnections } from './scopeConnections';
-import { AccessRequestPresentation, type AccessReview } from './AccessRequestPresentation';
-import { accessServiceRows, catalogDecision } from './accessPresentation';
+import {
+  AccessRequestPresentation,
+  AccessScopeReview,
+  type AccessReview,
+} from './AccessRequestPresentation';
+import { accessServiceScope, catalogDecision } from './accessPresentation';
+
+const unconfirmedGrants: readonly string[] = [];
 
 export function AccessRequestDialog({
   open,
   request,
   owner,
   granted,
+  confirmedGrants = unconfirmedGrants,
+  verifyReach,
   sandboxStatus,
   onUpdate,
   onRefresh,
@@ -38,6 +46,12 @@ export function AccessRequestDialog({
   readonly request: AgentAccessRequest;
   readonly owner?: string;
   readonly granted: readonly string[];
+  readonly confirmedGrants?: readonly string[];
+  readonly verifyReach: () => {
+    readonly result: Promise<boolean>;
+    readonly cancel: () => void;
+    readonly cancelled: boolean;
+  };
   readonly sandboxStatus?: SandboxStatus;
   readonly onUpdate: (request: AgentAccessRequest) => void;
   readonly onRefresh: () => void;
@@ -47,13 +61,22 @@ export function AccessRequestDialog({
   const [saved, setSaved] = useState(() => loadAccessDecision(owner, request.agent_id, request.id));
   const [storageFailed, setStorageFailed] = useState(false);
   const intent = saved.intent;
-  const [services, setServices] = useState<readonly string[]>(
-    intent?.services ?? [...new Set([...REQUIRED_AGENT_SCOPES, ...granted, ...request.services])],
+  const [extras, setExtras] = useState<readonly string[]>([]);
+  const fixedServices = useMemo(
+    () => [...new Set([...REQUIRED_AGENT_SCOPES, ...granted, ...request.services])],
+    [granted, request.services],
+  );
+  const services = useMemo(
+    () => intent?.services ?? [...new Set([...fixedServices, ...extras])],
+    [intent, fixedServices, extras],
   );
   const [error, setError] = useState<string>();
+  const [reachNotice, setReachNotice] = useState<string>();
+  const [checkingReach, setCheckingReach] = useState(false);
+  const reachCheck = useRef<ReturnType<typeof verifyReach>>(undefined);
   const active = useRef(false);
   const decision = useAgentAccessDecision();
-  const pending = decision.isPending;
+  const pending = decision.isPending || checkingReach;
   const [connected, setConnected] = useState(false);
   const [preparingConnections, setPreparingConnections] = useState(false);
   const [showGitHubConnections, setShowGitHubConnections] = useState(false);
@@ -61,14 +84,21 @@ export function AccessRequestDialog({
   const approval = request.github_approval;
   const source = useProfileViewsClient()?.authoring;
   const catalog = usePickerServices(
-    open && source?.listRequestableServices && request.status === 'pending' ? source : undefined,
+    open && request.status === 'pending' ? source : undefined,
     'requestable',
     request.agent_id,
   );
   const listing = source?.listRequestableServices
-    ? catalogDecision(catalog.catalog, request, granted)
+    ? catalogDecision(catalog.catalog, request, confirmedGrants)
     : 'unsupported';
+  const scope = accessServiceScope({
+    proposed: services,
+    confirmedGrants,
+    catalog: catalog.data,
+    reviewGithubConnection: approval !== undefined,
+  });
   const catalogAllowsApproval = listing === 'listed' || listing === 'unsupported';
+  const scopeAllowsApproval = catalogAllowsApproval && !scope.unnamedAddition;
   const [approvedGithubId, setApprovedGithubId] = useState<string>();
   const decisionGithubId = intent?.githubConnection?.user_service_id;
   const applying = request.status === 'connecting' || request.status === 'applying';
@@ -102,12 +132,24 @@ export function AccessRequestDialog({
     request.agent_id,
     owner,
     approval ? services.filter((service) => service !== 'api-github') : services,
-    open && request.status === 'pending' && !intent && catalogAllowsApproval,
+    open && request.status === 'pending' && !intent && scopeAllowsApproval,
   );
   const connectionTargetId =
     request.status === 'connecting' || request.status === 'applying'
       ? request.connection?.target.id
       : undefined;
+  useLayoutEffect(
+    () => () => reachCheck.current?.cancel(),
+    [
+      open,
+      request.status,
+      services,
+      confirmedGrants,
+      selectedGithub,
+      scopeAllowsApproval,
+      preflight.ready,
+    ],
+  );
   const decide = async (action: 'approve' | 'deny') => {
     if (
       active.current ||
@@ -116,7 +158,7 @@ export function AccessRequestDialog({
       request.status !== 'pending' ||
       (action === 'approve' &&
         !intent &&
-        (!catalogAllowsApproval ||
+        (!scopeAllowsApproval ||
           awaitingCurrentBinding ||
           !preflight.ready ||
           (approval && !selectedGithub)))
@@ -131,6 +173,28 @@ export function AccessRequestDialog({
     if (selected.action === 'approve' && !validAccessServices(selected.services)) {
       setError('Choose up to 32 services. Existing Sandbox access must remain included.');
       return;
+    }
+    if (action === 'approve' && !intent) {
+      const check = verifyReach();
+      reachCheck.current = check;
+      active.current = true;
+      setCheckingReach(true);
+      setReachNotice(undefined);
+      try {
+        const unchanged = await check.result;
+        if (check.cancelled) return;
+        if (!unchanged) {
+          setReachNotice('Access changed. Review the services and approve again.');
+          return;
+        }
+      } catch {
+        if (!check.cancelled) setReachNotice('Couldn’t verify service access. Try again.');
+        return;
+      } finally {
+        reachCheck.current = undefined;
+        active.current = false;
+        setCheckingReach(false);
+      }
     }
     try {
       saveAccessDecision(owner, request.agent_id, request.id, selected);
@@ -195,6 +259,12 @@ export function AccessRequestDialog({
       active.current = false;
     }
   };
+  const reachStatus =
+    checkingReach || reachNotice ? (
+      <AsyncStatus as="p" live="polite">
+        {checkingReach ? 'Checking current access…' : reachNotice}
+      </AsyncStatus>
+    ) : null;
   if (!open) return null;
   if (preparingConnections)
     return (
@@ -228,21 +298,24 @@ export function AccessRequestDialog({
     let review: AccessReview;
     if (saved.error || storageFailed) review = { kind: 'storage' };
     else if (intent) review = { kind: pending ? 'saving' : 'uncertain', choice: intent.action };
-    else if (listing === 'unlisted') review = { kind: 'unlisted' };
+    else if (listing === 'unlisted' || (listing === 'listed' && scope.unnamedAddition))
+      review = { kind: 'unlisted' };
     else if (listing === 'unavailable' || preflight.error) review = { kind: 'unavailable' };
     else if (listing === 'checking' || preflight.checking) review = { kind: 'checking' };
     else if (preflight.needsConnection) review = { kind: 'connect' };
-    else review = { kind: 'approve', allowed: preflight.ready };
+    else review = { kind: 'approve', allowed: preflight.ready && !checkingReach };
     return (
       <AccessRequestPresentation
         review={review}
-        rows={accessServiceRows(request, granted, catalog.catalog)}
+        scope={scope}
         onClose={onClose}
         getReturnFocus={getReturnFocus}
         onConnect={() => setPreparingConnections(true)}
         onRetry={listing === 'unavailable' ? catalog.retry : preflight.retry}
         onDecide={(choice) => void decide(choice)}
-      />
+      >
+        {reachStatus}
+      </AccessRequestPresentation>
     );
   }
   return (
@@ -251,6 +324,9 @@ export function AccessRequestDialog({
       title="Agent key access"
       onClose={onClose}
       dismissible={!pending}
+      focusHeadingOnOpen={pending}
+      recoverFocusOnContentChange
+      getReturnFocus={getReturnFocus}
       footer={
         request.status === 'pending' ? (
           <>
@@ -266,13 +342,18 @@ export function AccessRequestDialog({
                 pending ||
                 !!saved.error ||
                 (!intent &&
-                  (awaitingCurrentBinding ||
+                  (!scopeAllowsApproval ||
+                    awaitingCurrentBinding ||
                     !preflight.ready ||
                     (approval !== undefined && !selectedGithub)))
               }
               onClick={() => void decide('approve')}
             >
-              {pending ? 'Saving decision…' : intent ? 'Retry access decision' : 'Approve'}
+              {decision.isPending
+                ? 'Saving decision…'
+                : intent
+                  ? 'Retry access decision'
+                  : 'Approve'}
             </Button>
           </>
         ) : (
@@ -357,23 +438,32 @@ export function AccessRequestDialog({
         </>
       ) : null}
       {request.status === 'pending' ? (
-        <ScopePicker
-          value={services}
-          onChange={(value) => {
-            setSelection(undefined);
-            setServices(value);
-          }}
-          fixed={granted}
-          requested={request.services}
-          disabled={pending || !!intent || !!saved.error}
-        />
-      ) : (
-        <ul>
-          {services.map((service) => (
-            <li key={service}>{service}</li>
-          ))}
-        </ul>
-      )}
+        <>
+          <AccessScopeReview scope={scope} />
+          {reachStatus}
+          {scope.unnamedAddition && !catalog.loading ? (
+            <p role="status">Service names could not be verified.</p>
+          ) : null}
+          {intent || saved.error ? null : (
+            <details>
+              <summary>Add services</summary>
+              <ServicePicker
+                catalog={source}
+                catalogView="requestable"
+                catalogScope={request.agent_id}
+                excluded={fixedServices}
+                value={extras.filter((id) => !fixedServices.includes(id))}
+                onChange={(value) => {
+                  setSelection(undefined);
+                  setExtras(value);
+                }}
+                help="Choose additional services for this task."
+                disabled={pending}
+              />
+            </details>
+          )}
+        </>
+      ) : null}
       {request.status === 'connecting' || request.status === 'applying' ? (
         <AsyncStatus as="p" live="polite">
           {sandboxStatus === 'paused'

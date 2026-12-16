@@ -34,7 +34,7 @@ it.each([
       description: 'First prompt',
       description_source: 'prompt_preview' as const,
     },
-    expected: 'First prompt',
+    expected: 'Untitled Agent',
   },
   {
     title: '',

@@ -12,7 +12,7 @@ import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { Modal } from '../ui/Modal';
 import { recoverFocus } from '../ui/plate';
-import type { AccessServiceRow } from './accessPresentation';
+import type { AccessServiceScope } from './accessPresentation';
 import styles from './AccessRequestDialog.module.css';
 
 type Decision = 'approve' | 'deny';
@@ -73,7 +73,7 @@ export function AccessReviewEntry({
 
 export function AccessRequestPresentation({
   review,
-  rows,
+  scope,
   onClose,
   getReturnFocus,
   onConnect,
@@ -82,7 +82,7 @@ export function AccessRequestPresentation({
   children,
 }: {
   readonly review: AccessReview;
-  readonly rows: readonly AccessServiceRow[];
+  readonly scope: AccessServiceScope;
   readonly onClose: () => void;
   readonly getReturnFocus: () => HTMLElement | null;
   readonly onConnect: () => void;
@@ -91,10 +91,9 @@ export function AccessRequestPresentation({
   readonly children?: ReactNode;
 }) {
   const title = 'Allow service access?';
-  const requested = rows.filter(({ state }) => state === 'Requested');
   const limited =
     review.kind === 'unlisted' || review.kind === 'unavailable' || review.kind === 'storage';
-  const summary = limited ? undefined : requested.map(({ label }) => label).join(', ');
+  const summary = limited ? undefined : scope.additions.map(({ label }) => label).join(', ');
   const closeButton = useRef<HTMLButtonElement>(null);
   const retryButton = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
@@ -134,16 +133,7 @@ export function AccessRequestPresentation({
           </>
         ) : null}
         {limited ? <ReviewStatus review={review} service={summary} /> : null}
-        <ul className={styles.services} aria-label="Services">
-          {rows
-            .filter(({ state }) => !limited || state !== 'Requested')
-            .map(({ id, label, state }) => (
-              <li key={id}>
-                {state === 'Requested' ? <strong>{label}</strong> : label}
-                <p className={styles.meta}>{state}</p>
-              </li>
-            ))}
-        </ul>
+        <AccessScopeReview scope={scope} />
         {!limited ? <ReviewStatus review={review} service={summary} /> : null}
         {children}
       </div>
@@ -157,6 +147,33 @@ export function AccessRequestPresentation({
         />
       </div>
     </Modal>
+  );
+}
+
+export function AccessScopeReview({ scope }: { readonly scope: AccessServiceScope }) {
+  return (
+    <>
+      {scope.additions.length > 0 ? (
+        <ul className={styles.services} aria-label="Services to approve">
+          {scope.additions.map(({ id, label, state }) => (
+            <li key={id}>
+              <strong>{label}</strong>
+              <p className={styles.meta}>{state}</p>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      {scope.unchanged.length > 0 ? (
+        <details>
+          <summary>Already granted ({scope.unchanged.length})</summary>
+          <ul className={styles.services} aria-label="Already granted services">
+            {scope.unchanged.map(({ id, label }) => (
+              <li key={id}>{label}</li>
+            ))}
+          </ul>
+        </details>
+      ) : null}
+    </>
   );
 }
 

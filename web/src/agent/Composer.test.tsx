@@ -131,7 +131,7 @@ it('retains an editable draft and reports saving while holding both Enter and Se
   expect(field).toBeEnabled();
   expect(field).toHaveValue('  Keep this draft  ');
   expect(field).toHaveAccessibleDescription(
-    'Progress is being saved. Messages will be available when saving finishes.',
+    'Progress is being saved. Messages will be available when saving finishes. Draft only',
   );
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   const notice = screen.getByRole('status');
