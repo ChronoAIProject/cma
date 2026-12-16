@@ -322,3 +322,29 @@
     }
   }
 }
+
+.accessReceipt {
+  text-align: center;
+}
+
+.accessReceiptChevron {
+  display: inline-flex;
+}
+
+.accessReceipt[data-expanded] .accessReceiptChevron {
+  transform: rotate(90deg);
+}
+
+.accessReceiptContent {
+  margin-block: var(--space-1) var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--space-2);
+  text-align: start;
+}
+
+.accessReceiptContent p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

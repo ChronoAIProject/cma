@@ -187,6 +187,8 @@ for (const theme of ['light', 'dark'] as const) {
       /The owner approved service access request|Continue the original task in this conversation|aar_[ab]{64}/,
     );
     await expect(raw).toHaveCount(0);
+    const disclosure = page.getByRole('button', { name: 'Service access update', exact: true });
+    await expect(disclosure).toHaveCount(0);
     await page.screenshot({
       path: info.outputPath(`access-history-1440-${theme}.png`),
       animations: 'disabled',
@@ -196,10 +198,29 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(leanLine).toHaveCount(1);
     await expect(raw).toHaveCount(0);
     await expect(githubLine).toHaveCount(0);
-    await expect(page.getByText('Service access update', { exact: true })).toHaveCount(1);
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
     await page.screenshot({
-      path: info.outputPath(`access-history-missing-1440-${theme}.png`),
+      path: info.outputPath(`access-details-closed-1440-${theme}.png`),
       animations: 'disabled',
     });
+
+    const original = turns[0]?.messages[1]?.content;
+    if (!original) throw new Error('Expected the original GitHub message.');
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await disclosure.press('Enter');
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    const text = page.getByText(original, { exact: true });
+    await expect(text).toBeVisible();
+    await expect(leanLine).toHaveCount(1);
+    await page.screenshot({
+      path: info.outputPath(`access-details-open-1440-${theme}.png`),
+      animations: 'disabled',
+    });
+    const copy = text.locator('..').getByRole('button', { name: 'Copy content', exact: true });
+    await copy.click();
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(original);
+    await disclosure.press('Space');
+    await expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    await expect(raw).toHaveCount(0);
   });
 }
