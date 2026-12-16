@@ -23,7 +23,6 @@ async fn startup_migration_provisions_reporting_before_serving() {
         "agent_read_observers_v1",
         "released_runtimes",
         "released_runtime_transitions",
-        "native_cold_pool_retirements",
     ] {
         fixture
             .db
@@ -38,6 +37,12 @@ async fn startup_migration_provisions_reporting_before_serving() {
     let origin = format!("http://{bind}");
     fixture.db.run_command(doc! {"profile":2}).await.unwrap();
     let mut before = fixture.db.list_collection_names().await.unwrap();
+    assert!(
+        before
+            .iter()
+            .any(|name| name == "native_cold_pool_retirements"),
+        "the migration must provision the global reconciliation lease before serving"
+    );
     before.sort_unstable();
     let launched = profile::clock(&fixture.db).await;
     let started = Instant::now();
