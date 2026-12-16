@@ -358,6 +358,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     read: ReadOptions = {},
     expectedOwner?: string,
     onIdentity?: (session: AgentV2Session) => void,
+    onFinalCheck?: () => void,
   ): Promise<AgentV2Session | undefined> => {
     read.signal?.throwIfAborted();
     const checkIdentity =
@@ -393,8 +394,10 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     }
     // Eligibility crosses an IO boundary, so only an existing v2 selection can
     // reuse the immediately preceding account check. Legacy semantics stay intact.
-    if (!IDENTITY_HANDOFF_ENABLED || selected !== 'responses_v2')
+    if (!IDENTITY_HANDOFF_ENABLED || selected !== 'responses_v2') {
+      onFinalCheck?.();
       await session.authorize(read.signal);
+    }
     selected ??= journal.select(enabled);
     if (selected === 'responses_v2') session.retainEntryHandoff();
     sessions.set(agent, session);

@@ -377,15 +377,14 @@ export function registerDesignCorrectionHomeCases() {
           .toBe(width);
         await page.evaluate(() => document.fonts.ready);
         await expect(page.getByRole('button', { name: 'Start task' })).toBeDisabled();
-        await expect(page.locator('.task-home__composer')).toHaveCSS(
+        const composer = page.locator('.task-home__composer');
+        const border = theme === 'dark' ? 'rgb(52, 67, 57)' : 'rgb(216, 225, 212)';
+        await expect(composer).toHaveCSS(
           'background-color',
           theme === 'dark' ? 'rgb(23, 32, 25)' : 'rgb(255, 255, 255)',
         );
-        await expect(page.locator('.task-home__composer')).toHaveCSS('border-radius', '18px');
-        await expect(page.locator('.task-home__composer')).toHaveCSS(
-          'border-color',
-          theme === 'dark' ? 'rgb(52, 67, 57)' : 'rgb(216, 225, 212)',
-        );
+        await expect(composer).toHaveCSS('border-radius', '18px');
+        await expect(composer).toHaveCSS('border-color', border);
         await expect(page.locator('.task-home__panel')).toHaveCSS(
           'background-color',
           'rgba(0, 0, 0, 0)',
@@ -398,11 +397,23 @@ export function registerDesignCorrectionHomeCases() {
         expect(await input.evaluate((node) => getComputedStyle(node, '::placeholder').color)).toBe(
           theme === 'dark' ? 'rgb(143, 157, 143)' : 'rgb(94, 107, 96)',
         );
-        await input.focus();
-        await expect(page.locator('.task-home__composer')).toHaveCSS(
-          'border-color',
-          theme === 'dark' ? 'rgb(200, 243, 76)' : 'rgb(8, 99, 67)',
+        const trigger = page.getByRole('button', { name: /^Cloud computer/ });
+        await trigger.focus();
+        await page.keyboard.press('Shift+Tab');
+        await expect(input).toBeFocused();
+        const halo = theme === 'dark' ? 'rgb(17, 22, 18)' : 'rgb(248, 249, 244)';
+        const accent = theme === 'dark' ? 'rgb(200, 243, 76)' : 'rgb(8, 99, 67)';
+        await expect(composer).toHaveCSS('border-color', border);
+        await expect(composer).toHaveCSS('outline-style', 'none');
+        await expect(composer).toHaveCSS(
+          'box-shadow',
+          `${halo} 0px 0px 0px 2px, ${accent} 0px 0px 0px 4px`,
         );
+        await page.emulateMedia({ forcedColors: 'active' });
+        await expect(composer).toHaveCSS('outline-style', 'solid');
+        await expect(composer).toHaveCSS('outline-width', '2px');
+        await expect(composer).toHaveCSS('outline-offset', '2px');
+        await page.emulateMedia({ forcedColors: 'none' });
 
         await expect(input).toHaveCSS('min-height', width === 1440 ? '96px' : '84px');
         await expect(
@@ -431,7 +442,6 @@ export function registerDesignCorrectionHomeCases() {
           'background-color',
           'rgb(200, 243, 76)',
         );
-        const trigger = page.getByRole('button', { name: /^Cloud computer/ });
         await trigger.click();
         const menu = page.getByRole('menu', { name: 'Run this task on' });
         const menuSurface = page.locator('.react-aria-Popover').filter({ has: menu });

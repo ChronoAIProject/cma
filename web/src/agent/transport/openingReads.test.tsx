@@ -126,6 +126,53 @@ it.each([false, true])(
   },
 );
 
+it('shares the final selection check only when it starts after the load was registered', async () => {
+  const o = await opening();
+  o.view.rerender({ authorized: true, refused: false });
+  await waitFor(() => expect(o.transcript).toHaveBeenCalledOnce());
+  const before = o.h.currentUser.mock.calls.length;
+  const result = loadAgent(
+    o.h.client,
+    'agt_1',
+    new AbortController().signal,
+    false,
+    undefined,
+    lineage,
+  );
+  o.selection.resolve(o.eligible);
+  await result;
+  // The selection check admits the load, followed by a separate publication check.
+  expect(o.h.currentUser).toHaveBeenCalledTimes(before + 2);
+  expect(o.h.snapshot).toHaveBeenCalledOnce();
+  o.view.unmount();
+});
+
+it('rechecks the account when the load arrives during the final selection check', async () => {
+  const o = await opening();
+  o.view.rerender({ authorized: true, refused: false });
+  await waitFor(() => expect(o.transcript).toHaveBeenCalledOnce());
+  const final = deferred<string>();
+  const before = o.h.currentUser.mock.calls.length;
+  o.h.currentUser.mockReturnValueOnce(final.promise).mockResolvedValue('bob');
+  o.selection.resolve(o.eligible);
+  await waitFor(() => expect(o.h.currentUser).toHaveBeenCalledTimes(before + 1));
+  const input = vi.fn();
+  const result = loadAgent(
+    o.h.client,
+    'agt_1',
+    new AbortController().signal,
+    false,
+    undefined,
+    lineage,
+    input,
+  );
+  final.resolve('alice');
+  await expect(result).rejects.toMatchObject({ name: 'IdentityChangedError' });
+  expect(o.h.currentUser).toHaveBeenCalledTimes(before + 2);
+  expect(input).not.toHaveBeenCalled();
+  o.view.unmount();
+});
+
 it.each(['bob', undefined])(
   'refuses stale prepared content when the account becomes %s',
   async (owner) => {
