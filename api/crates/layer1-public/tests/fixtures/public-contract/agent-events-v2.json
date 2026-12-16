@@ -321,37 +321,21 @@
               "cursor": "ag1.0678c251766748f714363aa17a6e5c2255512201654e9928e3b056fd2be8610f.9",
               "sequence": 9,
               "appended_at": "2026-09-16T00:00:00Z",
-              "kind": {
-                "type": "tool_started",
-                "call_id": "tool-contract",
-                "title": "Inspect file",
-                "kind": "read",
-                "status": "running"
-              },
+              "kind": null,
               "response_binding": null
             },
             {
               "cursor": "ag1.0678c251766748f714363aa17a6e5c2255512201654e9928e3b056fd2be8610f.10",
               "sequence": 10,
               "appended_at": "2026-09-16T00:00:00Z",
-              "kind": {
-                "type": "tool_updated",
-                "call_id": "tool-contract",
-                "status": "running",
-                "title": "Inspect configuration"
-              },
+              "kind": null,
               "response_binding": null
             },
             {
               "cursor": "ag1.0678c251766748f714363aa17a6e5c2255512201654e9928e3b056fd2be8610f.11",
               "sequence": 11,
               "appended_at": "2026-09-16T00:00:00Z",
-              "kind": {
-                "type": "tool_updated",
-                "call_id": "tool-contract",
-                "status": "completed",
-                "title": null
-              },
+              "kind": null,
               "response_binding": null
             },
             {
@@ -963,13 +947,7 @@
               "cursor": "ag1.0678c251766748f714363aa17a6e5c2255512201654e9928e3b056fd2be8610f.9",
               "sequence": 9,
               "appended_at": "2026-09-16T00:00:00Z",
-              "kind": {
-                "type": "tool_started",
-                "call_id": "tool-contract",
-                "title": "Inspect file",
-                "kind": "read",
-                "status": "running"
-              },
+              "kind": null,
               "response_binding": null
             }
           },
@@ -982,12 +960,7 @@
               "cursor": "ag1.0678c251766748f714363aa17a6e5c2255512201654e9928e3b056fd2be8610f.10",
               "sequence": 10,
               "appended_at": "2026-09-16T00:00:00Z",
-              "kind": {
-                "type": "tool_updated",
-                "call_id": "tool-contract",
-                "status": "running",
-                "title": "Inspect configuration"
-              },
+              "kind": null,
               "response_binding": null
             }
           },
@@ -1000,12 +973,7 @@
               "cursor": "ag1.0678c251766748f714363aa17a6e5c2255512201654e9928e3b056fd2be8610f.11",
               "sequence": 11,
               "appended_at": "2026-09-16T00:00:00Z",
-              "kind": {
-                "type": "tool_updated",
-                "call_id": "tool-contract",
-                "status": "completed",
-                "title": null
-              },
+              "kind": null,
               "response_binding": null
             }
           },
