@@ -290,7 +290,7 @@ async fn publish(
     if updated.matched_count != 1 {
         return Err(SandboxStoreError::Conflict.into());
     }
-    crate::store::sandbox_events::append_in_transaction(
+    crate::store::sandbox_events::append_and_meter(
         store,
         scope.session(),
         &current.sandbox_id,
@@ -300,6 +300,7 @@ async fn publish(
             from: AgentStatus::Starting,
             to: AgentStatus::Failed,
         },
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await
     .map_err(super::event_error)?;

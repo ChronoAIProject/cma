@@ -423,12 +423,13 @@ async fn publish_effect(
     } else {
         SandboxEventKind::WorkspaceRemoved { workspace_id }
     };
-    crate::store::sandbox_events::append_in_transaction(
+    crate::store::sandbox_events::append_and_meter(
         store,
         tx,
         &parent.id,
         at.to_owned(),
         event,
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await?;
     Ok(initialized)

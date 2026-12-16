@@ -136,7 +136,7 @@ pub(super) async fn lifecycle_event(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
     event: &SandboxEvent,
-    expected_revision: Option<u64>,
+    expected_revision: u64,
 ) -> Result<(), TransactionEventError> {
     lifecycle_event_with(
         store,
@@ -153,7 +153,7 @@ pub(super) async fn lifecycle_event_for_document(
     session: &mut ClientSession,
     document: &Document,
     event: &SandboxEvent,
-    expected_revision: Option<u64>,
+    expected_revision: u64,
 ) -> Result<Sandbox, TransactionEventError> {
     lifecycle_event_from_document_with(
         store,
@@ -172,7 +172,7 @@ pub(super) async fn lifecycle_event_for_access_grant_document(
     session: &mut ClientSession,
     document: &Document,
     event: &SandboxEvent,
-    expected_revision: Option<u64>,
+    expected_revision: u64,
 ) -> Result<(), TransactionEventError> {
     if !matches!(&event.kind, SandboxEventKind::ServiceAccessRevised { .. }) {
         return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
@@ -194,7 +194,7 @@ async fn lifecycle_event_with(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
     event: &SandboxEvent,
-    expected_revision: Option<u64>,
+    expected_revision: u64,
     read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
 ) -> Result<(), TransactionEventError> {
     let document = store
@@ -222,7 +222,7 @@ async fn lifecycle_event_from_document_with(
     session: &mut ClientSession,
     document: &Document,
     event: &SandboxEvent,
-    expected_revision: Option<u64>,
+    expected_revision: u64,
     read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
     prefetched_usage: Option<Option<Document>>,
 ) -> Result<Sandbox, TransactionEventError> {
@@ -233,10 +233,7 @@ async fn lifecycle_event_from_document_with(
         &sandbox,
         event.seq,
         &event.appended_at,
-        (
-            event.seq.saturating_sub(1),
-            expected_revision.unwrap_or(sandbox.revision),
-        ),
+        (event.seq.saturating_sub(1), expected_revision),
         UsageObservation::Lifecycle,
         prefetched_usage,
     )

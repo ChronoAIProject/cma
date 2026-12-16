@@ -326,7 +326,7 @@ async fn publish_activation(
             return Err(error);
         }
     };
-    let event = crate::store::sandbox_events::append_in_transaction(
+    let event = crate::store::sandbox_events::append_and_meter(
         store,
         &mut session,
         &next.id,
@@ -335,6 +335,7 @@ async fn publish_activation(
             from: SandboxStatus::Provisioning,
             to: SandboxStatus::Active,
         },
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await
     .map_err(event_error)?;

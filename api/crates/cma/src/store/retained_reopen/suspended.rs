@@ -19,7 +19,7 @@ use crate::store::{
     sandbox_controls::atomic_pause_revive::{
         retained_command_epoch, retained_revive_fields, RETAINED_OPERATION_RESET_FIELDS,
     },
-    sandbox_events::{append_with_receipt, reconcile_event_with_snapshot_session},
+    sandbox_events::{append_and_meter, reconcile_event_with_snapshot_session, Metering},
     sandbox_mongo::{record_bson, signed, DOCUMENT_SCHEMA_VERSION},
     sandbox_reconciliation::settle_reopen_agents,
     sandbox_usage::save::record_saved,
@@ -397,13 +397,13 @@ async fn apply_transaction(
         .events
         .try_into()
         .map_err(|_| domain("suspended reopening event is invalid"))?;
-    let event = append_with_receipt(
+    let event = append_and_meter(
         store,
         session,
         &parent.id,
         request.requested_at.clone(),
         kind,
-        event_receipt,
+        Metering::Reopen(event_receipt),
     )
     .await?;
     if event.seq != receipt.event_seq {

@@ -141,8 +141,8 @@ impl MongoSandboxStore {
                 self, session, &next, current.revision,
             ).await?;
             for event in events {
-                crate::store::sandbox_events::append_in_transaction(
-                    self, session, &next.id, at.to_owned(), event,
+                crate::store::sandbox_events::append_and_meter(
+                    self, session, &next.id, at.to_owned(), event, crate::store::sandbox_events::Metering::Unchanged,
                 ).await?;
             }
             terminal = Some((write, released_commands));
@@ -269,8 +269,8 @@ impl MongoSandboxStore {
             crate::store::sandbox_usage::save::record_saved(
                 self, &mut session, &next, current.revision,
             ).await?;
-            crate::store::sandbox_events::append_in_transaction(
-                self, &mut session, &next.id, next.updated_at, event,
+            crate::store::sandbox_events::append_and_meter(
+                self, &mut session, &next.id, next.updated_at, event, crate::store::sandbox_events::Metering::Unchanged,
             ).await?;
             terminal = Some(write);
             Ok(Confirmed::Applied(()))

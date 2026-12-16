@@ -14,7 +14,7 @@ use super::agent_log::scan_complete_log_with_session;
 use super::agent_log_integrity::{ensure_append_batch_size, prepare_append, TransactionLogError};
 use super::agent_worker_capacity::publication_capacity;
 use super::agents::{agent_replacement_fields, read_agent};
-use super::sandbox_events::{append_in_transaction, TransactionEventError};
+use super::sandbox_events::{append_and_meter, TransactionEventError};
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, record_bson, signed,
     wait_for_reconciliation, CommitOutcome, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
@@ -438,12 +438,13 @@ async fn apply_publication_observed(
     }
     let event = match mutation.sandbox_event.as_ref() {
         Some(kind) => Some(
-            append_in_transaction(
+            append_and_meter(
                 store,
                 session,
                 &final_agent.sandbox_id,
                 mutation.appended_at.clone(),
                 kind.clone(),
+                crate::store::sandbox_events::Metering::Unchanged,
             )
             .await?,
         ),

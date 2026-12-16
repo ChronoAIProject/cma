@@ -3,7 +3,7 @@ use crate::store::transaction_terminal::GuardedTerminal as _;
 pub(super) mod commit;
 pub(super) mod retry;
 mod revival;
-use super::sandbox_events::{append_in_transaction, reconcile_event};
+use super::sandbox_events::{append_and_meter, reconcile_event};
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, CommitOutcome,
     MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
@@ -354,7 +354,7 @@ async fn apply_admission(
         .session(&mut *session)
         .await
         .map_err(classify_insert)?;
-    let event = append_in_transaction(
+    let event = append_and_meter(
         store,
         session,
         &candidate.sandbox_id,
@@ -362,6 +362,7 @@ async fn apply_admission(
         SandboxEventKind::WorkspaceCreated {
             workspace_id: candidate.id.clone(),
         },
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await?;
     Ok(AdmissionReceipt::Created {

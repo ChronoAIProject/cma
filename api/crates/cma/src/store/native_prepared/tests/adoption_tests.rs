@@ -482,11 +482,14 @@ pub(super) async fn admit_retained_prepared_parent(
         .session(&mut session)
         .await
         .unwrap();
-    assert!(
-        crate::store::sandbox_usage::lifecycle_event(store, &mut session, &event, None)
-            .await
-            .is_ok()
-    );
+    assert!(crate::store::sandbox_usage::lifecycle_event(
+        store,
+        &mut session,
+        &event,
+        parent.revision
+    )
+    .await
+    .is_ok());
     assert!(matches!(
         commit_transaction(&mut session).await,
         CommitOutcome::Committed

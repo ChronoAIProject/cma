@@ -340,7 +340,7 @@ impl MongoSandboxStore {
         session: &mut ClientSession,
         sandbox: &Sandbox,
     ) -> Result<(), ApplyError> {
-        super::super::sandbox_events::append_in_transaction(
+        super::super::sandbox_events::append_and_meter(
             self,
             session,
             &sandbox.id,
@@ -348,6 +348,7 @@ impl MongoSandboxStore {
             SandboxEventKind::CredentialChanged {
                 key_generation: sandbox.credential.key_generation,
             },
+            crate::store::sandbox_events::Metering::Unchanged,
         )
         .await?;
         Ok(())

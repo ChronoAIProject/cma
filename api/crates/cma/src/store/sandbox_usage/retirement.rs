@@ -16,8 +16,7 @@ pub(in crate::store) async fn record(
     let Some(previous) = previous.filter(|state| {
         state.status == "retiring" && (state.source_seq, state.source_revision) == expected_source
     }) else {
-        lifecycle_event_for_document(store, session, document, event, Some(previous_revision))
-            .await?;
+        lifecycle_event_for_document(store, session, document, event, previous_revision).await?;
         return Ok(());
     };
     let intervals = close_retirement(&previous, &sandbox, event.seq, &event.appended_at, limits)

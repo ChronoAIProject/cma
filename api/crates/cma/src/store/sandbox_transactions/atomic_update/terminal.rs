@@ -246,12 +246,13 @@ impl MongoSandboxStore {
                 .map(|runtime| runtime.runtime_version.as_str()),
             rollback,
         )? {
-            crate::store::sandbox_events::append_in_transaction(
+            crate::store::sandbox_events::append_and_meter(
                 self,
                 session,
                 &next.id,
                 next.updated_at.clone(),
                 kind,
+                crate::store::sandbox_events::Metering::Unchanged,
             )
             .await?;
         }

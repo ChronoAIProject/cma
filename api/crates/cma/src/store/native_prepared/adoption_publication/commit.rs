@@ -266,20 +266,19 @@ impl CreatePublicationBody for CreatePublication<'_> {
             from: SandboxStatus::Provisioning,
             to: SandboxStatus::Active,
         });
-        for kind in events {
-            let event = crate::store::sandbox_events::append_in_transaction(
+        use crate::store::sandbox_events::{append_and_meter, Metering};
+        for (index, kind) in events.into_iter().enumerate() {
+            append_and_meter(
                 store,
                 session,
                 &parent.id,
                 at.to_owned(),
                 kind,
-            )
-            .await?;
-            crate::store::sandbox_usage::lifecycle_event(
-                store,
-                session,
-                &event,
-                Some(parent.revision),
+                if index == 0 {
+                    Metering::Transition(&current)
+                } else {
+                    Metering::Unchanged
+                },
             )
             .await?;
         }

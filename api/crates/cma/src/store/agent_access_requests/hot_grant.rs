@@ -1,7 +1,7 @@
 //! Commit exact owner scope and same-runtime credential renewal with its lease.
 use super::*;
 use crate::store::sandbox_events::{
-    append_access_grant_in_transaction, validate_in_transaction, TransactionEventError,
+    append_and_meter, validate_in_transaction, Metering, TransactionEventError,
 };
 use crate::store::sandbox_mongo::{signed, unsigned};
 use crate::store::sandboxes::{read_sandbox, sandbox_replacement_fields};
@@ -146,9 +146,16 @@ async fn apply_at(
     )
     .await
     .map_err(event_error)?;
-    append_access_grant_in_transaction(store, session, &current.id, at.clone(), event)
-        .await
-        .map_err(event_error)?;
+    append_and_meter(
+        store,
+        session,
+        &current.id,
+        at.clone(),
+        event,
+        Metering::AccessGrant,
+    )
+    .await
+    .map_err(event_error)?;
     let revision = record.revision;
     record.revision = record
         .revision

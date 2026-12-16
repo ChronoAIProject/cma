@@ -9,7 +9,7 @@ use crate::store::{
     },
     agent_admission_records::{replay_in_transaction, AdmissionReceipt, CreatedReceipt},
     agents::{agent_document, insert_startup_lease},
-    sandbox_events::append_in_transaction,
+    sandbox_events::append_and_meter,
     sandbox_mongo::MongoSandboxStore,
     sandboxes::read_sandbox,
     workspaces::read_workspace,
@@ -393,7 +393,7 @@ pub(in crate::store) async fn apply_catalogue(
         scope.session(),
     )
     .await?;
-    let worktree_event = append_in_transaction(
+    let worktree_event = append_and_meter(
         store,
         scope.session(),
         &sandbox.id,
@@ -402,9 +402,10 @@ pub(in crate::store) async fn apply_catalogue(
             workspace_id: workspace.id.clone(),
             worktree_id: creation.worktree.id.clone(),
         },
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await?;
-    let agent_event = append_in_transaction(
+    let agent_event = append_and_meter(
         store,
         scope.session(),
         &sandbox.id,
@@ -414,6 +415,7 @@ pub(in crate::store) async fn apply_catalogue(
             worktree_id: creation.worktree.id.clone(),
             agent_id: creation.agent.id.clone(),
         },
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await?;
     Ok(AdmissionReceipt::Created(Box::new(CreatedReceipt {

@@ -139,7 +139,7 @@ impl MongoSandboxStore {
         at: &str,
     ) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
         use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
-        use crate::store::sandbox_events::{append_in_transaction, TransactionEventError};
+        use crate::store::sandbox_events::{append_and_meter, TransactionEventError};
         use cma_am_mongo_primitives::guarded::{
             lifecycle_admission_filter, transition_with_fence_where, FenceCheck, TransitionOutcome,
         };
@@ -424,7 +424,7 @@ impl MongoSandboxStore {
                         if removed != TransitionOutcome::Applied {
                             return Ok(Body::Unchanged(removed));
                         }
-                        append_in_transaction(
+                        append_and_meter(
                             store,
                             tx,
                             &agent.sandbox_id,
@@ -433,7 +433,7 @@ impl MongoSandboxStore {
                                 agent_id: agent.id.clone(),
                                 from: AgentStatus::Restarting,
                                 to: AgentStatus::Ready,
-                            },
+                            }, crate::store::sandbox_events::Metering::Unchanged,
                         )
                         .await
                         .map_err(|error| match error {

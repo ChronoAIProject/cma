@@ -10,8 +10,8 @@ use crate::store::sandbox_transactions::ApplyError as CreateError;
 use crate::store::worktrees::read_worktree;
 use cma_am_mongo_primitives::guarded::lifecycle_admission_filter;
 use layer2_core::sandbox::{
-    AgentOrigin, Sandbox, SandboxOrigin, SandboxStatus, TypedFailure, Workspace, Worktree,
-    WorktreeStatus,
+    AgentOrigin, Sandbox, SandboxEventKind, SandboxOrigin, SandboxStatus, TypedFailure, Workspace,
+    Worktree, WorktreeStatus,
 };
 
 pub(crate) fn bootstrap_failure(
@@ -71,25 +71,28 @@ pub(in crate::store) async fn fail_bootstrap(
     workspace: &Workspace,
     operation_id: &str,
     at: &str,
-) -> Result<(), CreateError> {
+) -> Result<Vec<SandboxEventKind>, CreateError> {
     let filter = doc! {
         "sandbox_id": parent.id.as_str(), "workspace_id": workspace.id.as_str(),
         "status": "starting", "record.origin.type": "lifecycle",
         "record.origin.operation_id": operation_id,
     };
+    let mut events = Vec::new();
     while let Some(row) = scope
         .find_one(&store.agents, filter.clone())
         .await
         .map_err(CreateError::Driver)?
     {
-        publish(store, scope, parent, workspace, &row, at)
-            .await
-            .map_err(|error| match error {
-                ApplyError::Driver(error) => CreateError::Driver(error),
-                error => CreateError::Domain(error.into_store()),
-            })?;
+        events.push(
+            publish(store, scope, parent, workspace, &row, at)
+                .await
+                .map_err(|error| match error {
+                    ApplyError::Driver(error) => CreateError::Driver(error),
+                    error => CreateError::Domain(error.into_store()),
+                })?,
+        );
     }
-    Ok(())
+    Ok(events)
 }
 
 async fn publish(
@@ -99,7 +102,7 @@ async fn publish(
     workspace: &Workspace,
     row: &Document,
     at: &str,
-) -> Result<(), ApplyError> {
+) -> Result<SandboxEventKind, ApplyError> {
     let current = read_agent(row)?;
     if !no_open_record(row, &current)
         || ["startup_receiver_epoch", "runtime_attachment"]
@@ -151,7 +154,6 @@ async fn publish(
         .publish_guarded(store, scope, row, &current, operation, filter)
         .await?;
     failed.publish_worktree(store, scope, &tree).await?;
-    failed.append_event(store, scope).await?;
     if let Some(receipt) = command.receipt.as_ref() {
         store
             .settle_startup_failure(
@@ -178,5 +180,5 @@ async fn publish(
     if settled != TransitionOutcome::Applied {
         return Err(SandboxStoreError::Conflict.into());
     }
-    Ok(())
+    Ok(failed.event_kind())
 }

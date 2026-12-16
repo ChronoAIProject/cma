@@ -301,12 +301,13 @@ async fn write_failed_revival(store: &MongoSandboxStore, id: &SandboxId) {
         .await
         .unwrap();
     assert_eq!(updated.matched_count, 1);
-    let event = crate::store::sandbox_events::append_in_transaction(
+    let event = crate::store::sandbox_events::append_and_meter(
         store,
         &mut session,
         id,
         at,
         SandboxEventKind::Failed { failure },
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await;
     match event {

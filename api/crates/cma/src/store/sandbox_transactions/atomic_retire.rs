@@ -8,7 +8,7 @@ use cma_am_mongo_primitives::guarded::{
 use cma_am_mongo_primitives::guarded_update;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::Sandbox;
+use layer2_core::sandbox::{Sandbox, SandboxEventKind};
 use layer2_core::{SandboxId, SubjectId};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
@@ -18,7 +18,7 @@ use super::{ApplyError, MongoSandboxStore};
 use crate::sandbox::native_retire::{
     retirement_time, RetireTarget, RetirementPublication, RetirementReceipt,
 };
-use crate::store::sandbox_events::append_retirement;
+use crate::store::sandbox_events::{append_and_meter, Metering};
 
 use crate::store::native_retirement_action::{
     debt_writer_error, settled_home_fields, validate_expected_debts,
@@ -318,13 +318,16 @@ pub(in crate::store) async fn publish_in_transaction(
         TransitionOutcome::StaleFence => return Ok(StaleFence),
         TransitionOutcome::Superseded => return Ok(Superseded),
     }
-    append_retirement(
+    append_and_meter(
         store,
         tx,
         target.sandbox_id,
         at,
-        parent.aggregate.revision,
-        limits,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Retiring,
+            to: SandboxStatus::Retired,
+        },
+        Metering::Retirement(&parent.aggregate, limits),
     )
     .await?;
     Ok(Retired { purge_after })

@@ -1,7 +1,7 @@
 //! Commit explicit scope expansion and its workflow receipt atomically.
 use super::*;
 use crate::store::sandbox_events::{
-    append_in_transaction, validate_in_transaction, TransactionEventError,
+    append_and_meter, validate_in_transaction, TransactionEventError,
 };
 use crate::store::sandbox_mongo::{record_bson, signed, unsigned};
 use crate::store::sandboxes::read_sandbox;
@@ -134,9 +134,16 @@ async fn apply_at(
         crate::store::sandbox_usage::save::record_saved(store, session, &sandbox, current.revision)
             .await
             .map_err(event_error)?;
-        append_in_transaction(store, session, &current.id, at.clone(), event)
-            .await
-            .map_err(event_error)?;
+        append_and_meter(
+            store,
+            session,
+            &current.id,
+            at.clone(),
+            event,
+            crate::store::sandbox_events::Metering::Unchanged,
+        )
+        .await
+        .map_err(event_error)?;
     }
     let revision = record.revision;
     record.revision += 1;

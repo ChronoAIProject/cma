@@ -325,7 +325,7 @@ impl MongoSandboxStore {
         }
         crate::store::sandbox_usage::save::record_saved(self, session, next, previous.revision)
             .await?;
-        sandbox_events::append_in_transaction(
+        sandbox_events::append_and_meter(
             self,
             session,
             &next.id,
@@ -334,6 +334,7 @@ impl MongoSandboxStore {
                 from: previous.status,
                 to: next.status,
             },
+            crate::store::sandbox_events::Metering::Unchanged,
         )
         .await?;
         tracing::debug!(

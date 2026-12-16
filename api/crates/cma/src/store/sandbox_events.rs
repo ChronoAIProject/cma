@@ -3,10 +3,7 @@
 mod append;
 mod retry;
 
-pub(super) use append::{
-    append_access_grant_in_transaction, append_after_sandbox_update, append_after_status_change,
-    append_in_transaction, append_retirement, append_with_receipt,
-};
+pub(super) use append::{append_after_sandbox_update, append_and_meter, Metering};
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::ids::SandboxId;
@@ -238,12 +235,17 @@ impl SandboxEventStore for MongoSandboxStore {
                 }
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
-            let event = match append_in_transaction(
+            let metering = match &kind {
+                SandboxEventKind::Created => Metering::Created,
+                _ => Metering::Unchanged,
+            };
+            let event = match append_and_meter(
                 self,
                 &mut session,
                 sandbox_id,
                 appended_at.clone(),
                 kind.clone(),
+                metering,
             )
             .await
             {

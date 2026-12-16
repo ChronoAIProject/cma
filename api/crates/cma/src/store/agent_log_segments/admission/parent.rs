@@ -2,7 +2,7 @@ use super::{AgentAdmission, ApplyError, MongoSandboxStore, SandboxStoreError, Tr
 use crate::store::{
     agent_admission::parent_fences::advance_sandbox,
     sandbox_controls::atomic_pause_revive::SameImageRevive,
-    sandbox_events::{append_in_transaction, event_id, read_event},
+    sandbox_events::{append_and_meter, event_id, read_event},
     sandbox_mongo::{signed, unsigned},
 };
 use layer2_core::sandbox::{
@@ -29,12 +29,13 @@ pub(super) async fn advance_parent_for_child(
         advance_sandbox(store, current, &next, scope.session()).await?;
         let event = match event {
             Some(kind) => Some(
-                append_in_transaction(
+                append_and_meter(
                     store,
                     scope.session(),
                     &current.id,
                     admission.event_at.clone(),
                     kind,
+                    crate::store::sandbox_events::Metering::Unchanged,
                 )
                 .await?,
             ),

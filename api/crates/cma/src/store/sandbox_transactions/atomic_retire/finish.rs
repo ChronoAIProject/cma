@@ -10,7 +10,6 @@ use crate::sandbox::native_retire::RetirementOutcome;
 use crate::store::native_retirement_action::batch_close::plan_legacy_agents_batch;
 use crate::store::native_retirement_action::bulk_batch::RetirementWriteBatch;
 use crate::store::native_retirement_action::RetirementInventory;
-use layer2_core::sandbox::SandboxEventKind;
 
 pub(in crate::store) async fn finish_seal(
     store: &MongoSandboxStore,

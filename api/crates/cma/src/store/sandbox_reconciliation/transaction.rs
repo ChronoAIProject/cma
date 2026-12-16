@@ -15,7 +15,7 @@ use super::super::agent_log_integrity::TransactionLogError;
 use super::super::lifecycle_execution::LifecycleLoadError;
 use super::super::native_retirement_action::{self, RetirementAction};
 use super::super::sandbox_events::{
-    append_in_transaction, validate_in_transaction, TransactionEventError,
+    append_and_meter, validate_in_transaction, TransactionEventError,
 };
 use super::super::sandbox_mongo::{
     record_bson, signed, unsigned, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION,
@@ -302,12 +302,12 @@ async fn persist_sandbox(
         let mut events = Vec::with_capacity(mutation.events.len());
         for kind in mutation.events {
             events.push(
-                append_in_transaction(
+                append_and_meter(
                     store,
                     session,
                     &current.id,
                     request.observed_at.clone(),
-                    kind,
+                    kind, crate::store::sandbox_events::Metering::Unchanged,
                 )
                 .await?,
             );
