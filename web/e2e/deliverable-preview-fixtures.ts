@@ -47,7 +47,7 @@ export async function previewBoundary(
       agent_id: 'agt_contract',
       resource: document ?? { kind: 'live_file', path: name },
       name,
-      media_type: 'application/octet-stream',
+      media_type: document ? 'text/markdown' : 'application/octet-stream',
       size_bytes: body.length,
       sha256: digest(body),
     },

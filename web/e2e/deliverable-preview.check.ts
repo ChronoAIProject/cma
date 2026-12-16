@@ -340,7 +340,8 @@ for (const width of [1440, 390]) {
       page,
       baseURL,
     }, info) => {
-      const name = '中文项目交付说明和实施计划以及跨团队审核验收和后续工作记录'.repeat(3) + '.md';
+      const name =
+        '中文项目交付说明和实施计划以及跨团队审核验收和后续工作记录附录范围风险与维护指南.md';
       const heading = '项目交付说明';
       const code = 'const reviewSummary = ' + 'reviewStep'.repeat(35) + ';';
       const inline = '0123456789abcdef'.repeat(5);
@@ -367,7 +368,9 @@ for (const width of [1440, 390]) {
         revision: 1,
       });
       await page.goto(agentPath);
+      await page.getByText('Verified deliveries.', { exact: true }).scrollIntoViewIfNeeded();
       const opener = page.getByRole('button', { name: `Preview ${name}`, exact: true });
+      await expect(opener).toBeVisible();
       await opener.focus();
       await opener.press('Enter');
       const preview = page.getByRole('complementary', { name: 'Deliverable preview' });
