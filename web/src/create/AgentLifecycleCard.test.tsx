@@ -230,13 +230,11 @@ it('discards a repository-only creation after leaving a missing GitHub connectio
   await actor.click(screen.getByRole('button', { name: 'Discard creation' }));
   expect(screen.getByLabelText('GitHub repository (optional)')).toHaveValue('');
   expect(sessionStorage.getItem(lifecycleStorageKey('owner'))).toBeNull();
-
   await actor.click(screen.getByRole('button', { name: 'Create agent' }));
   await waitFor(() => expect(create).toHaveBeenCalledTimes(2));
   expect(create.mock.calls[1]?.[0]).not.toHaveProperty('repository');
-  expect(create.mock.calls[1]?.[1].idempotencyKey).not.toBe(
-    create.mock.calls[0]?.[1].idempotencyKey,
-  );
+  const originalKey = create.mock.calls[0]?.[1].idempotencyKey;
+  expect(create.mock.calls[1]?.[1].idempotencyKey).not.toBe(originalKey);
 });
 
 it('reports status failures and permits retry without submitting creation again', async () => {
@@ -433,9 +431,8 @@ it('retains the contextual Sandbox and keeps its recovery separate from global c
     initial_message: 'Inspect the Sandbox',
   });
   expect(sessionStorage.getItem(lifecycleStorageKey('owner'))).toBeNull();
-  expect(sessionStorage.getItem(lifecycleStorageKey('owner', undefined, 'sbx_1'))).toContain(
-    'sbx_1',
-  );
+  const sandboxDraftKey = lifecycleStorageKey('owner', undefined, 'sbx_1');
+  expect(sessionStorage.getItem(sandboxDraftKey)).toContain('sbx_1');
   first.unmount();
   const global = show(client);
   expect(screen.queryByRole('button', { name: 'Recover creation' })).not.toBeInTheDocument();

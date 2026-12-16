@@ -423,14 +423,12 @@ describe('Sandbox navigation tree', () => {
     const actions: TreeAction[] = [];
     const actor = userEvent.setup({ delay: null });
     renderTree({ groupDirectories: true, onAction: (action) => actions.push(action) });
-
     await actor.click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
     const sandboxMenu = withinActions('Atlas');
     expect(sandboxMenu.getByRole('menuitem', { name: 'Pause' })).toBeInTheDocument();
     expect(sandboxMenu.getByRole('menuitem', { name: 'Delete' })).toBeInTheDocument();
     await actor.click(sandboxMenu.getByRole('menuitem', { name: 'New workspace' }));
     expect(actions).toEqual([{ kind: 'new_workspace', sandboxId: 'sbx_1' }]);
-
     await actor.click(
       withinTreeRow('/workspaces/chrono-bot').getByRole('button', {
         name: 'Options for /workspaces/chrono-bot',
@@ -444,7 +442,6 @@ describe('Sandbox navigation tree', () => {
       workspaceId: 'wsp_1',
       workspaceLabel: 'chrono-bot',
     });
-
     await actor.click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
     await actor.click(withinActions('Atlas').getByRole('menuitem', { name: 'New agent' }));
     expect(actions.at(-1)).toEqual({
