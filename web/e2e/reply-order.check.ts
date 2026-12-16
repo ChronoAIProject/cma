@@ -139,6 +139,23 @@ for (const theme of ['light', 'dark'] as const) {
         ]),
       ).toEqual([firstInput, firstAnswer, nextInput]);
 
+      if (theme === 'dark') {
+        fixture.append({ type: 'message', role: 'assistant', content: firstAnswer + lateText });
+        const priorSnapshots = fixture.snapshots;
+        await page.reload();
+        await expect.poll(() => fixture.snapshots).toBeGreaterThan(priorSnapshots);
+        await expect.poll(() => fixture.streams.size).toBeGreaterThan(0);
+        await expect(page.getByText(firstAnswer + lateText, { exact: true })).toBeVisible();
+        await expect(page.getByText(nextInput, { exact: true })).toHaveCount(1);
+        expect(
+          await record(page, 'reload while interruption is pending', [
+            firstInput,
+            firstAnswer,
+            nextInput,
+          ]),
+        ).toEqual([firstInput, firstAnswer, nextInput]);
+      }
+
       fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
       const turn = fixture.items.length + 1;
       fixture.append(
@@ -154,7 +171,9 @@ for (const theme of ['light', 'dark'] as const) {
         nextInput,
         nextAnswer,
       ]);
-      await expect(page.getByText('Reply incomplete', { exact: true })).toBeVisible();
+      await expect(page.getByText('Reply incomplete', { exact: true })).toHaveCount(
+        theme === 'light' ? 1 : 0,
+      );
       await expect(oldReply).not.toHaveAttribute('data-streaming', '');
       expect(await rows(page)).toEqual([
         expect.stringContaining(firstInput),
@@ -174,6 +193,18 @@ for (const theme of ['light', 'dark'] as const) {
           nextAnswer,
         ]),
       ).toEqual([firstInput, firstAnswer, nextInput, nextAnswer]);
+      if (theme === 'dark') {
+        await page.reload();
+        await expect(page.getByText(nextAnswer, { exact: true })).toBeVisible();
+        expect(
+          await record(page, 'reload after confirmed interruption and reply', [
+            firstInput,
+            firstAnswer,
+            nextInput,
+            nextAnswer,
+          ]),
+        ).toEqual([firstInput, firstAnswer, nextInput, nextAnswer]);
+      }
     } finally {
       await fixture.close(page);
     }
@@ -262,6 +293,119 @@ test('a follow-up after a finished turn stays above an early tool before and aft
     expect(fixture.writes.map((write) => write.body.input)).toEqual([nextInput]);
     expect(fixture.errors).toEqual([]);
   } finally {
+    await fixture.close(page);
+  }
+});
+
+test('two tabs keep two quick identical messages attached to their own replies', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  const second = await context.newPage();
+  const same = 'Summarize the review.';
+  const queued = {
+    ...commandStatus(fixture.started),
+    receipt: {
+      ...commandStatus(fixture.started).receipt,
+      command_id: 'cmd_2',
+      response_id: 'resp_2',
+      agent_order: 2,
+    },
+    status: 'queued',
+    turn_sequence: null,
+    observed_cursor: null,
+    delivery: null,
+  };
+  let waiting = false;
+  try {
+    await fixture.route(page, baseURL!);
+    await fixture.route(second, baseURL!);
+    for (const tab of [page, second]) {
+      await tab.route('**/api/v2/agents/agt_contract/queued-inputs*', (route) =>
+        route.fulfill({
+          json: {
+            object: 'cma.agent.queued_inputs',
+            agent_id: 'agt_contract',
+            data: waiting
+              ? [{ response: queued, command_revision: 7, text: same, editable: true }]
+              : [],
+            next_after: null,
+          },
+        }),
+      );
+    }
+    await second.goto(path);
+    await page.bringToFront();
+    await page.goto(path);
+    await expect.poll(() => fixture.streams.size).toBe(2);
+
+    const input = page.getByRole('textbox', { name: 'Message', exact: true });
+    await input.fill(same);
+    await page.getByRole('button', { name: 'Send message', exact: true }).click();
+    await expect.poll(() => fixture.writes.length).toBe(1);
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    fixture.append({ type: 'message', role: 'user', content: same });
+    fixture.live('text_delta', firstAnswer);
+    await expect(page.getByText(firstAnswer, { exact: true })).toBeVisible();
+
+    await page.route('**/api/v2/agents/agt_contract/responses', (route) => {
+      expect(route.request().postDataJSON()).toMatchObject({ input: same });
+      waiting = true;
+      return route.fulfill({
+        headers: {
+          'content-type': 'text/event-stream',
+          'x-cma-response-id': 'resp_2',
+          'x-cma-command-id': 'cmd_2',
+        },
+        body: ': accepted\n\n',
+      });
+    });
+    await page.route('**/api/v2/commands/cmd_2', (route) =>
+      waiting ? route.fulfill({ json: queued }) : route.fallback(),
+    );
+    await input.fill(same);
+    await page.getByRole('button', { name: 'Queue message', exact: true }).click();
+    await expect(page.getByRole('article', { name: 'Queued message 1' })).toContainText(same);
+    expect(await rows(page)).toEqual([
+      expect.stringContaining(same),
+      expect.stringContaining(firstAnswer),
+    ]);
+
+    fixture.append({ type: 'message', role: 'assistant', content: firstAnswer });
+    fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+    const turn = fixture.items.length + 1;
+    fixture.append(
+      { type: 'turn_started', turn_sequence: turn },
+      { command_id: 'cmd_2', response_id: 'resp_2', turn_sequence: turn },
+    );
+    fixture.live('text_delta', nextAnswer, turn);
+    await expect(page.getByText(nextAnswer, { exact: true })).toBeVisible();
+    const transcript = [
+      expect.stringContaining(same),
+      expect.stringContaining(firstAnswer),
+      expect.stringContaining(same),
+      expect.stringContaining(nextAnswer),
+    ];
+    expect(await rows(page)).toEqual(transcript);
+    waiting = false;
+    fixture.append({ type: 'message', role: 'user', content: same });
+    fixture.append({ type: 'message', role: 'assistant', content: nextAnswer });
+    fixture.append({ type: 'turn_completed', turn_sequence: turn });
+    for (const tab of [page, second]) {
+      await expect.poll(() => rows(tab)).toEqual(transcript);
+      await expect(tab.getByRole('article', { name: 'Queued message 1' })).toHaveCount(0);
+      await tab.reload();
+      await expect.poll(() => rows(tab)).toEqual(transcript);
+    }
+    await test.info().attach('two identical sends → separate bound replies → both tabs replay', {
+      body: JSON.stringify(await rows(second)),
+      contentType: 'application/json',
+    });
+    expect(fixture.errors).toEqual([]);
+  } finally {
+    await second.close();
     await fixture.close(page);
   }
 });
