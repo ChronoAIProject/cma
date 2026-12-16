@@ -109,7 +109,7 @@ function CapacityProbe({ client }: { client: CmaWebClient }) {
 }
 
 it('pauses protected navigation reads through an uncertain session and resumes once authenticated', async () => {
-  window.history.replaceState(null, '', '/operations?tab=activity');
+  window.history.replaceState(null, '', '/operations');
   const account = alice();
   if (account.status !== 'authenticated') throw new Error('Expected authenticated fixture');
   const authenticated: AuthState = {
@@ -170,12 +170,16 @@ it('pauses protected navigation reads through an uncertain session and resumes o
 
   hasCookie = true;
   await act(async () => resolveIdentity(authenticated));
-  const activity = await screen.findByRole('tab', { name: 'Activity' }, { timeout: 5000 });
+  const dashboard = await screen.findByRole(
+    'tab',
+    { name: 'Sandboxes & Usage' },
+    { timeout: 5000 },
+  );
   const operationsTabs = () => {
-    fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes & Usage' }));
+    expect(screen.queryByRole('tab', { name: 'Activity' })).toBeNull();
     fireEvent.click(screen.getByRole('tab', { name: 'Platform Settings' }));
     fireEvent.click(screen.getByRole('link', { name: 'Warm Pools' }));
-    fireEvent.click(activity);
+    fireEvent.click(dashboard);
   };
   await waitFor(() => expect(paths.map((path) => calls.get(path))).toEqual([1, 1, 1]));
   operationsTabs();

@@ -20,6 +20,7 @@ export interface OperatorClient {
   readonly admin: Pick<
     Administration,
     | 'listSandboxes'
+    | 'sandboxOverview'
     | 'bindingHolds'
     | 'readSandbox'
     | 'sandboxEvents'
@@ -27,6 +28,8 @@ export interface OperatorClient {
     | 'listProfiles'
     | 'retireProfile'
     | 'readSettings'
+    | 'readOwnerSandboxQuota'
+    | 'changeOwnerSandboxQuota'
     | 'readRuntimeSwitches'
     | 'readEffectiveConfig'
     | 'replaceSettings'
@@ -36,6 +39,7 @@ export interface OperatorClient {
     | 'pauseIdleNow'
     | 'setSandboxAlwaysOn'
     | 'listActivity'
+    | 'listOwnerRequests'
     | 'listActivitySummary'
     | 'searchActivityActors'
     | 'listWarmPools'

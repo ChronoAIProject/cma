@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { fireEvent, screen, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { ApiError, type UsageMetricQuery } from '@cma/client';
@@ -8,7 +8,7 @@ import { MetricsDashboard } from './MetricsDashboard';
 import { defaultSelection, type MetricsClient, type Selection } from './model';
 import { metricsClient, reportFixture } from './testFixtures';
 
-function Usage({ api }: { api: MetricsClient }) {
+function Usage({ api, commit }: { api: MetricsClient; commit: (value: Selection) => void }) {
   const [selection, setSelection] = useState<Selection>({
     ...defaultSelection,
     range: 'custom',
@@ -21,7 +21,10 @@ function Usage({ api }: { api: MetricsClient }) {
       history={{ events: vi.fn() }}
       admin={false}
       selection={selection}
-      onSelection={setSelection}
+      onSelection={(value) => {
+        commit(value);
+        setSelection(value);
+      }}
     />
   );
 }
@@ -36,14 +39,15 @@ it.each([129, 200])(
       if (length > 128) throw new ApiError(400, 'Invalid search');
       return reportFixture(false, `report-${length}`);
     });
-    render(<Usage api={api} />);
+    const commit = vi.fn();
+    render(<Usage api={api} commit={commit} />);
     await screen.findByRole('button', { name: 'Research Sandbox' });
-    const allocation = screen.getByRole('region', { name: 'Allocated resource-hours' });
+    const inventory = screen.getByRole('table', { name: 'Sandbox inventory' });
     const search = screen.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
-    const apply = screen.getByRole('button', { name: 'Apply usage filters' });
+    expect(screen.queryByRole('button', { name: 'Apply usage filters' })).toBeNull();
     const reads = api.create.mock.calls.length;
+    await user.click(search);
     fireEvent.change(search, { target: { value: 'q'.repeat(length) } });
-    await user.click(apply);
     expect(api.create).toHaveBeenCalledTimes(reads);
     expect(search).toHaveAttribute('aria-invalid', 'true');
     expect(search).toHaveAccessibleDescription(/128 characters/);
@@ -51,22 +55,25 @@ it.each([129, 200])(
     expect(
       within(screen.getByRole('form', { name: 'Usage filters' })).getByRole('alert'),
     ).toHaveTextContent(/128 characters/);
-    expect(allocation).toBeVisible();
+    expect(inventory).toBeVisible();
     expect(screen.getByRole('button', { name: 'Research Sandbox' })).toBeVisible();
     expect(screen.queryByText('Could not load usage.')).not.toBeInTheDocument();
-    await user.click(apply);
+    await user.keyboard('{Enter}');
     expect(api.create).toHaveBeenCalledTimes(reads);
     fireEvent.change(search, { target: { value: 'q'.repeat(128) } });
     expect(search).not.toHaveAttribute('aria-invalid');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
-    await user.click(apply);
+    await waitFor(() => expect(api.create).toHaveBeenCalledTimes(reads + 1));
     expect(api.create).toHaveBeenLastCalledWith(
       expect.objectContaining({ filters: expect.objectContaining({ search: 'q'.repeat(128) }) }),
       expect.anything(),
     );
     await screen.findByRole('button', { name: 'Research Sandbox' });
     fireEvent.change(search, { target: { value: '' } });
-    await user.click(apply);
+    await waitFor(() =>
+      expect(commit).toHaveBeenLastCalledWith(expect.objectContaining({ search: '' })),
+    );
+    expect(commit).toHaveBeenCalledTimes(2);
     expect(search).toHaveValue('');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(await screen.findByRole('button', { name: 'Research Sandbox' })).toBeVisible();

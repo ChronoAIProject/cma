@@ -19,6 +19,7 @@ export default defineConfig(({ command, mode }) => {
   const recovery = replicaRecoveryEnabled(process.env);
   const inputRefusal = inputRefusalRecoveryEnabled(process.env);
   let htmlEntry: string | undefined;
+  const applicationChunks = new Set<string>();
   return {
     // `npm run dev:fixtures` only: answers /auth and /api locally (build/devFixtures.ts).
     plugins: [
@@ -42,10 +43,15 @@ export default defineConfig(({ command, mode }) => {
           if (hostType === 'html' && hostId === 'index.html') {
             htmlEntry = filename;
           }
+          // A route imported by the application also depends on the running
+          // entry. Preloading it a second time can fail in Firefox.
+          if (hostType === 'js' && hostId === htmlEntry) applicationChunks.add(filename);
           if (
             hostType === 'js' &&
             htmlEntry !== undefined &&
-            /^assets\/usageChartLibrary-[A-Za-z0-9_-]+\.js$/.test(filename)
+            (hostId === htmlEntry ||
+              applicationChunks.has(hostId) ||
+              /^assets\/usageChartLibrary-[A-Za-z0-9_-]+\.js$/.test(filename))
           ) {
             return dependencies.filter((dependency) => dependency !== htmlEntry);
           }

@@ -28,7 +28,9 @@ export function WizardFailure({
     <Presence>
       {failure === undefined && !placementConflict ? null : (
         <div className="trigger-failure" role="alert">
-          <p>{failure?.message ?? 'The saved draft changed. Your changes are still here.'}</p>
+          <p id="trigger-command-error">
+            {failure?.message ?? 'The saved draft changed. Your changes are still here.'}
+          </p>
           {failure?.uncertain ? (
             <div className="trigger-inline-actions">
               <Button variant="outline" size="sm" disabled={pending} onClick={onRetry}>

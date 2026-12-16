@@ -1,7 +1,11 @@
 import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
 import { expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
-import { LocalUsageFilterOptions, openUsageOwnerChoices } from './usage-filter-options.fixture';
+import {
+  clickUsagePopoverTrigger,
+  LocalUsageFilterOptions,
+  openUsageOwnerChoices,
+} from './usage-filter-options.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { ADMIN_CAPABILITIES } from './operations-a11y-copy.fixture';
 import {
@@ -278,6 +282,27 @@ test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control access
   await metrics.route(page);
   await new LocalUsageFilterOptions().route(page);
   await metrics.session(page, ADMIN_CAPABILITIES);
+  const owner = sandboxPageOne[0]!.owner.subject;
+  await page.route('**/api/v1/admin/settings/sandbox-quotas/lookup', (route) => {
+    expect(route.request().method()).toBe('POST');
+    expect(route.request().postDataJSON()).toEqual({ owner_id: owner });
+    return route.fulfill({
+      json: {
+        owner_id: owner,
+        revision: 0,
+        default_limit: 10,
+        override_limit: null,
+        effective_limit: 10,
+      },
+    });
+  });
+  await page.route('**/api/v1/admin/activity?**', (route) => {
+    expect(route.request().method()).toBe('GET');
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get('actor')).toBe(owner);
+    expect(query.get('view')).toBe('requests');
+    return route.fulfill({ json: { items: [], next: null } });
+  });
 
   // Override the sandboxes page endpoint to support sorting, filtering, and multi-page collisions.
   await page.route('**/api/v1/admin/usage/metrics/reports/*/sandboxes**', async (route) => {
@@ -323,19 +348,48 @@ test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control access
     });
   });
 
+  const table = page.getByRole('table', { name: 'Sandbox inventory' });
+  const openDetails = async (identity: string) => {
+    const details = table.getByRole('button', { name: `Details for ${identity}`, exact: true });
+    await expect(details).toBeVisible();
+    await clickUsagePopoverTrigger(details);
+    await expect(details).toHaveAttribute('aria-expanded', 'true');
+    const popover = page.getByRole('dialog', {
+      name: `Sandbox details for ${identity}`,
+      exact: true,
+    });
+    return { details, popover };
+  };
+
   const verifyUniqueRowControls = async (expectedIdentities: readonly string[]) => {
-    const table = page.getByRole('table', { name: 'Sandboxes and allocated usage' });
     await expect(table).toBeVisible();
+    await expect(table.getByRole('button', { name: /^Details for / })).toHaveCount(
+      expectedIdentities.length,
+    );
     for (const identity of expectedIdentities) {
-      await expect(
-        table.getByRole('button', { name: `Copy Sandbox ID for ${identity}`, exact: true }),
-      ).toBeVisible();
-      await expect(
-        table.getByRole('button', { name: `Retire ${identity}`, exact: true }),
-      ).toBeVisible();
-      await expect(
-        table.getByRole('button', { name: `Runtime details for ${identity}`, exact: true }),
-      ).toBeVisible();
+      const { details, popover } = await openDetails(identity);
+      const names = [
+        `Copy Sandbox ID for ${identity}`,
+        `Copy Owner ID for ${identity}`,
+        `Retire ${identity}`,
+        `Runtime details for ${identity}`,
+      ];
+      if (pageOneIdentities.slice(0, 2).includes(identity))
+        names.push(`Copy runtime image for ${identity}`);
+      for (const name of names) {
+        const control = popover.getByRole('button', { name, exact: true });
+        await expect(control).toBeVisible();
+        expect(name.startsWith((await control.innerText()).trim())).toBe(true);
+      }
+      if (info.project.name === 'chromium') {
+        const buttons = (await chromiumAXTree(page))
+          .filter((node) => node.role?.value === 'button')
+          .map((node) => String(node.name?.value ?? '').trim());
+        for (const name of names) expect(buttons.filter((item) => item === name)).toHaveLength(1);
+      }
+      await page.keyboard.press('Escape');
+      await expect(popover).toHaveCount(0);
+      await expect(details).toBeFocused();
     }
 
     const domControls = await table.locator('tbody button, tbody summary').evaluateAll((elements) =>
@@ -357,52 +411,14 @@ test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control access
 
     if (info.project.name === 'chromium') {
       const axNodes = await chromiumAXTree(page);
-      const axControls = axNodes
-        .filter(
-          (node) => node.role?.value === 'button' || node.role?.value === 'DisclosureTriangle',
-        )
-        .map((node) => ({
-          role: String(node.role?.value ?? ''),
-          name: String(node.name?.value ?? '').trim(),
-        }));
-
-      const rowButtonNames = axControls
-        .filter(
-          (node) =>
-            node.role === 'button' &&
-            (node.name.startsWith('Copy Sandbox ID') ||
-              node.name.startsWith('Copy Owner ID') ||
-              node.name.startsWith('Copy runtime image') ||
-              node.name.startsWith('Retire') ||
-              node.name.startsWith('Runtime details')),
-        )
-        .map((node) => node.name);
-      expect(new Set(rowButtonNames).size).toBe(rowButtonNames.length);
-      for (const name of rowButtonNames) expect(GENERIC_ROW_CONTROL_NAMES.has(name)).toBe(false);
-      for (const identity of expectedIdentities) {
-        expect(rowButtonNames).toContain(`Copy Sandbox ID for ${identity}`);
-        expect(rowButtonNames).toContain(`Retire ${identity}`);
-        expect(rowButtonNames).toContain(`Runtime details for ${identity}`);
-      }
-
-      const allDisclosureNames = axControls
-        .filter((node) => node.role === 'DisclosureTriangle')
-        .map((node) => node.name);
-      expect(new Set(allDisclosureNames).size).toBe(allDisclosureNames.length);
-      for (const name of allDisclosureNames)
-        expect(GENERIC_ROW_CONTROL_NAMES.has(name)).toBe(false);
-
-      const rowDisclosureNames = allDisclosureNames.filter(
-        (name) =>
-          name.startsWith('Details ·') ||
-          name.startsWith('Missing intervals confirmed for ') ||
-          name.startsWith('Coverage unverified for ') ||
-          name.startsWith('Coverage verified for '),
+      const buttons = axNodes
+        .filter((node) => node.role?.value === 'button')
+        .map((node) => String(node.name?.value ?? '').trim())
+        .filter((name) => name.startsWith('Details for '));
+      expect(new Set(buttons).size).toBe(buttons.length);
+      expect(buttons.sort()).toEqual(
+        expectedIdentities.map((identity) => `Details for ${identity}`).sort(),
       );
-      expect(rowDisclosureNames).toHaveLength(expectedIdentities.length * 2);
-      for (const identity of expectedIdentities) {
-        expect(rowDisclosureNames.some((name) => name.endsWith(` for ${identity}`))).toBe(true);
-      }
     }
   };
 
@@ -417,21 +433,12 @@ test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control access
   await page.goto('/operations?tab=sandboxes');
   await verifyUniqueRowControls(pageOneIdentities);
 
-  // Expand Details on both colliding rows and confirm Owner ID / runtime image copy names stay unique.
-  const table = page.getByRole('table', { name: 'Sandboxes and allocated usage' });
-  await table
-    .locator('summary[aria-label="Details · 1 Agent for Research Sandbox (1111aaaa)"]')
-    .click();
-  await table
-    .locator('summary[aria-label="Details · 1 Agent for Research Sandbox (2222bbbb)"]')
-    .click();
-  await verifyUniqueRowControls(pageOneIdentities);
-
   // Activating Retire on the second colliding Sandbox targets its exact ID.
-  await table
+  const { popover } = await openDetails('Research Sandbox (2222bbbb)');
+  await popover
     .getByRole('button', { name: 'Retire Research Sandbox (2222bbbb)', exact: true })
     .click();
-  const dialog = page.getByRole('dialog');
+  const dialog = page.getByRole('dialog', { name: /Retire/ });
   await expect(dialog).toContainText('sbx_00000000000000002222bbbb');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
 
@@ -442,10 +449,7 @@ test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control access
   } else {
     await page.getByRole('button', { name: 'Sort by Sandbox ascending' }).click();
   }
-  await expect(page.getByRole('columnheader', { name: 'Sandbox' })).toHaveAttribute(
-    'aria-sort',
-    'ascending',
-  );
+  await expect(table.locator('thead th').first()).toHaveAttribute('aria-sort', 'ascending');
   await verifyUniqueRowControls(pageOneIdentities);
 
   // Pagination preserves unique row-control names on subsequent pages.
@@ -460,9 +464,11 @@ test('LOCAL #4922 Operations Sandboxes & usage exposes unique row-control access
     .getByRole('menuitemradio', { name: /Alex Chen/ })
     .first()
     .click();
-  await page.getByRole('button', { name: 'Apply usage filters' }).click();
+  await expect(page.getByRole('button', { name: 'Apply usage filters' })).toHaveCount(0);
   await verifyUniqueRowControls(['Research Sandbox (1111aaaa)', 'Research Sandbox (2222bbbb)']);
+  await expect(page.getByRole('button', { name: 'Set sandbox quota' })).toBeVisible();
   await page.getByRole('button', { name: 'Clear filters' }).click();
+  await expect(page.getByRole('region', { name: 'User details' })).toHaveCount(0);
   await verifyUniqueRowControls(pageOneIdentities);
 
   // Report refresh and full reload preserve unique row-control names.

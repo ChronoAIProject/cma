@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import type { StoredPlatformSettings, WarmPoolList } from '@cma/client';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
+import { openSettingsSection } from './operations-a11y-matrix';
 import { metricRow } from '../src/usage/metrics/fixtures.test-support';
 
 for (const [theme, width] of [
@@ -26,11 +27,6 @@ for (const [theme, width] of [
     ]);
     let settings = recorded<StoredPlatformSettings>('admin.json', 'admin-settings-read');
     let pools = recorded<WarmPoolList>('native-warm-pools.json', 'native-pools-list-operator');
-    pools = {
-      ...pools,
-      default_selectable_pool_id: pools.items[0]!.id,
-      machine_selectable_pool_id: pools.items[1]!.id,
-    };
     const writes: string[] = [];
     await page.route('**/api/v1/admin/settings', async (route) => {
       if (route.request().method() === 'PUT') {
@@ -68,19 +64,24 @@ for (const [theme, width] of [
     await page.goto('/operations?tab=settings');
     if (theme === 'dark') await expect(page.locator('body')).toHaveAttribute('data-ds-dark-theme');
     else await expect(page.locator('body')).not.toHaveAttribute('data-ds-dark-theme');
-    await expect(page.getByRole('link', { name: 'Warm pools' })).toHaveAttribute(
-      'aria-current',
-      'page',
-    );
-    await page.getByRole('link', { name: 'Service configuration and spend' }).click();
+    await expect(page.getByRole('heading', { name: 'Warm Pools', exact: true })).toBeVisible();
+    if (width < 768)
+      await expect(page.getByRole('button', { name: 'Find a setting or section' })).toContainText(
+        'Warm Pools',
+      );
+    else
+      await expect(page.getByRole('link', { name: 'Warm Pools' })).toHaveAttribute(
+        'aria-current',
+        'page',
+      );
+    await openSettingsSection(page, 'Service Configuration and Spend');
     for (const [card, label, max] of [
       ['Agent log retention', 'Agent log retention (days)', 4294967295],
       ['Sandboxes per user', 'Sandboxes per user', 65535],
       ['Visitor Sandboxes', 'Visitor Sandboxes', 65535],
       ['Visitor launches per day', 'Visitor launches per day', 4294967295],
     ] as const) {
-      if (card === 'Sandboxes per user')
-        await page.getByRole('link', { name: 'Sandbox limits' }).click();
+      if (card === 'Sandboxes per user') await openSettingsSection(page, 'Sandbox Limits');
       await page.getByRole('button', { name: `Edit ${card}`, exact: true }).click();
       const input = page.getByRole('spinbutton', { name: label, exact: true });
       const original = await input.inputValue();
@@ -98,7 +99,7 @@ for (const [theme, width] of [
     await page.getByRole('button', { name: 'Refresh settings availability' }).click();
     await expect(page.getByRole('button', { name: 'Save settings', exact: true })).toBeEnabled();
     await expect(page.getByText(/Your draft is retained/)).toHaveCount(0);
-    await page.getByRole('link', { name: 'Warm pools' }).click();
+    await openSettingsSection(page, 'Warm Pools');
     await expect(page.getByText('Configure a warm pool', { exact: true })).toBeVisible();
     const poolRow = page
       .getByRole('table', { name: 'Current runtime pools' })
@@ -136,6 +137,7 @@ for (const [theme, width] of [
     }
     expect(writes).toEqual(['disable']);
     await page.getByRole('tab', { name: 'Sandboxes & usage' }).click();
+    await page.getByRole('button', { name: 'Details for Research Sandbox', exact: true }).click();
     await page.getByRole('button', { name: 'Retire Research Sandbox', exact: true }).click();
     const dialog = page.getByRole('dialog');
     await expect(dialog).toContainText('Owner: Alex Chen');

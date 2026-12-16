@@ -24,20 +24,40 @@ describe('three provisioning phases', () => {
     };
     const { rerender } = render(<LaunchProgress record={starting} />);
     expect(screen.queryByRole('region', { name: 'Signing you in' })).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('region', { name: 'NyxID Service Connection Verification' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Account connections' })).not.toBeInTheDocument();
     expect(rows()).toHaveLength(3);
     expect(rows().map((row) => within(row).getByRole('heading').textContent)).toEqual([
-      'Sandbox ready',
-      'Workspace + skills + model + reasoning effort + system prompt + permission level setup ready',
-      'Agent key scope configuration ready',
+      'Sandbox',
+      'Workspace & agent',
+      'Agent permissions',
     ]);
     expect(rows()[0]).toHaveTextContent('Done');
     expect(rows()[1]).toHaveTextContent('In progress');
+    expect(rows()[1]).toHaveAttribute('aria-current', 'step');
     expect(rows()[2]).toHaveTextContent('Waiting');
     rerender(<LaunchProgress record={prepared} />);
-    rows().forEach((row) => expect(row).toHaveTextContent('Done'));
+    rows().forEach((row) => {
+      expect(row).toHaveTextContent('Done');
+      expect(row).not.toHaveAttribute('aria-current');
+    });
+  });
+
+  it('keeps meaningful details without repeating the state next to each resource', () => {
+    render(
+      <LaunchProgress
+        record={{
+          ...prepared,
+          steps: [
+            { key: 'sandbox', status: 'completed', safe_detail: 'Sandbox is ready' },
+            { key: 'workspace', status: 'completed', safe_detail: 'Workspace is ready' },
+            { key: 'agent', status: 'retryable', safe_detail: 'Launch work will be retried' },
+          ],
+        }}
+      />,
+    );
+    expect(rows()[0]).not.toHaveTextContent('Sandbox is ready');
+    expect(rows()[1]).not.toHaveTextContent('Workspace is ready');
+    expect(rows()[1]).toHaveTextContent('CMA will try this step again.');
   });
 
   it.each(['sandbox', 'workspace', 'agent', 'checking_requirements'] as const)(
@@ -85,7 +105,7 @@ describe('three provisioning phases', () => {
         />,
       );
       rows().forEach((row) => expect(row).toHaveTextContent('Done'));
-      expect(screen.getByRole('region', { name: 'Sending your first message' })).toHaveTextContent(
+      expect(screen.getByRole('region', { name: 'First message' })).toHaveTextContent(
         state === 'reused' ? 'Existing conversation preserved' : 'No first message',
       );
     },
@@ -154,7 +174,7 @@ describe('three provisioning phases', () => {
         expect(row).toHaveTextContent('Done');
         expect(row).not.toHaveTextContent("Didn't work");
       });
-      const message = screen.getByRole('region', { name: 'Sending your first message' });
+      const message = screen.getByRole('region', { name: 'First message' });
       expect(message).toHaveTextContent(label);
       expect(message).toHaveTextContent(detail);
       expect(message.closest('ol')).toBeNull();
@@ -167,8 +187,14 @@ describe('state dots', () => {
     element.querySelector('.statedot')?.getAttribute('data-state');
   const word = (element: HTMLElement) => element.querySelector('.public-step__state');
 
+  it('pairs a completed step with a decorative check and a visible word', () => {
+    render(<LaunchProgress record={prepared} />);
+    const row = rows()[0]!;
+    expect(row.querySelector('.public-step__icon[aria-hidden="true"] svg')).toBeInTheDocument();
+    expect(word(row)).toHaveTextContent('Done');
+  });
+
   it.each([
-    ['completed', 'done', 'Done', null],
     ['running', 'ongoing', 'In progress', null],
     ['pending', 'neutral', 'Waiting', null],
     ['retryable', 'neutral', 'Waiting', null],

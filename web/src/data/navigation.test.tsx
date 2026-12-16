@@ -33,6 +33,104 @@ beforeEach(() => {
   });
 });
 
+it('polls only workspaces with changing Agents, backs off and stops after settlement', async () => {
+  vi.useFakeTimers();
+  const first = workspaceFixture('stopping');
+  const active = {
+    ...first,
+    agents: [
+      ...first.agents,
+      {
+        ...first.agents[0]!,
+        id: 'second',
+        worktreeId: 'second-tree',
+        status: 'restarting' as const,
+      },
+    ],
+    worktrees: [
+      ...first.worktrees,
+      { ...first.worktrees[0]!, id: 'second-tree', agentId: 'second' },
+    ],
+    agentCount: 2,
+    worktreeCount: 2,
+  };
+  const sibling = { ...workspaceFixture(), id: 'other', agents: [], worktrees: [] };
+  const sandbox = { ...sandboxFixture(), workspaces: [active, sibling] };
+  const listSandboxes = vi.fn(async () => ({ items: [sandbox] }));
+  const readSandbox = vi.fn(async () => sandbox);
+  let current: typeof first = active;
+  const readWorkspace = vi.fn(async (id: string) => (id === active.id ? current : sibling));
+  const client = testClient({ listSandboxes, readSandbox, readWorkspace });
+  const hook = renderHook(() => useNavigation(client));
+  const tick = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+  const status = () => navigationAgent(hook.result.current, 'agt_1')?.agent.status;
+  await tick(0);
+  expect(status()).toBe('stopping');
+  expect(navigationAgent(hook.result.current, 'second')?.agent.status).toBe('restarting');
+  expect(readWorkspace.mock.calls).toHaveLength(2);
+  readWorkspace.mockClear();
+  for (const [index, delay] of [2_000, 5_000, 15_000].entries()) {
+    await tick(delay - 1);
+    expect(readWorkspace).toHaveBeenCalledTimes(index);
+    if (index === 2)
+      current = {
+        ...active,
+        agents: active.agents.map((agent) => ({
+          ...agent,
+          status: agent.id === 'second' ? 'ready' : 'stopped',
+        })),
+      };
+    await tick(1);
+    expect(readWorkspace).toHaveBeenCalledTimes(index + 1);
+    expect(readWorkspace.mock.calls[index]?.[0]).toBe(active.id);
+  }
+  expect(status()).toBe('stopped');
+  expect(navigationAgent(hook.result.current, 'second')?.agent.status).toBe('ready');
+  await tick(60_000);
+  expect(readWorkspace).toHaveBeenCalledTimes(3);
+  expect(listSandboxes).toHaveBeenCalledOnce();
+  expect(readSandbox).toHaveBeenCalledOnce();
+});
+
+it('refreshes the whole inventory on events or user requests while an Agent is changing', async () => {
+  vi.useFakeTimers();
+  const sandbox = sandboxFixture();
+  const listSandboxes = vi.fn(async () => ({ items: [sandbox] }));
+  const readWorkspace = vi.fn(async () => workspaceFixture('restarting'));
+  const client = testClient({ listSandboxes, readSandbox: async () => sandbox, readWorkspace });
+  const hook = renderHook(() => useNavigation(client));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  act(() => hook.result.current.refreshFromEvent());
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(listSandboxes).toHaveBeenCalledTimes(2);
+  act(() => hook.result.current.refresh());
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(listSandboxes).toHaveBeenCalledTimes(3);
+  expect(readWorkspace).toHaveBeenCalledTimes(3);
+});
+
+it('withdraws a denied workspace during Agent polling and stops automatic reads', async () => {
+  vi.useFakeTimers();
+  const sandbox = sandboxFixture();
+  const readWorkspace = vi
+    .fn<CmaWebClient['readWorkspace']>()
+    .mockResolvedValueOnce(workspaceFixture('deleting'))
+    .mockRejectedValue(new ApiError(403, 'Denied'));
+  const client = testClient({
+    listSandboxes: async () => ({ items: [sandbox] }),
+    readSandbox: async () => sandbox,
+    readWorkspace,
+  });
+  const hook = renderHook(() => useNavigation(client));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(navigationAgent(hook.result.current, 'agt_1')?.agent.status).toBe('deleting');
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(hook.result.current.status).toBe('error');
+  expect(navigationAgent(hook.result.current, 'agt_1')).toBeUndefined();
+  await act(() => vi.advanceTimersByTimeAsync(60_000));
+  expect(readWorkspace).toHaveBeenCalledTimes(2);
+});
+
 it('reports loading, an empty hierarchy, and a permanent denial without retrying', async () => {
   const response = deferred<{ items: [] }>();
   const list = vi

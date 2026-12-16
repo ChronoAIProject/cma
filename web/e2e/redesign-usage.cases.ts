@@ -18,6 +18,7 @@ export function registerUsageRedesignCases() {
         await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
         await page.goto('/usage');
         const dialog = page.getByRole('dialog', { name: 'Your usage' });
+        await dialog.getByRole('tab', { name: 'Resource usage' }).click();
         const overview = dialog.getByRole('region', { name: 'Allocation and history overview' });
         await expect(overview.getByRole('heading')).toHaveText('History not fully verified');
         await expect(dialog.getByText('Usage only, not a bill', { exact: true })).toBeVisible();
@@ -60,12 +61,21 @@ export function registerUsageRedesignCases() {
           path: info.outputPath(`17-usage-summary-${theme}-${width}.png`),
           animations: 'disabled',
         });
-        const table = dialog.getByRole('table', { name: 'Sandboxes and allocated usage' });
+        await dialog.getByRole('tab', { name: 'Sandboxes', exact: true }).click();
+        const table = dialog.getByRole('table', { name: 'Sandbox inventory' });
         await table.scrollIntoViewIfNeeded();
         for (const name of ['Example environment', 'Research environment', 'Planning environment'])
           await expect(table.getByRole('button', { name, exact: true })).toBeVisible();
-        await expect(table.getByText('Coverage unverified', { exact: true })).toHaveCount(1);
-        await expect(table.getByText('Coverage verified', { exact: true })).toHaveCount(2);
+        for (const [name, coverage] of [
+          ['Example environment', 'Coverage verified'],
+          ['Research environment', 'Coverage unverified'],
+          ['Planning environment', 'Coverage verified'],
+        ] as const) {
+          await table.getByRole('button', { name, exact: true }).click();
+          const detail = dialog.getByRole('region', { name: 'Sandbox usage details' });
+          await expect(detail.getByText(coverage, { exact: true })).toBeVisible();
+          await detail.getByRole('button', { name: 'Close usage details' }).click();
+        }
         await page.screenshot({
           path: info.outputPath(`17-usage-environments-${theme}-${width}.png`),
           animations: 'disabled',
@@ -90,6 +100,7 @@ export function registerUsageRedesignCases() {
     await trigger.click();
     await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: 'Your usage' });
+    await dialog.getByRole('tab', { name: 'Resource usage' }).click();
     await expect(dialog.getByText('Reported allocation', { exact: true })).toBeVisible();
     await expect(dialog.getByRole('region', { name: 'Measured resource charts' })).toBeVisible();
     await expect(dialog.getByRole('region', { name: 'Home PVC disk', exact: true })).toContainText(
@@ -127,13 +138,14 @@ export function registerUsageRedesignCases() {
     });
     await page.goto('/usage');
     const dialog = page.getByRole('dialog', { name: 'Your usage' });
+    await dialog.getByRole('tab', { name: 'Resource usage' }).click();
     const overview = dialog.getByRole('region', { name: 'Allocation and history overview' });
     await expect(reading(overview, 'Reported allocation')).toHaveText('41.5 core-h');
     await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
     failure = true;
     await dialog.getByRole('button', { name: 'Refresh usage', exact: true }).click();
     await expect(dialog.getByText('Retrying usage automatically…', { exact: true })).toBeVisible();
-    await expect(dialog.getByText(/As of.*refreshing/)).toBeVisible();
+    await expect(dialog.getByText(/As of.*refreshing/i)).toBeVisible();
     await expect(reading(overview, 'Reported allocation')).toHaveText('41.5 core-h');
     await expect(reading(overview, 'Known gaps')).toHaveText('None confirmed');
     expect(attempts).toBe(2);
@@ -180,7 +192,17 @@ function registerUsageSandboxScopeCases() {
           name: 'Sandbox: All my Sandboxes',
           exact: true,
         });
-        const apply = filters.getByRole('button', { name: 'Apply usage filters', exact: true });
+        await expect(filters.getByRole('button', { name: 'Apply usage filters' })).toHaveCount(0);
+        const clear = filters.getByRole('button', { name: 'Clear filters', exact: true });
+        const more = filters.getByRole('button', { name: 'More filters' });
+        if (width === 390) {
+          await expect(scope).toBeHidden();
+          await more.press('Enter');
+          await expect(filters.getByRole('button', { name: 'Fewer filters' })).toHaveAttribute(
+            'aria-expanded',
+            'true',
+          );
+        }
         const expectFullLabel = async (button: Locator, name: string) => {
           const label = button.getByText(name, { exact: true });
           await expect(label).toBeVisible();
@@ -191,16 +213,19 @@ function registerUsageSandboxScopeCases() {
           expect(required, `${name} must fit inside its control`).toBeLessThanOrEqual(available);
         };
         await expectFullLabel(scope, 'All my Sandboxes');
-        await expectFullLabel(apply, 'Apply filters');
+        await expect(clear).toBeVisible();
         await expect(scope).toHaveCSS('height', '44px');
-        await expect(apply).toHaveCSS('height', '44px');
         const sandboxButton = (await scope.boundingBox())!;
-        const applyButton = (await apply.boundingBox())!;
+        const clearButton = (await clear.boundingBox())!;
         if (width === 390) {
-          expect(applyButton.y).toBeGreaterThanOrEqual(sandboxButton.y + sandboxButton.height);
+          expect(sandboxButton.y).toBeGreaterThanOrEqual(clearButton.y + clearButton.height);
         } else {
-          expect(applyButton.y).toBe(sandboxButton.y);
-          expect(applyButton.x).toBeGreaterThanOrEqual(sandboxButton.x + sandboxButton.width);
+          expect(
+            Math.abs(
+              clearButton.y + clearButton.height / 2 - sandboxButton.y - sandboxButton.height / 2,
+            ),
+          ).toBeLessThan(3);
+          expect(clearButton.x).toBeGreaterThanOrEqual(sandboxButton.x + sandboxButton.width);
         }
         await filters.screenshot({
           path: info.outputPath('default-scope.png'),
@@ -209,6 +234,12 @@ function registerUsageSandboxScopeCases() {
 
         await filters.getByRole('searchbox', { name: 'Sandbox name or ID starts with' }).focus();
         await page.keyboard.press('Tab');
+        await expect(filters.getByRole('button', { name: 'Usage time range' })).toBeFocused();
+        await page.keyboard.press('Tab');
+        if (width === 390) {
+          await expect(filters.getByRole('button', { name: 'Fewer filters' })).toBeFocused();
+          await page.keyboard.press('Tab');
+        }
         await expect(scope).toBeFocused();
         await page.keyboard.press('Enter');
         const search = filters.getByRole('textbox', { name: 'Search sandbox choices' });
@@ -217,7 +248,7 @@ function registerUsageSandboxScopeCases() {
         await expect(scope).toHaveAttribute('aria-expanded', 'false');
         await expect(scope).toBeFocused();
         await page.keyboard.press('Tab');
-        await expect(apply).toBeFocused();
+        await expect(clear).toBeFocused();
 
         await scope.click();
         await filters.getByRole('button', { name: 'Choose sandbox', exact: true }).click();
@@ -226,7 +257,7 @@ function registerUsageSandboxScopeCases() {
           .click();
         const selected = filters.getByRole('button', { name: `Sandbox: ${name}`, exact: true });
         await expect(selected.getByText(name, { exact: true })).toHaveAttribute('title', name);
-        await expectFullLabel(apply, 'Apply filters');
+        await expect(clear).toBeVisible();
         expect(
           await dialog
             .locator('.modal__body')
@@ -237,10 +268,12 @@ function registerUsageSandboxScopeCases() {
           animations: 'disabled',
         });
         if (width === 390) await expectFullLabel(selected, name);
-        await apply.click();
         await expect
           .poll(() => metrics.creates.at(-1)?.input.filters?.sandbox_id)
           .toBe(sandbox.sandbox_id);
+        await clear.press('Enter');
+        await expect(scope).toBeVisible();
+        await expect.poll(() => new URL(page.url()).searchParams.get('sandbox')).toBeNull();
         expect(boundary.errors).toEqual([]);
         expect(boundary.unexpected).toEqual([]);
       });
@@ -285,6 +318,7 @@ function registerUsageLayoutCases() {
           await page.getByRole('menuitem', { name: 'Usage', exact: true }).focus();
           await page.keyboard.press('Enter');
           const dialog = page.getByRole('dialog', { name: 'Your usage' });
+          await dialog.getByRole('tab', { name: 'Resource usage' }).press('Enter');
           const overview = dialog.getByRole('region', { name: 'Allocation and history overview' });
           await expect(reading(overview, 'Reported allocation')).toHaveText('41.5 core-h');
           const geometry = await dialog.evaluate((node) => {
@@ -319,7 +353,8 @@ function registerUsageLayoutCases() {
             path: info.outputPath('17-usage-overview.png'),
             animations: 'disabled',
           });
-          const table = dialog.getByRole('table', { name: 'Sandboxes and allocated usage' });
+          await dialog.getByRole('tab', { name: 'Sandboxes', exact: true }).press('Enter');
+          const table = dialog.getByRole('table', { name: 'Sandbox inventory' });
           const environment = table.getByRole('button', { name, exact: true });
           await expect(environment).toHaveAttribute('title', name);
           await environment.scrollIntoViewIfNeeded();

@@ -210,6 +210,12 @@ it('restores page two from the refreshed initial payload without displaying its 
     Object.assign(api, { latestInitial, createInitial: vi.fn(), initialReport: vi.fn() });
   });
   expect(api.create).not.toHaveBeenCalled();
+  fireEvent.click(inventory().getByRole('button', { name: 'Details for report-one Sandbox 3' }));
+  const popover = () =>
+    within(screen.getByRole('dialog', { name: 'Sandbox details for report-one Sandbox 3' }));
+  expect(
+    popover().getByRole('button', { name: 'Runtime details for report-one Sandbox 3' }),
+  ).not.toHaveAttribute('aria-disabled', 'true');
   let finishRefresh!: (view: UsageInitialView) => void;
   latestInitial.mockImplementationOnce(
     () => new Promise<UsageInitialView>((resolve) => (finishRefresh = resolve)),
@@ -230,7 +236,7 @@ it('restores page two from the refreshed initial payload without displaying its 
     'true',
   );
   expect(
-    inventory().getByRole('button', { name: 'Runtime details for report-one Sandbox 3' }),
+    popover().getByRole('button', { name: 'Runtime details for report-one Sandbox 3' }),
   ).toHaveAttribute('aria-disabled', 'true');
   expect(
     inventory().queryByText('report-two Sandbox 1', { selector: 'button' }),
@@ -241,6 +247,9 @@ it('restores page two from the refreshed initial payload without displaying its 
   );
   await act(async () => finishPage(page('report-two', 4, 2)));
   await flush();
+  expect(
+    screen.queryByRole('dialog', { name: 'Sandbox details for report-one Sandbox 3' }),
+  ).toBeNull();
   expect(inventory().getByText('report-two Sandbox 3', { selector: 'button' })).toBeVisible();
   expect(inventory().getByText(/50 per page · page 2$/)).toBeVisible();
   expect(screen.getByText('Next usage page', { selector: 'button' })).toHaveAttribute(
@@ -254,13 +263,16 @@ it.each(['owner', 'period', 'filter', 'sort', 'order'])(
   async (change) => {
     const api = await setup();
     if (change === 'owner') {
-      fireEvent.click(screen.getByLabelText('Owner: Alex Chen', { selector: 'button' }));
+      fireEvent.click(screen.getByLabelText('User: Alex Chen', { selector: 'button' }));
       await flush();
       fireEvent.click(screen.getByRole('menuitemradio', { name: 'Morgan Park' }));
     } else if (change === 'period') {
       fireEvent.change(screen.getByLabelText('Usage range to'), {
         target: { value: '2026-09-03T08:00' },
       });
+      await act(async () => vi.advanceTimersByTimeAsync(349));
+      expect(inventory().getByText(/50 per page · page 2$/)).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(1));
     } else if (change === 'filter') {
       fireEvent.click(screen.getByLabelText('Usage Sandbox status', { selector: 'button' }));
       fireEvent.click(screen.getByRole('option', { name: 'Paused' }));
@@ -269,9 +281,6 @@ it.each(['owner', 'period', 'filter', 'sort', 'order'])(
       fireEvent.click(screen.getByRole('option', { name: 'Allocated CPU' }));
     } else {
       fireEvent.click(screen.getByLabelText('Sort descending', { selector: 'button' }));
-    }
-    if (['owner', 'period', 'filter'].includes(change)) {
-      fireEvent.click(screen.getByLabelText('Apply usage filters', { selector: 'button' }));
     }
     await flush();
     expect(inventory().getByText(/50 per page · page 1$/)).toBeVisible();

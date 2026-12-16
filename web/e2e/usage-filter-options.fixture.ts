@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import type { Locator, Page } from '@playwright/test';
 import type { UsageMetricQuery } from '@cma/client';
 
 export const filterOwners = [
@@ -7,23 +7,25 @@ export const filterOwners = [
   { value: 'a9013ad5-2702-4a35-8fef-f001e5b10a31', name: 'Unnamed owner', hint: '' },
 ];
 
-export async function openUsageOwnerChoices(page: Page) {
-  const trigger = page.getByRole('button', { name: 'Owner: Everyone' });
-  await trigger.scrollIntoViewIfNeeded();
-  // Scroll delivery can lag behind Playwright's automatic positioning. Finish it before opening
-  // the menu, which dismisses when its anchor's container scrolls.
-  await trigger.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
+export async function clickUsagePopoverTrigger(trigger: Locator) {
+  // Deliver the anchor's scroll before clicking, since a later scroll dismisses the popover.
+  await trigger.evaluate((element) => {
+    element.scrollIntoView({ block: 'center' });
+    return new Promise<void>((resolve) =>
+      requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+    );
+  });
   await trigger.click();
-  return page.getByRole('menu', { name: 'Owner choices' });
+}
+
+export async function openUsageOwnerChoices(page: Page) {
+  await clickUsagePopoverTrigger(page.getByRole('button', { name: 'User: Everyone' }));
+  return page.getByRole('menu', { name: 'User choices' });
 }
 
 export class LocalUsageFilterOptions {
   readonly reads: URL[] = [];
+  readonly users = [...filterOwners];
   failure = 0;
   delay = 0;
   count = 20001;
@@ -61,7 +63,7 @@ export class LocalUsageFilterOptions {
       const kind = q.get('kind');
       const choices =
         kind === 'owner'
-          ? filterOwners.map((owner) => ({
+          ? this.users.map((owner) => ({
               ...owner,
               label: owner.name,
             }))

@@ -5,6 +5,7 @@ import { Button } from '../../ui/Button';
 import { Menu } from '../../ui/Menu';
 import { IconChevronDownOutline14 } from '../../ui/icons';
 import { useUsageFilterOptions } from '../../data/usageMembers';
+import { userOption } from './FilterOptionPickerUser';
 import { MetricsNotice } from './MetricsNotice';
 import type { MetricsClient } from './model';
 
@@ -24,7 +25,7 @@ export function FilterOptionPicker({
   readonly onChange: (value: string) => void;
   readonly active: boolean;
 }) {
-  const label = kind === 'owner' ? 'Owner' : kind === 'sandbox' ? 'Sandbox' : 'Runtime version';
+  const label = kind === 'owner' ? 'User' : kind === 'sandbox' ? 'Sandbox' : 'Runtime version';
   const all = kind === 'owner' ? 'Everyone' : kind === 'sandbox' ? 'All Sandboxes' : 'Any runtime';
   const [open, setOpen] = useState(false);
   const [search, setSearch] = useState('');
@@ -56,17 +57,23 @@ export function FilterOptionPicker({
     kind,
     owner,
     { selected: value },
-    active && !!value && chosen?.value !== value,
+    active && !!value && (kind === 'owner' || chosen?.value !== value),
   );
+  const match = selected.data?.items.find((item) => item.value === value);
   const current =
-    chosen?.value === value ? chosen : selected.data?.items.find((item) => item.value === value);
+    chosen?.value === value && (kind !== 'owner' || selected.loading)
+      ? chosen
+      : match && kind === 'owner'
+        ? userOption(match)
+        : match;
   const currentLabel = !value
     ? all
     : (current?.label ??
       (selected.loading ? `Loading ${label.toLowerCase()}…` : `${label} unavailable`));
   const waiting = search !== query.search || page.loading;
   const failure = page.error ?? (value && !current ? selected.error : undefined);
-  const options = waiting || page.error ? [] : (page.data?.items ?? []);
+  const items = waiting || page.error ? [] : (page.data?.items ?? []);
+  const options = kind === 'owner' ? items.flatMap((item) => userOption(item) ?? []) : items;
   const retry = () => {
     page.retry();
     selected.retry();

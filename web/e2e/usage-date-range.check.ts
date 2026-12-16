@@ -33,21 +33,12 @@ for (const theme of ['light', 'dark']) {
 
       const from = form.getByLabel('Usage range from');
       const to = form.getByLabel('Usage range to');
-      const apply = form.getByRole('button', { name: 'Apply usage filters' });
-      const tabToApply = async () => {
-        // Native date controls can expose several Tab stops for their segments.
-        for (let index = 0; index < 24; index++) {
-          if (await apply.evaluate((button) => document.activeElement === button)) return;
-          await page.keyboard.press('Tab');
-        }
-        await expect(apply).toBeFocused();
-      };
+      await expect(form.getByRole('button', { name: 'Apply usage filters' })).toHaveCount(0);
 
       await from.fill('2020-03-03T00:00');
+      await to.focus();
       await to.fill(rangeTo);
-      await tabToApply();
-      await page.keyboard.press('Enter');
-      await expect(from).toBeFocused();
+      await expect(to).toBeFocused();
       await expect(form.getByRole('alert')).toHaveText(rangeError);
       for (const date of [from, to]) {
         await expect(date).toHaveAttribute('aria-invalid', 'true');
@@ -92,6 +83,7 @@ for (const theme of ['light', 'dark']) {
       await form.screenshot({ path: info.outputPath('invalid-range.png'), animations: 'disabled' });
 
       // The focused segment of a native date input can differ across platforms.
+      await from.focus();
       await from.fill(correctedFrom);
       await expect(from).toHaveValue(correctedFrom);
       await expect(form.getByRole('alert')).toHaveCount(0);
@@ -99,8 +91,7 @@ for (const theme of ['light', 'dark']) {
         await expect(date).not.toHaveAttribute('aria-invalid');
         await expect(date).not.toHaveAccessibleDescription(rangeError);
       }
-      await tabToApply();
-      await page.keyboard.press('Enter');
+      await expect(from).toBeFocused();
       await expect
         .poll(() => metrics.creates.at(-1)?.input)
         .toMatchObject({
@@ -129,22 +120,20 @@ test.describe('daylight-saving transition', () => {
 
     const from = form.getByLabel('Usage range from');
     const to = form.getByLabel('Usage range to');
-    const apply = form.getByRole('button', { name: 'Apply usage filters' });
     await to.fill('2026-03-29T04:00');
+    await from.focus();
     await from.fill('2026-03-29T01:30');
 
     await expect(from).toHaveValue('2026-03-29T01:30');
     await expect(from).toHaveAttribute('aria-invalid', 'true');
     await expect(from).toHaveAccessibleDescription(/does not exist in your time zone/i);
     await expect(to).not.toHaveAttribute('aria-invalid');
-    await apply.click();
     await expect(from).toBeFocused();
     expect(metrics.creates).toHaveLength(1);
 
     await from.fill('2026-03-29T02:30');
     await expect(from).not.toHaveAttribute('aria-invalid');
     await expect(to).toHaveValue('2026-03-29T04:00');
-    await apply.click();
     await expect
       .poll(() => metrics.creates.at(-1)?.input)
       .toMatchObject({

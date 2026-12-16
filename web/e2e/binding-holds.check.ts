@@ -42,6 +42,28 @@ function emptySample() {
   return { ...heldBindings(), observed_sandboxes: 0, reports: [], unavailable_reporters: 3 };
 }
 
+function diagnostics(page: Page) {
+  const button = page.getByRole('button', { name: 'Diagnostics', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Runtime diagnostics', exact: true });
+  const panel = dialog.getByRole('region', { name: 'Deferred runtime bindings' });
+  return { button, dialog, panel };
+}
+
+async function expectNoDiagnostics(page: Page) {
+  const { button, dialog } = diagnostics(page);
+  await expect(button).toHaveCount(0);
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Deferred runtime bindings' })).toHaveCount(0);
+}
+
+async function openDiagnostics(page: Page) {
+  const { button, dialog, panel } = diagnostics(page);
+  await button.click();
+  await expect(dialog).toBeVisible();
+  await expect(panel).toBeVisible();
+  return panel;
+}
+
 operationsAccessibilityTest(
   'LOCAL binding refresh admits one activation and preserves the next Tab stop',
   async ({ page, baseURL }) => {
@@ -61,10 +83,40 @@ operationsAccessibilityTest(
       return route.fulfill({ json: read === 1 ? heldBindings() : emptySample() });
     });
     await page.goto('/operations?tab=sandboxes');
-    const panel = page.getByRole('region', { name: 'Deferred runtime bindings' });
+    const { button, dialog } = diagnostics(page);
+    const header = page.locator('header').filter({
+      has: page.getByRole('heading', { name: 'Operations', level: 1, exact: true }),
+    });
+    await expect(header.getByRole('button', { name: 'Diagnostics', exact: true })).toBeVisible();
+    await expect(button).toHaveAttribute('aria-haspopup', 'dialog');
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    const dashboard = page.getByRole('region', { name: 'Operations resource dashboard' });
+    const inventory = dashboard.getByRole('table', { name: 'Sandbox inventory' });
+    await expect(
+      inventory.getByRole('button', { name: 'Research Sandbox', exact: true }),
+    ).toBeVisible();
+    await expect(dialog).toHaveCount(0);
+    await expect(page.getByText('Deferred runtime bindings', { exact: true })).toHaveCount(0);
+    await page.evaluate(() => document.fonts.ready);
+    // The modal hides the dashboard from the accessibility tree. Keep the same table node.
+    const table = await inventory.elementHandle();
+    if (!table) throw new Error('Sandbox inventory disappeared before diagnostics opened.');
+    const before = await table.boundingBox();
+    expect(before).not.toBeNull();
+    expect(reads).toBe(0);
+    const panel = await openDiagnostics(page);
     await expect(panel.getByText('1 Sandbox with deferred bindings')).toBeVisible();
+    await expect(panel.getByRole('heading', { name: 'Sandbox sbx_observed' })).toBeInViewport();
+    await expect(panel.getByText('Alex Chen', { exact: true })).toBeInViewport();
+    await expect(
+      panel.getByRole('definition').filter({ hasText: /^Unavailable$/ }),
+    ).toBeInViewport();
+    await expect(panel.getByText(/Eligible no earlier than/)).toBeInViewport();
+    await expect(panel.getByText('1 reporter was unavailable.')).toBeVisible();
+    expect(reads).toBe(1);
+    expect(await table.boundingBox()).toEqual(before);
     const refresh = panel.getByRole('button', { name: 'Refresh binding observations' });
-    const next = page.getByRole('button', { name: 'Usage time range' });
+    const next = dialog.getByRole('button', { name: 'Close', exact: true });
 
     await refresh.focus();
     await refresh.evaluate((button: HTMLButtonElement) => {
@@ -93,6 +145,12 @@ operationsAccessibilityTest(
     await expect(refresh).toBeFocused();
     await page.keyboard.press('Tab');
     await expect(next).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(button).toBeFocused();
+    await expect(button).toHaveAttribute('aria-expanded', 'false');
+    await expect(page.getByText('Deferred runtime bindings', { exact: true })).toHaveCount(0);
+    expect(await table.boundingBox()).toEqual(before);
     expect(reads).toBe(3);
     expect(boundary.writes).toEqual([]);
     expect(boundary.errors).toEqual([]);
@@ -135,11 +193,9 @@ for (const theme of ['light', 'dark']) {
       theme,
     );
     await page.goto('/operations?tab=sandboxes');
-    const panel = page.getByRole('region', { name: 'Deferred runtime bindings' });
+    const panel = await openDiagnostics(page);
     await expect(panel.getByText('1 Sandbox with deferred bindings')).toBeVisible();
-    await expect(
-      panel.getByText(/counts only Sandboxes whose runtime binding has been deferred/),
-    ).toBeVisible();
+    await expect(panel.getByText(/includes only Sandboxes with deferred bindings/)).toBeVisible();
     await expect(
       panel.getByRole('heading', { name: `Sandbox ${sandbox}`, exact: true }),
     ).toHaveCount(1);
@@ -148,14 +204,14 @@ for (const theme of ['light', 'dark']) {
     await expect(panel.getByText('private-owner-id', { exact: true })).toHaveCount(0);
     await expect(panel.getByText('Retrying at observation time', { exact: true })).toBeVisible();
     await expect(panel.getByText(/Eligible no earlier than/)).toBeVisible();
-    await expect(panel.getByText(/Incomplete observation/)).toBeVisible();
+    await expect(panel.getByText('Incomplete observation', { exact: true })).toBeVisible();
     await expect(
       panel.getByText(/Registered reporters may omit starting or unreachable processes/),
     ).toBeVisible();
     const button = panel.getByRole('button', { name: 'Refresh binding observations' });
     for (const width of [1440, 390, 320]) {
       await page.setViewportSize({ width, height: 1000 });
-      await page.locator('.operator-scroll').evaluate((element) => element.scrollTo(0, 0));
+      await button.scrollIntoViewIfNeeded();
       await expect
         .poll(async () =>
           panel.locator('h2, h3, h4, dt, dd, button').evaluateAll((elements) =>
@@ -187,7 +243,7 @@ for (const theme of ['light', 'dark']) {
     await expect(
       panel.getByText('No held bindings were observed in the returned samples.'),
     ).toBeVisible();
-    await expect(panel.getByText(/Incomplete observation/)).toBeVisible();
+    await expect(panel.getByText('Incomplete observation', { exact: true })).toBeVisible();
     await expect(panel.getByText(owner, { exact: true })).toHaveCount(0);
     await expect(panel.getByText(/all.*healthy|recovered successfully/i)).toHaveCount(0);
     expect(reads).toEqual(['GET', 'GET']);
@@ -209,7 +265,7 @@ for (const advertisement of [undefined, false, 'true']) {
     });
     await page.goto('/operations?tab=sandboxes');
     await expect(page.getByRole('button', { name: 'Research Sandbox', exact: true })).toBeVisible();
-    await expect(page.getByRole('region', { name: 'Deferred runtime bindings' })).toHaveCount(0);
+    await expectNoDiagnostics(page);
     expect(reads).toBe(0);
     expect(boundary.writes).toEqual([]);
   });
@@ -226,8 +282,9 @@ test('LOCAL advertised diagnostics still require cross-owner read permission', a
     return route.fulfill({ json: heldBindings() });
   });
   await page.goto('/operations?tab=activity');
-  await expect(page.getByRole('tab', { name: 'Activity', exact: true })).toBeVisible();
-  await expect(page.getByRole('region', { name: 'Deferred runtime bindings' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Operator activity' })).toBeVisible();
+  await expect(page.getByRole('tablist', { name: 'Operations views' })).toHaveCount(0);
+  await expectNoDiagnostics(page);
   expect(reads).toBe(0);
   expect(boundary.writes).toEqual([]);
 });
@@ -250,7 +307,7 @@ test('LOCAL binding refresh clears rejected rows and honors Retry-After without 
     return route.fulfill({ json: reads.length === 1 ? heldBindings() : emptySample() });
   });
   await page.goto('/operations?tab=sandboxes');
-  const panel = page.getByRole('region', { name: 'Deferred runtime bindings' });
+  const panel = await openDiagnostics(page);
   await expect(panel.getByText('Alex Chen', { exact: true })).toBeVisible();
   const button = panel.getByRole('button', { name: 'Refresh binding observations' });
   await button.click();
@@ -270,31 +327,77 @@ test('LOCAL binding refresh clears rejected rows and honors Retry-After without 
   expect(boundary.writes).toEqual([]);
 });
 
-test('LOCAL leaving binding observations rejects a late protected response', async ({
-  page,
-  baseURL,
-}) => {
-  const boundary = await setup(page, baseURL!, true);
-  let release!: () => void;
-  const released = new Promise<void>((resolve) => {
-    release = resolve;
+for (const close of ['Escape', 'navigation']) {
+  const title =
+    close === 'Escape'
+      ? 'LOCAL closing diagnostics cancels the read and reopening requests a fresh sample'
+      : 'LOCAL leaving binding observations rejects a late protected response';
+  test(title, async ({ page, baseURL }) => {
+    const boundary = await setup(page, baseURL!, true);
+    // The dashboard fixture also shows Alex Chen. Identify the late sample independently.
+    const lateOwner = 'Owner from cancelled observation';
+    const late = heldBindings();
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reads = 0;
+    let cancelled = false;
+    let replied = false;
+    await page.route(endpoint, async (route) => {
+      expect(route.request().method()).toBe('GET');
+      if (++reads > 1) return route.fulfill({ json: emptySample() });
+      page.on('requestfailed', (request) => {
+        if (request === route.request()) cancelled = true;
+      });
+      await released;
+      await route.fulfill({
+        json: {
+          ...late,
+          reports: late.reports.map((report) => ({
+            ...report,
+            sample: {
+              ...report.sample,
+              holds: report.sample.holds.map((hold) => ({ ...hold, owner_name: lateOwner })),
+            },
+          })),
+        },
+      });
+      replied = true;
+    });
+    await page.goto('/operations?tab=sandboxes');
+    const { button, dialog } = diagnostics(page);
+    try {
+      const panel = await openDiagnostics(page);
+      await expect.poll(() => reads).toBe(1);
+      await expect(panel.getByText('Reading binding observations…', { exact: true })).toBeVisible();
+      if (close === 'Escape') {
+        await page.keyboard.press('Escape');
+        await expect(button).toBeFocused();
+      } else {
+        await page.evaluate(() => {
+          window.history.pushState(null, '', '/operations?tab=activity');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        });
+        await expect(page.getByRole('region', { name: 'Operator activity' })).toBeVisible();
+        await expectNoDiagnostics(page);
+      }
+      await expect(dialog).toHaveCount(0);
+      await expect.poll(() => cancelled).toBe(true);
+    } finally {
+      release();
+    }
+    await expect.poll(() => replied).toBe(true);
+    await expect(page.getByRole('region', { name: 'Deferred runtime bindings' })).toHaveCount(0);
+    await expect(page.getByText(lateOwner, { exact: true })).toHaveCount(0);
+    expect(reads).toBe(1);
+    if (close === 'Escape') {
+      const fresh = await openDiagnostics(page);
+      await expect(fresh.getByText('0 Sandboxes with deferred bindings')).toBeVisible();
+      await expect(fresh.getByText(lateOwner, { exact: true })).toHaveCount(0);
+      expect(reads).toBe(2);
+    }
+    expect(boundary.writes).toEqual([]);
+    expect(boundary.errors).toEqual([]);
   });
-  let requested = false;
-  let replied = false;
-  await page.route(endpoint, async (route) => {
-    requested = true;
-    await released;
-    await route.fulfill({ json: heldBindings() });
-    replied = true;
-  });
-  await page.goto('/operations?tab=sandboxes');
-  await expect.poll(() => requested).toBe(true);
-  await expect(page.getByText('Reading binding observations…', { exact: true })).toBeVisible();
-  await page.getByRole('tab', { name: 'Activity', exact: true }).click();
-  release();
-  await expect.poll(() => replied).toBe(true);
-  await expect(page.getByRole('region', { name: 'Deferred runtime bindings' })).toHaveCount(0);
-  await expect(page.getByText('Alex Chen', { exact: true })).toHaveCount(0);
-  expect(boundary.writes).toEqual([]);
-  expect(boundary.errors).toEqual([]);
-});
+}

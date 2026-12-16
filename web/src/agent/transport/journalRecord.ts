@@ -3,6 +3,7 @@ import { answerContext, type AnswerContext } from '@cma/client';
 import { parseControl, type ControlRecord } from './controlRecord';
 
 export type InputRecord = {
+  readonly afterTurnSequence?: number;
   readonly answerContext?: AnswerContext;
   readonly key: string;
   readonly input: string;
@@ -26,11 +27,15 @@ function invalid(): never {
     'Your pending message could not be recovered. Restore browser storage before sending.',
   );
 }
-function object(value: unknown, fields: readonly string[]): Record<string, unknown> {
+function object(
+  value: unknown,
+  fields: readonly string[],
+  optional: readonly string[] = [],
+): Record<string, unknown> {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return invalid();
   const row = value as Record<string, unknown>;
   if (
-    Object.keys(row).length !== fields.length ||
+    Object.keys(row).some((key) => !fields.includes(key) && !optional.includes(key)) ||
     fields.some((field) => !Object.hasOwn(row, field))
   )
     return invalid();
@@ -50,16 +55,24 @@ function identifier(value: unknown): string {
   return value;
 }
 function inputRecord(value: unknown): InputRecord {
-  const hasContext =
-    typeof value === 'object' && value !== null && Object.hasOwn(value, 'answerContext');
-  const row = object(value, [
-    'key',
-    'input',
-    'state',
-    'receipt',
-    ...(hasContext ? ['answerContext'] : []),
-  ]);
-  const scope = hasContext ? { answerContext: answerContext(row.answerContext) } : {};
+  const row = object(
+    value,
+    ['key', 'input', 'state', 'receipt'],
+    ['answerContext', 'afterTurnSequence'],
+  );
+  const turn = row.afterTurnSequence;
+  if (
+    turn !== undefined &&
+    (row.answerContext !== undefined ||
+      typeof turn !== 'number' ||
+      !Number.isSafeInteger(turn) ||
+      turn < 1)
+  )
+    return invalid();
+  const scope = {
+    ...(row.answerContext === undefined ? {} : { answerContext: answerContext(row.answerContext) }),
+    ...(turn === undefined ? {} : { afterTurnSequence: turn }),
+  };
   const key = identifier(row.key);
   if (
     typeof row.input !== 'string' ||

@@ -1,4 +1,4 @@
-import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
+import { openSettingsSection, operationsAccessibilityTest as test } from './operations-a11y-matrix';
 import { expect, type Page } from '@playwright/test';
 import { heldBindings } from '../src/operator/bindingHolds.test-support';
 import { LocalStartup } from './agent-startup-fixtures';
@@ -104,8 +104,10 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
   // Intercept POST usage report creation so we can hold both Refresh usage and Retry usage mid-flight.
   let usageGate: ReturnType<typeof gate> | undefined;
   let usageErrorStatus = 0;
+  let usageCalls = 0;
   await page.route('**/api/v1/admin/usage/metrics/reports', async (route) => {
     if (route.request().method() !== 'POST') return route.fallback();
+    usageCalls += 1;
     if (usageErrorStatus) {
       await route.fulfill({
         status: usageErrorStatus,
@@ -124,9 +126,15 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
 
   await page.goto('/operations?tab=sandboxes');
 
-  const bindingsPanel = page.getByRole('region', { name: 'Deferred runtime bindings' });
-  await expect(bindingsPanel.getByText('1 Sandbox with deferred bindings')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Research Sandbox', exact: true })).toBeVisible();
+  const diagnostics = page.getByRole('button', { name: 'Diagnostics', exact: true });
+  const dialog = page.getByRole('dialog', { name: 'Runtime diagnostics', exact: true });
+  await expect(dialog).toHaveCount(0);
+  expect(bindingCalls).toBe(0);
+  await diagnostics.click();
+  const bindingsPanel = dialog.getByRole('region', { name: 'Deferred runtime bindings' });
+  await expect(bindingsPanel.getByText('1 Sandbox with deferred bindings')).toBeVisible();
+  expect(bindingCalls).toBe(1);
 
   const refreshBindings = bindingsPanel.getByRole('button', {
     name: 'Refresh binding observations',
@@ -155,25 +163,55 @@ test('LOCAL #4930 Sandboxes & usage refresh and retry controls preserve focus an
     ).toBe(true);
   }
 
+  await page.keyboard.press('Escape');
+  await expect(dialog).toBeHidden();
+  await expect(diagnostics).toBeFocused();
+  expect(bindingCalls).toBe(2);
+
   // Control 2: Refresh usage
   const usageRegion = page.locator('.usage-metrics');
   const usageStatus = usageRegion.locator('> [role="status"]');
   const refreshUsage = usageRegion.getByRole('button', { name: 'Refresh usage', exact: true });
+  await expect(refreshUsage).toBeEnabled();
+  const overviewGate = gate();
+  let overviewCalls = 0;
+  await page.route('**/api/v1/admin/sandboxes/overview', async (route) => {
+    overviewCalls += 1;
+    await overviewGate.ready;
+    await route.fallback();
+  });
+  const initialUsageCalls = usageCalls;
   usageGate = gate();
-  await refreshUsage.focus();
-  await expect(refreshUsage).toBeFocused();
-  await page.keyboard.press('Enter');
+  try {
+    await refreshUsage.focus();
+    await expect(refreshUsage).toBeFocused();
+    await page.keyboard.press('Enter');
 
-  await expect(usageStatus).toHaveText('Refreshing usage…');
-  await expect(refreshUsage).toBeFocused();
-  if (info.project.use.browserName === 'chromium') {
-    expect(await politeStatusTextsInAXTree(page)).toContain('Refreshing usage…');
+    await expect(usageStatus).toHaveText('Refreshing usage…');
+    await expect.poll(() => overviewCalls).toBe(1);
+    await expect.poll(() => usageCalls).toBe(initialUsageCalls + 1);
+    await expect(refreshUsage).toBeDisabled();
+    await expect(refreshUsage).toBeFocused();
+    await page.keyboard.press('Enter');
+    if (info.project.use.browserName === 'chromium') {
+      expect(await politeStatusTextsInAXTree(page)).toContain('Refreshing usage…');
+    }
+
+    usageGate.release();
+    usageGate = undefined;
+    await expect(usageStatus).toHaveText(/Usage updated \(As of .+ SGT\)\./);
+    // The report is ready while the independent overview request is still pending.
+    await expect(refreshUsage).toBeDisabled();
+    await expect(refreshUsage).toBeFocused();
+    await page.keyboard.press('Enter');
+  } finally {
+    usageGate?.release();
+    overviewGate.release();
   }
-
-  usageGate.release();
-  usageGate = undefined;
-  await expect(usageStatus).toHaveText(/Usage updated \(As of .+ SGT\)\./);
+  await expect(refreshUsage).toBeEnabled();
   await expect(refreshUsage).toBeFocused();
+  expect(overviewCalls).toBe(1);
+  expect(usageCalls).toBe(initialUsageCalls + 1);
   if (info.project.use.browserName === 'chromium') {
     const statuses = await politeStatusTextsInAXTree(page);
     expect(statuses.some((text) => /Usage updated \(As of .+ SGT\)\./.test(text))).toBe(true);
@@ -388,7 +426,7 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
     expect(axText).toContain('Platform period');
     expect(axText).toContain('Cloud metering');
   }
-  await page.getByRole('link', { name: 'Sandbox limits' }).click();
+  await openSettingsSection(page, 'Sandbox Limits');
   // Control 6 + #4956: Preview idle Sandboxes
   const idleSection = page.getByRole('region', { name: 'Idle Sandbox operations' });
   const previewButton = idleSection.getByRole('button', {

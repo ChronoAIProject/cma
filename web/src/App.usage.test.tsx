@@ -85,6 +85,7 @@ it.each([false, true])(
     const saved = window.history.state;
     await within(dialog).findByRole('button', { name: 'Research Sandbox' });
     expect(within(dialog).getByRole('heading', { name: 'Allocation overview' })).toBeVisible();
+    await actor.click(within(dialog).getByRole('tab', { name: 'Resource usage' }));
     const allocation = within(dialog).getByRole('region', { name: 'Allocated resource-hours' });
     expect(allocation).toHaveTextContent('CPU (core-hours)');
     expect(allocation).toHaveTextContent('Disk (GiB-hours)');
@@ -108,6 +109,7 @@ it.each([false, true])(
     }
     expect(metrics.create).toHaveBeenCalledTimes(1);
     expect(editor).toBeInTheDocument();
+    await actor.click(within(dialog).getByRole('tab', { name: 'Sandboxes' }));
     const sandboxRow = within(dialog).getByRole('button', { name: 'Research Sandbox' });
     await actor.click(sandboxRow);
     await within(dialog).findByRole('region', { name: 'Sandbox usage details' });

@@ -3,10 +3,12 @@ import type { Page } from '@playwright/test';
 export const renderedReadinessMark = 'cma:agent-open:renderedReady';
 
 /** DOM publication plus a rendering opportunity, independent of assertion polling. */
-export async function observeAgentOpening(page: Page, savedDraft?: string) {
+export async function observeAgentOpening(page: Page, savedDraft?: string, cold = false) {
   await page.addInitScript(
-    ({ savedDraft, renderedReadinessMark }) => {
+    ({ savedDraft, renderedReadinessMark, cold }) => {
       const prefix = 'cma:agent-open:';
+      // Include the full navigation, including the time before this script ran.
+      if (cold) performance.mark(prefix + 'start', { startTime: 0 });
       let scheduled = false;
       const mark = (name: string) => {
         if (performance.getEntriesByName(prefix + name).length === 0)
@@ -95,7 +97,7 @@ export async function observeAgentOpening(page: Page, savedDraft?: string) {
         true,
       );
     },
-    { savedDraft, renderedReadinessMark },
+    { savedDraft, renderedReadinessMark, cold },
   );
 }
 

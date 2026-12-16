@@ -2,7 +2,6 @@ import {
   ApiError,
   SandboxFundingError,
   ProtocolError,
-  RequestAborted,
   type Cma,
   type V2ResponseReceipt,
   type AnswerContext,
@@ -10,7 +9,7 @@ import {
 import { isModelBudgetRefusal, rateLimitMessage } from '../../vocabulary/limits';
 import type { AgentTransportJournal } from './journal';
 import type { InputRecord } from './journalRecord';
-import { responseBody, sameInput } from './inputRefusal';
+import { responseBody, sameInput, unsupportedTurnCondition } from './inputRefusal';
 import { inputRefusalRecoveryEnabled } from './recoveryConfig';
 import { transientRequestFailure, type RequestRecovery } from './requestRecovery';
 
@@ -20,6 +19,7 @@ export function inputRateLimited(journal: AgentTransportJournal): string {
 
 interface SubmissionOptions {
   readonly answerContext?: AnswerContext;
+  readonly afterTurnSequence?: number;
   readonly signal?: AbortSignal;
   readonly authorize?: () => Promise<void>;
   readonly canRetryAborted?: () => boolean;
@@ -41,7 +41,7 @@ export function submitAgentInput(
   options.signal?.throwIfAborted();
   const recovering = journal.read()?.state === 'pending';
   if (!recovering && inputRetryAt(journal) !== undefined) return Promise.resolve('refused');
-  const retained = journal.retain(input, options.answerContext);
+  const retained = journal.retain(input, options.answerContext, options.afterTurnSequence);
   options.onRetained?.(retained.key);
   if (recovering) {
     return recoverAgentInput(sdk, journal, options, false).then((confirmed) => {
@@ -150,12 +150,19 @@ async function findReceipt(
   requireJson?: boolean,
 ) {
   requireRetained(journal, input);
-  const status = await sdk.responsesV2.findAgentInputReceipt(journal.agentId, responseBody(input), {
-    idempotencyKey: input.key,
-    signal,
-    timeoutMs: timeoutMs ?? 5000,
-    ...(requireJson ? { requireJson } : {}),
-  });
+  const status = await sdk.responsesV2
+    .findAgentInputReceipt(journal.agentId, responseBody(input), {
+      idempotencyKey: input.key,
+      signal,
+      timeoutMs: timeoutMs ?? 5000,
+      ...(requireJson ? { requireJson } : {}),
+    })
+    .catch((error: unknown) => {
+      // An older replica cannot establish whether another replica accepted this input.
+      if (input.afterTurnSequence !== undefined && unsupportedTurnCondition(error))
+        throw unconfirmedInput();
+      throw error;
+    });
   if (status === null) return null;
   const receipt = status?.receipt;
   return receipt?.response_id
@@ -175,10 +182,6 @@ async function submit(
   input: InputRecord,
   options: SubmissionOptions,
 ): Promise<'refused' | void> {
-  const responseStream = new AbortController();
-  const signal = options.signal
-    ? AbortSignal.any([responseStream.signal, options.signal])
-    : responseStream.signal;
   let knownReceipt: V2ResponseReceipt | undefined;
   let uncertainAdmission = false;
   const confirm = async (receipt: V2ResponseReceipt) => {
@@ -192,19 +195,6 @@ async function submit(
     }
   };
   try {
-    const send = () =>
-      sdk.responsesV2.createForAgent(journal.agentId, responseBody(input), {
-        idempotencyKey: input.key,
-        signal,
-        timeoutMs: options.recovery?.timeoutMs,
-        onReceipt(receipt) {
-          knownReceipt = receipt;
-          options.onReceiptObserved?.(receipt);
-          // Durable Agent replay owns output as soon as the POST identifies the command.
-          responseStream.abort();
-        },
-        onEvent() {},
-      });
     const lookup = async () => {
       await options.authorize?.();
       options.signal?.throwIfAborted();
@@ -215,13 +205,19 @@ async function submit(
     const attemptRequest = async (retry: number) => {
       if (retry > 0) return knownReceipt ? confirm(knownReceipt) : lookup();
       try {
-        signal.throwIfAborted();
+        options.signal?.throwIfAborted();
         options.onDispatch?.();
-        await send();
+        knownReceipt = await sdk.responsesV2.submitAgentInput(
+          journal.agentId,
+          responseBody(input),
+          {
+            idempotencyKey: input.key,
+            signal: options.signal,
+            timeoutMs: options.recovery?.timeoutMs,
+          },
+        );
       } catch (error) {
         options.signal?.throwIfAborted();
-        if (knownReceipt && responseStream.signal.aborted && error instanceof RequestAborted)
-          return confirm(knownReceipt);
         // Any retry now looks up this key. Failures after dispatch cannot release custody.
         uncertainAdmission =
           transientRequestFailure(error) ||
@@ -229,7 +225,6 @@ async function submit(
             error.status === 409 &&
             error.code === 'agent_command_admission_conflict');
         if (
-          !knownReceipt &&
           error instanceof ApiError &&
           (error.status === 409 || error.status === 503) &&
           error.code === 'agent_command_admission_aborted'
@@ -237,7 +232,6 @@ async function submit(
           journal.inputRefusal.rememberAborted(input);
         }
         if (
-          !knownReceipt &&
           error instanceof ApiError &&
           error.status === 429 &&
           (error.code === 'rate_limited' || error.code === 'agent_command_queue_full')
@@ -251,6 +245,12 @@ async function submit(
         }
         throw error;
       }
+      try {
+        options.onReceiptObserved?.(knownReceipt);
+      } catch (cause) {
+        throw new ProtocolError('Responses consumer did not acknowledge its receipt', { cause });
+      }
+      await confirm(knownReceipt);
     };
     return options.recovery
       ? await options.recovery.retry(attemptRequest)
@@ -262,7 +262,8 @@ async function submit(
       error instanceof ApiError &&
       ((error.status === 422 &&
         (['invalid_response_input', 'invalid_answer_context'].includes(error.code ?? '') ||
-          (input.answerContext !== undefined && error.code === 'responses_field_unsupported'))) ||
+          (input.answerContext !== undefined && error.code === 'responses_field_unsupported') ||
+          (input.afterTurnSequence !== undefined && unsupportedTurnCondition(error)))) ||
         (error.status === 409 && error.code === 'agent_command_not_admissible') ||
         isModelBudgetRefusal(error) ||
         error instanceof SandboxFundingError)

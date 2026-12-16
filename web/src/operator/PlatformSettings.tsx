@@ -358,14 +358,20 @@ function SettingsEditor({
         void form.handleSubmit(save, () => setValidationAttempt((value) => value + 1))(event);
       }}
     >
-      {!panel && <p className="operator-notice">Revision {displayed.revision}</p>}
-      {section && !panel && (
-        <p className="operator-notice">
-          {displayed.revision === 0 ? 'Agent Manager initial settings' : 'Stored platform settings'}
-        </p>
-      )}
-      {item === undefined && (
-        <SettingsOverview inventory={inventory.filter((setting) => visible(setting.id))} />
+      {!panel && (
+        <div className="operator-settings-meta">
+          <span>Revision {displayed.revision}</span>
+          {section && !panel && (
+            <span>
+              {displayed.revision === 0
+                ? 'Agent Manager initial settings'
+                : 'Stored platform settings'}
+            </span>
+          )}
+          {item === undefined && (
+            <SettingsOverview inventory={inventory.filter((setting) => visible(setting.id))} />
+          )}
+        </div>
       )}
       {!panel && <FailureNotice failure={failure} />}
       {!panel && formErrors.root?.validation?.message ? (
@@ -475,7 +481,8 @@ function SettingsEditor({
             numericErrors={numericErrors}
             spendErrors={spendErrors}
           />
-          <div className="operator-actions">
+          <div className="operator-actions operator-settings-save">
+            {isDirty && <span>Unsaved changes</span>}
             <Button
               type="submit"
               variant="primary"

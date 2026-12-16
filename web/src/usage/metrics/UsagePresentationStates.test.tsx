@@ -1,4 +1,4 @@
-import { act, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, within } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -27,6 +27,7 @@ it('retries an unavailable report without a zero chart, then renders its allocat
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(screen.queryByRole('img')).not.toBeInTheDocument();
   await act(async () => vi.advanceTimersByTimeAsync(1200));
+  fireEvent.click(screen.getByRole('tab', { name: 'Resource usage' }));
   expect(screen.getByRole('region', { name: 'Allocation comparison chart' })).toBeInTheDocument();
   expect(api.series).not.toHaveBeenCalled();
 });
@@ -55,7 +56,7 @@ it('preserves key server sorts in the compact table and hides all measured sort 
   expect(onSelection).toHaveBeenLastCalledWith(expect.objectContaining({ sort: 'status' }));
 });
 
-it('keeps pending allocation unknown and disables refresh with bounded readable progress', () => {
+it('keeps pending allocation unknown and disables refresh with bounded readable progress', async () => {
   const api = metricsClient();
   api.create.mockReturnValue(new Promise(() => {}));
   const view = render(
@@ -68,7 +69,12 @@ it('keeps pending allocation unknown and disables refresh with bounded readable 
     />,
   );
   expect(screen.getByRole('status')).toHaveTextContent('Loading usage report');
-  expect(screen.getByRole('button', { name: 'Refresh usage' })).toBeDisabled();
+  const refresh = screen.getByRole('button', { name: 'Refresh usage' });
+  expect(refresh).toHaveAttribute('aria-disabled', 'true');
+  await act(async () => {});
+  fireEvent.click(refresh);
+  fireEvent.click(refresh);
+  expect(api.create).toHaveBeenCalledTimes(1);
   expect(
     screen.queryByRole('region', { name: 'Allocated resource-hours' }),
   ).not.toBeInTheDocument();

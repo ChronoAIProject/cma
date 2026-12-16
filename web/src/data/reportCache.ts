@@ -227,6 +227,7 @@ export function allowReportRetry(entry: ReportEntry) {
   entry.authorityBlocked = false;
   if (entry.stopped) {
     entry.pending = undefined;
+    entry.initialPending = false;
     entry.latestPending = false;
     entry.refreshReportId = undefined;
   }

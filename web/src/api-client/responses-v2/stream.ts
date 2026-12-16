@@ -103,10 +103,19 @@ export async function* v2ResponseFrames(
       const { done, value } = await raceWithAbortSignal(signal, () => reader.read());
       if (value !== undefined && value.byteLength > MAX_PENDING_BYTES)
         throw new ProtocolError('Responses transport chunk exceeds its boundary');
+      let decoded: string;
       try {
-        parser.feed(done ? decoder.decode() : decoder.decode(value, { stream: true }));
+        decoded = done ? decoder.decode() : decoder.decode(value, { stream: true });
       } catch (cause) {
-        throw new ProtocolError('Responses stream is not valid UTF-8 or SSE', { cause });
+        // The streaming decoder rejects malformed bytes as they arrive. Only
+        // a codepoint cut short by EOF can fail the final flush.
+        if (done) throw new V2PrematureEof();
+        throw new ProtocolError('Responses stream is not valid UTF-8', { cause });
+      }
+      try {
+        parser.feed(decoded);
+      } catch (cause) {
+        throw new ProtocolError('Responses stream is not valid SSE', { cause });
       }
       if (failure !== undefined) throw failure;
       while (pending.length) yield pending.shift()!;

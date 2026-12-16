@@ -24,7 +24,11 @@ describe('platform settings disclosure accessible names', () => {
     const { container } = render(<PlatformSettings client={client} />);
     await screen.findByRole('navigation', { name: 'Settings overview' });
 
-    const summaries = Array.from(container.querySelectorAll('summary'));
+    const summaries = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '.operator-setting-card button[aria-haspopup="dialog"]',
+      ),
+    );
     const detailsSummaries = summaries.filter(
       (summary) => (summary.textContent ?? '').trim() === 'Details',
     );
@@ -76,7 +80,11 @@ describe('platform settings disclosure accessible names', () => {
     await user.click(screen.getByRole('button', { name: 'Save settings' }));
     await screen.findByText('Settings saved at revision 5.');
 
-    const summaries = Array.from(container.querySelectorAll('summary'));
+    const summaries = Array.from(
+      container.querySelectorAll<HTMLButtonElement>(
+        '.operator-setting-card button[aria-haspopup="dialog"]',
+      ),
+    );
     const allNames = summaries.map(accessibleSummaryName);
     expect(new Set(allNames).size).toBe(allNames.length);
 

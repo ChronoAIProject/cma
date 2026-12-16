@@ -237,6 +237,9 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(
         usage.getByRole('button', { name: 'Research Sandbox', exact: true }),
       ).toBeVisible();
+      await expect(usage.getByLabel('Current allocation for this selection')).toBeVisible();
+      await expectReadableText(usage);
+      await usage.getByRole('tab', { name: 'Resource usage', exact: true }).click();
       await expect(usage.getByRole('region', { name: 'Allocated capacity now' })).toBeVisible();
       expect(metrics.creates.every((report) => !report.admin)).toBe(true);
       await expectReadableText(usage);

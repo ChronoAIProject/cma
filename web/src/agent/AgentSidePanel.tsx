@@ -6,7 +6,7 @@ import { ComputerLifecycleNotice } from './environment/ComputerLifecycleNotice';
 import { screenApplication } from './screenOperations';
 import { changedFiles, homeFilePath } from './fileChanges';
 import { agentWorkingDirectory } from './files/filePath';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import type { AgentDetail } from '../api/types';
 import { useCmaClient } from '../api/context';
 import { useFileSaveAvailability } from '../data/agentFiles/save';
@@ -59,6 +59,7 @@ export function AgentSidePanel({
   observation,
   viewerId,
   onStopForControl,
+  onRefreshDesktopDetail,
   resourceAvailability,
   canManageSandbox = false,
   fullscreenFallback,
@@ -66,6 +67,7 @@ export function AgentSidePanel({
 }: {
   readonly canManageSandbox?: boolean;
   readonly onStopForControl?: () => Promise<void>;
+  readonly onRefreshDesktopDetail?: () => void;
   readonly resourceAvailability?: SandboxResourceAvailability;
   readonly agentId: string;
   readonly shared: boolean;
@@ -171,6 +173,12 @@ export function AgentSidePanel({
       : 'files'
     : normalizePanel(requested, desktop);
   const filesOpen = panel === 'files';
+  // A new detail alone may be a pause in progress. Recheck only on Screen entry,
+  // a newly live runtime, or explicit Reconnect, never on every parent poll.
+  const refreshDesktop = useEffectEvent(() => onRefreshDesktopDetail?.());
+  useEffect(() => {
+    if (!shared && panel === 'browser' && liveRuntimeVersion && detail?.desktop) refreshDesktop();
+  }, [agentId, subject, shared, panel, liveRuntimeVersion, detail?.desktop, connectionRevision]);
   const [errorPanel, setErrorPanel] = useState(panel);
   if (errorPanel !== panel) {
     setErrorPanel(panel);

@@ -31,3 +31,21 @@ it('removes only the current HTML entry when the chart library is the lazy targe
   expect(first('assets/usageChartLibrary-not-a-hash.js.map', deps, js)).toBe(deps);
   expect(deps).toEqual([chart, entry, otherEntry, style]);
 });
+
+it('does not preload the executing HTML entry again when it starts the application', () => {
+  const resolve = resolverForBuild();
+  const entry = 'assets/index-AB1234cd.js';
+  const application = 'assets/init-CD1234ab.js';
+  const deps = [application, entry, 'assets/vendor-EF5678gh.js', 'assets/application-GH1234ab.css'];
+  const js = { hostType: 'js', hostId: entry } as const;
+
+  expect(resolve(application, deps, js)).toBe(deps);
+  expect(resolve(entry, deps, { hostType: 'html', hostId: 'index.html' })).toBe(deps);
+  expect(resolve(application, deps, js)).toEqual([deps[0], deps[2], deps[3]]);
+  const route = 'assets/AgentRoutes-AB1234cd.js';
+  expect(resolve(route, [route, entry, deps[2]], { ...js, hostId: application })).toEqual([
+    route,
+    deps[2],
+  ]);
+  expect(resolve(application, deps, { ...js, hostId: 'assets/another-HI9012ab.js' })).toBe(deps);
+});

@@ -63,7 +63,9 @@ it('confirms a freshly read parked update using the existing deletion command', 
   );
   await actor.click(confirm);
   expect(deleteSandbox).toHaveBeenCalledExactlyOnceWith('sbx_1', { idempotencyKey: initial.key });
-  expect(await screen.findByRole('dialog', { name: 'Deleting Sandbox' })).toBeInTheDocument();
+  expect(
+    await screen.findByRole('dialog', { name: 'Sandbox deletion status' }),
+  ).toBeInTheDocument();
   expect(screen.queryByRole('dialog', { name: 'Sandbox deleted' })).not.toBeInTheDocument();
   expect(updateSandboxRuntime).not.toHaveBeenCalled();
 });

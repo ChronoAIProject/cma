@@ -249,12 +249,12 @@ export class AgentV2Session {
     onReceiptObserved?: (receipt: V2ResponseReceipt) => void,
     answerContext?: AnswerContext,
     onRetained?: (key: string) => void,
-    beforeSubmit?: () => void,
+    beforeSubmit?: () => number | undefined,
     onDispatch?: () => void,
   ) {
     return this.withRecovery(signal, async (recovery) => {
       await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
-      beforeSubmit?.();
+      const afterTurnSequence = beforeSubmit?.();
       return submitAgentInput(this.sdk, this.journal, input, {
         onAccepted: (receipt) => {
           this.recordAcceptedInput(receipt, input);
@@ -264,6 +264,7 @@ export class AgentV2Session {
         onRetained,
         onDispatch,
         answerContext,
+        afterTurnSequence,
         signal: recovery.signal,
         recovery,
         authorize: () => this.checkIdentity(this.inputUser, recovery.signal),
@@ -357,6 +358,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     read: ReadOptions = {},
     expectedOwner?: string,
     onIdentity?: (session: AgentV2Session) => void,
+    onFinalCheck?: () => void,
   ): Promise<AgentV2Session | undefined> => {
     read.signal?.throwIfAborted();
     const checkIdentity =
@@ -392,8 +394,10 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     }
     // Eligibility crosses an IO boundary, so only an existing v2 selection can
     // reuse the immediately preceding account check. Legacy semantics stay intact.
-    if (!IDENTITY_HANDOFF_ENABLED || selected !== 'responses_v2')
+    if (!IDENTITY_HANDOFF_ENABLED || selected !== 'responses_v2') {
+      onFinalCheck?.();
       await session.authorize(read.signal);
+    }
     selected ??= journal.select(enabled);
     if (selected === 'responses_v2') session.retainEntryHandoff();
     sessions.set(agent, session);

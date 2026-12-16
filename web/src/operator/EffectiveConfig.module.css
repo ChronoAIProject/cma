@@ -1,0 +1,97 @@
+.snapshot {
+  min-width: 0;
+  container-type: inline-size;
+  overflow-wrap: anywhere;
+}
+.snapshot > p {
+  margin: var(--space-2) 0;
+}
+.toolbar,
+.service {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.toolbar {
+  justify-content: space-between;
+  margin-block: var(--space-3);
+}
+.service > span,
+.fieldLabel {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xxs-12);
+}
+.tablePlacement {
+  margin-block: var(--space-3);
+}
+.snapshot > [role='region'] {
+  max-height: clamp(15rem, 50dvh, 36rem);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  scroll-padding-block-start: 2.5rem;
+}
+.snapshot > [role='region'] table {
+  table-layout: fixed;
+  min-width: 0;
+}
+.snapshot > [role='region'] thead th {
+  position: sticky;
+  top: 0;
+}
+.snapshot > [role='region'] thead th:first-child {
+  width: 44%;
+}
+.snapshot > [role='region'] tbody th {
+  height: auto;
+  padding: var(--space-2) var(--space-4);
+  color: inherit;
+  background: none;
+  font: 400 0.8125rem/1.25rem var(--ds-font-family-code);
+  white-space: normal;
+  border: 0;
+}
+.snapshot > [role='region'] td {
+  overflow-wrap: anywhere;
+}
+.snapshot > [role='region'] tbody tr + tr > th {
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.fieldLabel {
+  display: none;
+}
+@container (max-width: 38rem) {
+  .snapshot > [role='region'] table,
+  .snapshot > [role='region'] tbody,
+  .snapshot > [role='region'] tbody tr {
+    display: block;
+  }
+  .snapshot > [role='region'] thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .snapshot > [role='region'] tbody tr {
+    padding: var(--space-3);
+  }
+  .snapshot > [role='region'] tbody tr + tr {
+    border-top: 1px solid var(--dsw-alias-border-l2);
+  }
+  .snapshot > [role='region'] table tbody tr > :is(th, td) {
+    display: block;
+    padding: 0;
+    height: auto;
+    border: 0;
+  }
+  .snapshot > [role='region'] table tbody tr > td {
+    display: grid;
+    grid-template-columns: minmax(0, 36%) minmax(0, 1fr);
+    gap: var(--space-2);
+    margin-top: var(--space-1);
+  }
+  .fieldLabel {
+    display: block;
+  }
+}

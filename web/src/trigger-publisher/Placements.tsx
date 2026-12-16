@@ -51,7 +51,10 @@ export function Placements({
   readonly onEdit: (value: SourceDraft) => void;
   readonly onValidation: (error?: SourceError) => void;
   readonly disabled: boolean;
-  readonly prepareDraftSave: () => (options: CommandOptions) => Promise<TriggerDocument>;
+  readonly prepareDraftSave: () => (
+    options: CommandOptions,
+    progress: (document: TriggerDocument) => void,
+  ) => Promise<TriggerDocument>;
   readonly onCreateWithSource?: () => void;
   readonly onChange: (document: TriggerDocument) => void;
   readonly onSavedDraft: (document: TriggerDocument) => void;
@@ -100,12 +103,11 @@ export function Placements({
     const saveDraft = prepareDraftSave();
     const source = { ...sourceDraft };
     void command.submit(async (options, report) => {
-      const saved = await saveDraft({
-        ...options,
-        idempotencyKey: `${options.idempotencyKey}:draft`,
-      });
+      const saved = await saveDraft(
+        { ...options, idempotencyKey: `${options.idempotencyKey}:draft` },
+        report,
+      );
       options.signal?.throwIfAborted();
-      if (saved !== document) report(saved);
       const next = await appendSource(client, saved, source, options);
       return { document: next, added: true };
     });

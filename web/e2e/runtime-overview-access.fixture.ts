@@ -4,7 +4,7 @@ import { noEffects } from './resource-lifecycle.fixture';
 
 export async function expectUnavailableRuntime(page: Page, sandboxId: string) {
   await waitForDetailFailure(page, sandboxId, 503);
-  const main = page.locator('.sandbox-page');
+  const main = page.getByRole('main');
   const runtime = main.getByRole('region', { name: 'Runtime', exact: true });
   await expect(runtime.getByRole('status')).toHaveText('Runtime status unavailable');
   await expect(main.getByRole('button', { name: 'Pause', exact: true })).toBeDisabled();
@@ -143,12 +143,10 @@ export function checkRuntimeAccessRecovery() {
           await page.getByRole('button', { name: 'Retry environment check', exact: true }).click();
         else await page.evaluate(() => window.dispatchEvent(new Event('online')));
         await expect(
-          page
-            .locator('.sandbox-page')
-            .getByRole('heading', { name: boundary.sandbox.name, exact: true }),
+          page.getByRole('main').getByRole('heading', { name: boundary.sandbox.name, exact: true }),
         ).toBeVisible();
         await expect(
-          page.locator('.sandbox-page header').getByText('Deleted', { exact: true }),
+          page.getByRole('main').locator('header').getByText('Deleted', { exact: true }),
         ).toBeVisible();
         await expect(heading).toHaveCount(0);
         const reads = observations.slice(before);

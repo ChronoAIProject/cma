@@ -30,7 +30,7 @@ export function IdleThresholdFields({
   };
   return (
     <div
-      className="operator-settings-grid"
+      className="operator-settings-grid operator-idle-threshold"
       role="group"
       aria-label="Automatic pause idle threshold"
       aria-describedby={describedBy}

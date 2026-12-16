@@ -15,7 +15,10 @@ export function jitteredRetryDelay(milliseconds: number, random = Math.random())
 
 /** A local refusal preserves the original deadline instead of extending Retry-After. */
 export class UsageBackoff extends Error {
-  constructor(readonly retryAt: number) {
+  constructor(
+    readonly retryAt: number,
+    readonly reportingBudget = false,
+  ) {
     super('Usage reporting is busy');
   }
 }
@@ -38,7 +41,7 @@ export async function usageRequest<T>(
         Date.now() + jitteredRetryDelay(error.retryAfterMs ?? 60000),
       );
       retryDeadlines.set(scope, deadline);
-      throw new UsageBackoff(deadline);
+      throw new UsageBackoff(deadline, error.code === 'reporting_budget_exceeded');
     }
     throw error;
   }
