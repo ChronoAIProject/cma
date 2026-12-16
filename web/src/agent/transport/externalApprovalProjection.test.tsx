@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import fixture from '../../test/externalApprovalProjection.fixture.json';
 import {
@@ -64,7 +64,8 @@ it('settles approval without ending the still-active turn', () => {
   expect(state.turnOutcomes?.['3']).toBeUndefined();
   render(<MessageStream conversation={state} onApproval={vi.fn()} />);
   expect(screen.queryByRole('link', { name: 'Review and approve' })).toBeNull();
-  expect(screen.getByRole('status')).toHaveTextContent('Waiting for more activity');
+  const progress = screen.getByRole('region', { name: 'What the agent is working through' });
+  expect(within(progress).getByRole('status')).toHaveTextContent(/^Waiting for more activity$/);
 });
 
 it('terminal history wins over later receipts and gaps and preserves partial output', () => {
