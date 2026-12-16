@@ -1,4 +1,5 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
+import { recoverFocus } from '../ui/plate';
 import { useRetainedOutput, type RetainedOutputAccess } from './useRetainedOutput';
 import {
   Fragment,
@@ -156,9 +157,9 @@ export function MessageStream({
     const focused = focusedLiveActivity.current;
     if (focused !== undefined && focused !== liveActivityRun) {
       focusedLiveActivity.current = undefined;
-      document
-        .getElementById(`${activityId}-${encodeURIComponent(focused)}`)
-        ?.focus({ preventScroll: true });
+      recoverFocus(document.getElementById(`${activityId}-${encodeURIComponent(focused)}`), {
+        preventScroll: true,
+      });
     }
   }, [activityId, liveActivityRun]);
   const rememberActivityFocus = useCallback(() => {
