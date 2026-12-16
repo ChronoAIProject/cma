@@ -1,6 +1,7 @@
 //! The API, lane controller, target reconciler and lifecycle worker lease use one replica set.
 //! Only the provider watch and its requests are simulated.
 mod fixture;
+mod settle_preparing;
 mod stale_drain;
 
 use axum::http::StatusCode;

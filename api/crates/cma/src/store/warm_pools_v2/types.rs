@@ -131,6 +131,8 @@ pub(crate) struct EnsureColdTargetInput {
 /// Inputs for a guarded warm-pool lifecycle status transition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct PoolStatusTransitionInput {
+    /// Expected selection for a lane-default activation.
+    pub expected_selected: Option<bool>,
     pub pool_id: String,
     pub expected_revision: u64,
     /// `Some(fence)` guards an in-flight leased transition; `None` guards an unleased transition.

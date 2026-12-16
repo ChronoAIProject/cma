@@ -204,11 +204,16 @@ impl MongoWarmPoolV2Store {
                             .update_one(filter, update)
                             .session(&mut *tx)
                             .await?;
-                        Ok(if res.matched_count == 1 {
-                            TransitionOutcome::Applied
-                        } else {
-                            TransitionOutcome::Superseded
-                        })
+                        if res.matched_count == 0 {
+                            return Ok(TransitionOutcome::Superseded);
+                        }
+                        if current.target.mode == WarmPoolMode::LaneDefault
+                            && input.to == WarmPoolStatus::Active
+                        {
+                            self.fence_activation(tx, &current.target, input.expected_selected)
+                                .await?;
+                        }
+                        Ok(TransitionOutcome::Applied)
                     }
                 }
             })

@@ -21,6 +21,7 @@ use super::ports::{
 
 mod dispatch;
 mod legacy;
+mod prepare;
 
 /// What one target evaluation did.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -131,7 +132,9 @@ impl PoolTargetReconciler {
         member: &str,
         now_ms: i64,
     ) -> Result<PoolStep, WarmPoolV2Error> {
-        let observation = self.control.observe(&record.target.pool_id);
+        let observation = self
+            .control
+            .observe_with_binding(&record.target.pool_id, record.binding.as_ref());
         tracing::trace!(
             pool_id = %record.target.pool_id,
             provider_op_fence = ?observation.and_then(|observed| observed.op_fence),
@@ -166,56 +169,6 @@ impl PoolTargetReconciler {
         Ok(step)
     }
 
-    async fn prepare(
-        &self,
-        record: &PoolTargetRecord,
-        observation: Option<PoolObservation>,
-        lanes: &[LaneRelease],
-        member: &str,
-        now_ms: i64,
-    ) -> Result<PoolStep, WarmPoolV2Error> {
-        let target = &record.target;
-        // Pass 1 already persisted durable provider bindings with no pending reconcile or lease;
-        // wait for the K8s Watch to project the freshly created Template/Pool rather than firing
-        // a redundant Pass 2 converge that races the Watch and risks duplicate POST 409s.
-        if observation.is_none()
-            && record.binding.is_some()
-            && !record.reconcile_requested
-            && target.op_lease.is_none()
-        {
-            return Ok(PoolStep::Steady);
-        }
-        if needs_converge(record, observation, target.target_replicas) {
-            let kind = if target.mode == WarmPoolMode::OnDemandCold {
-                PoolOpKind::EnsureColdPool
-            } else {
-                PoolOpKind::PrepareCandidate
-            };
-            return Ok(self
-                .converge(record, false, kind, member, now_ms)
-                .await?
-                .into());
-        }
-        // A lane default stays prepared until its lane controller promotes it.
-        let provisioned =
-            observation.is_some_and(|observed| observed.observed && !observed.deleting);
-        let selected = lanes.iter().any(|lane| {
-            lane.lane == target.lane()
-                && lane.active_default_pool_id.as_deref() == Some(target.pool_id.as_str())
-        });
-        if (target.mode == WarmPoolMode::LaneDefault && !selected) || !provisioned {
-            return Ok(PoolStep::Steady);
-        }
-        self.advance(
-            record,
-            WarmPoolStatus::Active,
-            None,
-            now_ms,
-            PoolStep::Activated,
-        )
-        .await
-    }
-
     async fn serve(
         &self,
         record: &PoolTargetRecord,
@@ -232,6 +185,7 @@ impl PoolTargetReconciler {
                     Some(now_ms),
                     now_ms,
                     PoolStep::Draining,
+                    None,
                 )
                 .await;
         }
@@ -300,6 +254,7 @@ impl PoolTargetReconciler {
             None,
             now_ms,
             PoolStep::Removing,
+            None,
         )
         .await
     }
@@ -335,6 +290,7 @@ impl PoolTargetReconciler {
                 let retired = self
                     .store
                     .transition_pool(&PoolTransition {
+                        expected_selected: None,
                         pool_id,
                         from: WarmPoolStatus::Removing,
                         to: WarmPoolStatus::Retired,
@@ -431,11 +387,13 @@ impl PoolTargetReconciler {
         retire_eligible_after_ms: Option<i64>,
         now_ms: i64,
         step: PoolStep,
+        expected_selected: Option<bool>,
     ) -> Result<PoolStep, WarmPoolV2Error> {
         let target = &record.target;
         let applied = self
             .store
             .transition_pool(&PoolTransition {
+                expected_selected,
                 pool_id: &target.pool_id,
                 from: target.status,
                 to,
