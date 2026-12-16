@@ -127,6 +127,7 @@ export function useHomeAgentEntry({
   navigationScope,
   scopeAccess,
   accessUncertain,
+  taskUnavailable,
   isHome = true,
   onCreate,
 }: {
@@ -136,6 +137,7 @@ export function useHomeAgentEntry({
   readonly navigationScope: string;
   readonly scopeAccess: AccessObservation;
   readonly accessUncertain: boolean;
+  readonly taskUnavailable?: boolean;
   readonly isHome?: boolean;
   readonly onCreate?: () => void;
 }) {
@@ -144,6 +146,9 @@ export function useHomeAgentEntry({
     { epoch: authEpoch, navigationScope, scopeAccess, accessUncertain },
     onCreate !== undefined,
   );
+  const unavailableReason = taskUnavailable
+    ? (access.newAgentInlineGuidance ?? access.newAgentUnavailable)
+    : access.newAgentUnavailable;
   const checkLanding = isHome && access.canCreateInScope;
   const policy = useTaskExperience(client, checkLanding ? user.id : undefined, {
     requireFreshAdmission: true,
@@ -225,7 +230,7 @@ export function useHomeAgentEntry({
               ? access.checkingCreationAccess
                 ? access.newAgentUnavailable
                 : undefined
-              : (access.newAgentUnavailable ??
+              : (unavailableReason ??
                 (client.taskExperience && !policy.confirmed && !manualAllowed
                   ? 'CMA could not verify your access.'
                   : 'You can’t create agents here.')),

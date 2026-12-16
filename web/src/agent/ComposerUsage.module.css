@@ -1,10 +1,8 @@
-.usage {
-  display: inline-flex;
+.ringPlacement {
   flex: none;
-  gap: 4px;
 }
 
-.usage .button {
+.ringPlacement .ring {
   position: relative;
   flex: none;
   width: 44px;
@@ -18,11 +16,11 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.button[aria-expanded='true'] {
+.ring[aria-expanded='true'] {
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-.button > svg {
+.ring > svg {
   position: absolute;
   inset: 0;
   fill: none;
@@ -38,61 +36,33 @@
   stroke-linecap: round;
 }
 
-.tokens {
+.card {
+  width: min(560px, calc(100vw - 24px));
+}
+
+.details {
   display: grid;
-  align-content: center;
-  justify-content: center;
-  width: 42px;
-  height: 42px;
-  border: 2px solid var(--dsw-alias-border-l2);
-  border-radius: 50%;
-  font-size: 10px;
-  line-height: 12px;
-  white-space: nowrap;
-}
-
-.tokens > span {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-
-.tokens svg {
-  color: var(--dsw-alias-label-secondary);
-  stroke-width: 2;
-}
-
-.tokens > span:last-child svg {
-  transform: rotate(180deg);
-}
-
-.tooltip {
-  z-index: 100;
-  display: grid;
-  gap: 2px;
-  width: max-content;
-  max-width: min(280px, calc(100vw - 24px));
-  max-height: calc(100dvh - 90px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  padding: 10px 12px;
-  color: var(--dsw-alias-label-primary-inverted);
-  background: var(--dsw-alias-tooltip-bg);
-  border-radius: 8px;
-  box-shadow: var(--dsw-shadow-lv2);
+  gap: 6px;
+  margin: 0;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   line-height: 17px;
-  white-space: normal;
 }
 
-.tooltip strong:not(:first-child) {
-  margin-top: 6px;
+.row {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: 8px;
 }
 
-.tooltip > span:last-child {
-  margin-top: 4px;
-  opacity: 0.8;
+.row dt {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.row dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 
 @media (forced-colors: active) {

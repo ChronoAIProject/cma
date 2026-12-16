@@ -37,8 +37,8 @@ for (const width of [390, 1600]) {
       await page.route(`**/api/v1${detailPath}`, (route) =>
         unavailable
           ? route.fulfill({
-              status: 404,
-              json: { code: 'resource_not_found', detail: agentId },
+              status: 503,
+              json: { code: 'agent_read_unavailable', detail: agentId },
             })
           : route.fulfill({ json: { ...boundary.agent, title } }),
       );
@@ -151,8 +151,10 @@ for (const width of [390, 1600]) {
         const row = main.getByRole('link', { name: title, exact: true });
         await row.press('Enter');
         await expect(page).toHaveURL(detailPath);
-        await expect(main.getByRole('heading', { name: 'Agent unavailable' })).toBeFocused();
-        await main.getByRole('button', { name: 'Back to Agents' }).press('Enter');
+        await expect(
+          main.getByRole('heading', { name: 'Task unavailable in this account' }),
+        ).toBeFocused();
+        await main.getByRole('link', { name: 'Go to Personal' }).press('Enter');
         await expect(page).toHaveURL('/agents');
         const withdrawn = async () => {
           await expect(row).toHaveCount(0);

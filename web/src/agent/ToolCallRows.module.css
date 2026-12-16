@@ -206,3 +206,34 @@
     min-height: 44px;
   }
 }
+
+@container agent-conversation (max-width: 16rem) {
+  .liveRow .line > .detailsPlacement {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    grid-template-areas:
+      'literal literal'
+      'duration outcome';
+    gap: 0 var(--space-1);
+    padding-inline: var(--space-2);
+  }
+
+  .liveRow .icon {
+    display: none;
+  }
+
+  .liveRow .literal {
+    grid-area: literal;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .liveRow .duration {
+    grid-area: duration;
+  }
+
+  .liveRow .outcome {
+    grid-area: outcome;
+    max-width: 100%;
+  }
+}

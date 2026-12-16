@@ -94,7 +94,7 @@ for (const theme of ['light', 'dark']) {
         failure: { class: 'approval_timeout', detail: 'Synthetic server terminal' },
       });
       await expect(
-        page.getByText('The approval wait timed out. This turn has ended.', { exact: true }),
+        page.getByText('Send a new message if you still need the action.', { exact: true }),
       ).toBeVisible();
       fixture.gap(1, 'reconnected');
       fixture.append({ ...request, revision: 4 });
@@ -253,7 +253,7 @@ for (const theme of ['light', 'dark']) {
           detail: 'Synthetic detail must not select the copy',
         },
       });
-      const terminal = page.getByText('This turn reached its time limit and has ended.', {
+      const terminal = page.getByText('Review what finished before sending another message.', {
         exact: true,
       });
       await expect(terminal).toBeVisible();
@@ -267,7 +267,6 @@ for (const theme of ['light', 'dark']) {
       ).toBeVisible();
       await page.reload();
       await expect(terminal).toBeVisible();
-      await expect(page.getByText(/Repeating a task may repeat effects/)).toBeVisible();
       const retry = page.getByRole('button', { name: 'Review and retry', exact: true });
       await expect(retry).toBeVisible();
       await page.evaluate(
@@ -337,7 +336,7 @@ for (const theme of ['light', 'dark']) {
         exact: true,
       });
       const unverifiedSuffix = page.getByText('Unverified synthetic reply suffix', { exact: true });
-      await expect(partialNotice).toBeVisible();
+      await expect(partialNotice).toHaveCount(0);
       await expect(unverifiedSuffix).toHaveCount(0);
       await expect(progress).toHaveCount(0);
       const recoverySlot = page.locator('.message-stream__live-recovery-slot');
@@ -345,7 +344,7 @@ for (const theme of ['light', 'dark']) {
         'Live reply may be incomplete. Waiting for recorded output.',
         { exact: true },
       );
-      await expect(refreshing).toBeVisible();
+      await expect(refreshing).toHaveCount(0);
       fixture.gap(1);
       await expect(refreshing).toHaveCount(1);
       await expect(refreshing).toBeVisible();

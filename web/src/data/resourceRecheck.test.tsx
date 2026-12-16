@@ -100,7 +100,7 @@ it('restores a re-granted Agent through the real Inventory control and SDK', asy
       <AgentInventory client={client} onNavigate={vi.fn()} />
     </QueryClientProvider>,
   );
-  await screen.findByText('No Agents match this scope and these filters.');
+  await screen.findByText('No tasks');
   expect(readDetail).not.toHaveBeenCalled();
   const refresh = screen.getByRole('button', { name: 'Refresh' });
   refresh.focus();

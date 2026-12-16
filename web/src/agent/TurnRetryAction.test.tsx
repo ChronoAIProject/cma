@@ -63,8 +63,7 @@ function setup({ existing = '', pending = false, readOnly = false } = {}) {
 
 it('prepares the complete recorded input and sends only on a new explicit Send', () => {
   const { field, send } = setup();
-  expect(screen.getByText('This turn reached its time limit and has ended.')).toBeVisible();
-  expect(screen.getByText(/Repeating a task may repeat effects/)).toBeVisible();
+  expect(screen.getByText('Review what finished before sending another message.')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Review and retry' }));
   expect(field).toHaveValue('Check the draft');
   expect(field).toHaveFocus();

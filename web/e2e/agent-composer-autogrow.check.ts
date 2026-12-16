@@ -3,6 +3,13 @@ import { LocalAgentV2 } from './agent-v2.fixture';
 
 const fourLineDraft = 'Line one\nLine two\nLine three\nLine four';
 
+async function editorHeight(field: Locator) {
+  return field.evaluate((node) => {
+    const panel = node.parentElement!;
+    return node.getBoundingClientRect().height + parseFloat(getComputedStyle(panel).paddingTop);
+  });
+}
+
 function startTool(fixture: LocalAgentV2, bound = false) {
   fixture.append(
     { type: 'turn_started', turn_sequence: 1 },
@@ -62,6 +69,13 @@ for (const theme of ['light', 'dark'] as const) {
         const field = page.getByRole('textbox', { name: 'Message', exact: true });
         const send = page.getByRole('button', { name: 'Send message', exact: true });
         const toolbar = page.locator('.agent-composer__controls');
+        if (viewport.height > 440) {
+          await expect(field.locator('..')).toHaveCSS('padding-top', '12px');
+          await expect(field).toHaveCSS('padding-top', '0px');
+          await expect(field).toHaveCSS('padding-bottom', '12px');
+          await expect(field).toHaveCSS('scroll-padding-bottom', '12px');
+        }
+        if (viewport.width === 390) await expect(toolbar).toHaveCSS('column-gap', '4px');
         const scroller = page.locator('.agent-surface__conversation');
         const anchor = scroller.getByText('Request 6', { exact: true });
         await expect(field).toBeEnabled();
@@ -90,7 +104,7 @@ for (const theme of ['light', 'dark'] as const) {
           const draft = await bounds(field);
           const actions = await bounds(toolbar);
           const history = await bounds(scroller);
-          expect(draft.height).toBe(height);
+          expect(await editorHeight(field)).toBe(height);
           expect(actions.y - (draft.y + draft.height)).toBe(4);
           expect(actions).toEqual(initialToolbar);
           expect(await bounds(send)).toEqual(initialSend);
@@ -100,12 +114,12 @@ for (const theme of ['light', 'dark'] as const) {
             (node: HTMLTextAreaElement) => node.scrollHeight > node.clientHeight,
           );
           expect(scrollable).toBe(scrolls);
-          return { height: draft.height, gap: actions.y - draft.y - draft.height, scrollable };
+          return { height, gap: actions.y - draft.y - draft.height, scrollable };
         };
         const measurements = [];
         for (const [count, height] of [
           [1, 72],
-          [4, 114],
+          [4, 120],
           [10, 240],
           [30, 240],
         ] as const) {
@@ -152,6 +166,23 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(field).toHaveValue('');
         await checkLayout(compact ? 44 : 72, false);
         expect(await field.evaluate((node) => node.scrollTop)).toBe(0);
+        if (compact) {
+          await field.press('Shift+Tab');
+          await page.keyboard.press('Tab');
+          await expect(field).toBeFocused();
+          expect(await field.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
+          const clearance = await field.evaluate((node) => {
+            const panel = node.parentElement!;
+            let scrollport = panel.parentElement;
+            while (scrollport && getComputedStyle(scrollport).overflowY !== 'auto') {
+              scrollport = scrollport.parentElement;
+            }
+            if (!scrollport) throw new Error('Composer scrollport is missing');
+            return panel.getBoundingClientRect().top - scrollport.getBoundingClientRect().top;
+          });
+          expect(clearance).toBeGreaterThanOrEqual(4);
+          await page.screenshot({ path: info.outputPath(`${label}-keyboard-focus.png`) });
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
@@ -191,23 +222,29 @@ for (const theme of ['light', 'dark'] as const) {
       const draft = Array(30).fill('Check the export.').join('\n');
       for (const width of [1440, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
+        await page.evaluate(
+          () =>
+            new Promise<void>((resolve) =>
+              requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+            ),
+        );
         await field.fill('');
-        const initial = await bounds(field);
-        if (width > 390) expect(initial.height).toBe(72);
-        else expect(initial.height).toBeGreaterThan(72);
+        const initial = await editorHeight(field);
+        if (width > 390) expect(initial).toBe(72);
+        else expect(initial).toBeGreaterThan(72);
         const action = await bounds(send);
         expect(action.height).toBe(width > 480 ? 34 : 44);
         await field.fill(draft);
-        await expect(field).toHaveCSS('height', '240px');
+        await expect.poll(() => editorHeight(field)).toBe(240);
         expect(await bounds(send)).toEqual(action);
         expect(await field.evaluate((editor) => editor.scrollHeight > editor.clientHeight)).toBe(
           true,
         );
         await field.blur();
         await expect(field).toHaveValue(draft);
-        await expect(field).toHaveCSS('height', '240px');
+        await expect.poll(() => editorHeight(field)).toBe(240);
         await field.fill('');
-        expect((await bounds(field)).height).toBe(initial.height);
+        expect(await editorHeight(field)).toBe(initial);
       }
       expect(fixture.writes).toEqual([]);
       expect(fixture.boundary.unexpected).toEqual([]);
@@ -251,7 +288,7 @@ for (const viewport of ['layout', 'visual'] as const) {
       };
 
       await setHeight(440);
-      await expect(field).toHaveCSS('height', '44px');
+      await expect.poll(() => editorHeight(field)).toBe(44);
       const draft = 'Line one\nLine two\nLine three\nLine four';
       await field.fill(draft);
       await page.evaluate(
@@ -260,14 +297,14 @@ for (const viewport of ['layout', 'visual'] as const) {
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
           ),
       );
-      await expect.soft(field).toHaveCSS('--composer-draft-height', '114px');
-      for (const [viewportHeight, editorHeight] of [
-        [844, '114px'],
-        [440, '44px'],
-        [844, '114px'],
+      await expect.soft(field).toHaveCSS('--composer-draft-height', '108px');
+      for (const [viewportHeight, expectedHeight] of [
+        [844, 120],
+        [440, 44],
+        [844, 120],
       ] as const) {
         await setHeight(viewportHeight);
-        await expect(field).toHaveCSS('height', editorHeight);
+        await expect.poll(() => editorHeight(field)).toBe(expectedHeight);
         expect((await bounds(field)).width).toBe(width);
         await expect(field).toHaveValue(draft);
         await expect(field).toBeFocused();
@@ -375,11 +412,11 @@ test('LOCAL Composer remeasures a four-line draft when the text-size preference 
     const editor = page.getByRole('textbox', { name: 'Message', exact: true });
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await editor.fill(fourLineDraft);
-    await expect(editor).toHaveCSS('height', '114px');
+    await expect.poll(() => editorHeight(editor)).toBe(120);
     const { width } = await bounds(editor);
     for (const [preference, height] of [
-      ['large', '128px'],
-      ['medium', '114px'],
+      ['large', 134],
+      ['medium', 120],
     ] as const) {
       await page.evaluate((value) => {
         const key = 'cma:system-text-size';
@@ -389,7 +426,7 @@ test('LOCAL Composer remeasures a four-line draft when the text-size preference 
         );
       }, preference);
       await expect(page.locator('html')).toHaveAttribute('data-system-text-size', preference);
-      await expect(editor).toHaveCSS('height', height);
+      await expect.poll(() => editorHeight(editor)).toBe(height);
       expect((await bounds(editor)).width).toBe(width);
       await expect(editor).toBeFocused();
       await expect(editor).toHaveValue(fourLineDraft);

@@ -151,7 +151,7 @@ test('LOCAL channel history retains manual origin and drafts while current autho
       },
     });
   });
-  const inventory = page.locator('.agent-inventory');
+  const inventory = page.getByRole('region', { name: 'Personal tasks', exact: true });
   const agentLink = inventory.getByRole('link', { name: agentTitle, exact: true });
   async function selectChannelFilter(active: boolean, label: string) {
     await inventory.getByRole('button', { name: 'Channel activity', exact: true }).click();

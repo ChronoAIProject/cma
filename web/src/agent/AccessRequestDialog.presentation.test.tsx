@@ -217,39 +217,40 @@ it.each([
   const receipt = 'Submitted. [Open review round](https://example.org/review/1)';
   const appendedAt = '2026-10-15T00:00:01Z';
   const draw = (includeReceipt: boolean) => (
-    <OwnerMessageStream
-      agentId={request.agent_id}
-      viewerId="owner"
-      authorized
-      onApproval={vi.fn()}
-      accessRequests={{ granted: [], enabled: true }}
-      conversation={conversationFromTranscript({
-        agentId: request.agent_id,
-        throughSeq: 4,
-        turns: [
-          {
-            turnSequence: 1,
-            startedAt: '2026-10-15T00:00:00Z',
-            ownerMessage: '',
-            agentMessages: includeReceipt ? [inventory, receipt] : [inventory],
-            outcome: { type: 'completed' },
-            messages: [
-              { sequence: 2, role: 'assistant', content: inventory, appendedAt },
-              ...(includeReceipt
-                ? [
-                    {
-                      sequence: 4,
-                      role: 'assistant' as const,
-                      content: receipt,
-                      appendedAt,
-                    },
-                  ]
-                : []),
-            ],
-          },
-        ],
-      })}
-    />
+    <AgentAccessRequests agentId={request.agent_id} owner="owner" granted={[]} enabled>
+      <OwnerMessageStream
+        agentId={request.agent_id}
+        viewerId="owner"
+        authorized
+        onApproval={vi.fn()}
+        conversation={conversationFromTranscript({
+          agentId: request.agent_id,
+          throughSeq: 4,
+          turns: [
+            {
+              turnSequence: 1,
+              startedAt: '2026-10-15T00:00:00Z',
+              ownerMessage: '',
+              agentMessages: includeReceipt ? [inventory, receipt] : [inventory],
+              outcome: { type: 'completed' },
+              messages: [
+                { sequence: 2, role: 'assistant', content: inventory, appendedAt },
+                ...(includeReceipt
+                  ? [
+                      {
+                        sequence: 4,
+                        role: 'assistant' as const,
+                        content: receipt,
+                        appendedAt,
+                      },
+                    ]
+                  : []),
+              ],
+            },
+          ],
+        })}
+      />
+    </AgentAccessRequests>
   );
   const wireRequest =
     sequence === undefined ? request : { ...request, conversation_sequence: sequence };
@@ -291,34 +292,36 @@ it('replaces the success notice only after the matching notification can be show
   vi.spyOn(accessRequests, 'decide').mockResolvedValue({ ...parsed, status: 'succeeded' });
   catalog.listServices.mockResolvedValue(entries);
   const draw = (historyLoading: boolean, granted = ['paper-review', 'optional-service']) => (
-    <OwnerMessageStream
-      agentId={request.agent_id}
-      viewerId="owner"
-      authorized
-      historyLoading={historyLoading}
-      onApproval={vi.fn()}
-      accessRequests={{ granted, enabled: true }}
-      conversation={conversationFromTranscript({
-        agentId: request.agent_id,
-        throughSeq: 5,
-        turns: [
-          {
-            turnSequence: 1,
-            startedAt: appendedAt,
-            ownerMessage: '',
-            agentMessages: [],
-            outcome: { type: 'completed' },
-            messages: [{ sequence: 4, role: 'user', content: receipt, appendedAt }],
-          },
-        ],
-      })}
-    />
+    <AgentAccessRequests agentId={request.agent_id} owner="owner" granted={granted} enabled>
+      <OwnerMessageStream
+        agentId={request.agent_id}
+        viewerId="owner"
+        authorized
+        historyLoading={historyLoading}
+        onApproval={vi.fn()}
+        conversation={conversationFromTranscript({
+          agentId: request.agent_id,
+          throughSeq: 5,
+          turns: [
+            {
+              turnSequence: 1,
+              startedAt: appendedAt,
+              ownerMessage: '',
+              agentMessages: [],
+              outcome: { type: 'completed' },
+              messages: [{ sequence: 4, role: 'user', content: receipt, appendedAt }],
+            },
+          ],
+        })}
+      />
+    </AgentAccessRequests>
   );
   const notice = 'Access ready. Your Agent was notified.';
   const view = render(draw(true));
   await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
   expect(await screen.findByText(notice)).toBeVisible();
-  expect(screen.getByRole('article')).toHaveTextContent(receipt);
+  expect(screen.getByText('Service access update')).toBeVisible();
+  expect(screen.queryByText(receipt)).toBeNull();
   expect(screen.queryByText('Access active · Paper Review')).toBeNull();
 
   view.rerender(draw(false));
@@ -327,7 +330,16 @@ it('replaces the success notice only after the matching notification can be show
   expect(screen.queryByRole('article')).toBeNull();
 
   view.rerender(draw(false, ['optional-service']));
-  expect(await screen.findByRole('article')).toHaveTextContent(receipt);
+  const disclosure = await screen.findByRole('button', { name: 'Service access update' });
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Copy content' })).toBeNull();
+  await userEvent.click(disclosure);
+  expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText(receipt)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Copy content' })).toBeEnabled();
+  await userEvent.click(disclosure);
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Copy content' })).toBeNull();
   expect(screen.queryByText('Access active · Paper Review')).toBeNull();
 });
 
@@ -341,14 +353,15 @@ it('keeps an open tool group mounted and focused during an access recheck', asyn
     ],
   };
   const draw = (enabled: boolean) => (
-    <OwnerMessageStream
-      agentId={request.agent_id}
-      viewerId="owner"
-      authorized
-      onApproval={vi.fn()}
-      accessRequests={{ granted: [], enabled }}
-      conversation={conversation}
-    />
+    <AgentAccessRequests agentId={request.agent_id} owner="owner" granted={[]} enabled={enabled}>
+      <OwnerMessageStream
+        agentId={request.agent_id}
+        viewerId="owner"
+        authorized
+        onApproval={vi.fn()}
+        conversation={conversation}
+      />
+    </AgentAccessRequests>
   );
   const view = render(draw(true));
   const toggle = screen.getByRole('button', { name: 'Ran 2 commands' });

@@ -46,10 +46,10 @@ it('retains completed turn counts through history reload without exposing them i
   const view = render(<MessageStream conversation={state} onApproval={vi.fn()} />);
   const verify = () => {
     const replies = screen.getAllByRole('article', { name: 'Chrono Agent' });
-    expect(within(replies[0]!).queryByLabelText('Turn token usage')).not.toBeInTheDocument();
+    expect(within(replies[0]!).queryByLabelText(/^Context usage:/)).not.toBeInTheDocument();
     for (const reply of replies) {
       expect(within(reply).getByRole('button', { name: 'Copy content' })).toBeVisible();
-      expect(within(reply).queryByLabelText('Turn token usage')).not.toBeInTheDocument();
+      expect(within(reply).queryByLabelText(/^Context usage:/)).not.toBeInTheDocument();
     }
     expect(state.turnUsage?.['10']).toMatchObject({ inputTokens: 13831, outputTokens: 61 });
     expect(state.turnUsage?.['25']).toMatchObject({ inputTokens: 13899, outputTokens: 14 });
@@ -65,7 +65,7 @@ it('retains completed turn counts through history reload without exposing them i
 it('does not attribute earlier usage to a new reply and draws no line for unknown usage', () => {
   const started = events.slice(0, -1).reduce(foldAgentEvent, empty());
   const view = render(<MessageStream conversation={started} onApproval={vi.fn()} />);
-  expect(screen.queryByLabelText('Turn token usage')).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(/^Context usage:/)).not.toBeInTheDocument();
   expect(started.turnUsage?.['25']).toMatchObject({ inputTokens: 13899, outputTokens: 14 });
   const noReport = [
     ...events.slice(0, 6),
@@ -75,7 +75,7 @@ it('does not attribute earlier usage to a new reply and draws no line for unknow
   ].reduce(foldAgentEvent, empty());
   view.rerender(<MessageStream conversation={noReport} onApproval={vi.fn()} />);
   const unreported = screen.getByText('No usage report for this turn.').closest('article')!;
-  expect(within(unreported).queryByLabelText('Turn token usage')).not.toBeInTheDocument();
+  expect(within(unreported).queryByLabelText(/^Context usage:/)).not.toBeInTheDocument();
   expect(unreported).not.toHaveTextContent(/\b0 (input|output)/);
   expect(screen.queryByLabelText('Turn input tokens: 13,831')).not.toBeInTheDocument();
   expect(noReport.turnUsage?.['25']).toBeUndefined();

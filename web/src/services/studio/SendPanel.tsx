@@ -4,6 +4,7 @@ import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
 import { recoverFocus } from '../../ui/plate';
 import { Presence } from '../../ui/Presence';
+import sizing from '../../ui/AutosizeTextarea.module.css';
 import type { Channel } from '../channelTypes';
 import { Choice, TextField, Toggle } from './FieldControls';
 import { object, list, text, type ChannelSelection } from '../channelTopology';
@@ -284,6 +285,7 @@ function Composer({
             value={message}
             onChange={setMessage}
             multiline
+            textareaClassName={sizing.endInset}
           />
           {mediaEnabled ? (
             <MediaFields items={media} errors={mediaErrors} onChange={setMedia} />

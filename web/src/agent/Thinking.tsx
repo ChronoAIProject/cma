@@ -1,7 +1,11 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useId, useRef, useState } from 'react';
 import { elapsedTime } from './workspaceTime';
-import { THINKING_NO_PROGRESS_THRESHOLD_MS, type recordedTurnActivity } from './ThinkingProgress';
+import {
+  THINKING_NO_PROGRESS_THRESHOLD_MS,
+  WAITING_FOR_MORE_ACTIVITY,
+  type recordedTurnActivity,
+} from './ThinkingProgress';
 import { relativeMessageTime } from './relativeTime';
 import type { TurnStatus } from './turnPresentation';
 import { stopStatusText, type StopDisplay } from './transport/stopPresentation';
@@ -72,7 +76,8 @@ export function Thinking({
     : undefined;
 
   const stalled = status === 'activity' && observationAge >= THINKING_NO_PROGRESS_THRESHOLD_MS;
-  const phase = recordedActivity?.phase;
+  const recordedPhase = recordedActivity?.phase;
+  const phase = recordedPhase === 'Reasoning' ? 'Thinking' : recordedPhase;
   const label =
     status === 'stopping'
       ? 'Stopping…'
@@ -80,14 +85,13 @@ export function Thinking({
         ? 'Activity status is unconfirmed'
         : stalled
           ? 'No new activity seen here'
-          : phase === 'Reasoning'
-            ? 'Thinking'
-            : phase === 'Responding' || phase === 'Running a tool'
-              ? phase
-              : 'Working';
+          : phase === undefined || phase === 'Waiting for a response'
+            ? 'Working'
+            : phase;
   const showElapsed = status === 'activity' && !stalled && seconds !== undefined;
   const admittedStop =
     stopPresentation && 'onCheckStatus' in stopPresentation ? stopPresentation : undefined;
+  const showCheckStatus = admittedStop !== undefined && admittedStop.phase !== 'waiting';
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -97,15 +101,7 @@ export function Thinking({
   return (
     <section className={`thinking ${timeline.turn}`} aria-label="What the agent is working through">
       <div className="thinking__key">
-        <span className={timeline.phase}>
-          <AsyncStatus as="span" live="polite">
-            {stopStatusText(stopPresentation, status === 'stopping') ?? label}
-          </AsyncStatus>
-          {stalled ? (
-            <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
-          ) : null}
-        </span>
-        {admittedStop && admittedStop.phase !== 'waiting' ? (
+        {showCheckStatus ? (
           <button
             type="button"
             className="thinking__activity-toggle"
@@ -115,14 +111,11 @@ export function Thinking({
           </button>
         ) : null}
         {showElapsed ? (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className={`thinking__elapsed ${timeline.elapsed}`} aria-live="off">
-              {elapsedTime(seconds * 1000)}
-            </span>
-          </>
+          <span className={`thinking__elapsed ${timeline.elapsed}`} aria-live="off">
+            {elapsedTime(seconds * 1000)}
+          </span>
         ) : null}
-        <span aria-hidden="true">·</span>
+        {showCheckStatus || showElapsed ? <span aria-hidden="true">·</span> : null}
         <button
           type="button"
           className="thinking__activity-toggle"
@@ -132,6 +125,15 @@ export function Thinking({
         >
           View activity
         </button>
+        <span aria-hidden="true">·</span>
+        <span className={timeline.phase}>
+          <AsyncStatus as="span" live="polite">
+            {stopStatusText(stopPresentation, status === 'stopping') ?? label}
+          </AsyncStatus>
+          {stalled ? (
+            <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
+          ) : null}
+        </span>
       </div>
       {open ? (
         <div id={bodyId} className={timeline.details}>
@@ -143,7 +145,7 @@ export function Thinking({
           {recordedActivity === undefined ? null : (
             <dl className="thinking__facts">
               <dt>Current phase</dt>
-              <dd>{recordedActivity.phase}</dd>
+              <dd>{phase}</dd>
               <dt>Phase started</dt>
               <dd>
                 <ActivityTime value={recordedActivity.since} now={now} />
@@ -155,7 +157,9 @@ export function Thinking({
             </dl>
           )}
           {text === '' && activities.length === 0 ? (
-            <p className="message__delivery">No reasoning or tool details recorded yet.</p>
+            phase !== WAITING_FOR_MORE_ACTIVITY && (
+              <p className="message__delivery">No reasoning or tool details recorded yet.</p>
+            )
           ) : (
             <div className="thinking__body" ref={bodyRef}>
               {text === '' ? null : <div className="thinking__reasoning">{text}</div>}

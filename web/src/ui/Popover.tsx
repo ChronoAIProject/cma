@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef } from 'react';
 import type { ReactNode } from 'react';
+import { useHover } from 'react-aria/useHover';
 import { Popover as AriaPopover } from 'react-aria-components/Popover';
 import type { MenuAlign, MenuSide } from './menuPlacement';
 import { usePresenceExiting } from './Presence';
@@ -23,6 +24,7 @@ export function Popover({
   align = 'end',
   placement,
   cardClassName,
+  cardHover,
   autoFocus = true,
 }: {
   readonly open: boolean;
@@ -38,6 +40,7 @@ export function Popover({
   readonly placement?: string;
   /** Extra class on the card, for its owner's contents. */
   readonly cardClassName?: string;
+  readonly cardHover?: { readonly onHoverStart: () => void; readonly onHoverEnd: () => void };
   /** Hover previews leave keyboard focus where it is. */
   readonly autoFocus?: boolean;
 }) {
@@ -48,6 +51,7 @@ export function Popover({
   const pressedInside = useRef<Event | undefined>(undefined);
   const parentExiting = usePresenceExiting();
   const active = open && !parentExiting;
+  const { hoverProps } = useHover({ ...cardHover, isDisabled: !active || !cardHover });
 
   useEffect(() => {
     if (!active || !autoFocus || card.current === null) return;
@@ -131,6 +135,7 @@ export function Popover({
         onClick={(event) => event.stopPropagation()}
       >
         <div
+          {...hoverProps}
           ref={card}
           id={dialogId}
           role="dialog"

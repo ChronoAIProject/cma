@@ -1,4 +1,3 @@
-import { modelLimitMessage } from '../vocabulary/limits';
 import { defineVocabulary } from '../vocabulary/catalog';
 
 type FailureCategory =
@@ -37,106 +36,93 @@ export const turnFailureCategory = defineVocabulary(
   'Unknown failure category',
 );
 
+const cards: Record<FailureCategory, { readonly heading: string; readonly detail: string }> = {
+  insufficient_credits: {
+    heading: 'Out of model credits',
+    detail: 'Add credits in NyxID, then send a message to continue.',
+  },
+  upstream_unavailable: {
+    heading: 'Service temporarily unavailable',
+    detail: 'Check what finished in the conversation before sending another message.',
+  },
+  upstream_timeout: {
+    heading: 'Service request timed out',
+    detail: 'Check what finished in the conversation before sending another message.',
+  },
+  owner_budget_exhausted: {
+    heading: 'Daily model budget used',
+    detail: 'Send a message when the account’s daily model budget is available again.',
+  },
+  turn_budget_exhausted: {
+    heading: 'Turn budget reached',
+    detail: 'Send a smaller request when model budget is available.',
+  },
+  platform_budget_exhausted: {
+    heading: 'CMA model budget reached',
+    detail: 'Send a message when CMA can accept new work again.',
+  },
+  budget_unavailable: {
+    heading: 'Can’t check model budget',
+    detail: 'Wait a moment, then send a new message.',
+  },
+  permission_denied: {
+    heading: 'Permission denied',
+    detail: 'Check the required access with the Sandbox owner before sending another message.',
+  },
+  agent_log_capacity_exceeded: {
+    heading: 'Conversation storage limit reached',
+    detail: 'Review any saved results here before starting a new task.',
+  },
+  agent_turn_timeout: {
+    heading: 'Turn timed out',
+    detail: 'Review what finished before sending another message.',
+  },
+  approval_timeout: {
+    heading: 'Approval wait timed out',
+    detail: 'Send a new message if you still need the action.',
+  },
+  approval_denied: {
+    heading: 'Approval denied',
+    detail: 'Send a revised request to continue.',
+  },
+  approval_expired: {
+    heading: 'Approval request expired',
+    detail: 'Send a new message if you still need the action.',
+  },
+  approval_wait_disconnected: {
+    heading: 'Approval interrupted',
+    detail: 'Send a new message if you still need the action.',
+  },
+};
+
 export interface FailureMessage {
   readonly detail: string;
-  readonly nextStep: string;
-  readonly url?: string;
+  readonly nextStep?: string;
   readonly technicalDetails?: {
     readonly category: FailureCategory;
-    readonly httpStatus?: 402 | 503 | 524;
   };
 }
 
-const nextStep =
-  'A new message continues this Agent conversation; it does not automatically replay the failed run. Repeating a task may repeat effects that already occurred.';
+function isFailureCategory(value: unknown): value is FailureCategory {
+  return typeof value === 'string' && Object.hasOwn(cards, value);
+}
 
-// Only normalized classes select copy. Upstream bodies are never presentation data,
-// even when they contain a recognizable status or appear to be plain text.
-export function failureMessage(
-  category: unknown,
-  modelCreditsManagementUrl?: string,
-): FailureMessage {
-  switch (category) {
-    case 'agent_turn_timeout':
-      return {
-        detail: 'This turn reached its time limit and has ended.',
-        nextStep,
-        technicalDetails: { category },
-      };
-    case 'approval_timeout':
-      return {
-        detail: 'The approval wait timed out. This turn has ended.',
-        nextStep,
-        technicalDetails: { category },
-      };
-    case 'approval_denied':
-      return {
-        detail: 'Approval was denied. This turn has ended.',
-        nextStep,
-        technicalDetails: { category },
-      };
-    case 'approval_expired':
-      return {
-        detail: 'The approval request expired. This turn has ended.',
-        nextStep,
-        technicalDetails: { category },
-      };
-    case 'approval_wait_disconnected':
-      return {
-        detail: 'The approval request disconnected and could not continue. This turn has ended.',
-        nextStep,
-        technicalDetails: { category },
-      };
-    case 'upstream_unavailable':
-      return {
-        detail:
-          'The Agent run failed because the upstream service is temporarily unavailable (503). Task effects may be incomplete. Review the conversation before sending another message.',
-        nextStep,
-        technicalDetails: { category, httpStatus: 503 },
-      };
-    case 'upstream_timeout':
-      return {
-        detail:
-          'The Agent run failed because the upstream request timed out (524). Task effects may be incomplete. Review the conversation before sending another message.',
-        nextStep,
-        technicalDetails: { category, httpStatus: 524 },
-      };
-    case 'owner_budget_exhausted':
-    case 'turn_budget_exhausted':
-    case 'platform_budget_exhausted':
-    case 'budget_unavailable':
-      return {
-        detail: `This turn has ended. ${modelLimitMessage(category)}`,
-        nextStep,
-        technicalDetails: { category, httpStatus: 402 },
-      };
-    case 'insufficient_credits':
-      return {
-        detail:
-          'The Agent turn ended because the model billing account has insufficient credits (402). Earlier work may have produced results. Review the conversation and check credits in NyxID for the account used by this Agent. Ask the Sandbox owner for help if needed. Send a new message once credits are available.',
-        nextStep,
-        url: modelCreditsManagementUrl,
-        technicalDetails: { category, httpStatus: 402 },
-      };
-    case 'permission_denied':
-      return {
-        detail:
-          'The Agent run failed because permission was denied. Review the required access with the Sandbox owner and check the conversation before sending another message.',
-        nextStep,
-        technicalDetails: { category },
-      };
-    case 'agent_log_capacity_exceeded':
-      return {
-        detail:
-          'The Agent run failed because its conversation history reached a storage limit. Any available retained partial output remains with this turn. Review the conversation before sending another message.',
-        nextStep,
-        technicalDetails: { category },
-      };
-    default:
-      return {
-        detail:
-          'The Agent run failed. Its delivery or task effects may be incomplete. Review the conversation before sending another message.',
-        nextStep,
-      };
+export function runFailureHeading(category: FailureCategory): string {
+  return cards[category].heading;
+}
+
+// Arbitrary provider bodies can contain recognizable statuses without proving a failure class.
+export function failureMessage(category: unknown): FailureMessage {
+  if (isFailureCategory(category)) {
+    return {
+      detail: cards[category].detail,
+      technicalDetails: { category },
+    };
   }
+  return {
+    detail:
+      'The Agent run failed. Its delivery or task effects may be incomplete. Review the conversation before sending another message.',
+    nextStep:
+      'A new message continues this Agent conversation; it does not automatically replay the failed run. Repeating a task may repeat effects that already occurred.',
+  };
 }

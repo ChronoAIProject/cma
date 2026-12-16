@@ -22,6 +22,15 @@ export function accessNotification(content: string) {
   return { id, services };
 }
 
+export function isAccessNotificationMessage(message: ConversationMessage): boolean {
+  return (
+    message.role === 'user' &&
+    !message.liveOnly &&
+    message.sequence !== undefined &&
+    accessNotification(message.content) !== undefined
+  );
+}
+
 export interface ObservedAccessNotification {
   readonly afterSequence: number;
   readonly proposedServices: readonly string[];

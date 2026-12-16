@@ -280,7 +280,9 @@ test('LOCAL organization navigation and shared hierarchy enforce independent par
   });
   revoked = true;
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.getByRole('heading', { name: 'Agent unavailable' })).toBeVisible();
+  await expect(
+    page.getByRole('heading', { name: 'Task unavailable in this account' }),
+  ).toBeVisible();
   for (const name of [sandbox.name, workspace.name, worktree.name, agent.title])
     await expect(page.getByText(name, { exact: true })).toHaveCount(0);
   expect(forbidden).toEqual([]);
