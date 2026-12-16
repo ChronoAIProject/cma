@@ -92,6 +92,58 @@ async fn transaction(
 }
 
 #[tokio::test]
+async fn cold_revival_keeps_new_interactive_messages_alive_without_resetting_old_deadlines() {
+    let (store, access, authority, _, old) = pending().await;
+    let activation = proof(&access, &old).await;
+    let service = AgentCommandService::new(store.clone(), Arc::new(access), authority);
+    let admit = |source, key| {
+        let service = service.clone();
+        async move {
+            service
+                .admit(
+                    &context("owner"),
+                    "selected-credential",
+                    source,
+                    submission(key),
+                )
+                .await
+                .unwrap()
+        }
+    };
+    let first = admit(CommandSubmissionSource::UserInterface, "paused").await;
+    let SandboxLifecycleCommandResult::Accepted(reviving) =
+        store.schedule_command_revival(activation).await.unwrap()
+    else {
+        panic!("expected revival to start")
+    };
+    assert_eq!(reviving.sandbox.status, SandboxStatus::Reviving);
+    let second = admit(CommandSubmissionSource::Api, "reviving").await;
+    let replay = admit(CommandSubmissionSource::UserInterface, "paused").await;
+    assert_eq!(first.receipt, replay.receipt);
+    for receipt in [first.receipt, second.receipt] {
+        let saved = store
+            .get_command(&receipt.command_id)
+            .await
+            .unwrap()
+            .unwrap();
+        let start = crate::seconds_from_rfc3339(&saved.receipt.admitted_at).unwrap();
+        let at = |elapsed| {
+            crate::rfc3339_at(SystemTime::UNIX_EPOCH + Duration::from_secs(start + elapsed))
+        };
+        assert!(!saved.queue_expired(&at(313)));
+        assert!(!saved.queue_expired(&at(539)));
+        assert!(saved.queue_expired(&at(540)));
+        assert!(saved.work.dispatch.is_none());
+    }
+    let original = store
+        .get_command(&old.receipt.envelope.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.queue_deadline, old.queue_deadline);
+}
+
+#[tokio::test]
 async fn shared_revival_preserves_command_and_conversation_and_uses_owner_connections() {
     let (store, access, _, agent, command) = pending().await;
     let before = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();

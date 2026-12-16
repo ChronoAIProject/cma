@@ -109,6 +109,39 @@ fn request(policy: &IngressOwnershipPolicy) -> OwnedWork<RequestFrame> {
 fn handle() -> RuntimeHandle {
     RuntimeHandle::new("agent-sandbox:synthetic:uid")
 }
+
+#[tokio::test(start_paused = true)]
+async fn only_revival_waits_for_a_slow_cold_boot_and_still_times_out() {
+    use binding::Readiness;
+    use std::time::Duration;
+
+    let target = crate::agent_sandbox::TargetStartupExpectation {
+        sandbox_uid: "uid".into(),
+        generation: 2,
+        target_image: "fixture".into(),
+    };
+    for (readiness, generation, seconds) in [
+        (Readiness::Standard, None, 180),
+        (Readiness::Standard, Some(2), 180),
+        (Readiness::Upgrade(&target), Some(2), 180),
+        (Readiness::Revive, Some(2), 420),
+    ] {
+        let (backend, _) = backend(Arc::new(Transport::default()));
+        let runtime = handle();
+        let started = tokio::time::Instant::now();
+        let mut wait =
+            std::pin::pin!(backend.wait_ready_with_breaker(&runtime, readiness, generation));
+        assert!(futures_util::poll!(wait.as_mut()).is_pending());
+        tokio::time::advance(Duration::from_secs(seconds - 1)).await;
+        assert!(futures_util::poll!(wait.as_mut()).is_pending());
+        assert!(matches!(
+            wait.await,
+            Err(AdapterError::Unavailable(reason)) if reason == "Sandbox readiness is still pending"
+        ));
+        assert_eq!(started.elapsed(), Duration::from_secs(seconds));
+    }
+}
+
 fn address(request: &RequestFrame) -> usize {
     let RequestFrame::CacheSkillArchive(archive) = request else {
         panic!("archive fixture")
