@@ -1,7 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { expect, type Page, type TestInfo } from '@playwright/test';
+import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
 import { accountPath, agentV2Path, recordReadActivity } from './fe-auth-reads.diagnostics';
 
@@ -158,6 +158,60 @@ export async function layoutResult(page: Page) {
     );
   }
   return { cls: audit.cls, drift, falseTerminal: audit.falseTerminal, shifts: audit.shifts };
+}
+
+export async function holdSubscriptionConnection(page: Page, owner: string) {
+  const { ready, release } = heldResponse();
+  let held = false;
+  await page.route('**/auth/connections/check', async (route) => {
+    if (held) await ready;
+    await route.fulfill({
+      json: {
+        ready: true,
+        checked_at: new Date().toISOString(),
+        owner,
+        services: [
+          {
+            service: 'cma:codex-subscription',
+            display_name: 'ChatGPT',
+            kind: 'codex',
+            state: 'satisfied',
+            connection_mode: 'hosted',
+          },
+        ],
+      },
+    });
+  });
+  return {
+    hold: () => {
+      held = true;
+    },
+    release,
+  };
+}
+
+export async function checkConnectionDialogLayout(
+  page: Page,
+  dialog: Locator,
+  finishChecking: () => void,
+) {
+  const surface = '[role="dialog"][aria-label="Connect your accounts"]';
+  const footer = `${surface} .modal__footer`;
+  const action = dialog.getByRole('button', {
+    name: 'Sign in to your ChatGPT subscription again',
+  });
+  await expect(action).toBeDisabled();
+  await watchLandmarks(page, [surface, footer]);
+  const before = await dialog.boundingBox();
+  expect(before?.height).toBe(406);
+  await wait(800);
+  finishChecking();
+  await expect(action).toBeEnabled();
+  const after = await dialog.boundingBox();
+  expect(after).toEqual(before);
+  const connection = await layoutResult(page);
+  expect(connection.drift[footer], 'Connection dialog footer drift').toBe(0);
+  return { connection, dialogBounds: { before, after } };
 }
 
 const idleWindowMs = 600_000;

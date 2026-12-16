@@ -430,6 +430,7 @@ export function ConnectionWizardView({
       description={description}
       footer={actions ?? undefined}
       onClose={cancel}
+      placement={styles.dialogPlacement}
     >
       <Form
         id={formId}

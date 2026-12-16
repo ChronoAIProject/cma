@@ -4,6 +4,13 @@ import { ConnectionJourney } from './connection-journey';
 import { assertConnectionReplay, connectionStartPath } from './connection-journey-contract';
 import { connectionWizardFixture } from './connection-journey-ui.fixture';
 import { auditWizardProof } from './connection-journey-ui-audit.fixture';
+import {
+  agentPath,
+  checkConnectionDialogLayout,
+  holdSubscriptionConnection,
+  recordLayout,
+  routeSettledConversation,
+} from './fe-auth-reads.fixture';
 
 for (const [caseId, variant] of [
   ['J4-oauth', 'valid'],
@@ -147,4 +154,45 @@ for (const changed of ['owner', 'intent', 'service'] as const) {
       await fixture.close();
     }
   });
+}
+
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  for (const colorScheme of ['light', 'dark'] as const) {
+    test(`LOCAL ConnectionWizard keeps the footer steady at ${viewport.width}px in ${colorScheme}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' });
+      await page.addInitScript(
+        (theme) => localStorage.setItem('cma:appearance', theme),
+        colorScheme,
+      );
+      await recordLayout(page);
+      const { fixture, close } = await routeSettledConversation(page, baseURL!);
+      const subscription = await holdSubscriptionConnection(page, fixture.owner);
+      try {
+        await page.goto(agentPath);
+        await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeEnabled();
+        await page.getByRole('button', { name: 'More Agent actions', exact: true }).click();
+        subscription.hold();
+        await page
+          .getByRole('menuitem', { name: 'Sign in to your ChatGPT subscription again' })
+          .click();
+        const dialog = page.getByRole('dialog', { name: 'Connect your accounts' });
+        await expect(dialog).toBeVisible();
+        await checkConnectionDialogLayout(page, dialog, subscription.release);
+        await dialog.getByRole('button', { name: 'Close', exact: true }).click();
+        await expect(dialog).toBeHidden();
+        expect(fixture.writes).toEqual([]);
+        expect(fixture.boundary.writes).toEqual([]);
+      } finally {
+        subscription.release();
+        await close();
+      }
+    });
+  }
 }
