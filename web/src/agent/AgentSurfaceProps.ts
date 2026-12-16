@@ -19,6 +19,7 @@ export interface AgentSurfaceProps {
   readonly lifecycleClient?: CmaWebClient;
   /** Last confirmed setup from Task Home while this exact Agent is opening. */
   readonly openingSetupOperation?: AgentLifecycleOperationView;
+  readonly openingComposerHeight?: number;
   readonly setupDisclosure?: PreparationDisclosure;
   readonly accessUncertain?: boolean;
   readonly recheckingDeliveries?: boolean;

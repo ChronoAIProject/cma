@@ -144,6 +144,7 @@ function PreparationHost(
       <section ref={preparationRef} className={`agent-surface agent-preparation ${frame.host}`}>
         <PreparationView
           framed
+          composerHeight={props.openingComposerHeight}
           model={derivePreparationView({
             receipt: { id: opening.id },
             operation: observed ?? (failure ? undefined : opening),

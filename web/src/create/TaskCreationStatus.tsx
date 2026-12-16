@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { ReactNode, Ref } from 'react';
 import type { AgentLifecycleOperationView } from '../api/client';
 import type { Intent } from './lifecycleIntentStorage';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
@@ -56,6 +56,7 @@ export function TaskCreationStatus({
   titleId,
   focusHeading,
   framed,
+  composerRef,
   hasFollowUp,
   onDiscardWaiting,
 }: {
@@ -73,6 +74,7 @@ export function TaskCreationStatus({
   readonly titleId?: string;
   readonly focusHeading?: boolean;
   readonly framed?: boolean;
+  readonly composerRef?: Ref<HTMLDivElement>;
 }) {
   if (!intent) return null;
   const operation =
@@ -83,6 +85,7 @@ export function TaskCreationStatus({
   return (
     <PreparationView
       framed={framed}
+      composerRef={composerRef}
       titleId={titleId}
       focusHeading={focusHeading}
       motion={motion && { ...motion, requestKey: intent.key, agentId: intent.agentId }}

@@ -30,6 +30,7 @@ export default defineConfig({
     'trigger-source-review.check.ts',
     'home-simplification.check.ts',
     'preparation-simplification.check.ts',
+    'preparation-geometry.check.ts',
     'preparation-route-transition.check.ts',
     'preparation-timeline.check.ts',
     'workspace-agent-creation.check.ts',

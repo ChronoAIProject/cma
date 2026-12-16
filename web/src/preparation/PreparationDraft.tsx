@@ -1,4 +1,4 @@
-import { useId, useRef } from 'react';
+import { useId, useRef, type Ref } from 'react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { useAutosizeTextarea } from '../ui/useAutosizeTextarea';
@@ -16,11 +16,13 @@ export function PreparationDraft({
   draft,
   stopped = false,
   framed = false,
+  boxRef,
   unavailableReason,
 }: {
   readonly draft: PreparationDraftValue;
   readonly stopped?: boolean;
   readonly framed?: boolean;
+  readonly boxRef?: Ref<HTMLDivElement>;
   readonly unavailableReason?: string;
 }) {
   const reasonId = useId();
@@ -31,6 +33,7 @@ export function PreparationDraft({
     : (unavailableReason ?? 'Sending opens when the cloud computer is ready.');
   return (
     <div
+      ref={boxRef}
       className={framed ? `preparation-draft ${styles.draft}` : 'preparation-draft'}
       data-preparation-composer={framed ? '' : undefined}
     >

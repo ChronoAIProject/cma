@@ -12,6 +12,7 @@ export function OpeningPreparation({
   motion,
   actions,
   disclosure,
+  composerHeight,
 }: {
   readonly opening: AgentLifecycleOperationView;
   readonly observed?: AgentLifecycleOperationView;
@@ -19,11 +20,13 @@ export function OpeningPreparation({
   readonly motion: PreparationMotionContext & { readonly requestKey?: string };
   readonly actions?: ReactNode;
   readonly disclosure?: PreparationDisclosure;
+  readonly composerHeight?: number;
 }) {
   return (
     <section className={`agent-surface agent-preparation ${frame.host}`}>
       <PreparationView
         framed
+        composerHeight={composerHeight}
         model={derivePreparationView({
           receipt: { id: opening.id },
           operation: observed ?? (failure ? undefined : opening),
@@ -46,8 +49,14 @@ export function openingPreparationFallback(
   opening: AgentLifecycleOperationView | undefined,
   motion: PreparationMotionContext,
   disclosure: PreparationDisclosure,
+  composerHeight?: number,
 ) {
   return opening ? (
-    <OpeningPreparation opening={opening} motion={motion} disclosure={disclosure} />
+    <OpeningPreparation
+      opening={opening}
+      motion={motion}
+      disclosure={disclosure}
+      composerHeight={composerHeight}
+    />
   ) : undefined;
 }

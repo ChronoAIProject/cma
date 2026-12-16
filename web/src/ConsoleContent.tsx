@@ -234,6 +234,7 @@ export function ConsoleContent({
         user={user}
         lifecycleClient={client}
         openingSetupOperation={taskPreparation.operation}
+        openingComposerHeight={taskPreparation.composerHeight}
         setupDisclosure={taskPreparation.disclosure}
         draft={draft}
         agentId={route.agentId}
@@ -481,6 +482,7 @@ export function ConsoleContent({
                 taskPreparation.fallback,
                 { client, viewerId: user.id, authEpoch, visible },
                 taskPreparation.disclosure,
+                taskPreparation.composerHeight,
               )}
             >
               {content}

@@ -21,7 +21,10 @@ export interface TaskHomeOverview {
   readonly scope?: string;
   readonly onRetry?: () => void;
   readonly onNavigate?: (route: AppRoute) => void;
-  readonly onSetupHandoff?: (operation: AgentLifecycleOperationView) => void;
+  readonly onSetupHandoff?: (
+    operation: AgentLifecycleOperationView,
+    composerHeight?: number,
+  ) => void;
   readonly onEnvironments?: () => void;
   readonly onReviewRuntime?: () => void;
   readonly attention?: RuntimeAttention;

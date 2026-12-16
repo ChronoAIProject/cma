@@ -36,6 +36,7 @@ export function useTaskPreparationHandoff(
     viewerId: string;
     authEpoch: number;
     operation: AgentLifecycleOperationView;
+    composerHeight?: number;
   }>();
   const matchingHandoff =
     handoff?.client === client &&
@@ -43,7 +44,7 @@ export function useTaskPreparationHandoff(
     handoff.authEpoch === authEpoch &&
     agentId !== undefined &&
     handoff.operation.agent_id === agentId
-      ? handoff.operation
+      ? handoff
       : undefined;
   const canObserve =
     !accessUncertain &&
@@ -70,11 +71,12 @@ export function useTaskPreparationHandoff(
     agent.state.status === 'ready' && agent.state.detail.id === agentId && !observingSetup;
   if (handoff && (!matchingHandoff || finished)) setHandoff(undefined);
   return {
-    retain(operation: AgentLifecycleOperationView) {
-      setHandoff({ client, viewerId, authEpoch, operation });
+    retain(operation: AgentLifecycleOperationView, composerHeight?: number) {
+      setHandoff({ client, viewerId, authEpoch, operation, composerHeight });
     },
-    operation: opening ? matchingHandoff : undefined,
-    fallback: canObserve && !finished ? matchingHandoff : undefined,
+    operation: opening ? matchingHandoff?.operation : undefined,
+    fallback: canObserve && !finished ? matchingHandoff?.operation : undefined,
+    composerHeight: canObserve ? matchingHandoff?.composerHeight : undefined,
     disclosure,
   };
 }

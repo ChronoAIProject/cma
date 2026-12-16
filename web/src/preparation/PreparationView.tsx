@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode, type Ref } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { AgentMascot } from '../brand/AgentMascot';
 import { AgentProvisioningProgress } from '../create/AgentProvisioningProgress';
@@ -49,6 +49,8 @@ export function PreparationView({
   titleId,
   focusHeading = false,
   framed = false,
+  composerHeight,
+  composerRef,
 }: {
   readonly model: PreparationPresentation;
   readonly motion?: PreparationMotion;
@@ -62,6 +64,8 @@ export function PreparationView({
   readonly titleId?: string;
   readonly focusHeading?: boolean;
   readonly framed?: boolean;
+  readonly composerHeight?: number;
+  readonly composerRef?: Ref<HTMLDivElement>;
 }) {
   const { client, viewerId, authEpoch, requestKey, agentId, incarnation, visible } = motion ?? {};
   const scope = useMemo(
@@ -74,13 +78,27 @@ export function PreparationView({
   const open = disclosure?.open ?? localOpen;
   const hasProgress = Boolean(model.operation || recordedProgress);
   const showReceipt = model.accepted && (model.operation !== undefined || !recordedProgress);
+  const mascot = (
+    <span inert={visible === false || undefined}>
+      <AgentMascot
+        visual={model.visual}
+        size={48}
+        decorative
+        playback={{ scope, enabled: model.animate && Boolean(viewerId) }}
+      />
+    </span>
+  );
   return (
     <section
       className={framed ? `preparation ${styles.frame}` : 'preparation'}
       data-preparation-frame={framed || undefined}
       aria-label="Task preparation"
     >
-      <header className={framed ? `preparation__header ${styles.header}` : 'preparation__header'}>
+      <header
+        className={framed ? `${styles.taskHeader} ${styles.setupHeader}` : 'preparation__header'}
+        data-agent-toolbar={framed ? '' : undefined}
+      >
+        {framed ? mascot : null}
         <h1
           id={titleId}
           tabIndex={focusHeading ? -1 : undefined}
@@ -93,17 +111,7 @@ export function PreparationView({
         <div className={styles.column} data-preparation-column="">
           {message !== undefined ? <PreparationMessage text={message} /> : null}
           <div className="preparation__hero">
-            <span
-              className={framed ? styles.mascot : undefined}
-              inert={visible === false || undefined}
-            >
-              <AgentMascot
-                visual={model.visual}
-                size={48}
-                decorative
-                playback={{ scope, enabled: model.animate && Boolean(viewerId) }}
-              />
-            </span>
+            {!framed ? mascot : null}
             {open && hasProgress ? (
               <div>
                 <h2>{model.headline}</h2>
@@ -174,9 +182,20 @@ export function PreparationView({
       </div>
       <div className={styles.footer}>
         {draft ? (
-          <PreparationDraft draft={draft} stopped={model.stage === 'failed'} framed={framed} />
+          <PreparationDraft
+            draft={draft}
+            stopped={model.stage === 'failed'}
+            framed={framed}
+            boxRef={composerRef}
+          />
         ) : framed ? (
-          <div aria-hidden="true" className={styles.emptyDraft} data-preparation-composer="" />
+          <div
+            inert
+            aria-hidden="true"
+            className={styles.emptyDraft}
+            data-preparation-composer=""
+            style={{ blockSize: composerHeight || undefined }}
+          />
         ) : null}
       </div>
     </section>
