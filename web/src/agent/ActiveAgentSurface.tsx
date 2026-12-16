@@ -3,7 +3,6 @@ import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
 import { useState, type ReactNode } from 'react';
 import { useConnectionGate } from '../connections/useConnectionGate';
-import { subscriptionService } from '../connections/client';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import { useSandboxFunding } from '../data/sandboxStanding';
@@ -12,12 +11,13 @@ import { SessionSettings, useSettingsBeforeSend } from './SessionSettings';
 import { composerUsage } from './usage';
 import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
+import { AgentAccessRequests } from './AgentAccessRequests';
 import { OwnerMessageStream } from './OwnerMessageStream';
 import timeline from './TurnLayout.module.css';
 import { RunningCommandRows } from './ToolCallRows';
 import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
-import { agentHeaderActionHandler } from './headerActions';
+import { agentHeaderActionHandler, agentHeaderStatus } from './headerActions';
 import { ownerAgentEnvironment } from './ownerAgentEnvironment';
 import { accessApprovalEnvironment } from './accessApprovalEnvironment';
 import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
@@ -33,12 +33,12 @@ import {
 } from './AgentSurfaceStates';
 import { AgentSandboxStatus } from './AgentSandboxStatus';
 import { agentOriginEntries } from './source';
+import { agentConnectionMenu } from './connectionReadiness';
 import { useOwnerAgentAccess } from './useOwnerAgentAccess';
 import { AgentInputQueue } from './AgentInputQueue';
 import { visibleDraftJournal } from './visibleDraftJournal';
 import { agentAttachmentUploader } from './attachmentUpload';
 import { conversationMedia } from './mediaSources';
-import { reconnectAgentSubscription } from './connectionReadiness';
 import { useOptimisticMessages } from './optimisticMessages';
 import { queuePresentation } from './queuePresentation';
 import { agentDisplayTitle } from './presentation';
@@ -51,8 +51,6 @@ import { ownerAgentIssue } from './controllerError';
 import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
 import { useComposerViewport } from './useComposerViewport';
 import styles from './AgentSurfaceStates.module.css';
-const SIGN_IN_AGAIN = 'subscription-sign-in';
-const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
 export function ActiveAgentSurface(
   props: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode },
 ) {
@@ -221,8 +219,12 @@ export function ActiveAgentSurface(
   const stopRetry = readOnly ? undefined : controller.stopRetry;
   const stopDisplay = readOnly ? undefined : (stopRetry ?? controller.stopPresentation);
   const conversationTurn = turnStatus(conversation, turnAvailability, stopping || !!stopDisplay);
-  const signInAgain =
-    !readOnly && verified?.services.some((service) => service.service === subscriptionService);
+  const connectionMenu = agentConnectionMenu(
+    readOnly ? undefined : verified,
+    connections,
+    agentId,
+    controller,
+  );
   const canReadFiles = accessAuthorized && !readOnly;
   const sandboxId = detail.sandbox.id;
   const openEnvironment = () => onNavigate({ kind: 'sandbox', sandboxId });
@@ -239,7 +241,7 @@ export function ActiveAgentSurface(
     controller.pendingMessage !== undefined || controller.pendingControl === true;
   const canOpenScreen = detail.id === agentId && detail.desktop === true && !accessUncertain;
   const canReviewRetry = turnRetryAvailable(controller, canUseConnection, draft, actionsBusy);
-  return (
+  const surface = (
     <ComputerContext value={computerObservation}>
       <section
         className={`agent-surface ${timeline.conversation}`}
@@ -266,27 +268,15 @@ export function ActiveAgentSurface(
           onOpenFiles={canReadFiles ? onOpenFiles : undefined}
           onOpenTerminal={showTerminal ? computerObservation?.openOperations : undefined}
           title={agentDisplayTitle(detail)}
-          status={
-            !readOnly &&
-            running &&
-            stopping &&
-            (status === 'ready' || status === 'working' || status === 'waiting_approval')
-              ? 'stopping'
-              : status
-          }
+          status={agentHeaderStatus(status, !readOnly && running && stopping)}
           activityStatus={state.activityStatus}
           activeRunStartedAt={currentHistory && running ? activeRunStartedAt : undefined}
           turnId={currentHistory && !running ? latestTurnId : undefined}
           taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
           viewerId={viewerId}
           accessUncertain={accessUncertain}
-          menu={[
-            ...agentOriginEntries(source, provenance, originLabel),
-            ...(signInAgain ? [{ id: SIGN_IN_AGAIN, label: SIGN_IN_AGAIN_LABEL }] : []),
-          ]}
-          onMenuSelect={(id) => {
-            if (id === SIGN_IN_AGAIN) reconnectAgentSubscription(connections, agentId, controller);
-          }}
+          menu={[...agentOriginEntries(source, provenance, originLabel), ...connectionMenu.entries]}
+          onMenuSelect={connectionMenu.select}
           moreActions={headerMenu}
           onReviewEnvironment={reviewEnvironment}
           onMoreAction={agentHeaderActionHandler(
@@ -339,14 +329,6 @@ export function ActiveAgentSurface(
             approvalReadOnly={readOnly}
             onApproval={(id, decision) => void controller.approve(id, decision)}
             onReviewRetry={canReviewRetry ? editing.restore : undefined}
-            accessRequests={{
-              granted: detail.reach,
-              sandboxId: detail.sandbox.id,
-              ...accessApprovalEnvironment(currentSandbox, props, ownerFunding?.blocked),
-              running,
-              eventRevision: conversation.agentCursor ?? conversation.cursor,
-              enabled: !readOnly && viewerId !== undefined,
-            }}
           >
             {currentHistory && (
               <RunningCommandRows tools={conversation.toolCalls} activeRunId={activeRunId} />
@@ -497,5 +479,20 @@ export function ActiveAgentSurface(
         ) : null}
       </section>
     </ComputerContext>
+  );
+  return (
+    <AgentAccessRequests
+      key={agentId}
+      agentId={agentId}
+      owner={viewerId}
+      granted={detail.reach}
+      sandboxId={sandboxId}
+      {...accessApprovalEnvironment(currentSandbox, props, ownerFunding?.blocked)}
+      running={running}
+      eventRevision={conversation.agentCursor ?? conversation.cursor}
+      enabled={!readOnly && viewerId !== undefined}
+    >
+      {surface}
+    </AgentAccessRequests>
   );
 }

@@ -95,7 +95,7 @@ export function AccessReviewEntry({
   onOpen,
 }: {
   readonly buttonRef: RefObject<HTMLButtonElement | null>;
-  readonly kind: 'approval' | 'connection';
+  readonly kind: 'approval' | 'connection' | 'retry';
   readonly onOpen: () => void;
 }) {
   const attach = useCallback(
@@ -121,13 +121,19 @@ export function AccessReviewEntry({
       tone="info"
       actions={
         <Button ref={attach} size={kind === 'connection' ? 'responsive' : 'sm'} onClick={onOpen}>
-          {kind === 'connection' ? 'Connect services' : 'Review access request'}
+          {kind === 'connection'
+            ? 'Connect services'
+            : kind === 'retry'
+              ? 'Check approval'
+              : 'Review access request'}
         </Button>
       }
     >
       {kind === 'connection'
         ? 'Connect services to apply the saved access.'
-        : 'Your Agent requested additional service access.'}
+        : kind === 'retry'
+          ? 'Approval could not be confirmed.'
+          : 'Your Agent requested additional service access.'}
     </Alert>
   );
 }
@@ -209,6 +215,21 @@ export function AccessRequestPresentation({
       </div>
     </Modal>
   );
+}
+
+export function AccessReachStatus({
+  checking,
+  notice,
+}: {
+  readonly checking: boolean;
+  readonly notice?: string;
+}) {
+  const message = checking ? 'Checking current access…' : notice;
+  return message ? (
+    <AsyncStatus as="p" live="polite">
+      {message}
+    </AsyncStatus>
+  ) : null;
 }
 
 export function AccessScopeReview({ scope }: { readonly scope: AccessServiceScope }) {

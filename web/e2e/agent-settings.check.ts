@@ -2,6 +2,7 @@ import { test, expect } from '@playwright/test';
 import { capture } from './agent-settings-layout.fixture';
 import './agent-settings-lifecycle.cases';
 import './access-approval-saved.cases';
+import './access-approval-history.cases';
 import './agent-settings-model-refresh.cases';
 import './agent-settings-recovery.cases';
 import { LocalStartup } from './agent-startup-fixtures';

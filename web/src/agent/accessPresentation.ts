@@ -4,6 +4,14 @@ import type { ServiceCatalogEntry } from '../profiles/client';
 import type { AgentAccessRequest } from './accessRequests';
 import { REQUIRED_AGENT_SCOPES } from './requiredScopes';
 
+export type ApprovalEvidence =
+  | {
+      readonly key: string;
+      readonly sandboxId: string | undefined;
+      readonly scope: ApprovedScope;
+    }
+  | undefined;
+
 export interface AccessServiceRow {
   readonly id: string;
   readonly label: string;
