@@ -54,7 +54,8 @@ function PersonalFilters({
   useLayoutEffect(() => {
     const field = agentField.current;
     if (field && field === document.activeElement && sandboxReport) {
-      focusTarget(field.querySelector('button'), { preventScroll: true });
+      const disclosure = field.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      focusTarget(disclosure, { preventScroll: true });
     }
   }, [sandboxReport]);
   const lastApplied = useRef('');
@@ -128,7 +129,7 @@ function PersonalFilters({
       }}
     >
       <div className="usage-filter-field">
-        <label className="usage-filter-label" htmlFor={searchId}>
+        <label className={`usage-filter-label ${styles.header}`} htmlFor={searchId}>
           Sandbox name or ID
         </label>
         <span className="sr-only" id={searchHintId}>
@@ -150,7 +151,7 @@ function PersonalFilters({
         />
       </div>
       <label className="usage-filter-field">
-        <span>Time range</span>
+        <span className={styles.header}>Time range</span>
         <Picker
           placement="usage-filter-control"
           label="Usage time range"

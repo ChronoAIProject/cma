@@ -1,3 +1,9 @@
+.filters,
+.additional {
+  /* Keep room for the small Clear Sandbox and Clear Agent buttons after selection. */
+  --filter-header-height: 32px;
+  --filter-control-offset: calc(var(--filter-header-height) + 8px);
+}
 form.filters[data-admin='false'] {
   grid-template-columns: minmax(0, 1.2fr) repeat(2, minmax(0, 1fr)) auto;
   align-items: start;
@@ -7,6 +13,13 @@ form.filters[data-admin='false'] {
 }
 form.filters[data-agent='true'] {
   grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr) repeat(2, minmax(0, 1.1fr)) auto;
+}
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: var(--filter-header-height);
 }
 .additional {
   display: contents;
@@ -18,13 +31,13 @@ form.filters[data-agent='true'] {
   display: flex;
   align-items: center;
   min-height: 44px;
-  margin-top: 28px;
+  margin-top: var(--filter-control-offset);
 }
 .agent {
   min-width: 0;
 }
 .agent > p {
-  padding-top: 28px;
+  padding-top: var(--filter-control-offset);
   margin: 0;
   box-sizing: content-box;
   min-height: 44px;
@@ -38,6 +51,7 @@ form.filters[data-range='custom'] > label:nth-last-of-type(-n + 2) {
 }
 @container (max-width: 959px) {
   form.filters[data-admin='false'] {
+    --filter-header-height: 20px;
     grid-template-columns: repeat(2, minmax(0, 1fr)) auto auto;
     gap: 8px;
   }
@@ -45,7 +59,7 @@ form.filters[data-range='custom'] > label:nth-last-of-type(-n + 2) {
     display: flex;
     align-items: center;
     min-height: 44px;
-    margin-top: 28px;
+    margin-top: var(--filter-control-offset);
   }
   .additional {
     display: none;

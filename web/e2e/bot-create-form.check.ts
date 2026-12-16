@@ -35,7 +35,7 @@ for (const width of [390, 1600]) {
         popup.getByRole('button', { name: 'Refresh Event Gateway connections' }),
       ).toHaveCount(0);
       await expect(
-        wizard.getByText('Complete a channel connection there, then refresh this list.'),
+        wizard.getByText('Complete a channel connection in Event Gateway, then refresh this list.'),
       ).toBeVisible();
 
       await option.click();

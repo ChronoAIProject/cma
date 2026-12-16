@@ -232,6 +232,7 @@
 
   .composer.composer .composerDraft {
     /* The compact field can show both wrapped placeholder lines at Larger text. */
+    padding-inline: var(--space-1);
     block-size: calc(2lh + var(--space-1));
     padding-block-end: var(--space-1);
     line-height: 1.2;
