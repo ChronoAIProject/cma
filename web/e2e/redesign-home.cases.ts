@@ -335,6 +335,25 @@ export function registerRedesignHomeCases() {
 }
 
 export function registerRedesignTemplateCases() {
+  test('LOCAL leaving a blank document template creates no Resume entry', async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = await redesignHomeFixture(page, baseURL!, 'crew');
+    await page.goto('/agent-manager');
+    const task = page.getByLabel('Your task', { exact: true });
+    await task.fill('Independent free-text draft');
+    await page
+      .getByRole('group', { name: 'Task templates', exact: true })
+      .getByRole('button', { name: 'Write a doc', exact: true })
+      .click();
+    await expect(page.getByLabel('Document type', { exact: true })).toHaveValue('');
+    await page.getByRole('button', { name: 'Write a task without a template' }).click();
+    await expect(task).toHaveValue('Independent free-text draft');
+    await expect(page.getByRole('button', { name: /Resume .*template/ })).toHaveCount(0);
+    expect(fixture.writes).toEqual([]);
+  });
+
   for (const theme of ['dark', 'light']) {
     for (const supported of [true, false]) {
       test(`LOCAL redesign P1 ${theme} template ${supported ? 'empty and filled' : 'unavailable'} retains the compiled request`, async ({
@@ -352,13 +371,16 @@ export function registerRedesignTemplateCases() {
         await expect(page.getByLabel('Document type', { exact: true })).toBeFocused();
         await expect(page.getByRole('button', { name: 'Start task', exact: true })).toBeDisabled();
         if (supported) await capture(page, info, theme, '13-template-empty');
+        await page.getByLabel('Document type', { exact: true }).fill('brief');
         await page.getByRole('button', { name: 'Write a task without a template' }).click();
-        await expect(page.getByRole('dialog')).toHaveCount(0);
+        const keepDraft = page.getByRole('dialog', { name: 'Keep this template draft?' });
+        await keepDraft.getByRole('button', { name: 'Switch and keep draft' }).click();
+        await expect(keepDraft).toBeHidden();
         await expect(page.getByLabel('Your task', { exact: true })).toHaveValue(
           'Independent free-text draft',
         );
         await page.getByRole('button', { name: 'Resume document template' }).click();
-        await page.getByLabel('Document type', { exact: true }).fill('brief');
+        await expect(page.getByLabel('Document type', { exact: true })).toHaveValue('brief');
         await page.getByLabel('Subject', { exact: true }).fill('sample project');
         await page.getByLabel('Audience', { exact: true }).fill('the product team');
         const preview = page.getByRole('region', { name: 'Task preview · read-only' });
