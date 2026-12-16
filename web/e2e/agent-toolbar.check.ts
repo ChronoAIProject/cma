@@ -110,7 +110,7 @@ for (const width of [1440, 390]) {
           'href',
           `/sandboxes/${fixture.boundary.sandbox.id}`,
         );
-        await expect(header.locator('.agent-toolbar__identity > span')).toHaveCSS('width', '36px');
+        await expect(header.locator('.agent-toolbar__identity > span')).toHaveCSS('width', '48px');
         if (width === 390) {
           const repository = header.locator('.agent-toolbar__repository');
           await expect(repository).toHaveText('example/project · feature/retry-policy');
@@ -118,7 +118,7 @@ for (const width of [1440, 390]) {
           const bounds = (await header.boundingBox())!;
           const status = (await header.locator('.agent-toolbar__status').boundingBox())!;
           const actions = (await header.locator('.agent-toolbar__actions').boundingBox())!;
-          expect((await repository.boundingBox())!.x - bounds.x).toBe(16);
+          expect((await repository.boundingBox())!.x - bounds.x).toBe(28);
           expect(bounds.height).toBeLessThanOrEqual(171);
           const repositoryText = repository.locator('span');
           expect(
@@ -160,8 +160,13 @@ for (const width of [1440, 390]) {
           })
           .toBeCloseTo(0, 0);
         await message.focus();
+        await message.press('Tab');
+        await page.keyboard.press('Shift+Tab');
+        await expect(message).toBeFocused();
         await expect(message).toHaveCSS('outline-style', 'none');
-        await expect(page.locator('.agent-composer__box')).toHaveCSS('outline-width', '3px');
+        const composer = page.locator('.agent-composer__box');
+        await expect(composer).toHaveCSS('outline-style', 'none');
+        await expect(composer).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
         const files = page.getByRole('complementary', { name: 'Agent computer', exact: true });
         await terminal.press('Enter');
         await expect(files.getByRole('tab', { name: 'Operations' })).toHaveAttribute(
