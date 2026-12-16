@@ -299,7 +299,10 @@ it('prefers a running Agent when none holds an update', async () => {
 });
 
 it('lists effective access read-only and says how to enable changes without an Agent', async () => {
-  show({ workspaces: [{ ...workspaceFixture(), agents: [] }], agents: [], failed: false });
+  show(
+    { workspaces: [{ ...workspaceFixture(), agents: [] }], agents: [], failed: false },
+    { sandbox: { ...sandboxFixture(), nyxidServices: ['github'] } },
+  );
   expect(screen.queryByRole('button', { name: 'Add tool' })).not.toBeInTheDocument();
   const list = screen.getByRole('list', { name: 'Connected tools' });
   const tools = within(list);
@@ -316,7 +319,10 @@ it('lists effective access read-only and says how to enable changes without an A
 
 it('offers a retry when the Agents could not be read', async () => {
   const onRetry = vi.fn();
-  show({ workspaces: [workspaceFixture()], agents: [], failed: true }, { onRetry });
+  show(
+    { workspaces: [workspaceFixture()], agents: [], failed: true },
+    { onRetry, sandbox: { ...sandboxFixture(), nyxidServices: ['github'] } },
+  );
   expect(screen.getByText(/Service access could not be loaded/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(onRetry).toHaveBeenCalledOnce();

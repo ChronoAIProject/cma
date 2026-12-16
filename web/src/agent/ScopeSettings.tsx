@@ -23,7 +23,10 @@ type ScopeDraft = {
 
 function applyDraft(granted: readonly string[], draft: ScopeDraft | undefined) {
   if (!draft) return granted;
-  return scopes([...granted.filter((service) => !draft.removed.includes(service)), ...draft.added]);
+  return [
+    ...granted.filter((service) => !draft.removed.includes(service)),
+    ...draft.added.filter((service) => !granted.includes(service)),
+  ];
 }
 
 export function useScopeSettings({
