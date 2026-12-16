@@ -5,9 +5,9 @@ import type {
   DeliverableResource,
   TaskAcceptance,
 } from '@cma/client';
-import { ApiError, DeliverableUnavailable, raceWithAbortSignal } from '@cma/client';
+import { ApiError, DeliverableUnavailable } from '@cma/client';
 import { useAgentDetailRequest } from '../data/agentDetails/request';
-import { useCommand } from '../data/command';
+import { useResourceMutations } from '../data/resourceMutations';
 import { useIdentityUncertain } from '../auth/context';
 import { resourceScopeId } from '../data/sourceIdentity';
 import { useQuerySession } from '../data/queryIdentity';
@@ -84,6 +84,12 @@ interface ListAttempt {
   readonly session: AbortSignal | undefined;
 }
 
+interface PendingDelivery {
+  readonly kind: DeliveryAction['kind'];
+  readonly signal: AbortSignal;
+  readonly cancel: () => void;
+}
+
 function DeliveryRow({
   agentId,
   answerId,
@@ -103,6 +109,7 @@ function DeliveryRow({
 }) {
   const preview = useContext(DeliverablePreviewContext);
   const readDetail = useAgentDetailRequest(agentId);
+  const { operation, start } = useResourceMutations();
   const [override, setOverride] = useState<{
     readonly loaded: LoadedDeliveries;
     readonly item: AnswerDeliverable;
@@ -119,46 +126,43 @@ function DeliveryRow({
   const [hadConfirmation, setHadConfirmation] = useState(false);
   if (current && hadConfirmation !== canConfirm) setHadConfirmation(canConfirm);
 
-  const committed = useRef<{ attempt: ListAttempt; signal: AbortSignal }>(undefined);
-  const confirmation = useRef<{ taskId: string; signal: AbortSignal }>(undefined);
-  const active = useRef<AbortSignal>(undefined);
+  const committed = useRef<ListAttempt>(undefined);
+  const committedTask = useRef<string>(undefined);
+  const active = useRef<PendingDelivery>(undefined);
   useLayoutEffect(() => {
-    if (!current) return;
-    const controller = new AbortController();
-    const session = current.session;
-    const signal = session ? AbortSignal.any([session, controller.signal]) : controller.signal;
-    committed.current = { attempt: current, signal };
+    committed.current = current;
     return () => {
-      controller.abort();
       committed.current = undefined;
+      active.current?.cancel();
     };
   }, [current]);
   useLayoutEffect(() => {
-    if (!taskId) return;
-    const controller = new AbortController();
-    confirmation.current = { taskId, signal: controller.signal };
+    committedTask.current = taskId;
     return () => {
-      controller.abort();
-      confirmation.current = undefined;
+      committedTask.current = undefined;
+      if (active.current?.kind === 'confirm') active.current.cancel();
     };
   }, [taskId]);
 
-  const command = useCommand({
-    send: async (
-      {
-        action,
-        access,
-        signal: proof,
-      }: {
-        action: DeliveryAction;
-        access: AnswerDeliveryAccess;
-        signal: AbortSignal;
-        attempt: ListAttempt;
-      },
-      { signal: commandSignal },
-    ) => {
-      const signal = AbortSignal.any([proof, commandSignal]);
-      signal.throwIfAborted();
+  const operationPrefix = `${resourceScopeId(current)}:`;
+  const acting = operation?.startsWith(operationPrefix) === true;
+  const pendingLabel = operation === `${operationPrefix}download` ? 'Downloading…' : 'Verifying…';
+  const canRetry = item.status !== 'ready' || error !== undefined;
+  const currentAuthority = () => {
+    if (!access || !current || committed.current !== current || current.session?.aborted) return;
+    return access;
+  };
+  async function run(action: DeliveryAction) {
+    const access = currentAuthority();
+    if (
+      !access ||
+      (active.current !== undefined && !active.current.signal.aborted) ||
+      (action.kind === 'download' && !canDownload) ||
+      (action.kind === 'verify' && !canRetry) ||
+      (action.kind === 'confirm' && (!canConfirm || committedTask.current !== action.taskId))
+    )
+      return;
+    const command = start(`${operationPrefix}${action.kind}`, async (signal) => {
       if (action.kind === 'download') {
         const bytes = await readDetail('deliverable-download', signal, (signal) =>
           access.client.downloadAnswerDeliverable(agentId, answerId, item, { signal }),
@@ -168,46 +172,22 @@ function DeliveryRow({
         return;
       }
       if (action.kind === 'confirm') {
-        await raceWithAbortSignal(signal, () => {
-          const confirm = access.client.confirmTaskDelivery;
-          if (!confirm) throw new DOMException('Confirmation access changed.', 'AbortError');
-          return confirm.call(access.client, agentId, answerId, item.id, action.taskId, { signal });
-        });
+        const confirm = access.client.confirmTaskDelivery;
+        if (!confirm) throw new DOMException('Confirmation access changed.', 'AbortError');
+        await confirm.call(access.client, agentId, answerId, item.id, action.taskId, { signal });
         return;
       }
       const result = await readDetail('deliverable-verification', signal, (signal) =>
         access.client.readAnswerDeliverable(agentId, answerId, item.id, { signal, verify: true }),
       );
       return result.item;
-    },
-  });
-  const acting = command.isPending && command.input?.attempt === current;
-  const pendingLabel = command.input?.action.kind === 'download' ? 'Downloading…' : 'Verifying…';
-  const canRetry = item.status !== 'ready' || error !== undefined;
-  const currentAuthority = () => {
-    const authority = committed.current;
-    if (!access || !authority || authority.attempt !== current || authority.signal.aborted) return;
-    return { access, ...authority };
-  };
-  async function run(action: DeliveryAction) {
-    const admitted = currentAuthority();
-    if (
-      !admitted ||
-      (active.current !== undefined && !active.current.aborted) ||
-      (action.kind === 'download' && !canDownload) ||
-      (action.kind === 'verify' && !canRetry)
-    )
-      return;
-    let signal = admitted.signal;
-    if (action.kind === 'confirm') {
-      const task = confirmation.current;
-      if (!canConfirm || task?.taskId !== action.taskId || task.signal.aborted) return;
-      signal = AbortSignal.any([signal, task.signal]);
-    }
-    active.current = signal;
+    });
+    const { signal } = command;
+    const pending = { ...command, kind: action.kind };
+    active.current = pending;
     setOverride({ loaded, item });
     try {
-      const updated = await command.run({ action, ...admitted, signal });
+      const updated = await command.result;
       if (signal.aborted) return;
       if (updated) setOverride({ loaded, item: updated });
       if (action.kind === 'confirm') onTaskDeliveryConfirmed?.();
@@ -223,7 +203,7 @@ function DeliveryRow({
             action.kind === 'download' ? 'Download failed; retry' : 'Verification failed; retry',
         });
     } finally {
-      if (active.current === signal) active.current = undefined;
+      if (active.current === pending) active.current = undefined;
     }
   }
   return (
@@ -248,7 +228,7 @@ function DeliveryRow({
               const authority = currentAuthority();
               if (authority)
                 preview.open({
-                  access: authority.access,
+                  access: authority,
                   answerId,
                   item,
                   trigger: event.currentTarget,
