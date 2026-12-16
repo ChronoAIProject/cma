@@ -257,7 +257,7 @@ describe('admin spend controls', () => {
   it('does not expose spend configuration to an Operations reader without ConfigurePlatform', async () => {
     const { client } = setup();
     render(<Operations client={client} capabilities={['read_activity_log']} />);
-    await screen.findByRole('tab', { name: 'Activity' });
+    await screen.findByRole('region', { name: 'Operator activity' });
     expect(screen.queryByRole('tab', { name: 'Platform Settings' })).not.toBeInTheDocument();
     expect(screen.queryByText('Spend controls')).not.toBeInTheDocument();
     expect(client.admin.readSettings).not.toHaveBeenCalled();

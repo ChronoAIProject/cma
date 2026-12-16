@@ -45,17 +45,17 @@ for (const admin of [false, true]) {
     expect(attempts).toBe(2);
     await page.getByRole('button', { name: 'Usage time range' }).click();
     await page.getByRole('option', { name: 'Last 7 days', exact: true }).click();
-    await page.getByRole('button', { name: 'Apply usage filters' }).click();
+    await expect(page.getByRole('button', { name: 'Apply usage filters' })).toHaveCount(0);
     await expect(page.getByText('Showing Last 24 hours', { exact: true })).toBeVisible();
     await expect(page.getByText(/not last 7 days/)).toBeVisible();
     await page.getByRole('button', { name: 'Refresh usage', exact: true }).click();
     expect(attempts).toBe(2);
     expect(new URL(page.url()).searchParams.get('range')).toBe('7d');
     if (admin) {
-      await page.getByRole('button', { name: 'Owner: Everyone' }).click();
-      await expect(page.getByRole('menu', { name: 'Owner choices' })).toBeVisible();
+      await page.getByRole('button', { name: 'User: Everyone' }).click();
+      await expect(page.getByRole('menu', { name: 'User choices' })).toBeVisible();
       await expect(
-        page.getByRole('status').filter({ hasText: /^Loading owner choices…$/ }),
+        page.getByRole('status').filter({ hasText: /^Loading user choices…$/ }),
       ).toBeVisible();
       await page.keyboard.press('Escape');
     } else {

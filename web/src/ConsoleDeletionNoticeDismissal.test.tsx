@@ -82,7 +82,7 @@ it.each([
   const notice = screen.getByRole('list', { name: 'Current notifications' });
   expect(notice).toHaveTextContent(
     receipt.remaining
-      ? 'Deleting 1 environment · 1 deletion needs attention'
+      ? '1 environment deletion unverified · 1 deletion needs attention'
       : '1 deletion needs attention',
   );
   await actor.click(within(notice).getByRole('button', { name: 'Deletion status' }));

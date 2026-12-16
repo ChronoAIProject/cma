@@ -7,8 +7,12 @@ export function InlineTargetReview({ target }: { readonly target: TriggerInlineT
     <>
       <dl>
         <div>
-          <dt>Image</dt>
-          <dd>{target.image?.id ?? 'System default image'}</dd>
+          <dt>{target.machine_included ? 'Computer' : 'Image'}</dt>
+          <dd>
+            {target.machine_included
+              ? 'Shared desktop'
+              : (target.image?.id ?? 'System default image')}
+          </dd>
         </div>
         {target.image?.version ? (
           <div>

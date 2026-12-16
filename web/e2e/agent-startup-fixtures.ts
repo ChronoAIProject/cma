@@ -229,6 +229,15 @@ export class LocalStartup {
         );
       }
       switch (url.pathname.replace(agent.id, 'agt_contract')) {
+        case '/api/v1/admin/sandboxes/overview':
+          return reply({
+            observed_at: localTime,
+            running: 12,
+            paused: 4,
+            transitioning: 1,
+            retiring: 2,
+            failed: 1,
+          });
         case '/api/v1/build-info':
           return reply({ version: '0.1.0', source_sha: 'b'.repeat(40) });
         case '/api/v1/admin/settings/runtime-switches':

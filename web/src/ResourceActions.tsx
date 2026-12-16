@@ -362,6 +362,13 @@ export function useResourceActions(
     authEpoch,
     authorized,
     requests: deletionRequests,
+    retiringSandboxIds: new Set(
+      navigation?.status === 'ready' && !navigation.refreshError
+        ? navigation.items.flatMap(({ sandbox }) =>
+            sandbox.status === 'retiring' ? [sandbox.id] : [],
+          )
+        : [],
+    ),
     isStopped,
     eligible: notice.eligible,
     disabled: noticeDisabled,

@@ -3,11 +3,13 @@ import { ApiError, type EffectiveConfigService, type EffectiveConfigSnapshot } f
 import { Button } from '../ui/Button';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Picker } from '../ui/Picker';
+import { IconRefreshOutline16 } from '../ui/icons';
 import type { OperatorClient } from './client';
 import { WebBuildEvidence } from './WebBuildEvidence';
 import { EffectiveConfigSnapshotView } from './EffectiveConfigSnapshotView';
 import { useEffectiveConfig } from '../data/operator';
 import './EffectiveConfig.css';
+import styles from './EffectiveConfig.module.css';
 
 const services = [
   { value: 'agent-manager', label: 'Agent Manager' },
@@ -64,23 +66,32 @@ export function EffectiveConfig({ client }: { readonly client: EffectiveConfigCl
   }
   const unavailable =
     result === undefined || result.kind === 'denied' || result.kind === 'unsupported';
+  // Preserve scroll position during a refresh without carrying rows across services or errors.
+  const snapshot = query.error === null && query.data?.service === service ? query.data : undefined;
 
   return (
-    <section className="operator-settings" aria-label="Effective configuration">
+    <section
+      className={`operator-settings ${styles.snapshot}`}
+      aria-label="Effective configuration"
+    >
       <h2>Effective configuration</h2>
       <p className="operator-notice">
         Read-only settings captured when a service instance started. Current runtime settings can
         differ. Sensitive values are masked.
       </p>
-      <div className="operator-actions">
-        <Picker
-          label="Configuration service"
-          value={service}
-          options={services}
-          onChange={setService}
-        />
+      <div className={styles.toolbar}>
+        <div className={styles.service}>
+          <span aria-hidden="true">Service</span>
+          <Picker
+            label="Configuration service"
+            value={service}
+            options={services}
+            onChange={setService}
+          />
+        </div>
         <Button
           variant="outline"
+          icon={<IconRefreshOutline16 />}
           aria-describedby={statusId}
           aria-disabled={unavailable || undefined}
           tabIndex={unavailable ? -1 : undefined}
@@ -100,8 +111,12 @@ export function EffectiveConfig({ client }: { readonly client: EffectiveConfigCl
       >
         {snapshotStatus(result, serviceLabel)}
       </AsyncStatus>
-      {result?.kind === 'ready' ? (
-        <EffectiveConfigSnapshotView snapshot={result.snapshot} serviceLabel={serviceLabel} />
+      {snapshot ? (
+        <EffectiveConfigSnapshotView
+          key={service}
+          snapshot={snapshot}
+          serviceLabel={serviceLabel}
+        />
       ) : null}
       <WebBuildEvidence />
     </section>

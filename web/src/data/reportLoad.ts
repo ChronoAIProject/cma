@@ -430,5 +430,6 @@ function observeReport<T>(
       notify(entry);
     },
     entry.background && entry.visibleSubscribers === 0 ? 0 : 3,
+    true,
   );
 }

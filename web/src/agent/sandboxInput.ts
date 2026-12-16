@@ -44,6 +44,7 @@ interface SandboxAvailability {
   readonly resourceAvailability: SandboxResourceAvailability;
   readonly verifyInput: (signal: AbortSignal) => Promise<SandboxInputAvailability>;
   readonly observeTerminal: ReturnType<typeof createPausedSendObservation>['observeTerminal'];
+  readonly refreshParent: () => void;
   readonly progressObservation?: {
     readonly sandbox: SandboxDetail;
     readonly stale: boolean;
@@ -231,6 +232,7 @@ export function useSandboxInput(
     inputAvailability: inputAvailabilityFor(value, staleReason, queueWhileStarting),
     resourceAvailability: resourceAvailabilityFor(value, staleReason),
     observeTerminal: attempt.observeTerminal,
+    refreshParent: () => parent.refresh('event'),
     verifyInput: async (signal) => {
       // The display observation can be a minute old. Admission always needs fresh proof.
       const value = needsScopedProof

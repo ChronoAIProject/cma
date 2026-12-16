@@ -79,7 +79,7 @@ function assertUniqueInventoryControlNames(table: HTMLElement) {
 }
 
 describe('Operations Sandboxes row control accessible names (#4922)', () => {
-  it('exposes unique Label-in-Name accessible names for repeated Copy, Details, Coverage, Runtime details, and Retire controls', async () => {
+  it('exposes unique Label-in-Name accessible names for repeated Copy, Details, Runtime details, and Retire controls', async () => {
     const client = operatorClient();
     const rows = buildInventoryRows();
     client.adminUsageMetrics.sandboxes.mockResolvedValue({
@@ -92,8 +92,9 @@ describe('Operations Sandboxes row control accessible names (#4922)', () => {
     const user = userEvent.setup();
     render(<Sandboxes client={client} canControl />);
 
-    const table = await screen.findByRole('table', { name: 'Sandboxes and allocated usage' });
-    await within(table).findByRole('button', { name: 'Retire Build Sandbox' });
+    const table = await screen.findByRole('table', { name: 'Sandbox inventory' });
+    await within(table).findByRole('button', { name: 'Details for Build Sandbox' });
+    expect(within(table).queryByRole('button', { name: /Retire/ })).toBeNull();
 
     const expectedIdentities = [
       'Research Sandbox (1111aaaa)',
@@ -103,75 +104,43 @@ describe('Operations Sandboxes row control accessible names (#4922)', () => {
     ];
 
     for (const identity of expectedIdentities) {
+      const expand = within(table).getByRole('button', { name: 'Details for ' + identity });
+      expect(expand).toHaveAttribute('aria-expanded', 'false');
+      await user.click(expand);
       expect(
-        within(table).getByRole('button', { name: `Copy Sandbox ID for ${identity}` }),
-      ).toBeInTheDocument();
-      const retire = within(table).getByRole('button', { name: `Retire ${identity}` });
-      expect(retire).toHaveTextContent('Retire');
-      const runtime = within(table).getByRole('button', {
-        name: `Runtime details for ${identity}`,
-      });
-      expect(runtime).toHaveTextContent('Runtime details');
+        within(table).getByRole('button', { name: 'Details for ' + identity }),
+      ).toHaveAttribute('aria-expanded', 'true');
+      const card = within(
+        await screen.findByRole('dialog', { name: 'Sandbox details for ' + identity }),
+      );
+      for (const label of ['Sandbox ID', 'Owner ID', 'runtime image']) {
+        expect(
+          card.getByRole('button', { name: 'Copy ' + label + ' for ' + identity }),
+        ).toBeInTheDocument();
+      }
+      expect(card.getByRole('button', { name: 'Retire ' + identity })).toHaveTextContent('Retire');
+      expect(
+        card.getByRole('button', { name: 'Runtime details for ' + identity }),
+      ).toHaveTextContent('Runtime details');
+      expect(card.queryByText(/Coverage verified|Missing intervals/)).not.toBeInTheDocument();
+      await user.keyboard('{Escape}');
+      expect(expand).toHaveAttribute('aria-expanded', 'false');
     }
 
-    const detailsSummaries = [...table.querySelectorAll('.usage-inventory-meta > summary')];
-    expect(detailsSummaries.map((el) => el.textContent?.trim())).toEqual([
-      'Details · 1 Agent',
-      'Details · 1 Agent',
-      'Details · 1 Agent',
-      'Details · 2 Agents',
-    ]);
-    expect(detailsSummaries.map((el) => el.getAttribute('aria-label'))).toEqual([
-      'Details · 1 Agent for Research Sandbox (1111aaaa)',
-      'Details · 1 Agent for Research Sandbox (2222bbbb)',
-      'Details · 1 Agent for Build Sandbox',
-      'Details · 2 Agents for Unnamed Sandbox (4444dddd)',
-    ]);
-
-    const coverageSummaries = [...table.querySelectorAll('.usage-allocation-coverage summary')];
-    expect(coverageSummaries.map((el) => el.textContent?.trim())).toEqual([
-      'Missing intervals confirmed',
-      'Missing intervals confirmed',
-      'Coverage unverified',
-      'Coverage verified',
-    ]);
-    expect(coverageSummaries.map((el) => el.getAttribute('aria-label'))).toEqual([
-      'Missing intervals confirmed for Research Sandbox (1111aaaa)',
-      'Missing intervals confirmed for Research Sandbox (2222bbbb)',
-      'Coverage unverified for Build Sandbox',
-      'Coverage verified for Unnamed Sandbox (4444dddd)',
-    ]);
-
-    // Expanding Details on both colliding rows keeps Copy Owner ID and Copy runtime image unique too.
-    await user.click(detailsSummaries[0]!);
-    await user.click(detailsSummaries[1]!);
-    expect(
-      within(table).getByRole('button', {
-        name: 'Copy Owner ID for Research Sandbox (1111aaaa)',
-      }),
-    ).toBeInTheDocument();
-    expect(
-      within(table).getByRole('button', {
-        name: 'Copy Owner ID for Research Sandbox (2222bbbb)',
-      }),
-    ).toBeInTheDocument();
-    expect(
-      within(table).getByRole('button', {
-        name: 'Copy runtime image for Research Sandbox (1111aaaa)',
-      }),
-    ).toBeInTheDocument();
-    expect(
-      within(table).getByRole('button', {
-        name: 'Copy runtime image for Research Sandbox (2222bbbb)',
-      }),
-    ).toBeInTheDocument();
+    for (const [index, identity] of expectedIdentities.entries()) {
+      const row = within(table).getByRole('button', { name: identity }).closest('tr')!;
+      expect(within(row).getAllByRole('cell')[3]).toHaveTextContent(
+        index === 3 ? '2 Agents' : '1 Agent',
+      );
+    }
 
     assertUniqueInventoryControlNames(table);
+    await user.click(
+      within(table).getByRole('button', { name: 'Details for Research Sandbox (2222bbbb)' }),
+    );
 
     // Activating Retire for the second colliding Sandbox opens confirmation for its exact ID.
-    await user.click(
-      within(table).getByRole('button', { name: 'Retire Research Sandbox (2222bbbb)' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'Retire Research Sandbox (2222bbbb)' }));
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('sbx_00000000000000002222bbbb');
     await user.click(within(dialog).getByRole('button', { name: 'Cancel' }));
@@ -209,8 +178,11 @@ describe('Operations Sandboxes row control accessible names (#4922)', () => {
 
     const user = userEvent.setup();
     render(<Sandboxes client={client} canControl />);
-    const table = await screen.findByRole('table', { name: 'Sandboxes and allocated usage' });
-    await within(table).findByRole('button', { name: 'Retire Research Sandbox (1111aaaa)' });
+    const table = await screen.findByRole('table', { name: 'Sandbox inventory' });
+    await user.click(
+      await within(table).findByRole('button', { name: 'Details for Research Sandbox (1111aaaa)' }),
+    );
+    await screen.findByRole('button', { name: 'Retire Research Sandbox (1111aaaa)' });
     assertUniqueInventoryControlNames(table);
 
     // Sort by Sandbox name ascending -> order reverses, identities remain deterministic & unique.
@@ -221,15 +193,25 @@ describe('Operations Sandboxes row control accessible names (#4922)', () => {
         expect.objectContaining({ sort: 'name', order: 'asc' }),
       ),
     );
-    await within(table).findByRole('button', { name: 'Retire Research Sandbox (2222bbbb)' });
+    await user.click(
+      await within(table).findByRole('button', { name: 'Details for Research Sandbox (2222bbbb)' }),
+    );
+    await screen.findByRole('button', { name: 'Retire Research Sandbox (2222bbbb)' });
     assertUniqueInventoryControlNames(table);
 
     // Pagination -> page 2 has its own colliding names disambiguated uniquely.
     await user.click(screen.getByRole('button', { name: 'Next usage page' }));
-    await within(table).findByRole('button', { name: 'Retire Shared Batch (5555eeee)' });
+    await user.click(
+      await within(table).findByRole('button', { name: 'Details for Shared Batch (5555eeee)' }),
+    );
+    await screen.findByRole('button', { name: 'Retire Shared Batch (5555eeee)' });
+    await user.click(
+      within(table).getByRole('button', { name: 'Details for Shared Batch (6666ffff)' }),
+    );
+    await screen.findByRole('button', { name: 'Retire Shared Batch (6666ffff)' });
     expect(
-      within(table).getByRole('button', { name: 'Retire Shared Batch (6666ffff)' }),
-    ).toBeInTheDocument();
+      screen.queryByRole('button', { name: 'Retire Shared Batch (5555eeee)' }),
+    ).not.toBeInTheDocument();
     assertUniqueInventoryControlNames(table);
 
     // Report refresh -> freshly loaded report preserves unique row-control names.
@@ -242,9 +224,14 @@ describe('Operations Sandboxes row control accessible names (#4922)', () => {
       ),
     );
     const refreshedTable = await screen.findByRole('table', {
-      name: 'Sandboxes and allocated usage',
+      name: 'Sandbox inventory',
     });
-    await within(refreshedTable).findByRole('button', {
+    await user.click(
+      await within(refreshedTable).findByRole('button', {
+        name: 'Details for Shared Batch (5555eeee)',
+      }),
+    );
+    await screen.findByRole('button', {
       name: 'Retire Shared Batch (5555eeee)',
     });
     expect(screen.getByText(/50 per page · page 2$/)).toBeVisible();

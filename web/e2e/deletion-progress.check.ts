@@ -398,10 +398,10 @@ for (const theme of ['light', 'dark']) {
           name: 'Application navigation',
           exact: true,
         });
-        const summary = sidebar.getByText('Cleaning up 3 sandboxes', { exact: true });
+        const summary = sidebar.getByText('2 deleting · 1 to check', { exact: true });
         await summary.focus();
         await page.keyboard.press('Enter');
-        const progress = sidebar.locator('details').filter({ hasText: 'Cleaning up 3 sandboxes' });
+        const progress = sidebar.locator('details').filter({ hasText: '2 deleting · 1 to check' });
         for (const name of names) {
           const label = progress.getByText(name, { exact: true });
           await expect(label).toBeVisible();
@@ -479,7 +479,7 @@ for (const theme of ['light', 'dark']) {
         await view.focus();
         await page.keyboard.press('Enter');
         await expect(
-          page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true }),
+          page.getByRole('dialog', { name: 'Sandbox deletion status', exact: true }),
         ).toBeVisible();
         expect(writes).toEqual([]);
         expect(fixture.writes).toEqual([]);

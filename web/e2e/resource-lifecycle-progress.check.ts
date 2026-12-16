@@ -114,6 +114,19 @@ for (const width of [1440, 390]) {
       );
       if (surface === 'sandbox')
         await page.getByRole('button', { name: 'View progress', exact: true }).click();
+      const activity = page.getByRole('button', { name: 'Activity details', exact: true });
+      if (surface === 'launch') {
+        const timeline = page.locator('.public-timeline');
+        await expect(timeline.getByText(/Elapsed: 3m/)).toBeVisible();
+        const position = await timeline.boundingBox();
+        await activity.click();
+        await expect(page.getByRole('dialog', { name: 'Sandbox progress' })).toBeVisible();
+        expect(await timeline.boundingBox()).toEqual(position);
+        await page.keyboard.press('Escape');
+        await expect(activity).toBeFocused();
+        expect(await timeline.boundingBox()).toEqual(position);
+        await activity.click();
+      }
       const progress = page.getByRole('region', { name: 'Sandbox progress' });
       await expect(progress).toBeVisible();
       await expect(progress.getByText(/Elapsed: 3m/)).toBeVisible();
@@ -163,6 +176,7 @@ for (const width of [1440, 390]) {
       await expect(progress.getByText('In progress', { exact: true })).toBeVisible();
       await expect(progress.getByText(/Status updates interrupted/)).toHaveCount(0);
       await page.reload();
+      if (surface === 'launch') await activity.click();
       await expect(progress).toBeVisible();
       await expect(progress.getByText(/Elapsed: 3m/)).toBeVisible();
       expect(boundary.writes).toEqual([]);

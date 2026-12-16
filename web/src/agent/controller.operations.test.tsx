@@ -1,5 +1,6 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createClient } from '@cma/client';
 import type { AgentLiveEvent, AgentTranscript } from '../api/types';
 import { readableClient } from '../test/agentController';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, AGENT_USAGE } from '../test/agent';
@@ -8,6 +9,67 @@ import { loadAgent, useAgentController } from './controller';
 afterEach(() => vi.useRealTimers());
 
 describe('Agent controller operations', () => {
+  it('replays an accepted AG-UI run from its tool cursor without a send error on EOF', async () => {
+    const frame = (type: string, cursor: number, fields = {}) =>
+      `id: ${cursor}\ndata: ${JSON.stringify({ type, threadId: 'agt_1', runId: '5', ...fields })}\n\n`;
+    const sse = (body: BodyInit) =>
+      new Response(body, { headers: { 'content-type': 'text/event-stream' } });
+    const fetch = vi.fn<typeof globalThis.fetch>(async (input, init) => {
+      if (init?.method === 'POST')
+        return sse(
+          frame('RUN_STARTED', 5) +
+            frame('TOOL_CALL_START', 6, { toolCallId: 'check', toolCallName: 'Check' }),
+        );
+      const resume = String(input).includes('starting_after=6');
+      return sse(
+        new ReadableStream({
+          start(controller) {
+            if (resume)
+              controller.enqueue(
+                new TextEncoder().encode(
+                  frame('TOOL_CALL_END', 7, { toolCallId: 'check' }) +
+                    frame('RUN_FINISHED', 8, { outcome: { type: 'complete' } }),
+                ),
+              );
+          },
+        }),
+      );
+    });
+    const { agui } = createClient({ fetch });
+    const client = readableClient({
+      runAgent: agui.run.bind(agui),
+      replayAgent: agui.replay.bind(agui),
+    });
+    const view = renderHook(() => useAgentController(client, 'agt_1'));
+    await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
+    const accepted = vi.fn();
+    await act(() => view.result.current.send('Check', accepted));
+    await waitFor(() =>
+      expect(view.result.current.state).toMatchObject({
+        conversation: { cursor: 8, activeRunId: undefined, turnOutcomes: { '5': 'completed' } },
+      }),
+    );
+    expect(accepted).toHaveBeenCalledExactlyOnceWith({ runId: '5' });
+    expect(fetch.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'POST', 'GET']);
+    expect(view.result.current.actionError).toBeUndefined();
+    view.unmount();
+  });
+
+  it('keeps unconfirmed AG-UI input recoverable on EOF before the first event', async () => {
+    const fetch = vi.fn(
+      async () => new Response('', { headers: { 'content-type': 'text/event-stream' } }),
+    );
+    const { agui } = createClient({ fetch });
+    const client = readableClient({ runAgent: agui.run.bind(agui) });
+    const view = renderHook(() => useAgentController(client, 'agt_1'));
+    await waitFor(() => expect(view.result.current.inputAvailability.allowed).toBe(true));
+    const accepted = vi.fn();
+    await act(() => view.result.current.send('Keep this draft', accepted));
+    expect(accepted).not.toHaveBeenCalled();
+    expect(view.result.current.actionError).toBeTruthy();
+    expect(fetch).toHaveBeenCalledOnce();
+    view.unmount();
+  });
   it.each(['live-fragment', 'committed-stream'] as const)(
     'reconciles a %s on snapshot-only progress without duplicating messages or regressing live state',
     async (messageMode) => {
@@ -112,6 +174,32 @@ describe('Agent controller operations', () => {
       unmount();
     },
   );
+  it('keeps an AG-UI Stop for a completed turn from interrupting its successor', async () => {
+    const interruptAgent = vi.fn();
+    let replay!: (event: AgentLiveEvent) => void;
+    const client = readableClient({
+      interruptAgent,
+      replayAgent: async (_id: string, options: { onEvent: typeof replay }) => {
+        replay = options.onEvent;
+      },
+    });
+    const { result } = renderHook(() => useAgentController(client, 'agt_1'));
+    await waitFor(() => expect(replay).toBeDefined());
+    const threadId = 'agt_1';
+    act(() => replay({ type: 'RUN_STARTED', threadId, runId: '5', cursor: 5 }));
+    expect(result.current.state).toMatchObject({ conversation: { activeRunId: '5' } });
+    const originalStop = result.current.interrupt;
+    act(() => {
+      replay({ type: 'RUN_FINISHED', threadId, runId: '5', cursor: 6 });
+      replay({ type: 'RUN_STARTED', threadId, runId: '7', cursor: 7 });
+    });
+    expect(result.current.state).toMatchObject({ conversation: { activeRunId: '7' } });
+    await act(originalStop);
+    expect(interruptAgent).not.toHaveBeenCalled();
+    await act(result.current.interrupt);
+    expect(interruptAgent).toHaveBeenCalledOnce();
+  });
+
   it('reports replay transport loss without inventing a failed Agent run', async () => {
     const replayAgent = vi.fn().mockRejectedValue(new Error('The stream disconnected.'));
     const client = readableClient({ replayAgent });

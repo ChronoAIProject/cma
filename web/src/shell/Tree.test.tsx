@@ -276,7 +276,13 @@ describe('Sandbox navigation tree', () => {
       });
       expect(screen.queryByRole('treeitem')).not.toBeInTheDocument();
       expect(screen.queryByText('Agent one')).not.toBeInTheDocument();
-      await userEvent.setup().click(screen.getByText('Cleaning up 1 sandbox'));
+      await userEvent
+        .setup()
+        .click(
+          screen.getByText(
+            status === 'retiring' ? 'Cleaning up 1 sandbox' : '1 deletion needs checking',
+          ),
+        );
       await userEvent.setup().click(screen.getByRole('button', { name: 'View status for Atlas' }));
       expect(
         screen.getByText(status === 'retiring' ? 'Deleting' : 'Deletion requested'),

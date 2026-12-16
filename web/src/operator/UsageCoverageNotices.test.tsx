@@ -1,4 +1,5 @@
 import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { renderWithQueryClient as render } from '../test/query';
 import { describe, expect, it } from 'vitest';
 import { reportFixture } from '../usage/metrics/fixtures.test-support';
@@ -31,6 +32,7 @@ describe('operations usage coverage notices', () => {
     });
 
     const { container } = render(<Sandboxes client={client} canControl={false} />);
+    await userEvent.click(await screen.findByRole('tab', { name: 'Resource usage' }));
 
     const notices = await screen.findByRole('list', { name: 'Usage report coverage notices' });
     const items = within(notices)

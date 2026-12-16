@@ -6,6 +6,9 @@ import { Picker } from '../../ui/Picker';
 import { AllocationChart } from './AllocationChart';
 import { UsageInventoryRow } from './UsageInventoryRow';
 import { Table, type TableColumn } from '../../ui/Table';
+import { Tab, TabList, TabPanel, Tabs } from '../../ui/Tabs';
+import { OpsSandboxTable } from './OpsSandboxTable';
+import styles from './OpsSandboxTable.module.css';
 import { useUsageSandboxPage } from '../../data/usageMembers';
 import {
   useUsageSandboxPagination,
@@ -37,7 +40,14 @@ export function MetricTable({
   onDetail,
   onFailure,
   actions,
+  operations,
 }: {
+  readonly operations?: {
+    view: 'sandboxes' | 'resources';
+    setView: (view: 'sandboxes' | 'resources') => void;
+    resourceDetails: ReactNode;
+    selectOwner?: (owner: string) => void;
+  };
   readonly api: MetricsClient;
   readonly reportId: string;
   readonly reportCoverage?: AllocationCoverageEvidence;
@@ -55,14 +65,22 @@ export function MetricTable({
   readonly onSort: (sort: UsageMetricSort) => void;
   readonly onDetail: (row: UsageMetricRow, trigger?: HTMLElement | null) => void;
   readonly onFailure: (failure: MetricsFailure) => void;
-  readonly actions?: (row: UsageMetricRow, identity?: string, disabled?: boolean) => ReactNode;
+  readonly actions?: (
+    row: UsageMetricRow,
+    identity?: string,
+    disabled?: boolean,
+    close?: () => void,
+  ) => ReactNode;
 }) {
   const inventoryRef = useRef<HTMLElement>(null);
   const sortPickerId = useId();
   const restoredSortPicker = useRef<HTMLElement | null>(null);
   const [headerClipped, setHeaderClipped] = useState(false);
+  const inventoryView = operations?.view;
   useLayoutEffect(() => {
-    const header = inventoryRef.current?.querySelector('.usage-inventory-table thead');
+    const header = inventoryRef.current?.querySelector(
+      inventoryView ? `.${styles.inventory} thead` : '.usage-inventory-table thead',
+    );
     if (!header) return;
     const update = () => {
       const clipped =
@@ -81,7 +99,7 @@ export function MetricTable({
     const observer = new ResizeObserver(update);
     observer.observe(header);
     return () => observer.disconnect();
-  }, [sortPickerId]);
+  }, [sortPickerId, inventoryView]);
   const [visibility, setVisibility] = useState({
     reportId,
     active,
@@ -167,69 +185,109 @@ export function MetricTable({
         ]
       : []),
   ];
+  const chart = (
+    <AllocationChart
+      page={page}
+      admin={admin}
+      api={api}
+      reportId={records.retaining && page ? page.report_id : reportId}
+      reportCoverage={reportCoverage}
+      active={active && !records.retaining}
+      metric={allocationMetric}
+      onMetricChange={onAllocationMetricChange}
+      onFailure={onFailure}
+    />
+  );
+  const sorting = (
+    <div className="usage-metric-actions">
+      <Picker
+        id={sortPickerId}
+        label="Sort usage inventory"
+        value={sort}
+        options={sortOptions}
+        onChange={onSort}
+      />
+      <Button
+        size="sm"
+        variant="outline"
+        aria-label={`Sort ${order === 'asc' ? 'descending' : 'ascending'}`}
+        onClick={() => onSort(sort)}
+      >
+        {order === 'asc' ? 'Ascending ↑' : 'Descending ↓'}
+      </Button>
+    </div>
+  );
   return (
     <section ref={inventoryRef} className="usage-inventory" aria-label="Usage inventory">
-      <AllocationChart
-        page={page}
-        admin={admin}
-        api={api}
-        reportId={records.retaining && page ? page.report_id : reportId}
-        reportCoverage={reportCoverage}
-        active={active && !records.retaining}
-        metric={allocationMetric}
-        onMetricChange={onAllocationMetricChange}
-        onFailure={onFailure}
-      />
-      <div className="usage-section-heading">
-        <div>
-          <h3>Sandboxes</h3>
-          <p>Allocated resource-hours for the report period</p>
-        </div>
-        <div className="usage-metric-actions">
-          <Picker
-            id={sortPickerId}
-            label="Sort usage inventory"
-            value={sort}
-            options={sortOptions}
-            onChange={onSort}
-          />
-          <Button
-            size="sm"
-            variant="outline"
-            aria-label={`Sort ${order === 'asc' ? 'descending' : 'ascending'}`}
-            onClick={() => onSort(sort)}
-          >
-            {order === 'asc' ? 'Ascending ↑' : 'Descending ↓'}
-          </Button>
-        </div>
-      </div>
-      <MetricsNotice failure={records.error} onRetry={records.retry} />
-      <Table
-        label={measured ? 'Sandboxes and measured usage' : 'Sandboxes and allocated usage'}
-        columns={columns}
-        placement="usage-inventory-table"
-        loading={loading || records.revalidating}
-        loadingLabel={page ? 'Refreshing records' : 'Loading usage page'}
-        empty={page ? 'No Sandboxes match this selection.' : undefined}
-      >
-        {page?.items.map((row) => {
-          const disambiguator = disambiguators?.get(row.sandbox_id);
-          return (
-            <UsageInventoryRow
-              key={row.sandbox_id}
-              row={row}
-              identity={sandboxRowIdentity(row, disambiguator)}
-              disambiguated={disambiguator !== undefined}
-              admin={admin}
-              measured={measured}
-              reportStale={rowStale}
-              detailDisabled={records.retaining || records.revalidating}
+      {operations ? (
+        <Tabs selected={operations.view} onSelect={operations.setView}>
+          <div className={styles.toolbar}>
+            <TabList className={styles.views!} label="Usage views">
+              <Tab id="sandboxes">Sandboxes</Tab>
+              <Tab id="resources">Resource usage</Tab>
+            </TabList>
+            {sorting}
+          </div>
+          <MetricsNotice failure={records.error} onRetry={records.retry} />
+          <TabPanel id="sandboxes" className={styles.panel}>
+            <OpsSandboxTable
+              items={page?.items}
+              headerClipped={headerClipped}
+              sort={sort}
+              order={order}
+              onSort={onSort}
+              selectOwner={operations.selectOwner}
+              loading={loading || records.revalidating}
+              stale={rowStale}
+              disabled={records.retaining || records.revalidating}
               onDetail={onDetail}
               actions={actions}
             />
-          );
-        })}
-      </Table>
+          </TabPanel>
+          <TabPanel id="resources" className={styles.panel}>
+            {operations.resourceDetails}
+            {chart}
+          </TabPanel>
+        </Tabs>
+      ) : (
+        <>
+          {chart}
+          <div className="usage-section-heading">
+            <div>
+              <h3>Sandboxes</h3>
+              <p>Allocated resource-hours for the report period</p>
+            </div>
+            {sorting}
+          </div>
+          <MetricsNotice failure={records.error} onRetry={records.retry} />
+          <Table
+            label={measured ? 'Sandboxes and measured usage' : 'Sandboxes and allocated usage'}
+            columns={columns}
+            placement="usage-inventory-table"
+            loading={loading || records.revalidating}
+            loadingLabel={page ? 'Refreshing records' : 'Loading usage page'}
+            empty={page ? 'No Sandboxes match this selection.' : undefined}
+          >
+            {page?.items.map((row) => {
+              const disambiguator = disambiguators?.get(row.sandbox_id);
+              return (
+                <UsageInventoryRow
+                  key={row.sandbox_id}
+                  row={row}
+                  identity={sandboxRowIdentity(row, disambiguator)}
+                  disambiguated={disambiguator !== undefined}
+                  admin={admin}
+                  measured={measured}
+                  reportStale={rowStale}
+                  detailDisabled={records.retaining || records.revalidating}
+                  onDetail={onDetail}
+                  actions={actions}
+                />
+              );
+            })}
+          </Table>
+        </>
+      )}
       <div className="usage-metric-actions">
         <span>
           {page ? `${sandboxCount(page.total_count)} · ` : ''}50 per page · page {records.page}

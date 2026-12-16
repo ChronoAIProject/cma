@@ -271,6 +271,8 @@ describe('Agent navigation during environment updates', () => {
       expect(screen.queryByRole('treeitem')).not.toBeInTheDocument();
       expect(screen.queryByRole('group', { name: 'Needs attention' })).not.toBeInTheDocument();
       if (state === 'retired') expect(screen.queryByText(/Cleaning up/)).not.toBeInTheDocument();
+      else if (state === 'accepted')
+        expect(screen.getByText('1 deletion needs checking')).toBeInTheDocument();
       else expect(screen.getByText(/Cleaning up/)).toBeInTheDocument();
     },
   );

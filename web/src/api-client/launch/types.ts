@@ -197,6 +197,7 @@ export const triggerPreview = object({
   trust: object({ disclosures: array(triggerTrustDisclosure) }),
   technical: object({
     provider: enumeration('codex'),
+    machine_included: optional(boolean),
     model: optional(text),
     effort: thinkingEffort,
     size: object({ cpu_millis: integer, memory_mib: integer }),

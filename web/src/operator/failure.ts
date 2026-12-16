@@ -27,7 +27,13 @@ export function operatorFailure(error: unknown): OperatorFailure {
       marketplace_disabled: 'The marketplace is disabled. The current default is retained.',
     };
     return {
-      message: messages[error.code ?? ''] ?? error.message,
+      message:
+        messages[error.code ?? ''] ??
+        (error.status === 403
+          ? 'This account does not have permission for this operation.'
+          : error.status === 401
+            ? 'Sign in again to continue.'
+            : error.message),
       code: error.code,
       requestId: error.requestId,
       field: error.path ?? error.field,

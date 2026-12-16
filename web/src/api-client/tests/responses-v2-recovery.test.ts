@@ -184,6 +184,33 @@ describe('Responses v2 admitted stream recovery', () => {
     expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(events());
   });
 
+  it('replays from the last acknowledged frame when EOF splits a UTF-8 character', async () => {
+    const t = harness();
+    const frames = events();
+    const bytes = new TextEncoder().encode(wire(frames));
+    const split = bytes.findIndex((byte) => byte >= 0x80);
+    expect(split).toBeGreaterThan(0);
+    t.fetch
+      .mockResolvedValueOnce(sse(bytes.slice(0, split + 1)))
+      .mockResolvedValueOnce(sse(wire(frames.slice(4))));
+    await expect(t.client.responsesV2.create(request, { onEvent: t.onEvent })).resolves.toEqual(
+      completed,
+    );
+    expect(methods(t.fetch)).toEqual(['POST', 'GET']);
+    expect(String(t.fetch.mock.calls[1]![0])).toContain(`/${responseId}/events?starting_after=3`);
+    expect(t.onEvent.mock.calls.map(([event]) => event)).toEqual(frames);
+  });
+
+  it('rejects a malformed UTF-8 byte before EOF without replaying it', async () => {
+    const t = harness();
+    t.fetch.mockResolvedValueOnce(sse(new Uint8Array([0xff])));
+    await expect(
+      t.client.responsesV2.create(request, { onEvent: t.onEvent }),
+    ).rejects.toBeInstanceOf(ProtocolError);
+    expect(methods(t.fetch)).toEqual(['POST']);
+    expect(t.onEvent).not.toHaveBeenCalled();
+  });
+
   it('checks the terminal response after an empty replay', async () => {
     const t = harness();
     t.fetch

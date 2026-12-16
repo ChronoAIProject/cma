@@ -1,3 +1,4 @@
+import styles from './Preparation.module.css';
 import { useBootstrapRead } from '../data/bootstrapRead';
 import { usePublicAdmissionMutation } from '../data/triggers/publicAdmission';
 import {
@@ -9,6 +10,7 @@ import {
   type LaunchRepeatChoice,
   type TriggerPreview,
 } from '@cma/client';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Presence } from '../ui/Presence';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAuth } from '../auth/context';
@@ -44,13 +46,21 @@ import {
   type BrowserIntent,
 } from './intent';
 import { Landing } from './Landing';
-import { Progress } from './Progress';
+import { PreparationHeading, Progress } from './Progress';
+import { stepNames } from '../vocabulary/steps';
 import { PublicRetryButton } from './PublicRetryButton';
 import { RepeatChoice } from './RepeatChoice';
 import './Public.css';
 import { RouteLoading } from '../routing/RouteBoundary';
 
 export type PublicRoute = Extract<AppRoute, { kind: 'public_trigger' | 'launch' }>;
+
+type Admission = {
+  readonly owner: string;
+  readonly launchId: string;
+  readonly publicId: string;
+  readonly preview: TriggerPreview;
+};
 
 export function PublicJourney({
   client,
@@ -63,23 +73,40 @@ export function PublicJourney({
 }) {
   const lockup = pixelBrand.lockup[useBrandTheme()];
   const auth = useAuth();
+  const [admission, setAdmission] = useState<Admission>();
   return (
-    <div className="public-frame">
-      <div className="public-axis">
+    <div className={`public-frame ${styles.frame}`}>
+      <div className={`public-axis ${styles.axis}`}>
         <header>
-          <a className="public-brand" href="/" aria-label="CMA">
-            <img src={lockup} alt="CMA" />
+          <a className={`public-brand ${styles.brand}`} href="/" aria-label="CMA">
+            <img
+              src={lockup}
+              alt="CMA"
+              width={pixelBrand.lockup.width}
+              height={pixelBrand.lockup.height}
+            />
           </a>
         </header>
         <main>
           {route.kind === 'public_trigger' ? (
-            <Entry key={routePath(route)} client={client} route={route} onNavigate={onNavigate} />
+            <Entry
+              key={routePath(route)}
+              client={client}
+              route={route}
+              onNavigate={onNavigate}
+              onAdmitted={setAdmission}
+            />
           ) : auth.state.status === 'authenticated' ? (
             <Progress
               key={route.launchId}
               client={client}
               id={route.launchId}
               owner={auth.state.user.id}
+              entry={
+                admission?.launchId === route.launchId && admission.owner === auth.state.user.id
+                  ? admission
+                  : undefined
+              }
               onNavigate={onNavigate}
             />
           ) : auth.state.status === 'anonymous' ? (
@@ -99,10 +126,12 @@ function Entry({
   client,
   route,
   onNavigate,
+  onAdmitted,
 }: {
   readonly client: PublicClient;
   readonly route: Extract<PublicRoute, { kind: 'public_trigger' }>;
   readonly onNavigate: AppRouter['navigate'];
+  readonly onAdmitted: (admission: Admission) => void;
 }) {
   const { state, signIn } = useAuth();
   const [preview, setPreview] = useState<TriggerPreview>();
@@ -141,7 +170,7 @@ function Entry({
     variables: pending,
     mutateAsync: runSubmission,
   } = usePublicAdmissionMutation();
-  const [automatic, setAutomatic] = useState(false);
+  const [entryState, setEntryState] = useState<'checking' | 'manual' | 'accepted'>('checking');
   const entryRequest = useRef<ReturnType<PublicClient['requests']['entryIntent']> | undefined>(
     undefined,
   );
@@ -154,7 +183,9 @@ function Entry({
   const recoveryBlocked = conflict !== undefined || (owner !== undefined && blockedOwner === owner);
   const credentialReturnTo = routePath(route);
   const allowed =
-    state.status === 'authenticated' && state.user.capabilities.includes('launch_triggers');
+    state.status === 'authenticated' &&
+    (state.user.capabilities.includes('launch_triggers') ||
+      state.user.capabilities.includes('create_sandbox'));
   const attempted = useRef(new Set<string>());
   const submission = useRef<AbortController | undefined>(undefined);
   const busy =
@@ -181,6 +212,8 @@ function Entry({
         const result = await admit(client, selected, subject);
         if (signal.aborted) return;
         forgetIntent(selected.id);
+        if (preview !== undefined && selected.publicId === result.public_id)
+          onAdmitted({ owner, launchId: result.id, publicId: result.public_id, preview });
         onNavigate({ kind: 'launch', launchId: result.id }, { replace: true });
       } catch (cause) {
         if (signal.aborted) return;
@@ -230,6 +263,8 @@ function Entry({
         }
         if (repeat !== undefined) {
           forgetIntent(selected.id);
+          setEntryState('manual');
+          setIntent(undefined);
           setExisting(repeat);
         } else {
           setError(refusalSentence(cause, isUnsettledCommand(cause)));
@@ -252,13 +287,14 @@ function Entry({
             if (isSettledQuotaRefusal(cause)) {
               // The original entry gesture cannot start another request after a settled refusal.
               entryApplied.current = true;
+              setEntryState('manual');
               setIntent(undefined);
             }
           }
         }
       }
     },
-    [client, onNavigate, storageFailure],
+    [client, onAdmitted, onNavigate, preview, storageFailure],
   );
   const submit = useCallback(
     async (selected: BrowserIntent) => {
@@ -299,6 +335,7 @@ function Entry({
     if (
       preview?.availability !== 'published' ||
       preview.always_review !== false ||
+      entryState !== 'checking' ||
       intent !== undefined
     )
       return;
@@ -306,34 +343,48 @@ function Entry({
     entryRequest.current ??= client.requests.entryIntent(route.publicId);
     void entryRequest.current.then(
       (entry) => {
-        if (
-          !live ||
-          entryApplied.current ||
-          !entry.accepted ||
-          entry.placement_id !== route.placementId
-        )
+        if (!live || entryApplied.current) return;
+        if (!entry.accepted || entry.placement_id !== route.placementId) {
+          setEntryState('manual');
           return;
+        }
         entryApplied.current = true;
         try {
           const selected = createIntent(route);
-          setAutomatic(true);
+          setEntryState('accepted');
           setIntent(selected);
         } catch (cause) {
+          setEntryState('manual');
           storageFailure(cause);
         }
       },
-      () => undefined,
+      () => {
+        if (live) setEntryState('manual');
+      },
     );
     return () => {
       live = false;
     };
-  }, [client, intent, preview?.always_review, preview?.availability, route, storageFailure]);
+  }, [
+    client,
+    entryState,
+    intent,
+    preview?.always_review,
+    preview?.availability,
+    route,
+    storageFailure,
+  ]);
   useEffect(() => {
-    if (!automatic || intent === undefined || state.status !== 'anonymous' || signingIn.current)
+    if (
+      entryState !== 'accepted' ||
+      intent === undefined ||
+      state.status !== 'anonymous' ||
+      signingIn.current
+    )
       return;
     signingIn.current = true;
-    void signIn(intent.path);
-  }, [automatic, intent, signIn, state.status]);
+    void signIn(intent.path).catch((cause) => setError(refusalSentence(cause)));
+  }, [entryState, intent, signIn, state.status]);
   useEffect(() => {
     if (
       preview?.availability !== 'published' ||
@@ -402,6 +453,16 @@ function Entry({
       void submit(selected);
     }
   };
+  const preparing =
+    preview?.availability === 'published' &&
+    preview.always_review === false &&
+    error === undefined &&
+    !needsSignIn &&
+    (state.status === 'checking' || state.status === 'anonymous' || allowed) &&
+    (intent === undefined
+      ? entryState === 'checking'
+      : (intent.owner === undefined || intent.owner === owner) &&
+        (entryState === 'accepted' || state.status !== 'anonymous'));
   return (
     <>
       {preview === undefined ? (
@@ -410,19 +471,18 @@ function Entry({
         ) : (
           <h1>{publicCopy.pageUnavailable}</h1>
         )
-      ) : automatic && error === undefined ? (
-        <>
-          <header className="public-heading">
-            <h1>{preview.title}</h1>
-          </header>
-          <RouteLoading
-            label={
+      ) : preparing ? (
+        <AsyncStatus as="section" className={styles.preparation} live="polite">
+          <PreparationHeading
+            title={
               state.status === 'anonymous' || state.status === 'checking'
-                ? 'Signing you in'
-                : 'Preparing your agent'
+                ? stepNames.signing_in
+                : publicCopy.title
             }
+            reserveSubtitle
+            subtitle={state.status === 'authenticated' ? publicCopy.automatic : undefined}
           />
-        </>
+        </AsyncStatus>
       ) : (
         <Landing
           preview={preview}

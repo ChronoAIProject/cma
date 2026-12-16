@@ -267,7 +267,7 @@ export function registerComputerSkillsRedesignCases() {
       await expect(retry).toBeEnabled();
       await expect(modal.getByText('No matching Ornn skills.')).toHaveCount(0);
       await expect(version).toContainText('1.1');
-      await modal.locator('.agent-skills__catalog-failure').scrollIntoViewIfNeeded();
+      await retry.scrollIntoViewIfNeeded();
       await capture(page, info, '20-skills', theme);
       failure = undefined;
       await retry.click();

@@ -96,10 +96,12 @@ it('removes an accepted deletion from active navigation before cleanup and keeps
   expect(screen.queryByRole('treeitem', { name: /Atlas/ })).not.toBeInTheDocument();
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   await actor.click(
-    screen.getAllByText('Cleaning up 1 sandbox').find((element) => !element.closest('[hidden]'))!,
+    screen
+      .getAllByText('1 deletion needs checking')
+      .find((element) => !element.closest('[hidden]'))!,
   );
   await actor.click(screen.getByRole('button', { name: 'View status for Atlas' }));
-  expect(screen.getByRole('dialog', { name: 'Deleting Sandbox' })).toBeInTheDocument();
+  expect(screen.getByRole('dialog', { name: 'Sandbox deletion status' })).toBeInTheDocument();
   expect(deleteSandbox).toHaveBeenCalledTimes(1);
 });
 

@@ -1,0 +1,55 @@
+form.filters[data-admin='true'][data-dropdowns='true'] {
+  grid-template-columns: minmax(0, 1.4fr) repeat(4, minmax(0, 1fr)) auto;
+  background: transparent;
+  padding: 0;
+  border: 0;
+}
+.additional {
+  display: contents;
+}
+.toggle {
+  display: none;
+}
+form.filters[data-range='custom'] > label:nth-last-of-type(-n + 2) {
+  grid-column: span 2;
+}
+@container (max-width: 959px) {
+  form.filters[data-admin='true'][data-dropdowns='true'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) auto auto;
+    gap: 8px;
+  }
+  .toggle {
+    display: flex;
+    align-self: center;
+    margin-top: 24px;
+  }
+  .additional {
+    display: none;
+  }
+  .additional[data-open='true'] {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+}
+@container (max-width: 719px) {
+  form.filters[data-admin='true'][data-dropdowns='true'] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .toggle {
+    margin: 0;
+    grid-column: 1;
+  }
+  .additional[data-open='true'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container (max-width: 300px) {
+  form.filters[data-range='custom'] > label:nth-last-of-type(-n + 2) {
+    grid-column: 1;
+  }
+  form.filters[data-admin='true'][data-dropdowns='true'] {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

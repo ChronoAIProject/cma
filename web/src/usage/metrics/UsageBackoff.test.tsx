@@ -80,19 +80,19 @@ it('shares a failed member read with discovery, including remounts and rapid ret
   const view = render(
     <FilterOptionPicker api={api} kind="owner" value="" onChange={() => {}} active />,
   );
-  fireEvent.click(screen.getByRole('button', { name: 'Owner: Everyone' }));
+  fireEvent.click(screen.getByRole('button', { name: 'User: Everyone' }));
   await act(async () => {});
-  expect(screen.getByText('Loading owner choices…')).toBeInTheDocument();
+  expect(screen.getByText('Loading user choices…')).toBeInTheDocument();
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(api.options).not.toHaveBeenCalled();
-  fireEvent.change(screen.getByRole('textbox', { name: 'Search owner choices' }), {
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search user choices' }), {
     target: { value: 'Research' },
   });
   await act(async () => vi.advanceTimersByTimeAsync(500));
   expect(api.options).not.toHaveBeenCalled();
   api.options.mockRejectedValueOnce(new ApiError(503, 'Unavailable'));
   await act(async () => vi.advanceTimersByTimeAsync(deadline - Date.now() + 3000));
-  expect(screen.getByText('No matching owner choices.')).toBeInTheDocument();
+  expect(screen.getByText('No matching user choices.')).toBeInTheDocument();
   expect(api.options).toHaveBeenCalledTimes(2);
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   view.unmount();

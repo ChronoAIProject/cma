@@ -18,6 +18,7 @@ export default defineConfig({
     'account-export-pagination.check.ts',
     'account-quota.check.ts',
     'operations-usage.check.ts',
+    'operations-owner.check.ts',
     'binding-holds.check.ts',
     'usage-settings.check.ts',
     'usage-date-range.check.ts',

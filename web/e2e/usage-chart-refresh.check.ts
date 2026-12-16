@@ -79,7 +79,7 @@ for (const width of [390, 1440]) {
         await expect(toggle).toBeEnabled();
         if (start === 'option') {
           await expect(option).toBeFocused();
-          await option.press('Enter');
+          await option.press('Escape');
           await expect(picker).toBeFocused();
           await toggle.focus();
         } else await expect(toggle).toBeFocused();
@@ -100,7 +100,14 @@ for (const width of [390, 1440]) {
         if (!expanded) await toggle.press('Enter');
         await expect(picker).toBeVisible();
         await picker.click();
-        await expect(page.getByRole('option', { name: /Research Agent/ })).toBeVisible();
+        await expect(option).toBeVisible();
+        if (start === 'option') {
+          await option.press('Enter');
+          await expect.poll(() => reads).toBe(3);
+          await expect(toggle).toHaveAccessibleName('Agent: Research Agent');
+          await expect(toggle).toBeFocused();
+          expect(metrics.creates[2]?.input.filters?.agent_id).toBe(boundary.agent.id);
+        }
         expect(metrics.creates[1]?.input).toEqual(metrics.creates[0]?.input);
         expect(boundary.errors).toEqual([]);
         expect(boundary.unexpected).toEqual([]);
@@ -188,8 +195,9 @@ test('LOCAL fixed historical Home PVC disk chart keeps page two and focus throug
   await page.getByRole('option', { name: 'Custom (up to 30 days)', exact: true }).click();
   await form.getByLabel('Usage range from').fill('2026-11-25T00:00');
   await form.getByLabel('Usage range to').fill('2026-12-01T00:00');
-  await form.getByRole('button', { name: 'Apply usage filters' }).click();
+  await expect(form.getByRole('button', { name: 'Apply usage filters' })).toHaveCount(0);
   await expect.poll(() => historical.length).toBe(1);
+  await dialog.getByRole('tab', { name: 'Resource usage' }).click();
   await dialog.getByRole('button', { name: 'Home PVC disk', exact: true }).click();
   const chart = dialog.getByRole('region', { name: 'Home PVC disk chart', exact: true });
   await chart.getByText('View Home PVC disk chart data', { exact: true }).click();

@@ -354,7 +354,7 @@ export class AgentTransportJournal {
   }
 
   /** Reuse the pending exact intent. A different message cannot replace uncertainty. */
-  retain(input: string, answerContext?: AnswerContext): InputRecord {
+  retain(input: string, answerContext?: AnswerContext, afterTurnSequence?: number): InputRecord {
     if (this.interruption.read()?.receipt === null)
       throw new Error('Recover your pending interruption before sending another input.');
     const current = this.current();
@@ -364,6 +364,7 @@ export class AgentTransportJournal {
     if (previous?.state === 'pending') {
       if (
         previous.input !== input ||
+        previous.afterTurnSequence !== afterTurnSequence ||
         JSON.stringify(previous.answerContext) !== JSON.stringify(answerContext)
       )
         throw new Error('Recover your pending message before sending a different message.');
@@ -375,6 +376,7 @@ export class AgentTransportJournal {
       input,
       receipt: null,
       ...(answerContext === undefined ? {} : { answerContext }),
+      ...(afterTurnSequence === undefined ? {} : { afterTurnSequence }),
     };
     if (
       bindDraftCommand(this.identity.user, this.agent, input, intent.key, this.storage) ===

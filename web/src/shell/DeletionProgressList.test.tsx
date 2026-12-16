@@ -29,7 +29,7 @@ it('keeps accepted and retiring status truthful and each identifier action separ
       <ToastRegion />
     </>,
   );
-  await user.click(screen.getByText('Cleaning up 2 sandboxes'));
+  await user.click(screen.getByText('1 deleting · 1 to check'));
   const rows = screen.getAllByRole('listitem');
   expect(within(rows[0]!).getByText('Deletion requested')).toBeVisible();
   expect(within(rows[1]!).getByText('Deleting')).toBeVisible();
@@ -70,7 +70,7 @@ it.each(['denied', 'missing'] as const)(
         <ToastRegion />
       </>,
     );
-    fireEvent.click(screen.getByText('Cleaning up 2 sandboxes'));
+    fireEvent.click(screen.getByText('1 deleting · 1 to check'));
     fireEvent.click(
       screen.getByRole('button', { name: 'Copy support reference for Readable environment name' }),
     );
@@ -84,7 +84,7 @@ it.each(['denied', 'missing'] as const)(
 );
 
 it('uses the singular for one Sandbox being cleaned up', () => {
-  render(<DeletionProgressList sandboxes={sandboxes.slice(0, 1)} onViewStatus={vi.fn()} />);
+  render(<DeletionProgressList sandboxes={sandboxes.slice(1)} onViewStatus={vi.fn()} />);
   expect(screen.getByText('Cleaning up 1 sandbox')).toBeVisible();
 });
 
@@ -151,7 +151,7 @@ it.each([
         onViewStatus={onViewStatus}
       />,
     );
-    await user.click(screen.getByText('Cleaning up 1 sandbox'));
+    await user.click(screen.getByText('1 deletion needs checking'));
     expect(container.outerHTML).not.toContain(id);
     expect(container.outerHTML).not.toContain(rawError);
     expect(container.outerHTML).not.toContain(protocolName);
@@ -182,7 +182,7 @@ it.each(['success', 'failure'] as const)(
         <ToastRegion />
       </>,
     );
-    await user.click(screen.getByText('Cleaning up 1 sandbox'));
+    await user.click(screen.getByText('1 deletion needs checking'));
     const copy = screen.getByRole('button', {
       name: 'Copy support reference for Readable environment name',
     });
@@ -216,7 +216,7 @@ it.each(['a newer copy', 'access loss'] as const)(
       </QueryIdentityReady.Provider>
     );
     const view = render(content(true));
-    await user.click(screen.getByText('Cleaning up 1 sandbox'));
+    await user.click(screen.getByText('1 deletion needs checking'));
     const copy = screen.getByRole('button', {
       name: 'Copy support reference for Readable environment name',
     });

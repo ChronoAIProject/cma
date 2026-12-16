@@ -108,6 +108,7 @@ for (const theme of ['light', 'dark']) {
     await page.setViewportSize({ width: 1600, height: 900 });
     await page.goto('/usage');
     const dialog = page.getByRole('dialog', { name: 'Your usage' });
+    await dialog.getByRole('tab', { name: 'Resource usage' }).click();
     const chart = dialog.getByRole('region', { name: 'Allocation comparison chart' });
     await expect(chart.locator('.recharts-bar-rectangle')).toHaveCount(3);
     await expect(
@@ -137,6 +138,7 @@ for (const theme of ['light', 'dark']) {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/usage');
     const dialog = page.getByRole('dialog', { name: 'Your usage' });
+    await dialog.getByRole('tab', { name: 'Resource usage' }).click();
     const labels = ['CPU', 'Memory working set', 'Home PVC disk'];
     const cards = dialog.locator('section.usage-metric-card');
     const charts = dialog.getByRole('region', { name: 'Measured resource charts' });
@@ -191,6 +193,7 @@ test('LOCAL Usage hidden chart tooltip does not overflow after desktop-to-mobile
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('/usage');
   const dialog = page.getByRole('dialog', { name: 'Your usage' });
+  await dialog.getByRole('tab', { name: 'Resource usage' }).click();
   const allocationChart = dialog.getByRole('region', { name: 'Allocation comparison chart' });
   const cpuChart = dialog.getByRole('region', { name: 'CPU chart', exact: true });
   await expect(allocationChart.locator('.recharts-bar-rectangle').first()).toBeVisible();
@@ -250,6 +253,7 @@ test('LOCAL Operations Usage hidden chart tooltip does not overflow after deskto
   await page.setViewportSize({ width: 1600, height: 900 });
   await page.goto('/operations?tab=usage&range=7d');
 
+  await page.getByRole('tab', { name: 'Resource usage' }).click();
   const cpuChart = page.getByRole('region', { name: 'CPU chart', exact: true });
   const memoryChart = page.getByRole('region', { name: 'Memory working set chart', exact: true });
   await activateRightEdgeTooltip(page, cpuChart);
@@ -318,9 +322,9 @@ async function measureFilterLayout(scrollContainer: Locator) {
 
 for (const theme of ['light', 'dark'] as const) {
   for (const { width, height, columns } of [
-    { width: 375, height: 812, columns: 1 },
-    { width: 390, height: 844, columns: 1 },
-    { width: 1600, height: 900, columns: 4 },
+    { width: 375, height: 812, columns: 2 },
+    { width: 390, height: 844, columns: 2 },
+    { width: 1600, height: 900, columns: 5 },
   ]) {
     visibleScrollbarsTest(
       `LOCAL Usage filter form does not reflow after report completion at ${width}px in ${theme}`,
@@ -358,6 +362,7 @@ for (const theme of ['light', 'dark'] as const) {
 
         releaseReport();
         await expect(dialog.locator('.usage-metrics[data-usage-state="committed"]')).toBeVisible();
+        await dialog.getByRole('tab', { name: 'Resource usage' }).click();
         await expect(
           dialog
             .getByRole('region', { name: 'Allocation comparison chart' })
@@ -376,9 +381,9 @@ for (const theme of ['light', 'dark'] as const) {
         await expectReportFits(dialog);
 
         for (const [resizedWidth, resizedHeight, expectedColumns] of [
-          [320, 812, 1],
+          [320, 812, 2],
           [560, 812, 2],
-          [1440, 900, 4],
+          [1440, 900, 5],
         ] as const) {
           await page.setViewportSize({ width: resizedWidth, height: resizedHeight });
           await expect
@@ -428,7 +433,7 @@ visibleScrollbarsTest(
     await expect(page.getByText('Loading usage report…')).toBeVisible();
 
     const pending = await measureFilterLayout(scroll);
-    expect(pending.columnCount).toBe(1);
+    expect(pending.columnCount).toBe(2);
     expect(pending.containerOverflow).toBe(0);
     expect(pending.documentOverflow).toBe(0);
 
@@ -447,7 +452,7 @@ visibleScrollbarsTest(
     for (const [width, height, expectedColumns] of [
       [320, 812, 1],
       [560, 812, 2],
-      [1440, 900, 7],
+      [1440, 900, 6],
     ] as const) {
       await page.setViewportSize({ width, height });
       await expect

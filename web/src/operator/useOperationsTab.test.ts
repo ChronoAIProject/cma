@@ -3,6 +3,14 @@ import { afterEach, expect, it } from 'vitest';
 import { useOperationsTab } from './useOperationsTab';
 
 afterEach(() => window.history.replaceState(null, '', '/'));
+it('keeps audit-only navigation independent from legacy settings redirects', () => {
+  window.history.replaceState(null, '', '/operations?tab=effective_config&item=test#setting-test');
+  const entries = window.history.length;
+  const { result } = renderHook(() => useOperationsTab(true));
+  expect(result.current[0]).toBe('activity');
+  expect(window.location.search + window.location.hash).toBe('?tab=activity');
+  expect(window.history.length).toBe(entries);
+});
 it('normalizes the legacy Usage hint without discarding filters or adding history', () => {
   window.history.replaceState(null, '', '/operations?tab=usage&owner=owner-2&range=7d');
   const entries = window.history.length;
