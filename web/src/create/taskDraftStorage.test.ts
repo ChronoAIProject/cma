@@ -2,6 +2,7 @@ import { act, renderHook } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { useTaskDraft, taskDraftStorageKey, legacyTaskDraftStorageKey } from './taskDraft';
 import { emptyTaskDraft } from './taskDraftStorage';
+import { changeTemplateField, emptyTemplate } from './taskTemplateModel';
 
 const canonical = {
   version: 3,
@@ -15,6 +16,41 @@ afterEach(() => {
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   sessionStorage.clear();
+});
+
+it('keeps typed placeholder text through a template switch and reload', () => {
+  const template = changeTemplateField(emptyTemplate('research'), 'topic', '[topic]');
+  const draft = renderHook(() => useTaskDraft('owner'));
+  act(() => {
+    draft.result.current.selectTemplate('research');
+    draft.result.current.changeTemplate(template);
+    draft.result.current.clearTemplate();
+  });
+  draft.unmount();
+
+  const reopened = renderHook(() => useTaskDraft('owner'));
+  expect(reopened.result.current.templates).toEqual([template]);
+  act(() => {
+    reopened.result.current.selectTemplate('research');
+  });
+  expect(reopened.result.current.template).toEqual(template);
+});
+
+it.each([2, 3])('keeps placeholder text from a v%s draft record', (version) => {
+  const template = changeTemplateField(emptyTemplate('code', 2), 'behavior', '[does what]');
+  const key = version === 2 ? legacyTaskDraftStorageKey('owner') : taskDraftStorageKey('owner');
+  const record = version === 2 ? legacy : canonical;
+  sessionStorage.setItem(
+    key,
+    JSON.stringify({ ...record, revision: 'saved-template', templates: [template] }),
+  );
+
+  const draft = renderHook(() => useTaskDraft('owner'));
+  expect(draft.result.current.templates).toEqual([template]);
+  act(() => {
+    draft.result.current.selectTemplate('code');
+  });
+  expect(draft.result.current.template).toEqual(template);
 });
 
 it.each([

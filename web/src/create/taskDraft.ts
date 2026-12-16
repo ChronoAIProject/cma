@@ -256,12 +256,12 @@ export function useTaskDraft(
     selectTemplate: (id: TaskTemplateId) => {
       const draft = current.current;
       const retained = draft.template ? keepTaskTemplate(draft, draft.template) : draft;
+      const selected =
+        draft.template?.id === id
+          ? draft.template
+          : retained.templates?.find((template) => template.id === id);
       return switchDraft(
-        keepTaskTemplate(
-          retained,
-          retained.templates?.find((template) => template.id === id) ??
-            emptyTemplate(id, allowV2 ? 2 : 1),
-        ),
+        keepTaskTemplate(retained, selected ?? emptyTemplate(id, allowV2 ? 2 : 1)),
       );
     },
     changeTemplate: (template: TaskTemplate) => change(keepTaskTemplate(current.current, template)),

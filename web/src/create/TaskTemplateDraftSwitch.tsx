@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { Button } from '../ui/Button';
+import { Menu } from '../ui/Menu';
 import { Modal } from '../ui/Modal';
 import {
   compileTaskTemplate,
   editableTaskTemplate,
+  hasTaskTemplateContent,
   templateDefinition,
   type TaskTemplateId,
 } from './taskTemplateModel';
@@ -19,6 +21,7 @@ export function useTaskTemplateDraftSwitch(
   const [confirmation, setConfirmation] = useState<'partial' | 'replace'>();
   const [copy, setCopy] = useState<'copied' | 'failed'>();
   const [announcement, setAnnouncement] = useState('');
+  const [resumeOpen, setResumeOpen] = useState(false);
   const frame = useRef<number | undefined>(undefined);
   useEffect(
     () => () => {
@@ -61,7 +64,7 @@ export function useTaskTemplateDraftSwitch(
   const clear = () => {
     setCopy(undefined);
     const compiled = draft.template && compileTaskTemplate(editableTaskTemplate(draft.template));
-    const hasFields = draft.template && Object.values(draft.template.fields).some(Boolean);
+    const hasFields = draft.template && hasTaskTemplateContent(draft.template);
     if (compiled?.issue && hasFields) setConfirmation('partial');
     else if (!compiled?.issue && draft.text && draft.text !== compiled?.text)
       setConfirmation('replace');
@@ -98,6 +101,8 @@ export function useTaskTemplateDraftSwitch(
       ) : null}
     </>
   );
+  const retained = draft.template ? [] : (draft.templates ?? []);
+  const [first] = retained;
   return {
     select,
     clear,
@@ -115,15 +120,38 @@ export function useTaskTemplateDraftSwitch(
             focus(saved.draft.template?.id);
           }}
         />
-        {!draft.template &&
-          draft.templates?.map((template) => (
-            <div key={template.id} className="task-home__status">
-              <p>Your {template.id} template draft is kept separately.</p>
-              <Button variant="outline" onClick={() => select(template.id)}>
-                Resume {template.id} template
-              </Button>
-            </div>
-          ))}
+        {retained.length > 1 ? (
+          <div className="task-home__status">
+            <Menu
+              label="Saved template drafts"
+              open={resumeOpen}
+              onClose={() => setResumeOpen(false)}
+              anchor={
+                <Button
+                  variant="outline"
+                  aria-haspopup="menu"
+                  aria-expanded={resumeOpen}
+                  onClick={() => setResumeOpen(!resumeOpen)}
+                >
+                  Resume template draft
+                </Button>
+              }
+              items={retained.map(({ id }) => ({ id, label: templateDefinition(id).name }))}
+              onSelect={(id) => {
+                setResumeOpen(false);
+                const saved = retained.find((template) => template.id === id);
+                if (saved) select(saved.id);
+              }}
+            />
+          </div>
+        ) : first ? (
+          <div className="task-home__status">
+            <p>Your {first.id} template draft is kept separately.</p>
+            <Button variant="outline" onClick={() => select(first.id)}>
+              Resume {first.id} template
+            </Button>
+          </div>
+        ) : null}
         {draft.error && !confirmation ? copyFields : null}
         <Modal
           open={confirmation !== undefined}
