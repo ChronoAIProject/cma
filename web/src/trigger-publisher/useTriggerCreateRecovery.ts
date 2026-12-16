@@ -13,8 +13,18 @@ import { emptySourceDraft } from './sourceDraft';
 function createRequest(
   client: TriggerPublisherClient,
   retained: NonNullable<ReturnType<typeof readTriggerCreate>>,
+  checkAccount: (signal?: AbortSignal) => Promise<void>,
 ): PublisherRequest<WizardResult, WizardProgress> {
-  const save = prepareWizardSave(client, undefined, retained.plan, retained.progress);
+  const save = prepareWizardSave(
+    client,
+    undefined,
+    retained.plan,
+    async (signal) => {
+      await checkAccount(signal);
+      retained.assertCurrent();
+    },
+    retained.progress,
+  );
   let progress = retained.progress;
   return {
     key: retained.key,
@@ -57,6 +67,7 @@ export function useTriggerCreateRecovery(
   owner: string,
   isNew: boolean,
   client: TriggerPublisherClient,
+  checkAccount: (signal?: AbortSignal) => Promise<void>,
 ) {
   const initial = useMemo(() => (isNew ? loadTriggerCreate(owner) : undefined), [owner, isNew]);
   const [settled, setSettled] = useState<typeof initial>();
@@ -66,11 +77,11 @@ export function useTriggerCreateRecovery(
     plan: retained?.progress?.sourceSaved
       ? { ...retained.plan, source: emptySourceDraft }
       : retained?.plan,
-    restored: retained && createRequest(client, retained),
+    restored: retained && createRequest(client, retained, checkAccount),
     settled: (key: string) => {
       if (initial?.key === key) setSettled(initial);
     },
     prepare: (key: string, plan: TriggerSavePlan) =>
-      createRequest(client, retainTriggerCreate(owner, key, plan)),
+      createRequest(client, retainTriggerCreate(owner, key, plan), checkAccount),
   };
 }

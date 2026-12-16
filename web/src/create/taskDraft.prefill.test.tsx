@@ -1,4 +1,4 @@
-import { act, cleanup, renderHook } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { StrictMode, type ReactNode } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { legacyTaskDraftStorageKey, taskDraftStorageKey, useTaskDraft } from './taskDraft';
@@ -41,7 +41,7 @@ it.each([
   { text: '', repositoryUrl: 'https://example.org/repository' },
   { text: '', machineIncluded: true },
   { text: '', recoverable: [{ id: 'saved', draft: { text: 'Recoverable text' } }] },
-])('preserves a saved draft with %j', (draft) => {
+])('preserves a saved draft with %j', async (draft) => {
   const key = taskDraftStorageKey(owner);
   const saved = JSON.stringify({ version: 3, legacyObserved: null, recoverable: [], ...draft });
   sessionStorage.setItem(key, saved);
@@ -49,7 +49,12 @@ it.each([
   const { result } = renderHook(() => useTaskDraft(owner, undefined, undefined, false, prompt));
 
   expect(result.current.text).toBe(draft.text);
-  expect(sessionStorage.getItem(key)).toBe(saved);
+  if (draft.text || draft.repositoryUrl || draft.machineIncluded) {
+    await waitFor(() => expect(result.current.revision).toEqual(expect.any(String)));
+    expect(JSON.parse(sessionStorage.getItem(key) ?? '{}')).toMatchObject(draft);
+  } else {
+    expect(sessionStorage.getItem(key)).toBe(saved);
+  }
 });
 
 it('does not mix the prefill into a legacy draft migration', () => {

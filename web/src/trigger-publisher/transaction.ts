@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@cma/client';
+import { CreateAccountError } from '../auth/createAccount';
 import { useCommand } from '../data/command';
 import { useResourceAuthority } from '../data/resourceQuery';
 import {
@@ -25,6 +26,7 @@ const recoveryUnavailable: PublisherFailure = {
 };
 
 export function publisherFailure(error: unknown): PublisherFailure {
+  if (error instanceof CreateAccountError) return { ...interrupted, message: error.message };
   if (!(error instanceof ApiError)) return interrupted;
   const conflict = error.code === 'trigger_draft_changed';
   const uncertain =

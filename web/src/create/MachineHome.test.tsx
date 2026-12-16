@@ -191,7 +191,7 @@ it('retains shared desktop on a typed refusal without silently selecting another
   await screen.findByText(refusal.detail);
   expect(writes).toHaveLength(2);
   expect(writes[1]?.body).toEqual(writes[0]?.body);
-  expect(writes[1]?.key).not.toEqual(writes[0]?.key);
+  expect(writes[1]?.key).toEqual(writes[0]?.key);
   expect(writes[0]?.body).toEqual({
     name: 'New task',
     initial_message: 'Keep the shared desktop',

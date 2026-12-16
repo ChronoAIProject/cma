@@ -26,17 +26,17 @@ export function taskCreateRequest(
   draft: {
     readonly text: string;
     readonly template?: AgentLifecycleCreateInput['template'];
+    readonly titleMode?: AgentLifecycleCreateInput['title_mode'];
     readonly machineIncluded: boolean;
     readonly repositoryUrl: string;
     readonly repositoryRef: string;
   },
   context: { readonly workspaceId?: string; readonly sandboxId?: string },
-  automaticTitle: boolean,
 ): AgentLifecycleCreateInput {
   const { workspaceId, sandboxId } = context;
   return {
     name: 'New task',
-    ...(automaticTitle ? { title_mode: 'automatic' } : {}),
+    ...(draft.titleMode ? { title_mode: draft.titleMode } : {}),
     initial_message: draft.text,
     ...(draft.template ? { template: draft.template } : {}),
     ...(draft.machineIncluded ? { machine_included: true } : {}),

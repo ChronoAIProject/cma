@@ -9,6 +9,7 @@ import { requireTaskStorage } from './taskIdentity';
 
 export interface TaskDraft {
   readonly revision?: string;
+  readonly titleMode?: 'automatic';
   readonly text: string;
   readonly template?: TaskTemplate;
   readonly templates?: readonly TaskTemplate[];
@@ -57,6 +58,7 @@ function parseDraft(raw: unknown, legacy = false): TaskDraft {
   if (
     typeof value.text !== 'string' ||
     (value.revision !== undefined && !validRevision(value.revision)) ||
+    (value.titleMode !== undefined && value.titleMode !== 'automatic') ||
     (value.repositoryUrl !== undefined && typeof value.repositoryUrl !== 'string') ||
     (value.repositoryRef !== undefined && typeof value.repositoryRef !== 'string') ||
     (value.desktop !== undefined && typeof value.desktop !== 'boolean') ||
@@ -79,6 +81,7 @@ function parseDraft(raw: unknown, legacy = false): TaskDraft {
   return {
     text: legacy && template ? '' : value.text,
     revision: value.revision as string | undefined,
+    ...(value.titleMode === 'automatic' ? { titleMode: value.titleMode } : {}),
     template,
     ...(templates ? { templates } : {}),
     repositoryUrl: (value.repositoryUrl as string | undefined) ?? '',
@@ -124,9 +127,10 @@ function content(draft: TaskDraft) {
     draft.repositoryUrl,
     draft.repositoryRef,
     draft.machineIncluded,
+    draft.titleMode,
   ]);
 }
-function hasContent(draft: TaskDraft) {
+export function hasTaskDraftContent(draft: TaskDraft) {
   return Boolean(
     draft.text ||
     draft.repositoryUrl ||
@@ -137,12 +141,17 @@ function hasContent(draft: TaskDraft) {
     ),
   );
 }
+export async function revisionForLegacyDraft(key: string, draft: TaskDraft) {
+  const bytes = new TextEncoder().encode(JSON.stringify([key, content(draft)]));
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  return `legacy-${Array.from(digest, (byte) => byte.toString(16).padStart(2, '0')).join('')}`;
+}
 function sameDraft(left: TaskDraft, right: TaskDraft) {
   return left.revision === right.revision && content(left) === content(right);
 }
 function keepRecovery(record: DraftRecord, draft: TaskDraft): DraftRecord {
   if (
-    !hasContent(draft) ||
+    !hasTaskDraftContent(draft) ||
     sameDraft(draft, record.draft) ||
     record.recoverable.some((saved) => sameDraft(saved.draft, draft))
   )

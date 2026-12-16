@@ -1,13 +1,22 @@
 import { Presence } from '../ui/Presence';
 import { useContext, useRef, useState } from 'react';
+import { checkCreateAccount } from '../auth/createAccount';
+import { useAuthenticatedSubject, useIdentityUncertain } from '../auth/context';
 import { SandboxCredentialSetup } from '../auth/SandboxCredentialSetup';
 import {
   checkCredentialRecoveryOwner,
   CredentialAccountError,
   needsSandboxCredentialSetup,
 } from '../auth/credentialSetup';
-import type { CmaWebClient } from '../api/client';
-import type { SandboxDetail } from '../api/types';
+import type { CmaWebClient, CommandOptions } from '../api/client';
+import type { CreateSandboxInput, SandboxDetail } from '../api/types';
+import {
+  readSandboxCreate,
+  retainSandboxCreate,
+  SandboxCreationStorageError,
+  sandboxCreationStorageMessage,
+  settleSandboxCreate,
+} from '../state/sandboxCreateRecovery';
 import { SandboxFundingContext } from '../data/sandboxStanding';
 import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import { Button } from '../ui/Button';
@@ -21,34 +30,101 @@ import { useConnectionGate } from '../connections/useConnectionGate';
 import '../profiles/ProfileControls.css';
 import './Create.css';
 
-export function NewSandboxCard({
-  client,
-  catalog,
-  initial,
-  onCreated,
-  onClose,
-}: {
+interface SandboxCardProps {
   readonly client: CmaWebClient;
   readonly catalog: CreationClient;
   readonly initial?: CreationProfile;
   readonly onCreated: (sandbox: SandboxDetail) => void;
   readonly onClose: () => void;
-}) {
+}
+
+export function NewSandboxCard(props: SandboxCardProps) {
+  const owner = useAuthenticatedSubject();
+  const identityUncertain = useIdentityUncertain();
+  if (!owner && identityUncertain) return null;
+  return <SandboxCard key={owner} {...props} owner={owner} />;
+}
+
+function SandboxCard({
+  client,
+  catalog,
+  initial,
+  onCreated,
+  onClose,
+  owner,
+}: SandboxCardProps & { readonly owner?: string }) {
   const funding = useContext(SandboxFundingContext);
-  const [profile, setProfile] = useState(initial?.kind === 'sandbox' ? initial : undefined);
-  const [confirmed, setConfirmed] = useState(false);
-  const [name, setName] = useState('');
-  const command = useCreationCommand(onCreated);
-  const connections = useConnectionGate();
-  const credentialOwner = useRef<string | undefined>(undefined);
-  const [expectedSubject, setExpectedSubject] = useState<string>();
+  const [{ stored, storageError }] = useState(() => {
+    try {
+      return { stored: owner ? readSandboxCreate(owner) : undefined };
+    } catch {
+      return { storageError: sandboxCreationStorageMessage };
+    }
+  });
+  const [profile, setProfile] = useState(
+    initial?.kind === 'sandbox' &&
+      (!stored ||
+        (initial.revision.profileId === stored.input.sandboxProfile.id &&
+          initial.revision.revision === stored.input.sandboxProfile.revision))
+      ? initial
+      : undefined,
+  );
+  const [confirmed, setConfirmed] = useState(stored?.input.trustConfirmed ?? false);
+  const [name, setName] = useState(stored?.input.name ?? '');
+  const credentialOwner = useRef(stored?.credentialOwner);
+  const [expectedSubject, setExpectedSubject] = useState(stored?.credentialOwner ?? owner);
   const [accountChecked, setAccountChecked] = useState(false);
+  const send = async (
+    requestOwner: string,
+    input: CreateSandboxInput,
+    options: CommandOptions,
+    retrying: boolean,
+  ) => {
+    const key = options.idempotencyKey;
+    try {
+      options.signal?.throwIfAborted();
+      if (owner && !retrying)
+        retainSandboxCreate(owner, { input, key, credentialOwner: credentialOwner.current });
+      await checkCredentialRecoveryOwner(credentialOwner.current, options.signal);
+      if (retrying)
+        await checkCreateAccount(client.readCreateAccount, requestOwner, options.signal);
+      options.signal?.throwIfAborted();
+      if (owner && retrying && readSandboxCreate(owner)?.key !== key)
+        throw new SandboxCreationStorageError();
+      return await client.createSandbox(input, options);
+    } catch (cause) {
+      if (
+        !options.signal?.aborted &&
+        (needsSandboxCredentialSetup(cause) || cause instanceof CredentialAccountError)
+      )
+        setAccountChecked(false);
+      throw cause;
+    }
+  };
+  const command = useCreationCommand(
+    onCreated,
+    owner
+      ? {
+          restored: stored && {
+            key: stored.key,
+            operation: (options, retrying) => send(owner, stored.input, options, retrying),
+          },
+          settle: (key) => settleSandboxCreate(owner, key),
+        }
+      : undefined,
+  );
+  const connections = useConnectionGate();
   const needsSignIn = command.failure?.credentialSetupRequired === true && !accountChecked;
   const nameInvalid = new TextEncoder().encode(name.trim()).length > 64 || /[\r\n\0]/.test(name);
   const ready =
     profile !== undefined && (!profile.requiresConfirmation || confirmed) && !nameInvalid;
   const submit = () => {
-    if (funding?.blocked || !ready || profile === undefined || needsSignIn) return;
+    if (needsSignIn || storageError) return;
+    if (command.failure?.uncertain) {
+      command.retry();
+      return;
+    }
+    if (funding?.blocked || !ready || profile === undefined) return;
     setAccountChecked(false);
     const input = {
       sandboxProfile: { id: profile.revision.profileId, revision: profile.revision.revision },
@@ -58,17 +134,10 @@ export function NewSandboxCard({
     };
     connections.run(
       { type: 'sandbox_profile', profile: input.sandboxProfile },
-      () =>
-        void command.submit(async (options) => {
-          try {
-            await checkCredentialRecoveryOwner(credentialOwner.current, options.signal);
-            return await client.createSandbox(input, options);
-          } catch (cause) {
-            if (needsSandboxCredentialSetup(cause) || cause instanceof CredentialAccountError)
-              setAccountChecked(false);
-            throw cause;
-          }
-        }),
+      (report) =>
+        void command.submit((options, retrying) => send(report.owner, input, options, retrying)),
+      false,
+      owner,
     );
   };
   if (connections.pending) return connections.dialog;
@@ -88,6 +157,7 @@ export function NewSandboxCard({
             disabled={
               command.pending ||
               needsSignIn ||
+              !!storageError ||
               (!command.failure?.uncertain && (funding?.blocked || !ready))
             }
             onClick={command.failure?.uncertain ? command.retry : submit}
@@ -148,6 +218,11 @@ export function NewSandboxCard({
             </p>
           )}
         </Presence>
+        {storageError ? (
+          <p className="create-error" role="alert">
+            {storageError}
+          </p>
+        ) : null}
         {needsSignIn ? (
           <SandboxCredentialSetup
             expectedSubject={expectedSubject}

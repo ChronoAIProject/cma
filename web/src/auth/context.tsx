@@ -14,7 +14,9 @@ import {
 import { flushSync } from 'react-dom';
 import type { AuthProvider, AuthState, SignInOptions } from './types';
 import {
+  accountManualRetryCooldownMs,
   accountRetryFloor,
+  accountServerRetryAt,
   boundAccountRuntime,
   nextAccountAttempt,
   readCurrentAccount,
@@ -42,6 +44,7 @@ import {
 interface AuthContextValue {
   readonly state: AuthState;
   readonly outage: Extract<AuthState, { status: 'error' }> | undefined;
+  readonly retryAt: number | undefined;
   readonly sessionReadSignal: AbortSignal;
   readonly explicitlySignedOut: boolean;
   readonly retry: () => void;
@@ -84,6 +87,7 @@ export function AuthContextProvider({
     retire,
   } = useReadAuthorityLifetime(createAccountReadCancellation);
   const [outage, setOutage] = useState<Extract<AuthState, { status: 'error' }>>();
+  const [retryAt, setRetryAt] = useState<number>();
   const refreshRef = useRef<() => void>(() => {});
   const suspendRecoveryRef = useRef<() => (next?: AuthState) => void>(() => () => {});
   const retry = useCallback(() => refreshRef.current(), []);
@@ -97,6 +101,7 @@ export function AuthContextProvider({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     let retryNotBefore = 0;
+    let nextManualRetryAt = 0;
     let suspended = false;
     const runtime = boundAccountRuntime(provider);
     let accountWatch: ReadSubscription<AuthState> | undefined;
@@ -108,6 +113,12 @@ export function AuthContextProvider({
     const seenNotices = new Set([signOutNotice.current]);
     const channel = openSignOutChannel();
 
+    const applyRetryFloor = (next: AuthState) => {
+      const serverDelay = accountRetryFloor(next);
+      retryNotBefore = performance.now() + serverDelay;
+      if (runtime && next.status === 'error') setRetryAt(accountServerRetryAt(provider));
+      else setRetryAt(serverDelay > 0 ? Date.now() + serverDelay : undefined);
+    };
     suspendRecoveryRef.current = () => {
       suspended = true;
       retire();
@@ -117,13 +128,15 @@ export function AuthContextProvider({
       clearTimeout(leaving);
       leaving = undefined;
       retryNotBefore = 0;
+      nextManualRetryAt = 0;
+      setRetryAt(undefined);
       failures = 0;
       pendingNavigation = false;
       pendingRefresh = false;
       last = { status: 'checking' };
       return (next) => {
         if (next !== undefined) {
-          retryNotBefore = performance.now() + accountRetryFloor(next);
+          applyRetryFloor(next);
           if (next.status !== 'error') last = next;
         }
         suspended = false;
@@ -161,7 +174,7 @@ export function AuthContextProvider({
       if (isSignOutNotice(data)) receiveSignOut(data, true);
     };
     const publish = (next: AuthState, mayNavigate: boolean, version: number) => {
-      retryNotBefore = performance.now() + accountRetryFloor(next);
+      applyRetryFloor(next);
       if (next.status === 'authenticated') {
         if (last.status === 'authenticated' && last.user.id !== next.user.id) retire();
         retainVerifiedTabOwner(next.user.id);
@@ -233,16 +246,17 @@ export function AuthContextProvider({
       };
       accountWatch = watchCurrentAccount(runtime, provider, onAccount, onLifecycle);
     };
-    const refresh = (mayNavigate = false) => {
+    const refresh = (mayNavigate = false, manual = false) => {
       if (!live) return;
       observeSignOut();
       if (signedOut.current || suspended || leaving !== undefined) return;
       if (runtime) {
         mayNavigateOnWatch ||= mayNavigate;
-        if (accountWatch) accountWatch.refresh('user');
+        if (accountWatch) accountWatch.refresh(manual ? 'user' : 'foreground');
         else startWatch();
         return;
       }
+      if (manual && (inFlight !== undefined || performance.now() < nextManualRetryAt)) return;
       if (inFlight !== undefined) {
         pendingRefresh = true;
         return;
@@ -283,6 +297,7 @@ export function AuthContextProvider({
         .finally(() => {
           if (inFlight !== version) return;
           inFlight = undefined;
+          if (manual) nextManualRetryAt = performance.now() + accountManualRetryCooldownMs;
           const followUp = pendingNavigation || (pendingRefresh && canFollowUp);
           const navigate = pendingNavigation;
           pendingNavigation = false;
@@ -291,7 +306,7 @@ export function AuthContextProvider({
         });
     };
     const backgroundRefresh = () => refresh();
-    refreshRef.current = backgroundRefresh;
+    refreshRef.current = () => refresh(false, true);
     const navigation = () => {
       observeSignOut(true);
       if (last.status !== 'anonymous') return;
@@ -459,8 +474,17 @@ export function AuthContextProvider({
   );
 
   const value = useMemo<AuthContextValue>(
-    () => ({ state, outage, sessionReadSignal, explicitlySignedOut, retry, signIn, signOut }),
-    [state, outage, sessionReadSignal, explicitlySignedOut, retry, signIn, signOut],
+    () => ({
+      state,
+      outage,
+      retryAt,
+      sessionReadSignal,
+      explicitlySignedOut,
+      retry,
+      signIn,
+      signOut,
+    }),
+    [state, outage, retryAt, sessionReadSignal, explicitlySignedOut, retry, signIn, signOut],
   );
 
   return <AuthContext value={value}>{children}</AuthContext>;

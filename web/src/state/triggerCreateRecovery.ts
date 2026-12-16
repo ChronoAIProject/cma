@@ -10,7 +10,7 @@ import {
   type Output,
 } from '@cma/client';
 import { createDraftsStore, formDraftKey } from './drafts';
-import { ownedTabStorage } from './persisted';
+import { ownedTabStorage, triggerCreateRecoveryPrefix } from './persisted';
 
 export const newTriggerDraftScope = 'trigger:new:0';
 
@@ -46,7 +46,7 @@ export type TriggerCreateBinding = NonNullable<Output<typeof recoveryRecord>['bi
 export type TriggerCreateProgress = NonNullable<Output<typeof recoveryRecord>['progress']>;
 
 function storageKey(owner: string) {
-  return `cma:trigger-create:user:${encodeURIComponent(owner)}`;
+  return triggerCreateRecoveryPrefix + encodeURIComponent(owner);
 }
 
 function decode(raw: string) {

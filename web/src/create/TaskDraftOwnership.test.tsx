@@ -11,7 +11,7 @@ import { TaskHome } from './TaskHome';
 afterEach(() => sessionStorage.clear());
 
 it.each(['pending', 'bound'] as const)(
-  'keeps an identical %s B draft owned by B when A completes',
+  'keeps an independently edited %s draft with identical text when the original task completes',
   async (state) => {
     let completedA = false;
     let creations = 0;
@@ -46,7 +46,9 @@ it.each(['pending', 'bound'] as const)(
     const originalRevision = JSON.parse(sessionStorage.getItem(draftKey)!).revision;
     first.unmount();
     const second = render(home);
-    // Even submitting the unchanged text again establishes a new draft owner.
+    const task = screen.getByLabelText('Your task');
+    fireEvent.change(task, { target: { value: 'Another task' } });
+    fireEvent.change(task, { target: { value: 'hello' } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled());
     fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
     await waitFor(() => expect(creations).toBe(2));

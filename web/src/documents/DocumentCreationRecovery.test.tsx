@@ -1,9 +1,22 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render as renderView, screen, waitFor } from '@testing-library/react';
+import type { ReactNode } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
+import { CmaReadScope } from '../api/context';
+import { clearSignedOutTab, retainVerifiedTabOwner } from '../auth/tabRecovery';
 import { BUILD_INFO } from '../shell/build';
+import { testClient } from '../test/client';
+import { deferCreateAccount } from '../test/createAccount';
+import { readCreationRecovery } from './creationRecovery';
 import { DocumentRegistry } from './DocumentRegistry';
+
+const signedInOwner = testClient({ readCreateAccount: async () => 'owner' });
+function render(view: ReactNode) {
+  return renderView(view, {
+    wrapper: ({ children }) => <CmaReadScope client={signedInOwner}>{children}</CmaReadScope>,
+  });
+}
 
 function client() {
   return {
@@ -59,7 +72,10 @@ function begin(api: DocumentsClient, onNavigate = vi.fn()) {
 }
 const retry = () => fireEvent.click(screen.getByRole('button', { name: 'Retry creation' }));
 beforeEach(() => sessionStorage.clear());
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
 
 it('puts focus in the new document title so immediate typing replaces Untitled', async () => {
   const user = userEvent.setup();
@@ -117,18 +133,87 @@ it('sends a blank body for a titled document', async () => {
   });
 });
 
+it('keeps a blocked first request unsent and retries its original title, source and key', async () => {
+  const api = client();
+  api.create.mockResolvedValue(created);
+  const readCreateAccount = vi.fn().mockResolvedValue('another-account');
+  const onNavigate = vi.fn();
+  render(
+    <CmaReadScope client={testClient({ readCreateAccount })}>
+      <DocumentRegistry client={api} viewer="owner" canCreate onNavigate={onNavigate} />
+    </CmaReadScope>,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'New document' }));
+  fireEvent.change(screen.getByRole('textbox', { name: 'Title' }), {
+    target: { value: 'Original title' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: 'Create document' }));
+  await screen.findByText('Your CMA account may have changed.');
+  expect(api.create).not.toHaveBeenCalled();
+  expect(onNavigate).not.toHaveBeenCalled();
+  expect(screen.queryByText('Creation not confirmed')).not.toBeInTheDocument();
+  expect(screen.getByRole('textbox', { name: 'Title' })).toHaveValue('Original title');
+  const retained = readCreationRecovery('owner').recovery;
+  expect(retained?.uncertain).toBe(false);
+
+  const late = deferCreateAccount();
+  readCreateAccount.mockReturnValueOnce(late.result);
+  retry();
+  await waitFor(() => expect(readCreateAccount).toHaveBeenCalledTimes(2));
+  await act(async () => late.expire());
+  await screen.findByText('Could not confirm your CMA account. Try again.');
+  await act(async () => late.resolve('owner'));
+  expect(api.create).not.toHaveBeenCalled();
+  expect(readCreationRecovery('owner').recovery).toEqual(retained);
+
+  readCreateAccount.mockResolvedValue('owner');
+  retry();
+  await waitFor(() => expect(onNavigate).toHaveBeenCalledOnce());
+  expect(api.create).toHaveBeenCalledExactlyOnceWith(
+    { title: 'Original title', markdown: '\n' },
+    expect.objectContaining({ idempotencyKey: retained?.request.key }),
+  );
+  expect(readCreateAccount).toHaveBeenCalledTimes(3);
+});
+
+it('keeps an Artifact request for its owner across an account switch', async () => {
+  clearSignedOutTab();
+  retainVerifiedTabOwner('owner');
+  const api = client();
+  api.create.mockRejectedValueOnce(new TypeError('Response lost')).mockResolvedValue(created);
+  const view = begin(api);
+  await screen.findByText('Creation not confirmed');
+  const original = api.create.mock.calls[0]!;
+  view.unmount();
+
+  retainVerifiedTabOwner('another-account');
+  expect(readCreationRecovery('another-account').recovery).toBeUndefined();
+  retainVerifiedTabOwner('owner');
+  expect(readCreationRecovery('owner').recovery?.request.key).toBe(original[1].idempotencyKey);
+  render(<DocumentRegistry client={api} viewer="owner" canCreate onNavigate={vi.fn()} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Resume creation' }));
+  expect(api.create).toHaveBeenCalledOnce();
+  retry();
+  await waitFor(() => expect(api.create).toHaveBeenCalledTimes(2));
+  expect(api.create.mock.calls[1]?.[0]).toEqual(original[0]);
+  expect(api.create.mock.calls[1]?.[1].idempotencyKey).toBe(original[1].idempotencyKey);
+  clearSignedOutTab();
+});
+
 it('prevents duplicate submission and waits for confirmed success before navigation', async () => {
   const api = client();
   const pending = pendingDocument();
   api.create.mockReturnValue(pending.promise);
   const { onNavigate } = begin(api);
+  await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+  await screen.findByText('Sending this creation request. Waiting for confirmation.');
   fireEvent.click(screen.getByRole('button', { name: 'Creating…' }));
   expect(
     screen.getByText('Sending this creation request. Waiting for confirmation.'),
   ).toBeVisible();
   expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled();
   expect(screen.getByRole('textbox', { name: 'Title' })).toBeDisabled();
-  await waitFor(() => expect(api.create).toHaveBeenCalledTimes(1));
+  expect(api.create).toHaveBeenCalledOnce();
   expect(onNavigate).not.toHaveBeenCalled();
   await act(() => pending.resolve(created));
   expect(onNavigate).toHaveBeenCalledExactlyOnceWith({ kind: 'document', documentId: created.id });

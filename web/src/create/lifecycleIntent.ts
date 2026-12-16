@@ -3,13 +3,18 @@ import { useFundingDispatchGuard } from '../data/useFundingDispatchGuard';
 import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { refreshSandboxCapacity } from '../sandbox/useSandboxCapacity';
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ProtocolError, raceWithAbortSignal, SandboxFundingError } from '@cma/client';
+import { ProtocolError, SandboxFundingError } from '@cma/client';
+import {
+  checkCreateAccount,
+  CreateAccountError,
+  type CreateAccountFailureKind,
+} from '../auth/createAccount';
 import { SandboxFundingContext } from '../data/sandboxStanding';
 import { readGate, retryLifecycleRead } from '../api/readRetry';
 import { BusinessReadError } from '../api/rest/businessReadProblem';
 import { AgentLifecycleCreateError } from '../api/client';
 import { recordPreparationObservation } from '../preparation/preparationObservation';
-import { discardSubmittedTaskDraft } from './taskDraft';
+import { discardSubmittedTaskDraft, renewSubmittedTaskDraft } from './taskDraft';
 import { lifecycleFailure, type LifecycleFailure } from './lifecycleFailure';
 import { taskDraftStorageKey } from './taskDraftStorage';
 import { holdTaskCreateRecord, releaseTaskCreateRecord } from '../state/persisted';
@@ -29,8 +34,6 @@ import {
   type Intent,
   type AgentBinding,
 } from './lifecycleIntentStorage';
-
-const createAccountTimeoutMs = 3000;
 
 export function useLifecycleIntent(
   client: CmaWebClient,
@@ -262,7 +265,11 @@ export function useLifecycleIntent(
     const intent =
       previous ??
       (body
-        ? { key: crypto.randomUUID(), body, ...(draftRevision ? { draftRevision } : {}) }
+        ? {
+            key: draftRevision ?? crypto.randomUUID(),
+            body,
+            ...(draftRevision ? { draftRevision } : {}),
+          }
         : undefined);
     if (!intent) return;
     const attempted: Intent =
@@ -279,30 +286,23 @@ export function useLifecycleIntent(
     try {
       const readCreateAccount = client.readCreateAccount;
       if (readCreateAccount) {
-        let account: string | undefined;
-        let accountConfirmed = false;
+        let accountFailure: CreateAccountFailureKind | undefined;
         try {
           // Hold the owner-scoped records while the account read is in flight.
           holdTaskCreateRecord(draftKey);
           if (previous) holdTaskCreateRecord(requestKey);
-          const signal = AbortSignal.any([
-            abort.signal,
-            AbortSignal.timeout(createAccountTimeoutMs),
-          ]);
-          account = await raceWithAbortSignal(signal, () => readCreateAccount(signal));
-          accountConfirmed = true;
-        } catch {
-          // An unavailable account read cannot authorize a create.
+          await checkCreateAccount(readCreateAccount, owner, abort.signal);
+        } catch (error) {
+          accountFailure = error instanceof CreateAccountError ? error.kind : 'account-unconfirmed';
         }
         if (abort.signal.aborted || live.current !== generation) return;
         const currentIntent =
           current.current === attempted && isCurrentLifecycleIntent(storageScope, attempted);
-        if (!accountConfirmed || !owner || account !== owner || !currentIntent) {
+        const failureKind = currentIntent ? accountFailure : 'account-unconfirmed';
+        if (failureKind) {
           if (currentIntent) retain(attempted, previous);
           setConnection(undefined);
-          setFailure({
-            kind: accountConfirmed && currentIntent ? 'account' : 'account-unconfirmed',
-          });
+          setFailure({ kind: failureKind });
           return;
         }
       }
@@ -419,10 +419,14 @@ export function useLifecycleIntent(
     },
     clear: () => {
       const intent = saved.intent;
-      if (!intent || !retain(intent)) return false;
+      if (!intent) return false;
+      const renewDraft =
+        owner && operation?.status === 'failed' && operation.id === intent.receipt?.id
+          ? () => renewSubmittedTaskDraft(owner, intent.body, intent.draftRevision)
+          : undefined;
+      if (!retain(intent, undefined, renewDraft)) return false;
       if (
         owner &&
-        intent &&
         !hasPendingLifecycleIntent(storageScope) &&
         operation?.status === 'succeeded' &&
         operation.id === intent.receipt?.id &&
