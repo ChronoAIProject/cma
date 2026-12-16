@@ -7,6 +7,13 @@ use super::{
     SandboxControlAuthorization, SandboxControlError, SandboxControlFailure, SandboxControlRecord,
 };
 
+/// An execution decision always belongs to one attempt. A scheduling lease
+/// conveys no authority to apply a command.
+pub enum SandboxControlDecision {
+    Apply(Arc<SandboxControlAuthorization>),
+    Reject(SandboxControlFailure),
+}
+
 #[async_trait::async_trait]
 pub trait SandboxControlStore: Send + Sync {
     /// Persist a new record and admission evidence atomically with its current
@@ -27,17 +34,52 @@ pub trait SandboxControlStore: Send + Sync {
         &self,
         page: &PageRequest,
     ) -> Result<Page<SandboxControlRecord>, SandboxControlError>;
+    /// Distributed stores reserve this queued command before external checks.
+    /// The receipt, revision and original queue deadline stay unchanged.
+    async fn claim_sandbox_control(
+        &self,
+        id: &SandboxCommandId,
+        _attempt: &str,
+    ) -> Result<Option<SandboxControlRecord>, SandboxControlError> {
+        self.sandbox_control(id).await
+    }
+    async fn renew_sandbox_control(
+        &self,
+        _id: &SandboxCommandId,
+        _attempt: &str,
+    ) -> Result<(), SandboxControlError> {
+        Ok(())
+    }
+    async fn release_sandbox_control(
+        &self,
+        _id: &SandboxCommandId,
+        _attempt: &str,
+    ) -> Result<(), SandboxControlError> {
+        Ok(())
+    }
     /// Applies only the model-planned transition. Command completion, the exact
     /// Sandbox write/event and execution audit share a transaction. Competing
-    /// workers use the record revision as their fence; no runtime IO occurs here.
+    /// workers must match the record revision and any active attempt.
+    async fn finish_sandbox_control(
+        &self,
+        record: &SandboxControlRecord,
+        attempt: Option<&str>,
+        decision: SandboxControlDecision,
+    ) -> Result<SandboxControlRecord, SandboxControlError>;
     async fn apply_sandbox_control(
         &self,
         record: &SandboxControlRecord,
         authorization: Arc<SandboxControlAuthorization>,
-    ) -> Result<SandboxControlRecord, SandboxControlError>;
+    ) -> Result<SandboxControlRecord, SandboxControlError> {
+        self.finish_sandbox_control(record, None, SandboxControlDecision::Apply(authorization))
+            .await
+    }
     async fn reject_sandbox_control(
         &self,
         record: &SandboxControlRecord,
         reason: SandboxControlFailure,
-    ) -> Result<SandboxControlRecord, SandboxControlError>;
+    ) -> Result<SandboxControlRecord, SandboxControlError> {
+        self.finish_sandbox_control(record, None, SandboxControlDecision::Reject(reason))
+            .await
+    }
 }

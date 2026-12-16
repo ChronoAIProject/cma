@@ -25,6 +25,7 @@ async fn compare() {
         .try_init();
     let f = fixture::Fixture::readers(100, 201, true).await;
     let mode = std::env::var("CMA_LIST_TEST_MODE").unwrap_or_else(|_| "both".into());
+    let mut failed = Vec::new();
     for provenance in [false, true] {
         if std::env::var("CMA_LIST_TEST_ROUTE").is_ok_and(|v| v == "provenance") && !provenance {
             continue;
@@ -105,6 +106,9 @@ async fn compare() {
             times.sort_unstable();
             let stats = f.meter.take();
             println!("AVAILABILITY batched={batched} path={path} statuses={statuses:?} p95_us={} p99_us={} stats={stats:?}", times[94], times[98]);
+            if statuses.get(&200) != Some(&100) {
+                failed.push((path, batched, statuses));
+            }
         }
     }
     if tokio::time::timeout(std::time::Duration::from_secs(10), f.close())
@@ -115,4 +119,5 @@ async fn compare() {
             "AVAILABILITY_CLEANUP diagnostic client did not settle; runner owns fixture cleanup"
         );
     }
+    assert!(failed.is_empty(), "incomplete Agent list waves: {failed:?}");
 }

@@ -78,6 +78,50 @@ async fn terminal_wake_rechecks_only_the_matching_agents_queued_command() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn one_attachment_publication_does_not_reclaim_a_hundred_waiting_appends() {
+    let probe = Arc::new(Probe::default());
+    let fallback = Duration::from_secs(5);
+    let ids = (0..100)
+        .map(|n| {
+            let id = probe.put(&format!("cmd_{n:03}"), Behavior::Deferred(fallback));
+            let agent = AgentId(format!("agt_{n:03}"));
+            probe.turn_waits.lock().unwrap().insert(id.clone(), agent);
+            id
+        })
+        .collect::<Vec<_>>();
+    let (wake, _) = broadcast::channel(128);
+    let (shutdown, signal) = watch::channel(false);
+    let scheduler = probe
+        .scheduler(8)
+        .with_turn_terminal_wake(wake.clone())
+        .spawn(signal);
+    settle().await;
+    for _ in 0..12 {
+        advance(POLL_INTERVAL).await;
+    }
+    assert!(ids.iter().all(|id| probe.count(id) == 1));
+    probe
+        .jobs
+        .lock()
+        .unwrap()
+        .insert(ids[12].clone(), Behavior::Complete);
+    wake.send(AgentId("agt_012".into())).unwrap();
+    settle().await;
+    for _ in 0..2 {
+        advance(POLL_INTERVAL).await;
+    }
+    assert_eq!(probe.count(&ids[12]), 2);
+    assert_eq!(probe.calls.lock().unwrap().len(), 101);
+    // Missing publication notices must not suppress the fallback.
+    for _ in 0..12 {
+        advance(POLL_INTERVAL).await;
+    }
+    assert!(ids.iter().all(|id| probe.count(id) == 2));
+    shutdown.send(true).unwrap();
+    scheduler.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn cancel_wake_scans_before_the_periodic_tick_and_coalesces_at_fifty_ms() {
     let probe = Arc::new(Probe::default());
     let wake = Arc::new(Notify::new());

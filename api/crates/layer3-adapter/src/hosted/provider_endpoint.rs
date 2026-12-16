@@ -11,6 +11,13 @@ pub(super) struct NativeRuntimeIdentity {
 
 const MAX_ENDPOINT_BYTES: usize = 2_048;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum NativeRequest {
+    Control,
+    Mutation,
+    StopOrPurge,
+}
+
 /// A provider proxy prefix resolved to the schemes trusted by configuration.
 #[derive(Clone)]
 pub(super) struct RuntimeEndpoint {
@@ -18,7 +25,7 @@ pub(super) struct RuntimeEndpoint {
     secure: bool,
     control_token: Option<String>,
     accept: Option<&'static str>,
-    mutation_response: bool,
+    native_request: NativeRequest,
     sandbox_owner: Option<(&'static str, http::HeaderValue)>,
     native_identity: Option<NativeRuntimeIdentity>,
     native_binding: Option<(crate::RuntimeHandle, crate::agent_sandbox::PodBinding)>,
@@ -90,7 +97,7 @@ impl RuntimeEndpoint {
             secure,
             control_token: None,
             accept: None,
-            mutation_response: false,
+            native_request: NativeRequest::Control,
             sandbox_owner: None,
             native_binding: None,
             native_identity: None,
@@ -125,13 +132,22 @@ impl RuntimeEndpoint {
         self.sandbox_owner.clone()
     }
 
-    pub(super) fn for_mutation(mut self) -> Self {
-        self.mutation_response = true;
+    pub(super) fn for_mutation(mut self, mutation: Option<&super::HostedMutation>) -> Self {
+        self.native_request = match mutation {
+            Some(super::HostedMutation::Stop(_) | super::HostedMutation::PurgeSlot(_)) => {
+                NativeRequest::StopOrPurge
+            }
+            _ => NativeRequest::Mutation,
+        };
         self
     }
 
     pub(super) fn expects_mutation_response(&self) -> bool {
-        self.mutation_response
+        self.native_request != NativeRequest::Control
+    }
+
+    pub(super) fn requires_slot_binding(&self) -> bool {
+        self.native_request == NativeRequest::StopOrPurge
     }
 
     pub(super) fn with_native_binding(

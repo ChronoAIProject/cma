@@ -29,10 +29,6 @@ use cma_service_migrations::warm_pool_v2::{
 };
 use layer2_core::warm_pool::{PoolOpKind, WarmPoolLane, WarmPoolStatus};
 use mongodb::{bson::Document, Client, Collection, Database};
-use std::{
-    collections::HashMap,
-    sync::{Arc, Mutex as StdMutex},
-};
 
 use crate::{
     sandbox::worker::fenced_timeout::OperationContext,
@@ -68,22 +64,29 @@ pub(crate) struct MongoWarmPoolV2Store {
     operation_claims: Collection<Document>,
     deployment_id: String,
     refill_creator: Option<String>,
-    pool_txn_locks: Arc<StdMutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>,
 }
 
 impl MongoWarmPoolV2Store {
+    #[cfg(test)]
     pub(crate) fn new(database: &Database, deployment_id: impl Into<String>) -> Self {
+        Self::with_outbox(database, deployment_id, OutboxDebtStore::new(database))
+    }
+
+    fn with_outbox(
+        database: &Database,
+        deployment_id: impl Into<String>,
+        outbox: OutboxDebtStore,
+    ) -> Self {
         Self {
             client: database.client().clone(),
             lane_releases: majority_collection(database, LANE_RELEASES),
             targets: majority_collection(database, WARM_POOL_TARGETS_V2),
             claim_leases: majority_collection(database, POOL_CLAIM_LEASES),
             sandboxes: majority_collection(database, "sandboxes"),
-            outbox: OutboxDebtStore::new(database),
+            outbox,
             operation_claims: majority_collection(database, OPERATIONS),
             deployment_id: deployment_id.into(),
             refill_creator: None,
-            pool_txn_locks: Arc::new(StdMutex::new(HashMap::new())),
         }
     }
 
@@ -92,7 +95,7 @@ impl MongoWarmPoolV2Store {
         deployment_id: impl Into<String>,
     ) -> Self {
         let database = store.client.database(&store.sandboxes.namespace().db);
-        Self::new(&database, deployment_id)
+        Self::with_outbox(&database, deployment_id, store.outbox_debts())
     }
 }
 

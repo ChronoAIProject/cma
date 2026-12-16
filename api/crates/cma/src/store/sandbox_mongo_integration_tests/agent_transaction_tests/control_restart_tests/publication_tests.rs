@@ -131,6 +131,24 @@ async fn publish_ready(segmented: bool) {
     assert_eq!(epoch, authority.token.epoch);
     let claimed = store.get_agent(&starting.id).await.unwrap().unwrap();
     assert_eq!(claimed.operation_lease(), Some(&lease));
+    let mut stored_claim = claimed.clone();
+    // A heartbeat can extend this claim between the worker's read and its dispatch.
+    if segmented {
+        let mut renewed_lease = lease.clone();
+        renewed_lease.lease_until_ms += 50;
+        let renewed = store.agents.update_one(
+            doc! {"_id": claimed.id.as_str(), "op_lease": mongodb::bson::serialize_to_document(&lease).unwrap()},
+            doc! {"$set": {"op_lease.lease_until_ms": renewed_lease.lease_until_ms}},
+        ).await.unwrap();
+        assert_eq!(renewed.modified_count, 1);
+        stored_claim.hydrate_operation_lease(Some(renewed_lease));
+        let mut other = lease.clone();
+        other.owner_member.push_str("-other");
+        assert_eq!(
+            store.scoped_restart_source(&claimed, &other).await,
+            Err(SandboxStoreError::Conflict)
+        );
+    }
     assert_eq!(
         store.scoped_restart_source(&claimed, &lease).await.unwrap(),
         source
@@ -188,7 +206,7 @@ async fn publish_ready(segmented: bool) {
         },
     );
     let acknowledgement = DurableAgentControlReceipt::restart(&restart, response.clone()).unwrap();
-    assert_predecessor_output_refused(&store, &recorder, &claimed, &at).await;
+    assert_predecessor_output_refused(&store, &recorder, &stored_claim, &at).await;
     assert_eq!(
         store.agent_message_checkpoint(&claimed.id).await.unwrap(),
         old_checkpoint

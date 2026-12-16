@@ -73,7 +73,11 @@ export function CustomSourceFields({
       {value.schema != null && (
         <div data-validation-path={schemaPath}>
           <p>Event schema validation is not supported by this gateway. Remove it before saving.</p>
-          <Button onClick={() => field('/schema', '').onChange(undefined)}>
+          <Button
+            variant="danger"
+            size="sm"
+            onClick={() => field('/schema', '').onChange(undefined)}
+          >
             Remove schema validation
           </Button>
         </div>
@@ -187,7 +191,11 @@ export function GitHubFields({
         resource="sources"
         retry={github.apps.retry}
       />
-      {github.more && <Button onClick={github.more}>Load more Apps</Button>}
+      {github.more && (
+        <Button variant="outline" size="sm" onClick={github.more}>
+          Load more Apps
+        </Button>
+      )}
       {(selectedScope.installations ||
         selectedScope.repositories ||
         selectedScope.excludedRepositories) && (
@@ -263,6 +271,8 @@ export function GitHubFields({
             <>
               <TextField label="Webhook URL" value={github.selected.webhook_url} readOnly />
               <Button
+                variant="outline"
+                size="sm"
                 onClick={() =>
                   void navigator.clipboard.writeText(github.selected!.webhook_url).then(
                     () => setCopyStatus('URL copied.'),

@@ -536,6 +536,33 @@ impl AgentProvenanceInventoryStore for GatedInventory {
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn personal_provenance_timeout_does_not_block_the_next_page() {
+    let (fixture, access, _, _) = fixture(Reply::Member).await;
+    let resume = Arc::new(tokio::sync::Notify::new());
+    let store = Arc::new(GatedInventory {
+        inner: fixture.store,
+        entered: Arc::new(tokio::sync::Notify::new()),
+        resume: resume.clone(),
+        corrupt: false,
+    });
+    let router = super::agent_provenance_inventory_router(AgentProvenanceInventoryService::new(
+        store, access,
+    ));
+    let read = || agents_tests::json_response(&router, request("?limit=200", "owner-a", false));
+    resume.notify_one();
+    let original = read().await;
+    assert_eq!(original.0, StatusCode::OK);
+    let (status, error) = tokio::time::timeout(std::time::Duration::from_secs(60), read())
+        .await
+        .expect("inventory deadline must release a blocked reader");
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(error["code"], "resource_access_unavailable");
+    assert!(error.get("items").is_none());
+    resume.notify_one();
+    assert_eq!(read().await, original);
+}
+
 #[tokio::test]
 async fn provenance_inventory_rechecks_revoked_rows_even_when_filtered_out_or_corrupt() {
     for corrupt in [false, true] {

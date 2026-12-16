@@ -104,7 +104,7 @@ for (const status of [201, 409, 429, 404]) {
       flow.unverified(status);
       await retry(page).click();
       await flow.waitCount(3);
-      await expect(page.getByRole('alert')).toContainText('could not verify');
+      await expect(page.getByRole('main').getByRole('alert')).toContainText('could not verify');
       expect(await flow.stored()).toBe(saved);
       await expect(page).toHaveURL(`${baseURL}${originalPath}`);
       expect(flow.posts.every((post) => post.path.includes('/api/v2/'))).toBe(true);

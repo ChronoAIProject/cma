@@ -5,6 +5,8 @@ use super::*;
 #[tokio::test(start_paused = true)]
 async fn due_workspace_wake_survives_an_older_discovery() {
     let logs = DiagnosticOutput::default();
+    // Include this subscriber when a parallel test first registers a shared callsite.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _subscriber =
         tracing::subscriber::set_default(logs.subscriber(true, "agent_scheduler_failure=debug"));
     let probe = Arc::new(Probe::default());

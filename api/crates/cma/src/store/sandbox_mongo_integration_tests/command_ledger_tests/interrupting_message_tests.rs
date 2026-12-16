@@ -2,7 +2,7 @@ use super::super::work_tests::{claim_request, live_request, message_mutation};
 use super::*;
 use layer2_core::sandbox::{AgentMessageAssembly, AgentUpdateRecorder, DurableAgentUpdateRecorder};
 
-fn pair(control: TargetedControlReservation) -> InterruptingMessageReservation {
+pub(super) fn pair(control: TargetedControlReservation) -> InterruptingMessageReservation {
     let mut message = control.command.clone();
     message.envelope.command_id = AgentCommandId::generate();
     message.response_id = Some(AgentResponseId::generate());
@@ -40,6 +40,173 @@ async fn finish(store: &MongoSandboxStore, agent: &Agent, source: &AdmittedAgent
         .await
         .unwrap();
     store.get_agent(&agent.id).await.unwrap().unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn stop_and_replacement_read_control_and_source_with_the_resource_snapshot() {
+    let mut counts = Vec::new();
+    for paired in [false, true] {
+        let (client, name) = database("control_source_reads").await;
+        let (_, _, request, _) = composed(&name, &client).await;
+        let reads = Arc::new(AtomicU64::new(0));
+        let counter = reads.clone();
+        let patches = Arc::new(AtomicU64::new(0));
+        let patch_count = patches.clone();
+        let standalone = Arc::new(AtomicU64::new(0));
+        let fence_count = standalone.clone();
+        let batches = Arc::new(Mutex::new(Vec::new()));
+        let captured = batches.clone();
+        let first = Arc::new(Mutex::new(Vec::new()));
+        let first_commands = first.clone();
+        let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+            .await
+            .unwrap();
+        options.command_event_handler = Some(EventHandler::callback(move |event| {
+            if let CommandEvent::Started(event) = event {
+                if event.command.get_bool("startTransaction").unwrap_or(false) {
+                    first_commands.lock().unwrap().push(
+                        event
+                            .command
+                            .get_str(&event.command_name)
+                            .unwrap_or_default()
+                            .to_owned(),
+                    );
+                }
+                if let Ok(ops) = event.command.get_array("ops") {
+                    let orders = ops
+                        .iter()
+                        .filter_map(|op| op.as_document()?.get_document("document").ok())
+                        .filter_map(|doc| doc.get_i64("agent_order").ok())
+                        .collect::<Vec<_>>();
+                    if !orders.is_empty() {
+                        captured.lock().unwrap().push(orders);
+                    }
+                }
+                if matches!(event.command.get_str("update"), Ok("agent_commands"))
+                    && event.command.get_array("updates").is_ok_and(|updates| {
+                        updates
+                            .iter()
+                            .filter_map(|row| row.as_document())
+                            .any(|row| {
+                                row.get_document("u")
+                                    .and_then(|change| change.get_document("$inc"))
+                                    .is_ok_and(|fields| {
+                                        fields.contains_key("explicit_control_admission_fence")
+                                    })
+                            })
+                    })
+                {
+                    fence_count.fetch_add(1, Ordering::Relaxed);
+                }
+                if matches!(event.command.get_str("update"), Ok("agent_commands"))
+                    && event.command.get_array("updates").is_ok_and(|updates| {
+                        updates
+                            .iter()
+                            .filter_map(|item| item.as_document())
+                            .any(|update| {
+                                update
+                                    .get_document("u")
+                                    .and_then(|change| change.get_document("$set"))
+                                    .is_ok_and(|fields| {
+                                        fields.contains_key("explicit_control")
+                                            || fields.contains_key("turn_cancel")
+                                    })
+                            })
+                    })
+                {
+                    patch_count.fetch_add(1, Ordering::Relaxed);
+                }
+                if matches!(event.command.get_str("find"), Ok("agent_commands"))
+                    && matches!(event.command.get_bool("autocommit"), Ok(false))
+                    && event.command.get_document("filter").is_ok_and(|filter| {
+                        filter.contains_key("scope") || filter.contains_key("response_id")
+                    })
+                {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }));
+        let replica = MongoSandboxStore::open(&Client::with_options(options).unwrap(), &name)
+            .await
+            .unwrap();
+        reads.store(0, Ordering::Relaxed);
+        first.lock().unwrap().clear();
+        if paired {
+            replica
+                .reserve_interrupting_message(pair(request))
+                .await
+                .unwrap();
+        } else {
+            replica.reserve_targeted_control(request).await.unwrap();
+        }
+        counts.push(reads.load(Ordering::Relaxed));
+        let collection = if paired { "agent_commands" } else { "agents" };
+        assert_eq!(first.lock().unwrap().as_slice(), [collection]);
+        let hello = client
+            .database("admin")
+            .run_command(doc! { "hello": 1 })
+            .await
+            .unwrap();
+        client.database(&name).drop().await.unwrap();
+        assert_eq!(patches.load(Ordering::Relaxed), 0, "paired={paired}");
+        if hello.get_i32("maxWireVersion").unwrap() >= 25 {
+            assert_eq!(standalone.load(Ordering::Relaxed), 0, "paired={paired}");
+            let expected = if paired { vec![2, 3] } else { vec![2] };
+            assert_eq!(*batches.lock().unwrap(), [expected], "paired={paired}");
+        }
+    }
+    // Only the preflight for incomplete legacy pairs needs a separate lookup.
+    assert_eq!(counts, [0, 1]);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn interruption_pair_reads_a_legacy_half_once_before_target_validation() {
+    let (client, name) = database("interruption_half_lookup").await;
+    let (store, _, control, _) = composed(&name, &client).await;
+    let mut request = pair(control);
+    store
+        .reserve_command(request.message.clone())
+        .await
+        .unwrap();
+    request.control.target.response_id = AgentResponseId::generate();
+    let before = snapshot(&store).await;
+
+    let reads = Arc::new(AtomicU64::new(0));
+    let counter = Arc::clone(&reads);
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if matches!(
+                event.command_name.as_str(),
+                "find" | "aggregate" | "getMore"
+            ) && event.command.contains_key("txnNumber")
+            {
+                counter.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }));
+    let replica = MongoSandboxStore::open(&Client::with_options(options).unwrap(), &name)
+        .await
+        .unwrap();
+    reads.store(0, Ordering::Relaxed);
+    assert_eq!(
+        replica
+            .reserve_interrupting_message(request)
+            .await
+            .unwrap_err(),
+        CommandLedgerError::IdempotencyConflict
+    );
+    assert_eq!(
+        reads.load(Ordering::Relaxed),
+        1,
+        "classify both command scopes before reading the target"
+    );
+    assert_eq!(snapshot(&store).await, before);
+    client.database(&name).drop().await.unwrap();
 }
 
 #[tokio::test]
@@ -154,12 +321,28 @@ async fn interruption_pair_cannot_adopt_a_legacy_half() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn interruption_pair_rolls_back_control_audits_and_order_when_second_admission_fails() {
     let (client, name) = database("interruption_pair_rollback").await;
-    let (store, _, control, _) = composed(&name, &client).await;
+    let (store, agent, control, source) = composed(&name, &client).await;
+    super::super::budget_tests::configure(&store, &agent.owner).await;
     let request = pair(control);
     let mut full = request.clone();
     full.control.command.queue_capacity = 1;
     full.message.queue_capacity = 1;
     let before = snapshot(&store).await;
+    for id in [
+        request.control.command.envelope.command_id.clone(),
+        source.receipt.envelope.command_id.clone(),
+    ] {
+        let mut collision = request.clone();
+        collision.message.envelope.command_id = id;
+        assert_eq!(
+            store
+                .reserve_interrupting_message(collision)
+                .await
+                .unwrap_err(),
+            CommandLedgerError::Conflict
+        );
+        assert_eq!(snapshot(&store).await, before);
+    }
     assert_eq!(
         store.reserve_interrupting_message(full).await.unwrap_err(),
         CommandLedgerError::QueueFull
@@ -182,9 +365,95 @@ async fn interruption_pair_rolls_back_control_audits_and_order_when_second_admis
         .unwrap();
     assert_eq!(result.unwrap_err(), CommandLedgerError::Unavailable);
     assert_eq!(snapshot(&store).await, before);
-    let accepted = store.reserve_interrupting_message(request).await.unwrap();
+    assert_eq!(
+        store.model_budget.count_documents(doc! {}).await.unwrap(),
+        0
+    );
+    let accepted = store
+        .reserve_interrupting_message(request.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.reserve_interrupting_message(request).await.unwrap(),
+        accepted
+    );
+    assert_eq!(
+        store.model_budget.count_documents(doc! {}).await.unwrap(),
+        2
+    );
     assert_eq!(accepted.control.record.receipt.agent_order, 2);
     assert_eq!(accepted.message.receipt.agent_order, 3);
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn followups_skip_active_turn_across_pages_and_resume_on_handoff_or_completion() {
+    use super::super::execution_tests::{cancel_wake_tests::replica, fixture_command_execution};
+    use std::time::Duration;
+    async fn scan(worker: &AgentCommandWorker) -> Vec<AgentCommandId> {
+        let mut cursor = None;
+        let mut ids = Vec::new();
+        loop {
+            let page = worker
+                .discover_scheduled(&PageRequest::new(1, cursor).unwrap())
+                .await
+                .unwrap()
+                .page;
+            ids.extend(page.items.into_iter().map(|item| item.id));
+            cursor = page.next;
+            if cursor.is_none() {
+                return ids;
+            }
+        }
+    }
+    let (client, name) = database("followup_discovery").await;
+    let (store, agent, control, source) = composed(&name, &client).await;
+    let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
+    let append = record(
+        store
+            .reserve_command(live_request(&agent, &parent, "follow"))
+            .await
+            .unwrap(),
+    );
+    let pair = store
+        .reserve_interrupting_message(pair(control))
+        .await
+        .unwrap();
+    let stop = &pair.control.record.receipt.envelope.command_id;
+    let followups = [
+        &append.receipt.envelope.command_id,
+        &pair.message.receipt.envelope.command_id,
+    ];
+    let (first, owner) = replica(&store, "owner", 1).await;
+    let held = owner.acquire(&agent.id).await.unwrap().unwrap();
+    let (second, peer) = replica(&store, "peer", 1).await;
+    let (execution, _) = fixture_command_execution(&first, &agent);
+    let local = AgentCommandWorker::with_recheck_delay(
+        first,
+        execution.clone(),
+        "owner".into(),
+        Duration::from_secs(1),
+    )
+    .unwrap()
+    .with_ownership(Some(owner.clone()));
+    // Without head hints only the observed foreign lease suppresses pickup.
+    let remote = AgentCommandWorker::new(second, execution, "peer".into())
+        .unwrap()
+        .with_ownership(Some(peer));
+    for _ in 0..2 {
+        let current = scan(&local).await;
+        assert!(current.contains(stop));
+        assert!(followups.iter().all(|id| !current.contains(id)));
+        let other = scan(&remote).await;
+        assert!(followups.iter().all(|id| !other.contains(id)));
+    }
+    owner.handoff(&held, async { Ok(()) }).await.unwrap();
+    let available = scan(&remote).await;
+    assert!(followups.iter().all(|id| available.contains(id)));
+    finish(&store, &agent, &source).await;
+    let resumed = scan(&local).await;
+    assert!(followups.iter().all(|id| resumed.contains(id)));
     client.database(&name).drop().await.unwrap();
 }
 

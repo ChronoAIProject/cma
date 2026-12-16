@@ -16,6 +16,7 @@ use layer3_adapter::{
 
 mod competing;
 mod publication_diagnostics;
+mod requested_stop;
 use competing::{budget_turn, Competition, Race, SealProbe};
 
 #[tokio::test]
@@ -69,6 +70,21 @@ async fn exercise_settlement(
         Some((competing::history_rows(race), false)),
     )
     .await;
+    if race == Some(Race::ConfirmedStop) {
+        let mut updated = agent.clone();
+        updated.capabilities = RuntimeCapabilities::new([
+            RuntimeCapability::Conversation,
+            RuntimeCapability::Interrupt,
+        ]);
+        original
+            .agents
+            .replace_one(
+                doc! {"_id": agent.id.as_str()},
+                crate::store::agents::agent_document(&updated).unwrap(),
+            )
+            .await
+            .unwrap();
+    }
     if segmented {
         configure_metered(&original, &agent.owner).await;
         adopt(&client, &name, &original, &agent).await;
@@ -245,9 +261,9 @@ async fn exercise_settlement(
     let future = DateTime::from_millis(DateTime::now().timestamp_millis() + 16 * 60 * 1000);
     let candidate = Candidate::from_row(&row, future).unwrap();
     if partial && race == Some(Race::Canonical) {
-        crate::sandbox::assert_partial_does_not_request_stop(
+        crate::sandbox::assert_unsealed_probe(
             store.clone(),
-            manager,
+            manager.clone(),
             &owner,
             &candidate,
             future,
@@ -288,6 +304,20 @@ async fn exercise_settlement(
             source: source(final_cursor),
         },
     };
+    if race == Some(Race::ConfirmedStop) {
+        Box::pin(requested_stop::settle(
+            &store,
+            &scan,
+            manager,
+            &owner,
+            &evidence.snapshot.agent,
+            &parent,
+            &first,
+        ))
+        .await;
+        client.database(&name).drop().await.unwrap();
+        return;
+    }
     if let Some(race) = race {
         let proof = StaleTurnSettlement::prepare(
             evidence.snapshot,

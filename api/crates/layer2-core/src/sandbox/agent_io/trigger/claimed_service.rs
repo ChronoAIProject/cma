@@ -65,8 +65,8 @@ impl AgentOperationService {
             .require([RuntimeCapability::Conversation])
             .map_err(|capability| AgentOperationError::CapabilityUnsupported { capability })?;
         self.require_dispatch_available(&current)?;
-        self.require_agent_connections(&current).await?;
-        let (parent, queues) = self.parent_admission(&current).await?;
+        let sandbox = self.connected_parent(&current, None).await?;
+        let (parent, queues) = self.check_parent_admission(&current, &sandbox)?;
         if queues {
             return Err(AgentOperationError::Conflict);
         }

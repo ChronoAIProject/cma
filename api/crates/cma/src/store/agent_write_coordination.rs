@@ -19,6 +19,7 @@ tokio::task_local! {
 pub(super) struct AgentWrites {
     pending: Mutex<HashMap<AgentId, Weak<AsyncMutex<()>>>>,
     sandbox_pending: Mutex<HashMap<SandboxId, Weak<AsyncMutex<()>>>>,
+    pool_pending: Mutex<HashMap<String, Weak<AsyncMutex<()>>>>,
 }
 
 fn keyed_lock<K: Eq + std::hash::Hash + Clone>(
@@ -52,6 +53,22 @@ impl AgentWrites {
 
     pub(super) async fn lock(&self, id: &AgentId) -> OwnedMutexGuard<()> {
         self.lock_for(id).lock_owned().await
+    }
+
+    /// Take before opening the snapshot that changes this pool's claim count.
+    pub(super) async fn lock_pool(&self, id: &str) -> OwnedMutexGuard<()> {
+        keyed_lock(&self.pool_pending, &id.to_owned())
+            .lock_owned()
+            .await
+    }
+
+    #[cfg(test)]
+    pub(super) fn has_waiting_writer(&self, id: &AgentId) -> bool {
+        self.pending
+            .lock()
+            .unwrap()
+            .get(id)
+            .is_some_and(|lock| lock.strong_count() > 1)
     }
 
     /// Wait for a local Agent writer only until the caller's existing budget.

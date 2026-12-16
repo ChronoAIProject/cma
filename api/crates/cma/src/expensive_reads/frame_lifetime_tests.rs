@@ -1,15 +1,9 @@
 use super::*;
 
 fn frame_budget() -> Arc<ReadBudget> {
-    Arc::new(ReadBudget {
-        policy: None,
-        observations: Arc::new(Semaphore::new(2)),
-        reports: Arc::new(Semaphore::new(2)),
-        retain_frames: true,
-        slots: Arc::new(Semaphore::new(1)),
-        response_bytes: 8,
-        timeout: Duration::from_secs(2),
-    })
+    let mut budget = budget(1, 8);
+    Arc::get_mut(&mut budget).unwrap().retain_frames = true;
+    budget
 }
 
 #[tokio::test]

@@ -11,7 +11,7 @@ async fn maintenance_throttling_keeps_connection_loss_recovery_immediate() {
     let ready = fixture.ready("maintenance-reconnect").await;
     let fence = fixture.settled_fence(&ready.id).await;
     let target = Harness::target(&ready);
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert!(harness.registry.target_is_attached(&target));
     assert_eq!(fixture.reconcile().await.unwrap(), 0);
     assert_eq!(fixture.reconcile().await.unwrap(), 0);
     assert_eq!(harness.stored(&ready.id).await, ready);

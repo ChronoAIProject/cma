@@ -1,6 +1,6 @@
 use super::*;
 use axum::{
-    body::{to_bytes, Body},
+    body::Body,
     extract::Request,
     http::{Method, StatusCode},
     middleware::Next,
@@ -53,11 +53,7 @@ pub(super) async fn try_local(
         .extensions_mut()
         .insert(DeferQueuedCancellationActivity);
     let limit = crate::REQUEST_BODY_LIMIT_BYTES;
-    let Ok(_budget) = relay
-        .control_body_budget
-        .clone()
-        .try_acquire_many_owned(limit as u32)
-    else {
+    let Ok(budget) = body_intake::reserve(&relay.control_body_budget, request.body(), limit) else {
         let mut local = next.run(request).await;
         if local
             .extensions()
@@ -76,8 +72,7 @@ pub(super) async fn try_local(
         return response;
     };
     let (parts, body) = request.into_parts();
-    let Ok(Ok(bytes)) = tokio::time::timeout(Duration::from_secs(5), to_bytes(body, limit)).await
-    else {
+    let Ok((bytes, _budget)) = body_intake::collect(body, budget).await else {
         return StatusCode::PAYLOAD_TOO_LARGE.into_response();
     };
     let local = Request::from_parts(parts.clone(), Body::from(bytes.clone()));
@@ -109,7 +104,7 @@ async fn forward_to_owner(
 ) -> Response {
     // The local handler already proved resource authorization and the exact target.
     // The owner repeats both with the original credentials.
-    let Ok(permit) = relay.acquire(capacity::Class::Control) else {
+    let Ok(permit) = relay.acquire_public(capacity::Class::Control).await else {
         return capacity::refused(false);
     };
     let Ok(destination) = relay.destination(id).await else {

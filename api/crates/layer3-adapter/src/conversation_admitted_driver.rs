@@ -29,32 +29,26 @@ impl AdmittedConversationInputReceiver {
         use AdmittedConversationSendOutcome::{Ambiguous, PreWriteFailure, WriteConfirmed};
         while let Some(mut pending) = self.pending.recv().await {
             let delivered = pending.delivered.as_mut().expect("pending delivery");
-            if delivered.is_closed() || pending.state.load(Ordering::Acquire) == CANCELLED {
-                continue;
-            }
-            if let Some(guard) = &pending.guard {
+            let check = pending.guard.as_ref().map(|guard| {
                 let class = match pending.input.as_deref() {
                     Some(
                         ConversationInput::Cancel | ConversationInput::PermissionAnswer { .. },
                     ) => IngressClass::Control,
                     _ => IngressClass::Data,
                 };
-                let checked = tokio::select! {
-                    biased;
-                    _ = delivered.closed() => continue,
-                    checked = check_guard(&**guard, &self.policy, class) => checked,
-                };
-                if let Err(error) = checked {
+                check_guard(&**guard, &self.policy, class)
+            });
+            match begin_write(delivered, &pending.state, pending.expires_at, check, || {
+                AdmittedError::Unavailable(DELIVERY_EXPIRED)
+            })
+            .await
+            {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
                     pending.finish(PreWriteFailure(error));
                     continue;
                 }
-            }
-            if pending
-                .state
-                .compare_exchange(PENDING, WRITING, Ordering::AcqRel, Ordering::Acquire)
-                .is_err()
-            {
-                continue;
             }
             let input = pending.input.take().expect("one input");
             let configuring = matches!(

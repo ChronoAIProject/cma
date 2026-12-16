@@ -95,12 +95,39 @@ async fn backoff_without_room_for_a_complete_attempt_preserves_typed_exhaustion(
     let (app, login) = browser(&fixture).await;
     fixture.auth.metadata().await.unwrap();
     throttle(&fixture.control.introspection, "2").await;
+    // Leave less than the provider floor inside the 2.5s verification budget.
+    fixture.control.introspection.write().await.delay = Duration::from_millis(500);
     let before = fixture.control.requests.load(Ordering::SeqCst);
     let (status, body) = call(&app, &login, "/api/v1/agents").await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     assert_eq!(body["code"], "identity_unavailable");
     assert_eq!(body["retryable"], true);
     assert_eq!(fixture.control.requests.load(Ordering::SeqCst) - before, 2);
+}
+
+#[tokio::test]
+async fn a_two_second_backoff_allows_one_live_retry_but_never_falls_back() {
+    let fixture = Fixture::new().await;
+    fixture.seed().await;
+    let (app, login) = browser(&fixture).await;
+    fixture.auth.metadata().await.unwrap();
+    throttle(&fixture.control.introspection, "2").await;
+    let before = fixture.control.requests.load(Ordering::SeqCst);
+    let started = tokio::time::Instant::now();
+    let (status, body) = call(&app, &login, "/api/v1/agents").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["code"], "identity_unavailable");
+    assert_eq!(body["retryable"], true);
+    assert!(started.elapsed() >= Duration::from_secs(2));
+    assert_eq!(fixture.control.requests.load(Ordering::SeqCst) - before, 4);
+    assert_eq!(
+        fixture
+            .control
+            .introspection_requests
+            .load(Ordering::SeqCst),
+        2
+    );
+    assert_eq!(fixture.control.userinfo_requests.load(Ordering::SeqCst), 2);
 }
 
 #[tokio::test]

@@ -1,6 +1,131 @@
 use super::*;
 use crate::sandbox::{AgentOutputCoalescePolicy, AgentOutputCommit};
+use conversation_store::SNAPSHOT_READS;
 use std::time::Duration;
+
+fn progress(cursor: u64) -> ConversationUpdate {
+    let delta = serde_json::from_value(serde_json::json!({
+        "sessionUpdate": "tool_call_update", "toolCallId": "proof",
+        "_meta": {"output_delta": {"data": format!("line {cursor}")}}
+    }))
+    .unwrap();
+    retained(cursor, Some(ConversationUpdate::Said(delta)))
+}
+
+#[tokio::test(start_paused = true)]
+async fn queued_progress_cannot_skip_boundaries_or_cross_receipt_gaps() {
+    let (store, working, _) = working_agent().await;
+    let enabled = recorder(Arc::new(store), 4);
+    let mut assembly = AgentMessageAssembly::default();
+    enabled
+        .record_output(&working.id, 1, &mut assembly, &progress(1), NOW.into())
+        .await
+        .unwrap();
+    let original = assembly.clone();
+    for fields in [
+        serde_json::json!({"toolCallId": "other"}),
+        serde_json::json!({"toolCallId": "proof", "status":"completed"}),
+        serde_json::json!({"toolCallId": "proof", "title":"done"}),
+        serde_json::json!({"toolCallId": "proof", "rawOutput":{"exit_code":0}}),
+    ] {
+        let mut value = fields;
+        value["sessionUpdate"] = "tool_call_update".into();
+        let changed = retained(
+            2,
+            Some(ConversationUpdate::Said(
+                serde_json::from_value(value).unwrap(),
+            )),
+        );
+        assert!(!assembly.retain_queued_progress(1, &changed, &progress(3)));
+    }
+    assert!(!assembly.retain_queued_progress(1, &progress(2), &progress(4)));
+    assert!(!assembly.retain_queued_progress(1, &progress(3), &progress(4)));
+    assert!(!assembly.retain_queued_progress(2, &progress(2), &progress(3)));
+    assert!(!assembly.retain_queued_progress(1, &progress(2), &retained(3, Some(turn_ended()))));
+    assert_eq!(assembly, original);
+    tokio::time::advance(Duration::from_millis(250)).await;
+    assert!(!assembly.retain_queued_progress(1, &progress(2), &progress(3)));
+    assert_eq!(assembly, original);
+}
+
+#[tokio::test(start_paused = true)]
+async fn ready_tool_progress_bursts_read_only_the_boundaries_across_100_recorders() {
+    SNAPSHOT_READS.set(0);
+    COMMIT_ATTEMPTS.set(0);
+    let mut tasks = tokio::task::JoinSet::new();
+    for i in 0..100 {
+        tasks.spawn(async move {
+            let (store, working, _) = working_agent().await;
+            let enabled = recorder(
+                Arc::new(LostCommitReply {
+                    store: store.clone(),
+                    fail_next: AtomicBool::new(false),
+                    publication_error: Default::default(),
+                    advance_on_read: AtomicBool::new(false),
+                    publish_on_commit: AtomicBool::new(false),
+                }),
+                64,
+            );
+            let mut assembly = AgentMessageAssembly::default();
+            let mut update = progress(1);
+            for cursor in 1..64 {
+                let next = progress(cursor + 1);
+                if !assembly.retain_queued_progress(1, &update, &next) {
+                    let result = enabled
+                        .record_output(&working.id, 1, &mut assembly, &update, NOW.into())
+                        .await
+                        .unwrap();
+                    assert!(result.committed.is_none());
+                }
+                update = next;
+            }
+            assert!(store
+                .agent_message_checkpoint(&working.id)
+                .await
+                .unwrap()
+                .is_none());
+            let last = enabled
+                .record_output(&working.id, 1, &mut assembly, &update, NOW.into())
+                .await
+                .unwrap();
+            assert_eq!(last.committed.unwrap().cursor, 64);
+            let answer = format!("reply {i}");
+            record(
+                enabled.as_ref(),
+                &working.id,
+                &mut assembly,
+                65,
+                Some(message_chunk("reply", &answer)),
+            )
+            .await;
+            let closed = record(
+                enabled.as_ref(),
+                &working.id,
+                &mut assembly,
+                66,
+                Some(turn_ended()),
+            )
+            .await;
+            assert!(closed.outcome.turn_closed);
+            let mut replacement = AgentMessageAssembly::default();
+            record(
+                enabled.as_ref(),
+                &working.id,
+                &mut replacement,
+                66,
+                Some(turn_ended()),
+            )
+            .await;
+            let log = store.agent_log(&working.id, 0, 200).await.unwrap();
+            assert_eq!(messages(&log), [answer]);
+        });
+    }
+    while let Some(done) = tasks.join_next().await {
+        done.unwrap();
+    }
+    assert_eq!(COMMIT_ATTEMPTS.get(), 300);
+    assert_eq!(SNAPSHOT_READS.get(), 500);
+}
 
 fn recorder<S: crate::sandbox::store::AgentConversationUpdateStore + 'static>(
     store: Arc<S>,
@@ -52,7 +177,15 @@ fn batch_backing(
 #[tokio::test(start_paused = true)]
 async fn quiet_append_keeps_old_backing_through_growth_and_flushes_at_128() {
     let (store, working, _) = working_agent().await;
-    let enabled = recorder(Arc::new(store.clone()), 128);
+    let counted = Arc::new(LostCommitReply {
+        store: store.clone(),
+        fail_next: AtomicBool::new(false),
+        publication_error: Default::default(),
+        advance_on_read: AtomicBool::new(false),
+        publish_on_commit: AtomicBool::new(false),
+    });
+    let enabled = recorder(counted, 128);
+    SNAPSHOT_READS.set(0);
     let mut assembly = AgentMessageAssembly::default();
     assert_eq!(
         record(enabled.as_ref(), &working.id, &mut assembly, 1, None)
@@ -84,12 +217,14 @@ async fn quiet_append_keeps_old_backing_through_growth_and_flushes_at_128() {
         previous_sources.push(source_backing(sources.last().unwrap()));
     }
     assert!(assembly.quiet_buffer().sources.capacity() > initial_capacity);
+    assert_eq!(SNAPSHOT_READS.get(), 1);
     assert!(store
         .agent_message_checkpoint(&working.id)
         .await
         .unwrap()
         .is_none());
     let committed = record(enabled.as_ref(), &working.id, &mut assembly, 128, None).await;
+    assert_eq!(SNAPSHOT_READS.get(), 2);
     assert_eq!(committed.committed.unwrap().cursor, 128);
     assert!(assembly.buffered_output().is_none());
     assert_eq!(
@@ -256,13 +391,14 @@ async fn buffered_duplicates_never_ack_and_invalid_positions_are_refused() {
                 .is_none()
         );
     }
-    for invalid in ["hash", "stream", "gap", "conversation", "zero"] {
+    for invalid in ["hash", "digest", "stream", "gap", "conversation", "zero"] {
         let mut update = retained(if invalid == "hash" { 2 } else { 4 }, None);
         let ConversationUpdate::RuntimeOutput { receipt, .. } = &mut update else {
             unreachable!()
         };
         match invalid {
             "hash" => receipt.source.payload_sha256 = "f".repeat(64),
+            "digest" => receipt.source.payload_sha256 = "x".repeat(64),
             "stream" => receipt.source.stream_id = uuid::Uuid::new_v4().to_string(),
             "gap" => receipt.source.cursor = 5,
             "conversation" => receipt.source.native_conversation_id = "other".into(),
@@ -280,6 +416,47 @@ async fn buffered_duplicates_never_ack_and_invalid_positions_are_refused() {
         );
         assert_eq!(assembly.buffered_output().unwrap().cursor, 3);
     }
+    assert!(store
+        .agent_message_checkpoint(&working.id)
+        .await
+        .unwrap()
+        .is_none());
+}
+
+#[tokio::test]
+async fn pending_quiet_receipts_cannot_cross_agents_or_commit_after_takeover() {
+    let (store, working, _) = working_agent().await;
+    let enabled = recorder(Arc::new(store.clone()), 64);
+    let mut assembly = AgentMessageAssembly::default();
+    record(enabled.as_ref(), &working.id, &mut assembly, 1, None).await;
+    let other = AgentId("other-agent".into());
+    assert_eq!(
+        enabled
+            .record_output(&other, 1, &mut assembly, &retained(2, None), NOW.into())
+            .await,
+        Err(AgentConversationError::NotFound)
+    );
+    assert_eq!(assembly.buffered_output().unwrap().cursor, 1);
+    assert!(
+        record(enabled.as_ref(), &working.id, &mut assembly, 2, None)
+            .await
+            .committed
+            .is_none()
+    );
+    store
+        .lock()
+        .agents
+        .get_mut(&working.id)
+        .unwrap()
+        .conversation
+        .runtime_generation = Some(2);
+    assert_eq!(
+        enabled
+            .flush_output(&working.id, 1, &mut assembly, NOW.into())
+            .await,
+        Err(AgentConversationError::StaleGeneration)
+    );
+    assert_eq!(assembly.buffered_output().unwrap().cursor, 2);
     assert!(store
         .agent_message_checkpoint(&working.id)
         .await

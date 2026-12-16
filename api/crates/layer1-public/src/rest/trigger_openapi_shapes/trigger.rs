@@ -232,6 +232,8 @@ pub struct TriggerSizePreviewView {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, ToSchema)]
 pub struct TriggerTechnicalPreviewView {
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub machine_included: bool,
     pub provider: AgentProviderValue,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -278,6 +280,7 @@ impl From<domain::TriggerPreview> for TriggerPreviewView {
                     .collect(),
             },
             technical: TriggerTechnicalPreviewView {
+                machine_included: value.technical.machine_included,
                 provider: agent_provider(value.technical.provider),
                 model: value.technical.model,
                 effort: thinking_effort(value.technical.effort),

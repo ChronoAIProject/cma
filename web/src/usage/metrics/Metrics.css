@@ -277,13 +277,6 @@
   align-items: end;
   gap: 10px;
 }
-.usage-selector-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 24px;
-}
 .usage-selector-panel {
   display: grid;
   gap: 8px;

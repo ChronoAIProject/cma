@@ -84,13 +84,13 @@ fn recognized_provider_failures_use_only_the_bounded_transport_status() {
 }
 
 #[test]
-fn unsupported_or_malformed_provider_failures_are_generic_despite_spoofed_classes() {
+fn opaque_diagnostics_in_provider_errors_keep_attribution_despite_spoofed_classes() {
     let overlong = format!(
         "unexpected status 503 {}: PRIVATE_BODY_SENTINEL",
         "A".repeat(128)
     );
     for message in [
-        "",
+        "PRIVATE_BODY_SENTINEL",
         "503",
         "PRIVATE_BODY_SENTINEL unexpected status 503:",
         "unexpected status 5030:",
@@ -112,21 +112,27 @@ fn unsupported_or_malformed_provider_failures_are_generic_despite_spoofed_classe
                 check(
                     &frame,
                     bounded,
-                    "agent_turn_failed",
-                    "The Agent run failed.",
+                    "provider_turn_failed",
+                    "The provider reported an error while processing this Turn. The underlying cause is unknown.",
                 );
             }
         }
     }
-    for frame in [
+}
+
+#[test]
+fn missing_or_empty_diagnostics_remain_generic() {
+    for frame in envelopes("").into_iter().chain(envelopes("  \t\n")).chain([
         json!(null),
         json!({}),
         json!({"error":null}),
+        json!({"error":{"message":"opaque"},"result":{"stopReason":"end_turn"}}),
+        json!({"result":{"stopReason":"end_turn","_meta":{"jetbrains":{"air":{"sessionFailure":{"severity":12,"title":"opaque"}}}}}}),
         json!({"error":{"message":17,"data":{"capability":"runtime_lost"}}}),
         json!({"result":null}),
         json!({"result":{"stopReason":"PRIVATE_BODY_SENTINEL"}}),
         json!({"result":{"stopReason":"end_turn","_meta":{"jetbrains":{"air":{"sessionFailure":{}}}}}}),
-    ] {
+    ]) {
         for bounded in [false, true] {
             check(
                 &frame,
@@ -165,22 +171,27 @@ fn credit_identity_warning_and_success_contracts_survive_both_json_policies() {
 #[test]
 fn huge_provider_body_is_borrowed_and_never_copied_into_a_failure() {
     for bounded in [false, true] {
-        for frame in envelopes(&format!(
-            "unexpected status 503: {}",
-            "PRIVATE_BODY_SENTINEL".repeat(200_000)
-        )) {
-            let mut probe = AllocationProbe::new();
-            let result = probe.track(|| turn_outcome_with_policy(&frame, bounded));
-            assert!(
-                probe.peak() < 2048,
-                "discarded body allocated {} bytes",
-                probe.peak()
-            );
-            assert!(
-                matches!(&result, Outcome::Failed { capability, message } if capability.as_deref() == Some("upstream_unavailable") && !message.contains("SENTINEL"))
-            );
-            drop(result);
-            assert_eq!(probe.live(), 0);
+        for (prefix, class) in [
+            ("unexpected status 503: ", "upstream_unavailable"),
+            ("", "provider_turn_failed"),
+        ] {
+            for frame in envelopes(&format!(
+                "{prefix}{}",
+                "PRIVATE_BODY_SENTINEL".repeat(200_000)
+            )) {
+                let mut probe = AllocationProbe::new();
+                let result = probe.track(|| turn_outcome_with_policy(&frame, bounded));
+                assert!(
+                    probe.peak() < 2048,
+                    "discarded body allocated {} bytes",
+                    probe.peak()
+                );
+                assert!(
+                    matches!(&result, Outcome::Failed { capability, message } if capability.as_deref() == Some(class) && !message.contains("SENTINEL"))
+                );
+                drop(result);
+                assert_eq!(probe.live(), 0);
+            }
         }
     }
 }

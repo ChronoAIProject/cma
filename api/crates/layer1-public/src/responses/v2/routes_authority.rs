@@ -16,6 +16,7 @@ pub(super) async fn authorize(
     state: &ResponsesV2State,
     auth: &AuthenticatedResourceCaller,
     id: &AgentResponseId,
+    opening: Option<&layer2_core::account_deletion::OpeningAccountStanding>,
     mut failures: Option<&mut ObservationFailures>,
     policy: ReadPolicy,
 ) -> Result<(AgentEventStreamAuthorization, CommandStatusView), Box<Response>> {
@@ -24,7 +25,7 @@ pub(super) async fn authorize(
         ReadPolicy::Concealed => {
             state
                 .commands
-                .response_read_status(&auth.context, credential, id)
+                .response_read_status(&auth.context, credential, id, opening)
                 .await
         }
         ReadPolicy::RetainedOutput => {
@@ -51,7 +52,12 @@ pub(super) async fn authorize(
     }
     let authorization = state
         .reads
-        .authorize_event_stream(&auth.context, credential, &value.receipt.agent_id)
+        .authorize_event_stream_with_opening_standing(
+            &auth.context,
+            credential,
+            &value.receipt.agent_id,
+            opening,
+        )
         .await
         .map_err(|value| {
             if let Some(failures) = failures {

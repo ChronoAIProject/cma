@@ -40,6 +40,21 @@ impl DurableAgentUpdateRecorder {
             ));
         }
         let (source, update) = input.parts();
+        if input.coalesce()
+            && guard.is_none()
+            && assembly.pending_update.is_none()
+            && update.is_none()
+        {
+            if let (Some(source), Some(policy)) = (source, self.coalesce_policy) {
+                if assembly.extend_quiet(id, runtime_generation, source, policy) {
+                    AgentOutputCategory::QuietReceipt.observe();
+                    return Ok(AgentOutputCommit {
+                        outcome: AgentUpdateOutcome::quiet(),
+                        committed: None,
+                    });
+                }
+            }
+        }
         let fingerprint = output::fingerprint(source, update);
         let update_id = if let Some(pending) = &assembly.pending_update {
             if pending.fingerprint != fingerprint
@@ -234,9 +249,15 @@ impl DurableAgentUpdateRecorder {
                 let turn_changed = pending.active_turn != current.conversation.active_turn;
                 let last_seq = current.conversation.last_seq;
                 if pending.may_have_committed && (turn_changed || pending.after_seq != last_seq) {
-                    return Err(AgentConversationError::Unavailable(
-                        "uncertain update receipt is no longer the current checkpoint".into(),
-                    ));
+                    let detail = "uncertain update receipt is no longer the current checkpoint";
+                    // This observer cannot reuse its stale anchor. Leave the retained
+                    // receipt unacknowledged so a new receiver replays the journal
+                    // from the durable cursor instead of retrying this batch forever.
+                    return Err(if source.is_some() && guard.is_none() {
+                        AgentConversationError::InvalidState(detail)
+                    } else {
+                        AgentConversationError::Unavailable(detail.into())
+                    });
                 }
                 if (pending.active_turn.is_some() && turn_changed) || last_seq < pending.after_seq {
                     return Err(AgentConversationError::InvalidState(
@@ -325,7 +346,7 @@ impl DurableAgentUpdateRecorder {
                     && !durable_assembly_changed
                     && !recovered_anchor
                     && !identity_terminal
-                    && next_assembly.retain_quiet(assembly, source, runtime_generation, policy)
+                    && next_assembly.retain_quiet(assembly, id, source, runtime_generation, policy)
                 {
                     *assembly = next_assembly;
                     self.live.publish_accepted(fragment, &current.id, assembly);

@@ -48,6 +48,38 @@ pub(super) struct WindowRead {
 }
 
 impl AgentReadService {
+    pub(in crate::sandbox) async fn personal_receipt_snapshot(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        read: crate::sandbox::agent_io::ReceiptSnapshotRead<'_>,
+    ) -> Result<
+        (
+            AgentEventStreamHeader,
+            Result<
+                crate::sandbox::agent_observation::ObservedCommand,
+                crate::sandbox::agent_io::CommandLedgerError,
+            >,
+        ),
+        AgentReadError,
+    > {
+        authorization
+            .bounded(async {
+                self.validate_event_stream_standing(authorization).await?;
+                let (snapshot, record) = read
+                    .await
+                    .map_err(|error| authorized::access_error(error.into()))?;
+                self.validate_observation_snapshot(authorization, &snapshot)
+                    .await?;
+                let agent = snapshot
+                    .lineage
+                    .agent
+                    .as_ref()
+                    .ok_or_else(|| corrupt("authorized event snapshot has no Agent"))?;
+                Ok((header(agent)?, record))
+            })
+            .await
+    }
+
     /// One bounded current authorization snapshot, with no log IO. Callers may
     /// use it to fence a live batch or detect the need for proved replay.
     pub async fn current_event_stream_header(

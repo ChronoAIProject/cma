@@ -2,7 +2,8 @@ import type { Ref } from 'react';
 import type { UsageMetricReport } from '@cma/client';
 import { Button } from '../../ui/Button';
 import { IconRefreshOutline16 } from '../../ui/icons/IconRefreshOutline16';
-import { displayQuantity } from './model';
+import { displayQuantity, metricValue } from './model';
+import styles from './PersonalOverview.module.css';
 import { sandboxCount } from './sandboxCount';
 
 export function formatUsageDateTime(value: number | string) {
@@ -18,6 +19,8 @@ export function formatUsageDateTime(value: number | string) {
 }
 
 export function UsageOverviewHeader({
+  compact = false,
+  personal = false,
   report,
   generatedAt,
   busy,
@@ -26,6 +29,8 @@ export function UsageOverviewHeader({
   onRefresh,
   refreshButtonRef,
 }: {
+  readonly compact?: boolean;
+  readonly personal?: boolean;
   readonly report?: UsageMetricReport;
   readonly generatedAt?: number;
   readonly busy: boolean;
@@ -34,6 +39,73 @@ export function UsageOverviewHeader({
   readonly onRefresh: () => void;
   readonly refreshButtonRef?: Ref<HTMLButtonElement>;
 }) {
+  if (personal) {
+    const summary = report?.summary;
+    const current = summary?.total_allocated_capacity;
+    const values = [
+      ['Running', displayQuantity(summary?.running_count)],
+      ['Total', displayQuantity(summary?.sandbox_count)],
+      ['CPU', metricValue(current?.cpu_cores, 'cpu')],
+      ['Memory', metricValue(current?.memory_bytes, 'memory')],
+      ['Disk', metricValue(current?.disk_bytes, 'disk')],
+    ] as const;
+    return (
+      <header className={styles.overview}>
+        <div className={styles.heading}>
+          <h2>Allocation overview</h2>
+          <span className={styles.asOf}>
+            {report && <>As of {formatUsageDateTime(generatedAt ?? report.as_of)} SGT</>}
+            {busy || refreshing ? ' · Refreshing…' : stale ? ' · Refresh deferred' : ''}
+          </span>
+          <Button
+            ref={refreshButtonRef}
+            size="sm"
+            variant="outline"
+            aria-disabled={busy || undefined}
+            icon={<IconRefreshOutline16 />}
+            onClick={() => {
+              if (!busy) onRefresh();
+            }}
+          >
+            Refresh usage
+          </Button>
+        </div>
+        <dl
+          className={styles.totals}
+          aria-label="Current allocation for this selection"
+          aria-busy={busy}
+        >
+          {values.map(([label, value]) => (
+            <div key={label}>
+              <dt>{label}</dt>
+              <dd>{summary ? value : '–'}</dd>
+            </div>
+          ))}
+        </dl>
+        {report && (
+          <p className={styles.period}>
+            Allocation period: {formatUsageDateTime(report.effective_range.from)} –{' '}
+            {formatUsageDateTime(report.effective_range.to)} SGT.
+          </p>
+        )}
+      </header>
+    );
+  }
+  if (compact)
+    return report?.summary ? (
+      <header className="usage-report-heading">
+        <p>
+          {sandboxCount(report.summary.sandbox_count)} ·{' '}
+          {formatUsageDateTime(report.effective_range.from)} –{' '}
+          {formatUsageDateTime(report.effective_range.to)} SGT
+          {(busy || refreshing) && ', refreshing…'}
+          {!busy && !refreshing && stale && ', refresh deferred'}
+        </p>
+        <p className="usage-report-time">
+          As of {formatUsageDateTime(generatedAt ?? report.as_of)} SGT
+        </p>
+      </header>
+    ) : null;
   return (
     <header className="usage-overview">
       <div className="usage-report-heading">

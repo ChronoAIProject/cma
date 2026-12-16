@@ -1,6 +1,15 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import type { Bot } from '../src/api-client/index';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
+import { emulateHidden } from './fe-auth-reads.fixture';
+
+// A repeated focus event on an already visible page is not an account change.
+async function returnToConsumer(page: Page) {
+  await emulateHidden(page, true);
+  const verification = page.waitForResponse('**/auth/session');
+  await emulateHidden(page, false);
+  return verification;
+}
 
 function gate() {
   let resolve!: () => void;
@@ -68,7 +77,7 @@ for (const transition of ['account', 'capability'] as const) {
       await page.getByRole('button', { name: 'Refresh status' }).click();
       await previousReadStarted.promise;
       switched = true;
-      await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+      expect((await returnToConsumer(page)).status()).toBe(200);
       await newReadStarted.promise;
       await expect(previous).toHaveCount(0);
       previousRead.resolve();
@@ -123,7 +132,7 @@ test('LOCAL a new account can open Consumer detail while the previous account is
   await page.goto(`/bots/${original.bot_id}`);
   await limited;
   switched = true;
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  expect((await returnToConsumer(page)).status()).toBe(200);
   await expect(page.getByRole('heading', { name: next.name, exact: true })).toBeVisible();
   expect(previousReads).toBe(1);
   expect(boundary.unexpected).toEqual([]);
@@ -163,16 +172,16 @@ test('LOCAL consumer reads pause during an auth outage and resume after verifica
   const heading = page.getByRole('heading', { name: bot.name, exact: true });
   await expect(heading).toBeVisible();
   unavailable = true;
-  const outage = page.waitForResponse('**/auth/session');
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  expect((await outage).status()).toBe(503);
+  expect((await returnToConsumer(page)).status()).toBe(503);
   await expect(heading).toHaveCount(0);
   const readsDuringOutage = reads;
   await page.clock.runFor(6_000);
   expect(reads).toBe(readsDuringOutage);
 
   unavailable = false;
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  const recovery = page.waitForResponse('**/auth/session');
+  await page.clock.runFor(4_000);
+  expect((await recovery).status()).toBe(200);
   await expect(heading).toBeVisible();
   await expect.poll(() => reads).toBe(readsDuringOutage + 1);
   expect(boundary.unexpected).toEqual([]);

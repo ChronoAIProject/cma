@@ -7,7 +7,7 @@ pub(crate) use fixture::prepare_generation_schema;
 pub(super) mod mongo {
     mod authority_log_overlap;
     mod default_stack;
-    mod inventory_stub;
+    pub(in crate::startup::recovery) mod inventory_stub;
 
     use super::fixture::historical_sandbox;
     use super::fixture::startup_binding_checkpoint::StartupBindingCheckpoint;
@@ -127,7 +127,7 @@ pub(super) mod mongo {
         assert_eq!(before.get("record"), canonical.get("record"));
         fixture.db.run_command(doc! {"profile":2}).await.unwrap();
         let (release, held) = watch::channel(false);
-        let (inventory_seen, mut observed) = watch::channel(0_u32);
+        let (inventory_seen, mut observed) = watch::channel(inventory_stub::Stage::Waiting);
         let inventory = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let inventory_addr = inventory.local_addr().unwrap();
         let mut authority_log = profile::AuthorityLog::enable(&fixture.db).await;
@@ -144,17 +144,52 @@ pub(super) mod mongo {
         let mut process =
             fixture.launch_readiness_sample(&bind, &inventory_addr.to_string(), "isolated");
         let http = http();
+        // Provider discovery gates membership. Warm Pool v2 does not inventory
+        // the Sandbox fleet, and its template publisher runs after admission.
+        timeout(
+            Duration::from_secs(35),
+            observed.wait_for(|stage| *stage == inventory_stub::Stage::Discovery),
+        )
+        .await
+        .expect("runtime discovery must begin")
+        .expect("runtime discovery listener stopped");
+        StartupBindingCheckpoint::assert_empty(&fixture.db).await;
+        authority_log.check_control(&fixture.db, &fixture.uri).await;
+        profile::mark_inventory(&fixture.db, false).await.unwrap();
+        let releasing = Instant::now();
+        release.send_replace(true);
+        // The first scoped page can complete before the first HTTP poll.
+        // Read Mongo's bounded command log while the workers are starting.
+        let authority = tokio::spawn(async move {
+            let observed = timeout(Duration::from_secs(10), async {
+                while !authority_log.saw_released_page().await? {
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                Ok::<Duration, &'static str>(releasing.elapsed())
+            })
+            .await;
+            authority_log.restore().await;
+            observed
+                .expect("reconciliation reads authority after provider discovery")
+                .expect("reconciliation authority ordering")
+        });
         let first = until_ready(&http, &origin, "/readyz", &mut process, started).await;
         println!("readyz_gate_sample elapsed_us={}", first.as_micros());
         let first_response = profile::clock(&fixture.db).await;
         let ready = until_ready(&http, &origin, "/ready", &mut process, started).await;
         profile::assert_no_startup_ddl(&fixture.db, launched, first_response).await;
         profile::assert_no_historical_scan(&fixture.db, launched, first_response).await;
-        let reconciliation_started = observed.wait_for(|count| *count > 0);
-        timeout(Duration::from_secs(35), reconciliation_started)
+        let template_pending = observed.wait_for(|stage| *stage == inventory_stub::Stage::Template);
+        if timeout(Duration::from_secs(35), template_pending)
             .await
-            .expect("supervised initialization must call inventory")
-            .unwrap();
+            .expect("warm pool template publication must start")
+            .is_err()
+        {
+            panic!(
+                "provider stopped before template publication: {:?}",
+                surface.await
+            );
+        }
         for path in ["/readyz", "/ready"] {
             let response = http.get(format!("{origin}{path}")).send().await.unwrap();
             assert_eq!(response.status(), StatusCode::OK);
@@ -176,24 +211,10 @@ pub(super) mod mongo {
             Some(before),
             "reading readiness cannot advance any resource fence",
         );
-        authority_log.check_control(&fixture.db, &fixture.uri).await;
         let checkpoint =
             StartupBindingCheckpoint::capture(&fixture.db, &origin, INITIAL_PLACEMENT_REVISION)
                 .await;
-        profile::mark_inventory(&fixture.db, false).await.unwrap();
-        let releasing = Instant::now();
-        release.send_replace(true);
-        let authority = timeout(Duration::from_secs(10), async {
-            while !authority_log.saw_released_page().await? {
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-            Ok::<Duration, &'static str>(releasing.elapsed())
-        })
-        .await;
-        authority_log.restore().await;
-        let elapsed = authority
-            .expect("reconciliation reads authority after inventory is released")
-            .expect("reconciliation authority ordering");
+        let elapsed = authority.await.expect("authority log observer");
         timeout_at(
             Clock::from_std(releasing) + Duration::from_secs(30),
             async {
@@ -560,10 +581,16 @@ pub(super) mod mongo {
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set with failpoints"]
     async fn interrupted_markerless_cutover_resumes_before_startup() {
+        use crate::store::runtime_routing::MongoRuntimeRouting;
+
         let (provider, surface) = mongo_regressions::provider().await;
-        for operation in ["getMore", "update"] {
-            let fixture = Fixture::start(32, false).await;
-            fixture.seed_migrated_runtime_routes(32).await;
+        // Cross the cutover batch boundary to force a cursor read after find.
+        for (operation, count) in [
+            ("getMore", MongoRuntimeRouting::CUTOVER_BATCH + 1),
+            ("update", 1),
+        ] {
+            let fixture = Fixture::start(count, false).await;
+            fixture.seed_migrated_runtime_routes(count).await;
             let routes = fixture.db.collection::<Document>("runtime_backend_routes");
             let marker = doc! {"_id":"provider-routing-initialized:fixture"};
             routes.delete_one(marker.clone()).await.unwrap();
@@ -579,7 +606,7 @@ pub(super) mod mongo {
                     .unwrap();
             }
             let admin = fixture.db.client().database("admin");
-            admin
+            let armed = admin
                 .run_command(doc! {
                     "configureFailPoint":"failCommand", "mode":{"times":1}, "data":{
                         "failCommands":[operation], "appName":"fixture-routing-migrator",
@@ -589,12 +616,10 @@ pub(super) mod mongo {
                 })
                 .await
                 .unwrap();
-            use crate::store::runtime_routing::MongoRuntimeRouting;
-            assert!(
-                MongoRuntimeRouting::prepare_native_cutover(&fixture.migration_db, "fixture")
-                    .await
-                    .is_err()
-            );
+            let result =
+                MongoRuntimeRouting::prepare_native_cutover(&fixture.migration_db, "fixture").await;
+            require_migration_fault(&admin, &armed, operation).await;
+            assert!(result.is_err(), "{operation} must interrupt the cutover");
             assert!(routes.find_one(marker.clone()).await.unwrap().is_none());
             assert_startup_refused(
                 &fixture,
@@ -657,12 +682,7 @@ pub(super) mod mongo {
             .await
             .unwrap();
         assert_startup_refused(&fixture, "Invalid lifecycle migration completion").await;
-        let count = armed
-            .get_i64("count")
-            .or_else(|_| armed.get_i32("count").map(i64::from))
-            .unwrap();
-        admin.run_command(doc! {"waitForFailPoint":"failCommand", "timesEntered":count + 1, "maxTimeMS":2_000})
-            .await.expect("the marker update must consume the write concern failpoint");
+        require_migration_fault(&admin, &armed, "marker update").await;
         assert!(fixture
             .db
             .collection::<Document>("runtime_backend_routes")
@@ -674,6 +694,15 @@ pub(super) mod mongo {
             "appName":profile::APP, "command.find":atomic_lifecycle::LEDGER, "command.filter._id":completion,
         }).await.unwrap(), 1);
         fixture.cleanup().await;
+    }
+
+    async fn require_migration_fault(admin: &mongodb::Database, armed: &Document, operation: &str) {
+        let count = armed
+            .get_i64("count")
+            .or_else(|_| armed.get_i32("count").map(i64::from))
+            .unwrap();
+        admin.run_command(doc! {"waitForFailPoint":"failCommand", "timesEntered":count + 1, "maxTimeMS":2_000})
+            .await.unwrap_or_else(|error| panic!("migration did not reach {operation}: {error}"));
     }
 
     pub(in crate::startup::recovery) async fn until_ready(
@@ -759,7 +788,7 @@ pub(super) async fn verify_shard_membership(
         .fallback(move |path: axum::extract::OriginalUri| {
             let entered = entered.clone();
             async move {
-                assert!(path.path().ends_with("/sandboxes"));
+                assert_eq!(path.path(), "/version");
                 entered.send_replace(true);
                 std::future::pending::<axum::http::StatusCode>().await
             }
@@ -824,7 +853,7 @@ async fn run_fixture_process() {
         let probe = std::env::var("CMA_E1_INVENTORY_PROBE").unwrap();
         let response = timeout(Duration::from_secs(5), reqwest::get(probe))
             .await
-            .expect("provider inventory must start")
+            .expect("provider verification must start")
             .unwrap();
         assert_eq!(response.status(), StatusCode::NO_CONTENT);
         if let Some(initial_deadline) = initial {
@@ -842,7 +871,7 @@ async fn run_fixture_process() {
     };
     tokio::select! {
         () = membership => (),
-        result = composition.initialize_provider(&mut shutdown) => panic!("provider inventory must remain held: {result:?}"),
+        result = composition.initialize_provider(&mut shutdown) => panic!("provider verification must remain held: {result:?}"),
     }
     super::withdraw_fixture_placement(router.clone());
     assert!(router.snapshot(tokio::time::Instant::now()).is_none());

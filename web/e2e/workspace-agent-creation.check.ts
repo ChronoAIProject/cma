@@ -142,7 +142,9 @@ for (const width of [390, 1600]) {
         });
         await page.goto(`/sandboxes/${fixture.sandbox.id}`);
         await page.getByRole('tab', { name: 'Machine' }).click();
-        const open = page.getByRole('button', { name: 'New workspace', exact: true });
+        const open = page
+          .getByRole('tabpanel', { name: 'Machine', exact: true })
+          .getByRole('button', { name: 'Add workspace', exact: true });
         await open.click();
         const dialog = page.getByRole('dialog', { name: 'New workspace', exact: true });
         const name = dialog.getByRole('textbox', { name: 'Workspace name' });

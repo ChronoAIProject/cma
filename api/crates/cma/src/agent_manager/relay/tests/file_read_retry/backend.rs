@@ -1,8 +1,9 @@
 use super::*;
-use l3::hosted::{HostedBackend, ProviderHostedControlTransport};
+use l3::hosted::{HostedControlTransport, NativeRuntimeTransport, ProviderHostedControlTransport};
 use l3::wire::ResponseFrame;
 
-pub(super) struct FileBackend(pub Arc<ProviderHostedControlTransport>);
+#[derive(Clone)]
+pub(super) struct FileBackend(pub l3::agent_sandbox::AgentSandboxClient);
 
 #[async_trait::async_trait]
 impl HostedBackend for FileBackend {
@@ -18,7 +19,16 @@ impl HostedBackend for FileBackend {
         handle: &l3::RuntimeHandle,
         request: RequestFrame,
     ) -> l3::Result<ResponseFrame> {
-        self.0.exchange(handle, request).await
+        // Force a cache miss for each frame so both status and file negotiation
+        // see the scripted failures and share the request's single retry.
+        let transport = ProviderHostedControlTransport::for_agent_sandbox_with_transport(
+            self.0.clone(),
+            NativeRuntimeTransport::KubernetesExec,
+        )?;
+        transport
+            .bind_native_runtime(handle, SANDBOX, &"a".repeat(64))
+            .await?;
+        transport.exchange(handle, request).await
     }
 
     async fn teardown(&self, _: &l3::RuntimeHandle) -> l3::Result<()> {

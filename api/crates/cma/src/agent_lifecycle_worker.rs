@@ -413,6 +413,17 @@ impl InlineAgentLifecycle {
                     .await
             }
             Err(error) => {
+                if let (AgentLifecycleProvisioningError::Conflict(detail), Some(store)) =
+                    (&error, &self.native_prepared)
+                {
+                    if detail == PREPARATION_FAILED
+                        && store
+                            .retire_failed_bootstrap(&caller.subject, &lease, &error.to_string())
+                            .await?
+                    {
+                        return Ok(());
+                    }
+                }
                 // The serialized Sandbox admission can refuse a slot seen at
                 // HTTP preflight. Requeue only that confirmed quota refusal.
                 if fresh_sandbox

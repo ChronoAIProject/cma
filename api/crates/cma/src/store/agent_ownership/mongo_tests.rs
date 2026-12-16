@@ -23,6 +23,56 @@ mod renewal;
 #[path = "mongo_two_manager_tests.rs"]
 mod two_manager;
 
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn live_owner_observation_does_not_queue_behind_unrelated_member_writes() {
+    use std::{sync::Arc, time::Duration};
+    use tokio::time::{timeout, Instant};
+
+    let mut store = fixture().await;
+    let local = "owner";
+    store.admission = Some(Arc::new(admission::MemberAdmission::new(local.into())));
+    store.register(member(local)).await.unwrap();
+    let agent = AgentId("existing".into());
+    let target = seed_fixture_agent(&store, &agent).await;
+    let lease = store.acquire_target(&target, local).await.unwrap().unwrap();
+    let permit = store
+        .admit_member_write(
+            local,
+            Instant::now() + Duration::from_secs(2),
+            "agent_checkpoint",
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    let wrong = AgentPlacementTarget {
+        agent_id: agent.clone(),
+        sandbox_id: SandboxId("wrong-parent".into()),
+    };
+    let (same, other, stale) = timeout(Duration::from_secs(1), async {
+        tokio::join!(
+            store.acquire_target(&target, local),
+            store.acquire_target(&target, "peer"),
+            store.acquire_target(&wrong, local),
+        )
+    })
+    .await
+    .expect("read-only placement checks waited for a writer");
+    assert_eq!(same, Ok(Some(lease.clone())));
+    assert_eq!(other, Ok(None));
+    assert_eq!(stale, Err(OwnershipError::Stale));
+
+    expire(&store, &lease.token).await;
+    let reclaim = store.acquire_target(&target, local);
+    tokio::pin!(reclaim);
+    assert!(timeout(Duration::from_millis(100), &mut reclaim)
+        .await
+        .is_err());
+    drop(permit);
+    assert!(reclaim.await.unwrap().unwrap().token.epoch > lease.token.epoch);
+    store.database.drop().await.unwrap();
+}
+
 async fn fixture() -> MongoAgentOwnership {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI")
         .expect("use the disposable Mongo integration harness");
@@ -167,7 +217,10 @@ impl crate::store::MongoSandboxStore {
     }
 }
 
-async fn seed_fixture_agent(store: &MongoAgentOwnership, id: &AgentId) -> AgentPlacementTarget {
+pub(super) async fn seed_fixture_agent(
+    store: &MongoAgentOwnership,
+    id: &AgentId,
+) -> AgentPlacementTarget {
     let sandbox = fixture_parent(id);
     store
         .database

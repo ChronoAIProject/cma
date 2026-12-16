@@ -186,6 +186,33 @@ async fn moved_native_owner_termination_marks_custody_lost_while_revocation_does
 }
 
 #[tokio::test]
+async fn release_recheck_preserves_the_first_denial_without_revoking_custody() {
+    let (
+        reads,
+        access,
+        selector,
+        share,
+        _facts,
+        custody,
+        owner,
+        recipient,
+        owner_sub,
+        recipient_sub,
+    ) = observed_pair().await;
+    access
+        .change_share(&context("owner"), None, revoke(&selector, &share))
+        .await
+        .unwrap();
+    let denied = reads.validate_event_stream(&recipient).await.unwrap_err();
+    assert!(!matches!(denied, AgentReadError::Unavailable(_)));
+    assert_eq!(reads.validate_event_stream(&recipient).await, Err(denied));
+    assert!(!recipient_sub.current());
+    assert!(!recipient_sub.custody_lost());
+    assert!(custody.current() && owner_sub.current());
+    reads.validate_event_stream(&owner).await.unwrap();
+}
+
+#[tokio::test]
 async fn release_cohort_error_revokes_custody_so_durable_recovery_can_engage() {
     let (reads, _, _, _, facts, custody, owner, _, owner_sub, _) = observed_pair().await;
     facts.fail_fresh.store(true, Ordering::SeqCst);

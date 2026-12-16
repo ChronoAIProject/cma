@@ -63,6 +63,29 @@ impl SandboxCredentialController for NoopCreds {
 }
 
 #[test]
+fn cold_bootstrap_distinguishes_refusal_from_losing_authority_mid_call() {
+    use futures_util::FutureExt;
+
+    let attempt = || ColdBootstrapAttempt {
+        attempt: 2,
+        op_fence: 3,
+        stage: "confirm_receiver",
+    };
+    let mut refused = attempt();
+    drop(refused.authorized(std::future::pending::<()>()));
+    assert!(matches!(refused.lost_receiver(), PhaseBError::CustodyLost));
+    assert_eq!(refused.stage, "receiver_not_confirmed");
+
+    let mut lost = attempt();
+    assert!(lost
+        .authorized(std::future::pending::<()>())
+        .now_or_never()
+        .is_none());
+    assert!(matches!(lost.lost_receiver(), PhaseBError::CustodyLost));
+    assert_eq!(lost.stage, "receiver_lost_during_call");
+}
+
+#[test]
 fn cold_bootstrap_passes_only_the_original_supplied_key() {
     use layer2_core::sandbox::{binding::ProvidedCredential, SandboxCredentialSource};
 
@@ -383,6 +406,31 @@ fn lifecycle_sandbox(image: Option<&str>, origin: Option<SandboxRuntimeImageOrig
     sandbox.lifecycle.runtime_image_origin = origin;
     sandbox.validate().unwrap();
     sandbox
+}
+
+#[test]
+fn trigger_machine_routes_the_qualified_release_without_mutating_the_profile() {
+    let image = format!("registry.example/omarchy@sha256:{}", "a".repeat(64));
+    let mut sandbox = lifecycle_sandbox(None, None);
+    sandbox.origin = SandboxOrigin::Trigger {
+        launch_id: "lnc_machine".into(),
+    };
+    let original = sandbox.profile.clone();
+    assert!(managed_desktop_creation_release(&sandbox).is_none());
+    sandbox.lifecycle.trigger_machine_image = Some(image.clone());
+    assert!(sandbox.validate().is_err());
+    sandbox.lifecycle.runtime_image_origin = Some(SandboxRuntimeImageOrigin::ManagedMachine);
+    sandbox.validate().unwrap();
+    let release = managed_desktop_creation_release(&sandbox).unwrap();
+    assert_eq!(release.machine.as_deref(), Some(image.as_str()));
+    assert!(release.agent.is_empty());
+    let spec = crate::sandbox::sandbox_spec(&sandbox, "test").unwrap();
+    assert_eq!(spec.runtime_image, Some(image));
+    assert_eq!(spec.environment["CMA_MACHINE_INCLUDED"], "1");
+    assert_eq!(sandbox.profile, original);
+    sandbox.origin = SandboxOrigin::Manual;
+    assert!(sandbox.validate().is_err());
+    assert!(sandbox.trigger_machine_image().is_none());
 }
 
 #[test]

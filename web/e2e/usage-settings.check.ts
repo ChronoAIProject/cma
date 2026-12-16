@@ -63,6 +63,7 @@ test('LOCAL admin saved visibility controls measured usage without enabling coll
     await expect(page.getByText(`Settings saved at revision ${savedRevision}.`)).toBeVisible();
     await page.goto(usagePath);
     await expect(page.getByRole('button', { name: 'Research Sandbox', exact: true })).toBeVisible();
+    await page.getByRole('tab', { name: 'Resource usage', exact: true }).click();
     await expect(page.getByRole('region', { name: 'Allocated resource-hours' })).toBeVisible();
     if (enabled)
       await expect(page.getByRole('region', { name: 'Measured resource charts' })).toBeVisible();
@@ -70,6 +71,7 @@ test('LOCAL admin saved visibility controls measured usage without enabling coll
       await expect(page.getByRole('region', { name: 'Allocated capacity now' })).toBeVisible();
       await expect(page.getByRole('region', { name: 'Measured resource charts' })).toHaveCount(0);
       const seriesCount = metrics.reads.filter((url) => url.pathname.endsWith('/series')).length;
+      await page.getByRole('tab', { name: 'Sandboxes', exact: true }).click();
       await page.getByRole('button', { name: 'Research Sandbox', exact: true }).click();
       const detail = page.getByRole('region', { name: 'Sandbox usage details' });
       await expect(detail.getByRole('region', { name: 'Allocated capacity now' })).toBeVisible();
@@ -83,7 +85,7 @@ test('LOCAL admin saved visibility controls measured usage without enabling coll
 });
 
 for (const admin of [false, true]) {
-  test(`LOCAL ${admin ? 'Operations' : 'owner'} range errors follow the draft until explicit Apply`, async ({
+  test(`LOCAL ${admin ? 'Operations' : 'owner'} range errors clear on a valid preset with automatic application`, async ({
     page,
     baseURL,
   }) => {
@@ -120,7 +122,9 @@ for (const admin of [false, true]) {
     await expect(page.getByRole('button', { name: 'Research Sandbox', exact: true })).toBeVisible();
     await page.waitForLoadState('networkidle');
     const committedUrl = page.url();
-    const period = page.getByText(/^Allocation period:/);
+    const period = admin
+      ? dashboard.locator('.usage-report-heading p').filter({ hasText: / – .* SGT/ })
+      : page.getByText(/^Allocation period:/);
     const committedPeriod = await period.innerText();
     const committedRequests = [...requests];
     const range = page.getByRole('button', { name: 'Usage time range' });
@@ -131,28 +135,20 @@ for (const admin of [false, true]) {
     await page.getByRole('option', { name: 'Custom (up to 30 days)', exact: true }).click();
     await page.getByLabel('Usage range from').fill('2020-01-03T00:00');
     await page.getByLabel('Usage range to').fill('2020-01-01T00:00');
-    await apply.click();
+    await expect(apply).toHaveCount(0);
     await expect(form.getByRole('alert')).toHaveText(
       'From must be earlier than To. Choose a range of up to 30 days, ending no later than now.',
     );
-    await range.click();
-    await page.getByRole('option', { name: 'Last hour', exact: true }).click();
-    await expect(range).toHaveText('Last hour');
-    await expect(form.getByRole('alert')).toHaveCount(0);
-    await expect(pending).toBeVisible();
     await expect(page).toHaveURL(committedUrl);
     await expect(period).toHaveText(committedPeriod);
     await expect(dashboard).toHaveAttribute('data-usage-requested-range', '24h');
     await expect(dashboard).toHaveAttribute('data-usage-state', 'committed');
-    await page.evaluate(
-      () =>
-        new Promise<void>((resolve) =>
-          requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-        ),
-    );
     expect(requests).toEqual(committedRequests);
     expect(metrics.creates).toHaveLength(1);
-    await apply.click();
+    await range.click();
+    await page.getByRole('option', { name: 'Last hour', exact: true }).click();
+    await expect(range).toHaveText('Last hour');
+    await expect(form.getByRole('alert')).toHaveCount(0);
     await expect(dashboard).toHaveAttribute('data-usage-requested-range', '1h');
     await expect(dashboard).toHaveAttribute('data-usage-state', 'committed');
     await expect(period).not.toHaveText(committedPeriod);

@@ -1,0 +1,30 @@
+.tabs {
+  gap: 16px;
+}
+
+.tabs button[role='tab'] {
+  padding-inline: 0;
+}
+
+.tabs button[role='tab']:focus-visible {
+  box-shadow: none;
+  text-decoration: underline;
+  text-decoration-thickness: 2px;
+  text-underline-offset: 4px;
+}
+
+.panel:has([data-usage-state]) {
+  scroll-padding-block-start: 140px;
+}
+
+@media (max-width: 60rem) {
+  .panel:has([data-usage-state]) {
+    scroll-padding-block-start: 200px;
+  }
+}
+
+@media (max-height: 600px) {
+  .panel:has([data-usage-state]) {
+    scroll-padding-block-start: 0;
+  }
+}

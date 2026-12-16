@@ -175,7 +175,7 @@ impl MongoSandboxStore {
     ) -> OperationContext {
         use crate::store::agent_log_segments::transaction_scope::TransactionScope;
         use crate::store::sandbox_controls::atomic_pause_revive::{
-            RetainedPause, RetainedPauseCause,
+            retained_command_epoch, RetainedPause, RetainedPauseCause,
         };
         let now = self
             .sandbox_phases(current.status.as_str())
@@ -184,7 +184,17 @@ impl MongoSandboxStore {
             .unwrap();
         let at = super::rfc3339_from_millis(now).unwrap_or_else(|_| panic!("invalid fixture time"));
         let mut session = self.client.start_session().await.unwrap();
-        let scope = TransactionScope::start(&mut session).await.unwrap();
+        let mut scope = TransactionScope::start(&mut session).await.unwrap();
+        let row = scope
+            .find_one(&self.sandboxes, doc! {"_id": current.id.as_str()})
+            .await
+            .unwrap()
+            .unwrap();
+        let owner_epoch = match retained_command_epoch(&row).unwrap() {
+            0 if current.operation_lease().is_none() => 1,
+            0 => panic!("updated runtime lost its receiver epoch"),
+            epoch => epoch,
+        };
         let (session, _, lease) = self
             .stage_retained_pause_with_agents_at(
                 scope,
@@ -192,7 +202,7 @@ impl MongoSandboxStore {
                 RetainedPause {
                     operation_id: "fixture-pause-updated-sandbox",
                     owner_member: "fixture-member",
-                    owner_epoch: 1,
+                    owner_epoch,
                     at: &at,
                     cause: RetainedPauseCause::Manual,
                     notice: None,
@@ -200,7 +210,7 @@ impl MongoSandboxStore {
                 Some(now),
             )
             .await
-            .unwrap_or_else(|_| panic!("Active update must remain eligible for Pause"));
+            .expect("Active update must remain eligible for Pause");
         assert!(matches!(
             commit_transaction(session).await,
             CommitOutcome::Committed

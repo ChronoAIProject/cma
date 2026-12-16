@@ -12,7 +12,9 @@ use super::super::sandbox_mongo::{
 };
 use super::ApplyError;
 
-pub(super) fn document(audit: &CommandAuthorizationAudit) -> Result<Document, CommandLedgerError> {
+pub(in crate::store) fn document(
+    audit: &CommandAuthorizationAudit,
+) -> Result<Document, CommandLedgerError> {
     audit.validate()?;
     Ok(doc! {
         "_id": &audit.id,
@@ -22,7 +24,7 @@ pub(super) fn document(audit: &CommandAuthorizationAudit) -> Result<Document, Co
     })
 }
 
-fn read(value: &Document) -> Result<CommandAuthorizationAudit, CommandLedgerError> {
+pub(super) fn read(value: &Document) -> Result<CommandAuthorizationAudit, CommandLedgerError> {
     let audit: CommandAuthorizationAudit =
         read_record(value).map_err(|_| CommandLedgerError::Corrupt)?;
     let expected = document(&audit)?;

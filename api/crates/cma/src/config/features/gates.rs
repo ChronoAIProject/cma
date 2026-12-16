@@ -20,8 +20,16 @@ pub(in crate::config) fn flag(
     lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     key: &str,
 ) -> Result<bool, String> {
+    flag_with_default(lookup, key, GRADUATED.contains(&key))
+}
+
+pub(super) fn flag_with_default(
+    lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
+    key: &str,
+    default: bool,
+) -> Result<bool, String> {
     match lookup(key)?.as_deref() {
-        None => Ok(GRADUATED.contains(&key)),
+        None => Ok(default),
         Some("false") => Ok(false),
         Some("true") => Ok(true),
         _ => Err(format!("{key} must be true or false")),

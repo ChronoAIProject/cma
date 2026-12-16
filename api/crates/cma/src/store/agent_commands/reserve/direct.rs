@@ -12,9 +12,8 @@ use layer2_core::admission::AdmissionCause;
 use layer2_core::resource_access::{ResourceLineage, ResourceTarget};
 use layer2_core::sandbox::agent_io::{
     validate_command_reservation, validate_command_reservation_policy, AdmittedAgentCommand,
-    AgentCommand, CommandAuthorizationAudit, CommandAuthorizationEffect, CommandLedgerError,
-    CommandReservationResult, DirectAuthorityConfirmation, DirectPersonalCommandOutcome,
-    DirectPersonalCommandRequest,
+    AgentCommand, CommandLedgerError, CommandReservationResult, DirectAuthorityConfirmation,
+    DirectPersonalCommandOutcome, DirectPersonalCommandRequest,
 };
 use layer2_core::sandbox::lifecycle::{admit, AdmissionDecision, AdmissionRequest, AdmissionState};
 use layer2_core::SandboxId;
@@ -23,11 +22,11 @@ use mongodb::ClientSession;
 use tokio::time::Instant;
 
 use crate::store::agent_log_integrity::TransactionLogError;
-use crate::store::transaction_terminal::{GuardedTerminal as _, KillOnDrop};
+use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
 
 use super::super::super::agents::read_agent;
 use super::super::super::sandbox_mongo::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, require_version,
+    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient,
     start_read_first_transaction, transient_retry_delay, CommitOutcome, MongoSandboxStore,
     TRANSACTION_ATTEMPTS,
 };
@@ -36,7 +35,7 @@ use super::super::super::workspaces::read_workspace;
 use super::super::super::worktrees::read_worktree;
 use super::super::retry::{completed_claim_document, confirm_claim_commit};
 use super::super::ApplyError;
-use super::bulk_write::{self, OrderWrite, ReservationWrites};
+use super::bulk_write::{self, ReservationWrites};
 use super::direct_snapshot::{self, DirectSnapshot};
 use super::fences::{self, ParentFenceContext};
 
@@ -95,7 +94,7 @@ pub(in crate::store::agent_commands) async fn run(
             start_read_first_transaction(&mut session)
                 .await
                 .map_err(|_| CommandLedgerError::Unavailable)?;
-            let cleanup = KillOnDrop::arm(&session);
+            let mut session = GuardedSession::new(session, true);
             let step = apply_once(
                 store,
                 &request,
@@ -109,10 +108,10 @@ pub(in crate::store::agent_commands) async fn run(
                 Ok((record, sandbox_id)) => {
                     if !request.authority_is_live() {
                         let _ = session.abort_guarded().await;
-                        cleanup.disarm();
+                        session.disarm();
                         return Ok((DirectPersonalCommandOutcome::Fallback, None));
                     }
-                    cleanup.disarm();
+                    let mut session = session.disarm();
                     match commit_transaction(&mut session).await {
                         CommitOutcome::Committed => {
                             tracing::debug!(
@@ -144,7 +143,7 @@ pub(in crate::store::agent_commands) async fn run(
                 }
                 Err(DirectError::AccountDeletionInProgress) => {
                     let _ = session.abort_guarded().await;
-                    cleanup.disarm();
+                    session.disarm();
                     return Ok((
                         DirectPersonalCommandOutcome::AccountDeletionInProgress,
                         None,
@@ -152,7 +151,7 @@ pub(in crate::store::agent_commands) async fn run(
                 }
                 Err(DirectError::Fallback) => {
                     let _ = session.abort_guarded().await;
-                    cleanup.disarm();
+                    session.disarm();
                     return Ok((DirectPersonalCommandOutcome::Fallback, None));
                 }
                 Err(DirectError::Driver(error)) => {
@@ -160,11 +159,10 @@ pub(in crate::store::agent_commands) async fn run(
                         || (!error.contains_label(UNKNOWN_TRANSACTION_COMMIT_RESULT)
                             && is_duplicate_key(&error));
                     if is_confirmed_write_conflict(&error) {
-                        cleanup.disarm();
-                        drop(session);
+                        session.disarm();
                     } else {
                         let _ = session.abort_guarded().await;
-                        cleanup.disarm();
+                        session.disarm();
                     }
                     if retryable {
                         continue;
@@ -339,48 +337,19 @@ async fn apply_once(
             Err(ApplyError::Domain(_)) => return Err(DirectError::Fallback),
         }
     }
-    let (order, order_write) = match loaded.order_row {
-        Some(previous) => {
-            require_version(&previous).map_err(|_| DirectError::Fallback)?;
-            let previous_order = previous
-                .get_i64("last_order")
-                .map_err(|_| DirectError::Fallback)?;
-            if previous_order < 1 {
-                return Err(DirectError::Fallback);
-            }
-            let order = previous_order.checked_add(1).ok_or(DirectError::Fallback)?;
-            (
-                order,
-                OrderWrite::Update {
-                    previous_order,
-                    order,
-                },
-            )
-        }
-        None => (1, OrderWrite::Insert),
-    };
+    let (order, order_write) =
+        super::next_order(loaded.order_row, false).map_err(|_| DirectError::Fallback)?;
     let target_turn = (!matches!(reservation.envelope.command, AgentCommand::Message { .. }))
         .then_some(agent.conversation.active_turn)
         .flatten();
     let record = reservation
-        .record(order as u64, agent.conversation.last_seq, target_turn)
+        .record(order, agent.conversation.last_seq, target_turn)
         .map_err(|_| DirectError::Fallback)?;
-    let audit_doc = match &reservation.admission_audit {
-        Some(evidence) => {
-            let audit = CommandAuthorizationAudit::new(
-                &record,
-                CommandAuthorizationEffect::Admission,
-                vec![evidence.clone()],
-            )
-            .map_err(|_| DirectError::Fallback)?;
-            Some(super::super::audit::document(&audit).map_err(|_| DirectError::Fallback)?)
-        }
-        None => None,
-    };
-    let command_doc = match super::super::binding::admission_document(
+    let first = match super::prepare_insert(
         store,
         &loaded.agent_row,
         &loaded.parent_row,
+        &reservation,
         &record,
         false,
         session,
@@ -399,9 +368,10 @@ async fn apply_once(
             agent_id: agent.id.as_str(),
             agent_fence,
             parent_fence,
+            response_fence: None,
             order_write,
-            audit_doc,
-            command_doc,
+            first,
+            replacement: None,
             direct_claim_doc: Some(claim_doc),
             request: &reservation,
             agent_revision: agent.revision,

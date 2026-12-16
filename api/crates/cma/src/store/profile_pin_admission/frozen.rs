@@ -48,9 +48,9 @@ pub(in crate::store) async fn sandbox(
     db: &Database,
     candidate: &Sandbox,
     session: &mut ClientSession,
-) -> mongodb::error::Result<Decision> {
+) -> mongodb::error::Result<(Decision, bool)> {
     let SandboxOrigin::Trigger { launch_id } = &candidate.origin else {
-        return Ok(Decision::Refused);
+        return Ok((Decision::Refused, false));
     };
     let Some((_, revision)) = accepted(
         db,
@@ -61,21 +61,23 @@ pub(in crate::store) async fn sandbox(
     )
     .await?
     else {
-        return Ok(Decision::Refused);
+        return Ok((Decision::Refused, false));
     };
     let pin = &candidate.profile;
     let expected = &revision.content.target.sandbox_profile;
     if pin.id != expected.id || pin.revision != expected.revision {
-        return Ok(Decision::Refused);
+        return Ok((Decision::Refused, false));
     }
-    sandbox_pin(
+    let decision = sandbox_pin(
         db,
         pin.id.as_str(),
         pin.revision,
         Some(&pin.digest),
         session,
     )
-    .await
+    .await?;
+    // Only the accepted Launch revision can select the managed Machine lane.
+    Ok((decision, revision.content.target.machine_included()))
 }
 
 /// An admitted inline Launch can independently carry an Image Manager pin.

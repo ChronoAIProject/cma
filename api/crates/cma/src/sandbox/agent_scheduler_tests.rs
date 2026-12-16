@@ -96,7 +96,7 @@ impl AgentScheduleWork for Probe {
         _now: SystemTime,
         limit: u16,
         scope: &WorkScope<'_>,
-    ) -> Result<Vec<Candidate>, SandboxStoreError> {
+    ) -> Result<(Vec<Candidate>, bool), SandboxStoreError> {
         self.polls.fetch_add(1, Ordering::SeqCst);
         if self.block_poll.load(Ordering::SeqCst) {
             std::future::pending::<()>().await;
@@ -118,7 +118,7 @@ impl AgentScheduleWork for Probe {
         if let Some(release) = release {
             release.notified().await;
         }
-        Ok(ids)
+        Ok((ids, false))
     }
 
     async fn workspace_wait_retry_superseded(&self, id: &AgentId, revision: u64) -> bool {

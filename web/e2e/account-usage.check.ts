@@ -32,7 +32,7 @@ test('LOCAL closing Sandbox usage details brings the focused row back into view'
     const trigger = dialog.getByRole('button', { name, exact: true });
     await trigger.click();
     await expect(close).toBeFocused();
-    await close.scrollIntoViewIfNeeded();
+    await dialog.locator('.modal__body').evaluate((node) => node.scrollTo(0, 0));
     await expect(trigger).not.toBeInViewport();
     await page.keyboard.press(key);
     await expect(close).toHaveCount(0);
@@ -41,7 +41,7 @@ test('LOCAL closing Sandbox usage details brings the focused row back into view'
   }
 });
 
-test('LOCAL selected Usage names survive Apply, reopen and exact URL recovery', async ({
+test('LOCAL selected Usage names survive automatic updates, reopen and exact URL recovery', async ({
   page,
   baseURL,
 }, info) => {
@@ -103,24 +103,22 @@ test('LOCAL selected Usage names survive Apply, reopen and exact URL recovery', 
   });
   const agentButton = dialog.getByRole('button', { name: `Agent: ${agentName}`, exact: true });
   await expect(sandboxButton).toBeVisible();
-  await expect(page).toHaveURL(/\/usage$/);
-  await dialog.getByRole('button', { name: 'Apply usage filters' }).click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('sandbox')).toBe('sbx-1');
   await dialog
     .getByRole('button', { name: 'Agent: All Agents in this Sandbox', exact: true })
     .click();
   await dialog.getByRole('button', { name: 'Usage Agent', exact: true }).click();
-  await page.getByRole('option', { name: `${agentName} (agt_usage)`, exact: true }).press('Enter');
-  await expect(agentButton).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Usage Agent', exact: true })).toBeFocused();
-  expect(new URL(page.url()).searchParams.has('agent')).toBe(false);
   metrics.pending = true;
-  await dialog.getByRole('button', { name: 'Apply usage filters' }).click();
+  await page.getByRole('option', { name: `${agentName} (agt_usage)`, exact: true }).press('Enter');
+  await expect.poll(() => new URL(page.url()).searchParams.get('agent')).toBe('agt_usage');
   await expect(dialog.getByText('Preparing usage report…')).toBeVisible();
   await expect(agentButton).toHaveCount(0);
+  await expect(dialog.getByRole('group', { name: 'Agent filter' })).toBeFocused();
   await expect(sandboxButton).toBeVisible();
   metrics.pending = false;
   releaseReport();
   await expect(agentButton).toBeVisible();
+  await expect(agentButton).toBeFocused();
   const detailReads = () => metrics.reads.filter((url) => /\/sandboxes\/sbx-1$/.test(url.pathname));
   expect(detailReads()).toHaveLength(0);
   expect(agentReads).toHaveLength(1);
@@ -137,6 +135,7 @@ test('LOCAL selected Usage names survive Apply, reopen and exact URL recovery', 
   expect(await usageBody.evaluate((node) => node.scrollHeight - node.clientHeight)).toBeGreaterThan(
     60,
   );
+  await dialog.getByRole('button', { name: /^More filters/ }).click();
   await sandboxButton.click();
   const sandboxSearch = dialog.getByRole('textbox', { name: 'Search sandbox choices' });
   await sandboxSearch.focus();
@@ -226,6 +225,7 @@ test('LOCAL account Usage preserves the Agent, owner scope, focus and browser hi
   await expect(dialog.getByRole('button', { name: 'Research Sandbox', exact: true })).toBeVisible();
   expect(metrics.creates.every((read) => !read.admin && !read.input.filters?.owner)).toBe(true);
   await expect(page.getByRole('dialog')).toHaveCount(1);
+  await dialog.getByRole('tab', { name: 'Resource usage' }).click();
   if (measured) {
     await dialog.getByRole('button', { name: 'Memory working set', exact: true }).click();
     await expect(
@@ -242,6 +242,7 @@ test('LOCAL account Usage preserves the Agent, owner scope, focus and browser hi
     await expect(dialog.getByRole('region', { name: 'Measured resource charts' })).toHaveCount(0);
   }
   expect(metrics.creates).toHaveLength(1);
+  await dialog.getByRole('tab', { name: 'Sandboxes', exact: true }).click();
   await dialog.getByRole('button', { name: 'Research Sandbox', exact: true }).click();
   await dialog.getByRole('button', { name: 'Lifecycle history', exact: true }).click();
   await expect(dialog.getByText('No usage intervals recorded.', { exact: true })).toBeVisible();
@@ -369,7 +370,6 @@ test('LOCAL pending owner report resolves and empty selections are explicit', as
   expect(metrics.creates).toHaveLength(1);
   metrics.pending = false;
   await dialog.getByRole('searchbox', { name: 'Sandbox name or ID starts with' }).fill('empty');
-  await dialog.getByRole('button', { name: 'Apply usage filters' }).click();
   await expect(dialog.getByText('No Sandboxes match this selection.')).toBeVisible();
   if (!measured)
     expect(metrics.reads.filter((url) => url.pathname.endsWith('/series'))).toEqual([]);
@@ -491,7 +491,7 @@ for (const width of [360, 390]) {
     await expect(page.locator('html')).toHaveCSS('--cma-system-font-scale', '1.15');
     await account.click();
     await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
-    await expect(usage.getByRole('button', { name: 'Apply usage filters' })).toBeVisible();
+    await expect(usage.getByRole('button', { name: 'Clear filters' })).toBeVisible();
     await expect(page).toHaveURL(/\/usage(?:\?|$)/);
     await usage.getByRole('button', { name: 'Close', exact: true }).click();
     await expect(page).toHaveURL(/\/event-gateway$/);

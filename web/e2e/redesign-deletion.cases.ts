@@ -133,7 +133,7 @@ export function registerDeletionConfirmationCases() {
     ).toBeEnabled();
     fixture.readFailure = 403;
     await page.clock.runFor(1500);
-    await expect(dialog.getByText(/resource is no longer accessible/)).toBeVisible();
+    await expect(dialog.getByText(/cannot access the resource/)).toBeVisible();
     await expect(dialog.getByText('Sample task', { exact: true })).toHaveCount(0);
     await expect(
       dialog.getByRole('button', { name: 'Request deletion', exact: true }),
@@ -203,7 +203,7 @@ export function registerDeletionStatusCases() {
     const cleanup = page.getByText('Cleaning up 1 sandbox', { exact: true });
     await expect(notice).toBeVisible();
     omitSandbox = true;
-    await page.getByRole('link', { name: 'Agent Manager', exact: true }).last().click();
+    await page.getByRole('link', { name: 'CMA home', exact: true }).click();
     await expect(page).toHaveURL(/\/agent-manager$/);
     await page
       .getByLabel('Navigation view')
@@ -270,11 +270,11 @@ export function registerDeletionStatusCases() {
         ).toBeVisible();
         await page
           .getByRole('list', { name: 'Current notifications' })
-          .getByRole('button', { name: 'View status', exact: true })
+          .getByRole('button', { name: 'Deletion status', exact: true })
           .click();
         const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
         await expect(
-          progress.getByRole('button', { name: 'View Sandbox deletion status (1)' }),
+          progress.getByRole('button', { name: 'View deletion status for Sandbox 1' }),
         ).toBeEnabled();
         await expect(progress).not.toContainText(fixture.boundary.sandbox.id);
         await page.keyboard.press('Escape');
@@ -303,9 +303,9 @@ export function registerDeletionStatusCases() {
         await expect(
           page.getByRole('list', { name: 'Current notifications' }).getByText('Deleting 1 Agent'),
         ).toBeVisible();
-        expect(
-          await page.evaluate(() => localStorage.getItem('cma:deletion:local-owner')),
-        ).toBeNull();
+        await expect
+          .poll(() => page.evaluate(() => localStorage.getItem('cma:deletion:local-owner')))
+          .toBeNull();
         expect(
           await page.evaluate(() =>
             localStorage.getItem('cma:deletion-requests:local-owner:synthetic-other-agent'),
@@ -353,9 +353,11 @@ export function registerDeletionStatusCases() {
             ),
           ).toBeVisible();
           await captureDeletion(page, dialog, info, '12-delete-progress', theme, width, zoom);
-          await dialog.getByText('Technical details', { exact: true }).click();
-          await dialog.getByRole('button', { name: 'Copy reference', exact: true }).click();
-          await expect(dialog.getByText('Reference copied.', { exact: true })).toBeVisible();
+          const copy = dialog.getByRole('button', { name: 'Copy support reference', exact: true });
+          await copy.click();
+          await expect(
+            dialog.getByText('Support reference copied.', { exact: true }),
+          ).toBeVisible();
           expect(
             await page.evaluate(() => sessionStorage.getItem('copied-deletion-reference')),
           ).toBe('synthetic-original-delete-reference');
@@ -369,11 +371,9 @@ export function registerDeletionStatusCases() {
               },
             }),
           );
-          await dialog.getByRole('button', { name: 'Copy reference', exact: true }).click();
-          await expect(dialog.getByText(/Copy unavailable/)).toBeVisible();
-          await expect(
-            dialog.getByText('synthetic-original-delete-reference', { exact: true }),
-          ).toBeVisible();
+          await copy.click();
+          await expect(dialog.getByText(/Couldn’t copy the support reference/)).toBeVisible();
+          await expect(dialog).not.toContainText('synthetic-original-delete-reference');
           await page.keyboard.press('Escape');
           await expect(dialog).toHaveCount(0);
           await fixture.settled();
@@ -396,10 +396,14 @@ export function registerDeletionStatusCases() {
       const fixture = new RedesignDeletionFixture();
       await fixture.route(page, baseURL!, true);
       const dialog = await fixture.openStatus(page);
-      await expect(dialog.getByText('Deletion requested', { exact: true })).toBeVisible();
+      await expect(dialog.getByText('Needs verification', { exact: true })).toBeVisible();
       fixture.readFailure = status;
-      await page.clock.runFor(1500);
-      await expect(dialog.getByText('Status unavailable', { exact: true })).toBeVisible();
+      await dialog.getByRole('button', { name: 'Refresh status', exact: true }).click();
+      await expect(dialog.getByRole('alert')).toContainText(
+        status === 503 ? 'could not be refreshed' : 'could not be verified',
+      );
+      if (status !== 503) await expect(dialog).not.toContainText('Reconnecting');
+      await expect(dialog.getByRole('button', { name: 'Copy support reference' })).toBeEnabled();
       await expect(dialog.getByRole('button', { name: 'Done', exact: true })).toHaveCount(0);
       await fixture.settled();
       expect(fixture.commands).toEqual([]);

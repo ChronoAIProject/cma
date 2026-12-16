@@ -1,4 +1,5 @@
 import { warmPoolImageParts } from './warmPoolLabels';
+import { WarmPoolDetails } from './WarmPoolDetails';
 
 export function WarmPoolImage({
   image,
@@ -11,11 +12,8 @@ export function WarmPoolImage({
 }) {
   const { visibleLabel } = warmPoolImageParts(image, version);
   return (
-    <details className="warm-pool-config">
-      <summary aria-label={context ? `${visibleLabel} — ${context}` : undefined}>
-        {visibleLabel}
-      </summary>
-      <code className="warm-pool-reference">{image}</code>
-    </details>
+    <WarmPoolDetails label={visibleLabel} title="Runtime image" context={context}>
+      <code>{image}</code>
+    </WarmPoolDetails>
   );
 }

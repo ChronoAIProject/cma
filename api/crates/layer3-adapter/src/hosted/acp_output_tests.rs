@@ -172,6 +172,15 @@ fn output_capability_is_optional_and_rejects_unknown_versions() {
 
 #[tokio::test]
 async fn quiet_session_load_drains_over_eight_mib_and_16384_frames_before_reply() {
+    quiet_session_load(false).await;
+}
+
+#[tokio::test]
+async fn bounded_session_load_drains_over_eight_mib_and_16384_frames_before_reply() {
+    quiet_session_load(true).await;
+}
+
+async fn quiet_session_load(bounded: bool) {
     let (client, mut server) = socket_pair().await;
     reliable_ready(&mut server).await;
     let (finish, finished) = tokio::sync::oneshot::channel();
@@ -235,12 +244,13 @@ async fn quiet_session_load_drains_over_eight_mib_and_16384_frames_before_reply(
         finished.await.unwrap();
     });
     let (updates, mut receiver) = mpsc::channel(4);
-    let opening = Bridge::open(
+    let opening = Bridge::open_with_relay_policy(
         client,
         "agent-1",
         "/workspace".into(),
-        settings(None, false),
+        (settings(None, false), None, (bounded, None)),
         Some("conversation-held".into()),
+        None,
         updates,
     );
     tokio::pin!(opening);

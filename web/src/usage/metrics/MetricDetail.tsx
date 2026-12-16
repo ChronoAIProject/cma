@@ -147,7 +147,7 @@ export function MetricDetail({
           ) : (
             <AllocatedCapacity value={detail.data.row.allocation} />
           )}
-          <AllocatedPeriod value={detail.data.row.allocated_period} />
+          <AllocatedPeriod value={detail.data.row.allocated_period} overlay={admin} />
           {api.receipt && receiptAtMs !== undefined && (
             <UsageReceiptPanel api={api} sandbox={sandboxId} atMs={receiptAtMs} active={active} />
           )}

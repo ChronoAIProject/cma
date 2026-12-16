@@ -115,7 +115,7 @@ returns 409, including changing an omitted default into an explicit reference.
 
 | Operation | Body / Key | Query | Response |
 |---|---|---|---|
-| `GET /api/v1/admin/activity` | - | actor, action, limit, cursor | 200 ActivityPageView |
+| `GET /api/v1/admin/activity` | - | actor, action, result, channel, recorded_from, recorded_before, exclude_successful_reads, limit, cursor, view | 200 ActivityPageView |
 | `GET /api/v1/admin/activity/actors` | ReadActivityLog and ReadUserDirectory | q (literal display name or subject) | 200 array<ActivityActorView> (up to 20 matches), 400/401/403/503 ProblemDocument |
 | `GET /api/v1/admin/profiles` | - | kind, visibility, owner, cursor, limit | 200 ProfilePageView |
 | `POST /api/v1/admin/profiles/{kind}/{id}/retire` | - | - | 200 ProfileSummaryView |
@@ -125,6 +125,7 @@ returns 409, including changing an omitted default into an explicit reference.
 | `POST /api/v1/admin/runtime-canary-grants` | CanaryGrantRequest | - | 201 CanaryGrantView; 401/403/409/422/503 ProblemDocument |
 | `POST /api/v1/admin/runtime-canary-grants/revoke` | CanaryRevokeRequest | - | 200 CanaryGrantView; 401/403/409/422/503 ProblemDocument |
 | `GET /api/v1/admin/sandboxes` | - | owner, status, runtime_version, cursor, limit | 200 SandboxPageView |
+| `GET /api/v1/admin/sandboxes/overview` | - | - | 200 SandboxOverviewView |
 | `GET /api/v1/admin/sandboxes/{id}` | - | - | 200 SandboxDetailView |
 | `POST /api/v1/admin/sandboxes/{id}/always-on` | AdminAlwaysOnRequest | - | 200 SandboxView |
 | `GET /api/v1/admin/sandboxes/{id}/events` | - | after, limit | 200 array<object> |
@@ -148,6 +149,8 @@ returns 409, including changing an omitted default into an explicit reference.
 | `PUT /api/v1/admin/settings` | ReplaceRequest | - | 200 SettingsView |
 | `PATCH /api/v1/admin/settings` | PatchRequest | - | 200 SettingsView |
 | `POST /api/v1/admin/settings/reset` | ResetRequest | - | 200 SettingsView |
+| `PUT /api/v1/admin/settings/sandbox-quotas` | SandboxQuotaChange | - | 200 SandboxQuotaView |
+| `POST /api/v1/admin/settings/sandbox-quotas/lookup` | SandboxQuotaLookup | - | 200 SandboxQuotaView |
 | `GET /api/v1/admin/auto-pause/preview` | - | - | 200 AutoPausePreviewView |
 | `POST /api/v1/admin/auto-pause/pause-idle-now` | PauseIdleNowRequest | - | 200 PauseIdleNowView |
 | `POST /api/v1/admin/triggers/pause` | - | - | 200 SettingsView |
@@ -840,7 +843,9 @@ original Workspace to observe eventual preparation success or failure.
 | `POST /api/v1/triggers` | CreateTriggerRequest; key | - | 201 TriggerView |
 | `GET /api/v1/triggers/public/{public_id}` | - | - | 200 TriggerPreviewView |
 | `GET /api/v1/triggers/public/{public_id}/badge.svg` | - | label, theme, placement | 200 SVG; 304 empty |
+| `GET /api/v1/triggers/public/{public_id}/button/{placement_id}` | - | lang, label | 200 HTML button for the registered origin |
 | `GET /api/v1/triggers/public/{public_id}/open/{placement_id}` | - | - | 303 public Trigger page |
+| `POST /api/v1/triggers/public/{public_id}/open/{placement_id}` | empty browser form | - | 303 public Trigger page |
 | `GET /api/v1/triggers/{id}` | - | - | 200 TriggerView |
 | `PUT /api/v1/triggers/{id}` | UpdateTriggerRequest; key | - | 200 TriggerView |
 | `DELETE /api/v1/triggers/{id}` | -; key | - | 204 empty |

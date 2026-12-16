@@ -3,6 +3,7 @@ use super::agent_openapi_shapes::{
     AgentEventPageView, AgentEventView, AgentResourcesView, AgentTranscriptMessageView,
     AgentTranscriptRoleView, AgentTranscriptTurnView, AgentTranscriptView, AgentUsageView,
 };
+use super::conversation_json::json;
 use super::{agents::AgentRoutesState, instance_problem::InstanceProblem};
 use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
 use axum::{
@@ -66,7 +67,7 @@ pub(crate) async fn events(
     Path(id): Path<String>,
     headers: HeaderMap,
     params: Result<Query<EventParams>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<AgentEventPageView>, InstanceProblem> {
+) -> Result<Response, InstanceProblem> {
     let params = params.map_err(|_| InstanceProblem::InvalidQuery)?.0;
     let limit = params.limit.unwrap_or(DEFAULT_EVENT_LIMIT);
     if limit == 0 || limit > DEFAULT_EVENT_LIMIT {
@@ -114,7 +115,7 @@ pub(crate) async fn events(
             public_event(entry)
         })
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Json(AgentEventPageView { items, next }))
+    Ok(json(AgentEventPageView { items, next }))
 }
 
 #[utoipa::path(
@@ -126,7 +127,7 @@ pub(crate) async fn events(
         ("limit" = Option<u16>, Query, description = "Source rows per page (1..32). Omit all query parameters for complete legacy-compatible output."),
         ("turn" = Option<u64>, Query, description = "Continuation turn from next."),
         ("after" = Option<u64>, Query, description = "Continuation source sequence from next."),
-        ("through" = Option<u64>, Query, description = "Fixed source high-water mark from next. Changed histories require a fresh first page.")
+        ("through" = Option<u64>, Query, description = "Fixed source high-water mark from next. Later appends are visible on a fresh first page.")
     ),
     responses((status = 200, body = AgentTranscriptView),
         (status = 409, description = "The personal Agent's Sandbox is missing", body = crate::rest::ProblemDocument, content_type = "application/problem+json"))
@@ -135,9 +136,10 @@ pub(crate) async fn transcript(
     State(state): State<AgentRoutesState>,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     resource: Option<AuthenticatedResourceCaller>,
+    opening: Option<axum::Extension<layer2_core::account_deletion::OpeningAccountStanding>>,
     Path(id): Path<String>,
     Query(params): Query<TranscriptParams>,
-) -> Result<Json<AgentTranscriptView>, InstanceProblem> {
+) -> Result<Response, InstanceProblem> {
     let id = AgentId(id);
     if params.limit.is_some()
         || params.turn.is_some()
@@ -153,11 +155,12 @@ pub(crate) async fn transcript(
         let page = if let Some(resource) = resource {
             state
                 .reads
-                .transcript_page_authorized(
+                .transcript_page_authorized_with_opening(
                     &resource.context,
                     resource.credential.as_ref().map(DelegatedCredential::value),
                     &id,
                     &request,
+                    opening.as_deref(),
                 )
                 .await
         } else {
@@ -169,16 +172,17 @@ pub(crate) async fn transcript(
             .next
             .map(|next| serde_json::to_value(next).map_err(|_| InstanceProblem::Unavailable))
             .transpose()?;
-        return Ok(Json(value));
+        return Ok(json(value));
     }
 
     let value = if let Some(resource) = resource {
         state
             .reads
-            .transcript_authorized(
+            .transcript_authorized_with_opening(
                 &resource.context,
                 resource.credential.as_ref().map(DelegatedCredential::value),
                 &id,
+                opening.as_deref(),
             )
             .await
     } else {
@@ -187,7 +191,7 @@ pub(crate) async fn transcript(
     value
         .map_err(InstanceProblem::from)
         .and_then(public_transcript)
-        .map(Json)
+        .map(json)
 }
 
 /// Download personal native history, retaining authority across the runtime IO.

@@ -346,6 +346,7 @@ impl PoolStore for WarmPoolV2StoreBridge {
 
     async fn transition_pool(&self, edge: &PoolTransition<'_>) -> Result<bool, WarmPoolV2Error> {
         let input = PoolStatusTransitionInput {
+            expected_selected: edge.expected_selected,
             pool_id: edge.pool_id.to_owned(),
             expected_revision: edge.expected_revision,
             expected_fence: edge.expected_op_fence,

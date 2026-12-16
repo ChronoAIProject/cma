@@ -3,6 +3,7 @@ import { ApiError } from '@cma/client';
 import { CreateAccountError } from '../auth/createAccount';
 import { useCommand } from '../data/command';
 import { useResourceAuthority } from '../data/resourceQuery';
+import { DesktopSelectionMismatch } from './saveDraft';
 import {
   createPublisherIntents,
   type PublisherFailure,
@@ -27,6 +28,13 @@ const recoveryUnavailable: PublisherFailure = {
 
 export function publisherFailure(error: unknown): PublisherFailure {
   if (error instanceof CreateAccountError) return { ...interrupted, message: error.message };
+  if (error instanceof DesktopSelectionMismatch)
+    return {
+      message: error.message,
+      uncertain: error.publication,
+      conflict: false,
+      field: error.publication ? undefined : 'target.inline.machine_included',
+    };
   if (!(error instanceof ApiError)) return interrupted;
   const conflict = error.code === 'trigger_draft_changed';
   const uncertain =
@@ -42,6 +50,9 @@ export function publisherFailure(error: unknown): PublisherFailure {
       'This profile revision is no longer available. Choose another revision.',
     forbidden: 'You do not have permission to publish Triggers.',
     trigger_retired: 'This Trigger is retired.',
+    machine_image_conflict: 'A shared desktop cannot use a fixed image.',
+    trigger_machine_unavailable:
+      'A shared desktop is unavailable. Try again later or clear the shared desktop option.',
   };
   return {
     message: messages[error.code ?? ''] ?? (uncertain ? interrupted.message : error.message),

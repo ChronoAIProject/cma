@@ -131,6 +131,17 @@ impl AgentCommandEnvelope {
     }
 
     pub fn is_ordinary_append(&self) -> bool {
+        self.is_interactive_followup()
+            && matches!(
+                self.command,
+                AgentCommand::Message {
+                    order: super::AgentInputOrder::Append,
+                    ..
+                }
+            )
+    }
+
+    pub fn is_interactive_followup(&self) -> bool {
         self.continuation.is_none()
             && matches!(
                 self.source.kind,
@@ -139,7 +150,8 @@ impl AgentCommandEnvelope {
             && matches!(
                 self.command,
                 AgentCommand::Message {
-                    order: super::AgentInputOrder::Append,
+                    order: super::AgentInputOrder::Append
+                        | super::AgentInputOrder::InterruptAfterTurn { .. },
                     ..
                 }
             )

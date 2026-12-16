@@ -163,17 +163,24 @@ fn start_resources(fixture: &Fixture) -> tokio::task::JoinHandle<crate::Result<R
 
 #[tokio::test]
 async fn queued_stop_rechecks_ownership_after_slot_admission() {
-    queued_stop(WaitFor::Slot).await;
+    queued_mutation(WaitFor::Slot, stop_request()).await;
 }
 
 #[tokio::test]
 async fn queued_stop_rechecks_ownership_after_request_permit() {
-    queued_stop(WaitFor::Permit).await;
+    queued_mutation(WaitFor::Permit, stop_request()).await;
 }
 
 #[tokio::test]
 async fn queued_stop_checks_once_after_both_waits_with_unchanged_owner() {
-    queued_stop(WaitFor::Both).await;
+    queued_mutation(WaitFor::Both, stop_request()).await;
+}
+
+#[tokio::test]
+async fn queued_open_still_rechecks_ownership_on_a_warm_connection() {
+    let (mut open, _) = super::super::super::open::open_fixture();
+    open.provenance.as_mut().unwrap().runtime.sandbox_id = "sandbox-one".into();
+    queued_mutation(WaitFor::Slot, HostedMutation::OpenComplete(open)).await;
 }
 
 enum WaitFor {
@@ -182,14 +189,17 @@ enum WaitFor {
     Both,
 }
 
-async fn queued_stop(wait: WaitFor) {
+async fn queued_mutation(wait: WaitFor, request: HostedMutation) {
     let fixture = fixture().await;
     resources(&fixture).await.unwrap();
     let transport = &fixture.transport;
-    let endpoint = fixture.endpoint().await.for_mutation();
-    let request = stop_request();
-    let class = RuntimeWorkloadClass::Control;
-    let stop = transport.native_mutation_http(
+    let endpoint = fixture.endpoint().await.for_mutation(Some(&request));
+    let class = if matches!(request, HostedMutation::OpenComplete(_)) {
+        RuntimeWorkloadClass::Ordinary
+    } else {
+        RuntimeWorkloadClass::Control
+    };
+    let mutation = transport.native_mutation_http(
         &endpoint,
         endpoint.v4_mutation(&request).unwrap(),
         request.encode().unwrap(),
@@ -197,7 +207,7 @@ async fn queued_stop(wait: WaitFor) {
         (native_pool::NativeHttpLane::Control, class),
         false,
     );
-    tokio::pin!(stop);
+    tokio::pin!(mutation);
     // Hold admission after capturing the warm endpoint.
     let reads = fixture.state.pod_reads.load(Ordering::SeqCst);
     let capacity = &transport.runtime_capacity;
@@ -210,10 +220,10 @@ async fn queued_stop(wait: WaitFor) {
     }
     if matches!(wait, WaitFor::Slot | WaitFor::Both) {
         let _state = transport.state.lock().await;
-        assert!(futures_util::poll!(&mut stop).is_pending());
+        assert!(futures_util::poll!(&mut mutation).is_pending());
     }
     if !held.is_empty() {
-        assert!(futures_util::poll!(&mut stop).is_pending());
+        assert!(futures_util::poll!(&mut mutation).is_pending());
     }
     let still_owned = matches!(wait, WaitFor::Both);
     fixture
@@ -221,7 +231,7 @@ async fn queued_stop(wait: WaitFor) {
         .wrong_owner
         .store(!still_owned, Ordering::SeqCst);
     drop(held);
-    let result = tokio::time::timeout(Duration::from_secs(2), stop)
+    let result = tokio::time::timeout(Duration::from_secs(2), mutation)
         .await
         .unwrap();
     let requests = fixture.state.requests.lock().unwrap().len();
@@ -254,7 +264,8 @@ async fn native_http_reuses_control_for_mutation_and_history_with_fresh_pod_read
         stop_agent(&fixture).await.unwrap(),
         HostedMutationReceipt::Stop(_)
     ));
-    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 3);
+    // Stop rechecks the named Pod on the existing connection.
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 4);
     assert_eq!(
         fixture
             .transport
@@ -263,7 +274,7 @@ async fn native_http_reuses_control_for_mutation_and_history_with_fresh_pod_read
             .unwrap(),
         b"{\"history\":[]}"
     );
-    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 3);
+    assert_eq!(fixture.state.pod_reads.load(Ordering::SeqCst), 4);
     assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
     let endpoint = fixture.endpoint().await;
     let mut socket = fixture

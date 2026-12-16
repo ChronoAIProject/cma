@@ -52,6 +52,24 @@ impl WorkspaceWorker {
             .await
     }
 
+    pub(super) async fn reschedule(
+        &self,
+        mut workspace: Workspace,
+        ready_at: SystemTime,
+    ) -> Result<(), SandboxStoreError> {
+        let expected = workspace.revision;
+        let fence = claimed_fence(&workspace, &self.config.holder)?;
+        workspace
+            .work
+            .retry(&self.config.holder, fence, rfc3339_at(ready_at))
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        workspace.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
+        self.dependencies
+            .store
+            .save_workspace(expected, workspace)
+            .await
+    }
+
     async fn settle_failure(
         &self,
         mut workspace: Workspace,
@@ -59,27 +77,18 @@ impl WorkspaceWorker {
         now: SystemTime,
         repository_runtime: Option<Box<RepositoryPreparationRuntime>>,
     ) -> Result<(), SandboxStoreError> {
-        let expected = workspace.revision;
-        let fence = claimed_fence(&workspace, &self.config.holder)?;
         self.record_prepare_failure(&mut workspace, &failure);
-        let stamp = rfc3339_at(now);
         if failure.retryable {
             let delay = if failure.custody_deferred {
-                self.config.custody_retry_delay.min(self.config.retry_delay)
+                self.config.pending_delay()
             } else {
                 self.config.retry_delay
             };
-            workspace
-                .work
-                .retry(&self.config.holder, fence, rfc3339_at(now + delay))
-                .map_err(|_| SandboxStoreError::Conflict)?;
-            workspace.revision = expected.checked_add(1).ok_or(SandboxStoreError::Conflict)?;
-            return self
-                .dependencies
-                .store
-                .save_workspace(expected, workspace)
-                .await;
+            return self.reschedule(workspace, now + delay).await;
         }
+        let expected = workspace.revision;
+        claimed_fence(&workspace, &self.config.holder)?;
+        let stamp = rfc3339_at(now);
         workspace.work.reset_schedule(stamp.clone());
         let typed = failure.typed();
         if workspace.status == WorkspaceStatus::Preparing {

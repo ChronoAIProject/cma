@@ -345,6 +345,11 @@ async fn stop_keeps_custody_when_parent_changes_after_provider_acknowledgement()
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn stop_replays_exact_result_after_publication_aborts() {
+    check_stop_publication_failure(false).await;
+    check_stop_publication_failure(true).await;
+}
+
+async fn check_stop_publication_failure(transient: bool) {
     use mongodb::{bson::doc, options::ClientOptions, Client};
 
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
@@ -362,6 +367,7 @@ async fn stop_replays_exact_result_after_publication_aborts() {
         .push_back(StopFault::PublicationAborted {
             client: client.clone(),
             app_name,
+            transient,
         });
     let result = fixture.scoped.try_run(&candidate).await;
     client
@@ -371,13 +377,18 @@ async fn stop_replays_exact_result_after_publication_aborts() {
         })
         .await
         .unwrap();
-    assert!(
-        result.is_err(),
-        "the publication attempt must report the aborted write"
-    );
     assert!(fixture.faults.lock().unwrap().is_empty());
-    fixture.assert_pending(&admitted).await;
-    fixture.finish_stop(&admitted).await;
+    if transient {
+        assert_eq!(result.unwrap(), ScheduleOutcome::Completed);
+        fixture.assert_settled_once(AgentStatus::Stopped).await;
+    } else {
+        assert!(
+            result.is_err(),
+            "the publication attempt must report the aborted write"
+        );
+        fixture.assert_pending(&admitted).await;
+        fixture.finish_stop(&admitted).await;
+    }
     fixture.scoped.database.drop().await.unwrap();
 }
 
@@ -476,9 +487,18 @@ async fn workspace_removal_settles_active_turn_once_and_preserves_replay_after_d
         config,
         removals.clone(),
     );
-    super::settlement_fixture::run_next_removal_pass(&worker, &harness.workspace.id)
-        .await
-        .unwrap();
+    // Only the Workspace worker was replaced. Keep the Agent owner alive
+    // while the original numbered Workspace claim expires.
+    let next = super::settlement_fixture::run_next_removal_pass(&worker, &harness.workspace.id);
+    tokio::pin!(next);
+    loop {
+        tokio::select! {
+            result = &mut next => break result.unwrap(),
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                fixture.scoped.coordinator.maintain().await.unwrap();
+            }
+        }
+    }
     let restarted = workspaces
         .find_one(workspace_filter)
         .await

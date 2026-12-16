@@ -109,7 +109,7 @@ pub(super) async fn prepare_pair(
                 turn_sequence: turn,
             },
             observed_agent_revision: current.revision,
-            allow_cancel_output_advance: false,
+            revision_policy: Default::default(),
             agent_created_at: current.created_at,
             retry_deadline: None,
         },
@@ -300,13 +300,25 @@ pub(super) async fn finish_naturally(
     failed: bool,
     cancel_delivery: Option<AgentOperationDelivery>,
 ) {
+    finish_turn(store, prior, failed, cancel_delivery, false).await;
+}
+
+pub(super) async fn finish_turn(
+    store: &MongoSandboxStore,
+    prior: &Agent,
+    failed: bool,
+    cancel_delivery: Option<AgentOperationDelivery>,
+    retain_interrupt: bool,
+) {
     let turn_sequence = prior.conversation.active_turn.unwrap();
     let at = layer2_core::now_rfc3339();
     let mut next = prior.clone();
     next.transition(AgentStatus::Ready, at.clone(), None)
         .unwrap();
     next.conversation.active_turn = None;
-    next.conversation.operation = None;
+    if !retain_interrupt {
+        next.conversation.operation = None;
+    }
     next.conversation.last_seq += 2 + u64::from(cancel_delivery.is_some());
     let end = if failed {
         AgentLogKind::TurnFailed {
@@ -383,7 +395,11 @@ pub(super) async fn exercise_lost_interrupt_target() {
         Target::SettledSource,
     ] {
         let f = Fixture::new().await;
-        let (prior, control) = acknowledge_targeted_interrupt(&f.store).await;
+        let (prior, control) = if matches!(target, Target::Completed) {
+            dispatch_targeted_interrupt(&f.store).await
+        } else {
+            acknowledge_targeted_interrupt(&f.store).await
+        };
         let source_filter = doc! {"_id": control.binding.response_command_id.as_str()};
         let agent_filter = doc! {"_id": prior.id.as_str()};
         let budget_filter =

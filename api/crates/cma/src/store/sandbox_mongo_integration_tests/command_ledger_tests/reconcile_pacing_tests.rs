@@ -10,6 +10,7 @@ const DISCOVERY_POLLS: u64 = 16;
 struct Measurements {
     enabled: bool,
     commands: std::collections::BTreeMap<String, u64>,
+    lane_updates: u64,
     checkout_us: u128,
     checkouts: u64,
 }
@@ -24,6 +25,11 @@ async fn measured_client() -> (Client, Arc<Mutex<Measurements>>) {
         if let CommandEvent::Started(event) = event {
             let mut values = observed.lock().unwrap();
             if values.enabled {
+                if event.command.get_str("update").ok()
+                    == Some(crate::store::sandbox_mongo::AGENT_COMMAND_ORDERS)
+                {
+                    values.lane_updates += 1;
+                }
                 *values.commands.entry(event.command_name).or_default() += 1;
             }
         }
@@ -166,6 +172,43 @@ async fn publish_terminal(
         received.try_recv().is_err(),
         "the recorder does not ACK for its caller"
     );
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn a_small_legacy_history_folds_in_one_batch_even_past_the_default_first_page() {
+    let (client, values) = measured_client().await;
+    let name = format!("cma_reconcile_batch_{}", uuid::Uuid::new_v4().simple());
+    let (store, _, command, _) = working(&client, &name, 1_000, false).await;
+    values.lock().unwrap().enabled = true;
+    let current = store
+        .reconcile_command(&command.receipt.envelope.command_id)
+        .await
+        .unwrap();
+    assert_eq!(current, command);
+    {
+        let measurements = values.lock().unwrap();
+        assert!(measurements.commands.contains_key("find"));
+        assert!(!measurements.commands.contains_key("getMore"));
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn completed_command_does_not_rewrite_a_released_lane() {
+    let (client, values) = measured_client().await;
+    let name = format!("cma_reconcile_lane_{}", uuid::Uuid::new_v4().simple());
+    let (store, agent, command, _) = working(&client, &name, 100, false).await;
+    assert!(command.work.lease.is_none());
+    let id = &command.receipt.envelope.command_id;
+    values.lock().unwrap().enabled = true;
+    publish_terminal(&store, &agent, &command).await;
+    let settled = store.reconcile_command(id).await.unwrap();
+    assert_eq!(settled.status, AgentResponseStatus::Completed);
+    assert!(settled.revision > command.revision);
+    assert_eq!(values.lock().unwrap().lane_updates, 0);
+    client.database(&name).drop().await.unwrap();
 }
 
 async fn measure(count: u64, enabled: bool) -> (u64, u64) {

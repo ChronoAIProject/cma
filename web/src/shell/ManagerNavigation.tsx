@@ -280,7 +280,7 @@ function ViewerNavigation({
             ...deletions.get(sandbox.id),
             id: sandbox.id,
             name: sandbox.name,
-            status: sandbox.status,
+            status: navigation.refreshError ? undefined : sandbox.status,
             lifecycle: navigation.refreshError ? undefined : sandbox.lifecycle,
             unknown: sandbox.status === 'retiring' ? false : deletions.get(sandbox.id)?.unknown,
           });

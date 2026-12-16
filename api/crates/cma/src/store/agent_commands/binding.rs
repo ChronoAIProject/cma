@@ -383,13 +383,36 @@ pub(in crate::store) async fn bind(
     session: &mut ClientSession,
 ) -> Result<Option<CommandDispatch>, ApplyError> {
     let Some(claim) = &mutation.command_claim else {
+        if mutation.retires_ended_interrupt() {
+            Box::pin(super::reconcile::retire_ended_interrupt(
+                store,
+                current,
+                latest_turn,
+                mutation,
+                session,
+            ))
+            .await?;
+        }
         return Ok(None);
     };
-    let now = layer2_core::now_rfc3339();
-    let (mut command, lane) = worker_apply::load_claim(store, claim, &now, session).await?;
+    let pending = mutation
+        .execution_fence
+        .as_ref()
+        .and_then(|f| f.pending_interrupt());
+    let (mut command, lane, row) = match pending {
+        Some(observed) => {
+            worker_apply::claim_interrupt(store, current, claim, observed, session).await?
+        }
+        None => {
+            worker_apply::load_claim(store, claim, &layer2_core::now_rfc3339(), session).await?
+        }
+    };
+    if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) {
+        super::targeted_control::validate_retained_cancel(&row, &command)?;
+    }
     super::super::media_uploads::require_continuation(store, &command.receipt.envelope, session)
         .await?;
-    let revision = command.revision;
+    let revision = pending.map_or(command.revision, |observed| observed.revision);
     if let Some(fence) = &mutation.trigger_execution_fence {
         let proof =
             super::super::trigger_first_messages::proof_in_session(store, &command, session)
@@ -399,22 +422,41 @@ pub(in crate::store) async fn bind(
             .require_proof(&proof)
             .map_err(|_| CommandLedgerError::Conflict)?;
     }
-    let dispatch =
-        bind_command_dispatch(&mut command, &lane, current, latest_turn, mutation, &now)?;
-    if let Some(fence) = &mutation.execution_fence {
+    let dispatch = bind_command_dispatch(
+        &mut command,
+        &lane,
+        current,
+        latest_turn,
+        mutation,
+        &layer2_core::now_rfc3339(),
+    )?;
+    let audit = if let Some(fence) = &mutation.execution_fence {
         let evidence = fence
             .authorization_audit()
             .map_err(|_| CommandLedgerError::Conflict)?;
-        let audit = layer2_core::sandbox::agent_io::CommandAuthorizationAudit::new(
-            &command,
-            layer2_core::sandbox::agent_io::CommandAuthorizationEffect::Dispatch {
-                dispatch: dispatch.clone(),
-            },
-            vec![evidence],
-        )?;
-        super::audit::append(store, &audit, session).await?;
+        Some(
+            layer2_core::sandbox::agent_io::CommandAuthorizationAudit::new(
+                &command,
+                layer2_core::sandbox::agent_io::CommandAuthorizationEffect::Dispatch {
+                    dispatch: dispatch.clone(),
+                },
+                vec![evidence],
+            )?,
+        )
+    } else {
+        None
+    };
+    // Only an inline interrupt claim changes the lane. For existing claims,
+    // the parent admission fence serializes dispatch with lease takeover.
+    if pending.is_some() {
+        let audit = audit.as_ref().ok_or(CommandLedgerError::Conflict)?;
+        worker_apply::write_interrupt(store, &command, revision, &lane, audit, session).await?;
+    } else {
+        worker_apply::write_command(store, &command, revision, session).await?;
+        if let Some(audit) = audit {
+            super::audit::append(store, &audit, session).await?;
+        }
     }
-    worker_apply::write(store, &command, revision, &lane, session).await?;
     Ok(Some(dispatch))
 }
 

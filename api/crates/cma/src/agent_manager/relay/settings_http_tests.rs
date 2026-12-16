@@ -15,6 +15,8 @@ mod access;
 mod guards;
 #[path = "settings_tests/lifecycle.rs"]
 mod lifecycle;
+#[path = "settings_tests/retained.rs"]
+mod retained;
 
 pub(super) fn pause_with_retained_home(parent: &mut Sandbox) {
     let runtime = parent

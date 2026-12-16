@@ -236,7 +236,6 @@ impl Bridge {
             || self.permission_state.is_some()
             || updates.bounded();
         let recoverable = prompt_id.is_some() || bounded_ingress;
-        let terminal_identity = self.ingress.is_none().then(|| prompt_id.clone()).flatten();
         match self.begin_prompt(params, prompt_id).await {
             Ok(waiting) => {
                 let answered_permissions = self.answered.clone();
@@ -262,7 +261,7 @@ impl Bridge {
                                 capability: None,
                             },
                             false,
-                            terminal_identity.clone(),
+                            None,
                         )),
                     };
                     if let Some(update) = update {
@@ -274,13 +273,13 @@ impl Bridge {
             Err(error) => {
                 let previous = self.owned_prompt_waiters.fetch_sub(1, Ordering::SeqCst);
                 debug_assert!(previous > 0, "failed prompt releases its waiter");
-                if bounded_ingress || matches!(error, crate::AdapterError::PromptNotWritten(_)) {
+                if recoverable || matches!(error, crate::AdapterError::PromptNotWritten(_)) {
                     // Admission or send uncertainty is not a native terminal.
                     // The caller retains the original durable input identity.
                     return Err(error);
                 }
                 updates
-                    .send(scoped_turn_outcome(unknown(), false, terminal_identity))
+                    .send(scoped_turn_outcome(unknown(), false, None))
                     .await;
                 Err(error)
             }
@@ -356,21 +355,22 @@ pub(super) fn turn_outcome_with_policy(
                 .and_then(serde_json::Value::as_str)
                 .unwrap_or(""),
             bounded_error_json,
+            frame.get("result").is_none(),
         );
     }
     let Some(result) = frame.get("result") else {
         return unknown();
     };
     if let Some(failure) = result.pointer("/_meta/jetbrains/air/sessionFailure") {
-        if !failure.is_null()
-            && failure.get("severity").and_then(serde_json::Value::as_str) != Some("warning")
-        {
+        let severity = failure.get("severity").and_then(serde_json::Value::as_str);
+        if !failure.is_null() && severity != Some("warning") {
             return normalize(
                 failure
                     .get("title")
                     .and_then(serde_json::Value::as_str)
                     .unwrap_or(""),
                 bounded_error_json,
+                severity == Some("error"),
             );
         }
     }
@@ -397,7 +397,7 @@ mod tests {
             }}}}
         }});
         assert!(matches!(turn_outcome(frame), Outcome::Failed {message, ..}
-            if message.starts_with("The Agent run failed.")));
+            if message.starts_with("The provider reported an error")));
     }
 
     #[test]

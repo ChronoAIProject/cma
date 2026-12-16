@@ -5,7 +5,7 @@ use layer2_core::ids::SandboxId;
 use layer2_core::sandbox::store::{Page, SandboxEventStore, SandboxStoreError, MAX_PAGE_SIZE};
 use layer2_core::sandbox::{
     AgentAdminSummary, SandboxAdminQuery, SandboxAdminStore, SandboxAdminSummary, SandboxAdminView,
-    WorkspaceAdminSummary,
+    SandboxOverview, SandboxStatus, WorkspaceAdminSummary,
 };
 use mongodb::bson::{doc, Bson, Document};
 
@@ -134,6 +134,37 @@ async fn read_agents(
 
 #[async_trait::async_trait]
 impl SandboxAdminStore for MongoSandboxStore {
+    async fn sandbox_overview(&self) -> Result<SandboxOverview, SandboxStoreError> {
+        let filter = super::sandbox_quarantine::exclude(doc! {"status":{"$ne":"retired"}});
+        let unavailable =
+            |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
+        let mut cursor = self
+            .sandboxes
+            .aggregate([
+                doc! {"$match":filter},
+                doc! {"$group":{"_id":"$status", "count":{"$sum":1_i64}}},
+            ])
+            .max_time(std::time::Duration::from_secs(5))
+            .await
+            .map_err(unavailable)?;
+        let mut counts = SandboxOverview::default();
+        while let Some(row) = cursor.try_next().await.map_err(unavailable)? {
+            let status: SandboxStatus =
+                mongodb::bson::deserialize_from_bson(row.get("_id").cloned().unwrap_or(Bson::Null))
+                    .map_err(|_| SandboxStoreError::Corrupt("invalid inventory status".into()))?;
+            let count = match row.get("count") {
+                Some(Bson::Int64(n)) => *n,
+                Some(Bson::Int32(n)) => i64::from(*n),
+                _ => return Err(SandboxStoreError::Corrupt("invalid inventory count".into())),
+            };
+            counts.include(
+                status,
+                unsigned(count, "inventory count").map_err(SandboxStoreError::Corrupt)?,
+            )?;
+        }
+        Ok(counts)
+    }
+
     async fn list_admin_sandboxes(
         &self,
         query: &SandboxAdminQuery,

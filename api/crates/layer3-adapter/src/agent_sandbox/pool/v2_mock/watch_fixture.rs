@@ -5,9 +5,38 @@ use super::super::{
     model, reflector_cache::RawWatchState, reflector_watch::build_projection, AgentSandboxConfig,
     NativePoolSpec,
 };
-use super::{CachedPoolView, MockNativePoolControlV2};
+use super::{CachedPoolView, MockNativePoolControlV2, MockPoolEntry};
 
 impl MockNativePoolControlV2 {
+    pub fn set_pool_readiness(&self, config_sha256: &str, ready_replicas: u32, observed: bool) {
+        let mut state = self.state.lock().unwrap();
+        let next_rv = state.next_rv();
+        if let Some(entry) = state.pools.get_mut(config_sha256) {
+            entry.view.status.ready_replicas = ready_replicas;
+            entry.view.status.observed = observed;
+            entry.view.pool_resource_version = next_rv;
+        }
+        drop(state);
+        self.changed.notify_waiters();
+    }
+
+    pub fn seed_pool(&self, view: CachedPoolView) {
+        let key = view.status.binding.config_sha256.clone();
+        self.state.lock().unwrap().pools.insert(
+            key,
+            MockPoolEntry {
+                view,
+                removal_stage: 0,
+            },
+        );
+        self.changed.notify_waiters();
+    }
+
+    pub fn simulate_watch_disconnect(&self) {
+        self.state.lock().unwrap().watch_disconnects += 1;
+        self.changed.notify_waiters();
+    }
+
     /// Seed dispatch tracking from the production Watch projection of a terminating template.
     pub fn seed_watched_terminating_template(
         &self,

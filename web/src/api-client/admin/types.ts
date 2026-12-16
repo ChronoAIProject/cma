@@ -149,6 +149,25 @@ export type ActivitySummary = Output<typeof activitySummary>;
 export const activityRecord = object({ ...activityFields, detail: dictionary(text) });
 export type ActivityRecord = Output<typeof activityRecord>;
 
+// Only the fields provided by the request view enter the owner activity cache.
+export const activityRequest = object({
+  id: text,
+  actor: text,
+  at: text,
+  recorded_at: optional(text),
+  method: text,
+  route: text,
+  http_status: optional(nullable(integer)),
+  duration_ms: optional(nullable(integer)),
+  channel: optional(activityChannel),
+  action: activityAction,
+  outcome: object({
+    status: enumeration('succeeded', 'refused', 'failed'),
+    code: optional(text),
+  }),
+});
+export type ActivityRequest = Output<typeof activityRequest>;
+
 const activityCoverage = object({
   status: enumeration('unknown', 'partial'),
   scope: enumeration('request_audit'),

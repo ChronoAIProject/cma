@@ -109,6 +109,55 @@ async fn state(f: &IndexedFixture) -> (crate::responses::v2::ResponsesV2State, C
 }
 
 #[tokio::test]
+async fn personal_durable_stream_uses_one_authority_read_per_buffered_frame() {
+    use crate::responses::v2::{read_cycle::ObservationFailures, stream_pages};
+    use futures_util::StreamExt;
+    use layer2_core::sandbox::agent_observation::durable_read_scope;
+
+    let mut kinds = beginning();
+    kinds.extend([
+        message("answer"),
+        AgentLogKind::TurnCompleted { turn_sequence: 4 },
+    ]);
+    let f = make_bound(kinds).await;
+    let (state, receipt) = state(&f).await;
+    let (reads, access, held) = authorize(&f, false).await;
+    let commands = AgentCommandService::new(
+        Arc::new(BoundCommands(f.store.clone())),
+        Arc::new(ResourceAccessService::new(
+            access.clone(),
+            Arc::new(Authority),
+        )),
+        Arc::new(Authority),
+    );
+    let state = crate::responses::v2::ResponsesV2State::new(
+        state.agent_page_origin.clone(),
+        commands,
+        reads,
+    );
+    let response = durable_read_scope(stream_pages::open(
+        state,
+        held,
+        receipt,
+        None,
+        ObservationFailures::new(None, true, None),
+        false,
+    ))
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(access.calls.swap(0, Ordering::SeqCst), 1);
+    let mut body = response.into_body().into_data_stream();
+    let first = body.next().await.unwrap().unwrap();
+    assert!(String::from_utf8_lossy(&first).contains("response.created"));
+    let initial = access.calls.swap(0, Ordering::SeqCst);
+    let second = body.next().await.unwrap().unwrap();
+    assert!(!second.is_empty());
+    // The initial command, two source checks and the first release. A buffered
+    // frame must still have its own fresh check after consumer backpressure.
+    assert_eq!((initial, access.calls.load(Ordering::SeqCst)), (4, 1));
+}
+
+#[tokio::test]
 async fn public_retrieve_preserves_indexed_bounded_and_complete_legacy_bytes() {
     let mut kinds = beginning();
     kinds.extend([

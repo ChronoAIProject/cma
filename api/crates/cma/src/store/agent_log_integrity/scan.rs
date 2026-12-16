@@ -132,7 +132,7 @@ async fn scan_complete_log<F>(
     last_seq: u64,
     session: &mut mongodb::ClientSession,
     options: CompleteScanOptions,
-    mut visit: F,
+    visit: F,
 ) -> Result<LogSummary, TransactionLogError>
 where
     F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
@@ -178,6 +178,68 @@ where
             return Err(error);
         }
     }
+    scan_validated(
+        caller,
+        store,
+        (agent_id, last_seq),
+        (agent.as_ref(), row.as_ref()),
+        session,
+        options,
+        visit,
+    )
+    .await
+}
+
+/// Use one Agent snapshot for the trusted-prefix check and its complete audit fallback.
+pub(in crate::store) async fn publication_summary(
+    caller: ScanCaller,
+    store: &MongoSandboxStore,
+    agent: &Agent,
+    row: &Document,
+    session: &mut mongodb::ClientSession,
+) -> Result<LogSummary, TransactionLogError> {
+    if let Some(summary) = trusted_summary(store, agent, row, caller, session, false).await? {
+        return Ok(summary);
+    }
+    let mut entries = Vec::new();
+    let summary = scan_validated(
+        caller,
+        store,
+        (&agent.id, agent.conversation.last_seq),
+        (Some(agent), Some(row)),
+        session,
+        CompleteScanOptions {
+            snapshot: false,
+            failure_policy: IntegrityFailurePolicy::Quarantine,
+        },
+        |entry| {
+            entries.push(entry);
+            Ok(())
+        },
+    )
+    .await?;
+    let checkpoint = semantic::audit_observed(store, agent, &entries, session, Some(row)).await?;
+    Ok(summary.with_semantic(checkpoint))
+}
+
+async fn scan_validated<F>(
+    caller: ScanCaller,
+    store: &MongoSandboxStore,
+    target: (&AgentId, u64),
+    observed: (Option<&Agent>, Option<&Document>),
+    session: &mut mongodb::ClientSession,
+    options: CompleteScanOptions,
+    mut visit: F,
+) -> Result<LogSummary, TransactionLogError>
+where
+    F: FnMut(AgentLogEntry) -> Result<(), SandboxStoreError>,
+{
+    let (agent_id, last_seq) = target;
+    let (agent, row) = observed;
+    let CompleteScanOptions {
+        snapshot,
+        failure_policy,
+    } = options;
     let mut visitor_failed = false;
     let result = scan_collection(
         caller,
@@ -193,7 +255,7 @@ where
                     workspace_id,
                     worktree_id,
                 },
-            ) = (agent.as_ref(), &entry.kind)
+            ) = (agent, &entry.kind)
             {
                 if entry.seq != 1
                     || workspace_id != &agent.workspace_id
@@ -222,7 +284,7 @@ where
         )
     {
         let _ = session.abort_guarded().await;
-        if let Some(row) = row.as_ref() {
+        if let Some(row) = row {
             proof::quarantine_row(store, row).await?;
         }
     }
@@ -323,6 +385,11 @@ where
         .find(mongodb::bson::doc! { "agent_id": agent_id.as_str() })
         .sort(mongodb::bson::doc! { "seq": 1 })
         .limit(i64::try_from(max_entries + 1).unwrap_or(i64::MAX));
+    let find = if caller == ScanCaller::CommandReconciliation {
+        find.batch_size(COMMAND_SCAN_BATCH_SIZE)
+    } else {
+        find
+    };
     let find = if mode.options.snapshot {
         find.read_concern(ReadConcern::snapshot())
     } else {
@@ -365,8 +432,10 @@ where
             })
             .map_err(TransactionLogError::Domain)?;
         visit(entry).map_err(TransactionLogError::Domain)?;
-        head_hash = hash_raw(raw.as_bytes());
         entry_count = expected.unwrap_or_default();
+        if entry_count == last_seq {
+            head_hash = hash_raw(raw.as_bytes());
+        }
         Ok(())
     };
     // Both paths observe initial-find suspension, but only cursor advancement

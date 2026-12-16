@@ -353,13 +353,14 @@ impl WorkspaceFixture {
         workspace: &PublishedWorkspace,
         slot: &str,
     ) -> Value {
+        let worktree = crate::worktree::expected_path(&self.config.home, &workspace.name, slot);
         let program = r#"
-            printf 'writer alive' > sentinel
             while IFS= read -r packet; do
                 case "$packet" in
                     *'"method":"initialize"'*)
                         printf '{"jsonrpc":"2.0","id":"cma-runtime-initialize","result":{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}}\n' ;;
                     *'"method":"session/new"'*)
+                        printf 'writer alive' > "$1/sentinel" || exit 1
                         mkdir -p "$HOME/sessions"
                         printf '{"payload":{"id":"conversation-worker"}}\n' > "$HOME/sessions/conversation.jsonl"
                         printf '{"jsonrpc":"2.0","id":"cma-runtime-session","result":{"sessionId":"conversation-worker"}}\n' ;;
@@ -373,7 +374,7 @@ impl WorkspaceFixture {
                 "rt_op_id":key.to_string().repeat(64),
                 "resources":{"agent_id":slot,"worktree":{"workspace":workspace.name,"name":slot},
                     "base":workspace.resolved_commit},
-                "launch":{"program":"/bin/sh","args":["-c",program]}
+                "launch":{"program":"/bin/sh","args":["-c",program,"writer",worktree]}
             }),
         )
     }
@@ -421,15 +422,15 @@ impl WorkspaceFixture {
         );
     }
 
-    /// A fresh open spawns the Agent in its home while the worktree is still being
-    /// staged, so the writer's sentinel is in the home; the worktree must also exist.
+    /// The fixture writes to the published worktree at session startup, even
+    /// when the process was launched in its home during staging.
     #[cfg(target_os = "linux")]
     async fn live_sentinel(&self, slot: &str) -> PathBuf {
         let agents = self.supervisor().agents.read().await;
         let process = agents.get(&AgentSlot::new(slot)).unwrap();
         assert!(!process.bridge.is_ended());
         assert!(std::path::Path::new(&process.launch.cwd).is_dir());
-        let sentinel = PathBuf::from(&process.launch.home).join("sentinel");
+        let sentinel = PathBuf::from(&process.launch.cwd).join("sentinel");
         assert_eq!(std::fs::read(&sentinel).unwrap(), b"writer alive");
         sentinel
     }
@@ -474,7 +475,7 @@ pub(super) async fn exercise_linux_writer_boundary() {
     let sibling = fixture.initialize(2, '9', "sibling_id", "sibling").await;
     fixture.open(3, 'c', &target, "agent-target").await;
     fixture.open(3, 'd', &sibling, "agent-sibling").await;
-    fixture.live_sentinel("agent-target").await;
+    let target_sentinel = fixture.live_sentinel("agent-target").await;
     let sibling_sentinel = fixture.live_sentinel("agent-sibling").await;
     let target_worktree =
         crate::worktree::expected_path(&fixture.config.home, "target", "agent-target");
@@ -500,6 +501,7 @@ pub(super) async fn exercise_linux_writer_boundary() {
     assert!(!fixture.config.home.join("target").exists());
     // The Agent home is outside the workspace; removal deletes the target worktree.
     assert!(!target_worktree.exists());
+    assert!(!target_sentinel.exists());
     assert!(fixture.supervisor().bridge("agent-target").await.is_none());
     let replay: RemoveWorkspaceResponse = fixture.receipt(REMOVE_WORKSPACE_PATH, request).await;
     assert_eq!(replay, receipt);

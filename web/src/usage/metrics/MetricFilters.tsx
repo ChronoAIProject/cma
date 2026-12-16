@@ -1,25 +1,25 @@
+import { focusTarget } from '../../ui/focus';
 import { Form } from '../../ui/Form';
 import { AsyncStatus } from '../../ui/AsyncStatus';
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import type { UsageMetricReport } from '@cma/client';
 import { useMetricFilterDraft } from './useMetricFilterDraft';
-import { CustomRangeFields } from './CustomRangeFields';
+import { CustomRangeFields, invalidLocalBoundary } from './CustomRangeFields';
 import { Button } from '../../ui/Button';
 import { Input } from '../../ui/Input';
 import { Picker } from '../../ui/Picker';
 import { ReportSelector } from './ReportSelector';
-import { statusOptions, type MetricsClient, type Range, type Selection } from './model';
+import {
+  defaultSelection,
+  metricQuery,
+  type MetricsClient,
+  type Range,
+  type Selection,
+} from './model';
+import { OpsMetricFilters } from './OpsMetricFilters';
+import styles from './MetricFilters.module.css';
 
-export function MetricFilters({
-  api,
-  selection,
-  admin,
-  active,
-  onApply,
-  agentPicker,
-  sandboxReport,
-  selectionUnavailable = false,
-}: {
+interface MetricFilterProps {
   readonly api: MetricsClient;
   readonly selection: Selection;
   readonly admin: boolean;
@@ -28,44 +28,130 @@ export function MetricFilters({
   readonly agentPicker?: (draft: Selection, update: (value: Selection) => void) => ReactNode;
   readonly sandboxReport?: UsageMetricReport;
   readonly selectionUnavailable?: boolean;
-}) {
-  const {
-    draft,
-    invalidSubmit,
-    error,
-    errorId,
-    fromInput,
-    toInput,
-    rejectSubmit,
-    changed,
-    update,
-    resolveDraft,
-    validate,
-  } = useMetricFilterDraft(selection, admin);
+}
+
+export function MetricFilters(props: MetricFilterProps) {
+  if (props.admin) return <OpsMetricFilters {...props} />;
+  return <PersonalFilters {...props} />;
+}
+
+function PersonalFilters({
+  api,
+  selection,
+  active,
+  onApply,
+  agentPicker,
+  sandboxReport,
+  selectionUnavailable = false,
+}: MetricFilterProps) {
+  const { draft, invalidSubmit, fromInput, toInput, rejectSubmit, changed, update } =
+    useMetricFilterDraft(selection, false);
+  const errorId = useId();
+  const filtersId = useId();
+  const [expanded, setExpanded] = useState(Boolean(selection.sandbox || selection.agent));
+  const agentField = useRef<HTMLDivElement>(null);
+  // A new report removes the old choices until ownership is confirmed again.
+  useLayoutEffect(() => {
+    const field = agentField.current;
+    if (field && field === document.activeElement && sandboxReport) {
+      const disclosure = field.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      focusTarget(disclosure, { preventScroll: true });
+    }
+  }, [sandboxReport]);
+  const lastApplied = useRef('');
+  const extraCount = [draft.sandbox, draft.agent].filter(Boolean).length;
   const searchId = useId();
   const searchHintId = `${searchId}-hint`;
   const searchErrorId = `${searchId}-error`;
   const searchError =
     draft.search.length > 128 ? 'Sandbox name or ID prefix must be 128 characters or fewer.' : '';
+  const custom = draft.range === 'custom';
+  const invalidBoundary = invalidLocalBoundary(draft.from) || invalidLocalBoundary(draft.to);
+  const complete = !custom || (!!draft.from && !!draft.to && !invalidBoundary);
+  let error = '';
+  if (custom && !invalidBoundary && (complete || selection.range === 'custom')) {
+    try {
+      metricQuery(draft, false);
+    } catch (failure) {
+      error = failure instanceof Error ? failure.message : 'Invalid range.';
+    }
+  }
+
+  useEffect(() => {
+    if (!changed) {
+      lastApplied.current = '';
+      return;
+    }
+    if (!active || !complete || error || searchError) return;
+    const next: Selection = {
+      ...draft,
+      owner: '',
+      status: '',
+      runtime: '',
+      agent: draft.sandbox ? draft.agent : '',
+    };
+    const key = JSON.stringify(next);
+    if (lastApplied.current === key) return;
+    const commit = () => {
+      lastApplied.current = key;
+      if (
+        next.sandbox === selection.sandbox &&
+        next.agent !== selection.agent &&
+        agentField.current?.contains(document.activeElement)
+      ) {
+        focusTarget(agentField.current, { preventScroll: true });
+      }
+      onApply(next);
+    };
+    const selected =
+      draft.sandbox !== selection.sandbox ||
+      draft.agent !== selection.agent ||
+      (!custom && (draft.range !== selection.range || draft.search === selection.search));
+    if (selected) {
+      commit();
+      return;
+    }
+    const timer = setTimeout(commit, 350);
+    return () => clearTimeout(timer);
+  }, [active, changed, complete, custom, draft, error, onApply, searchError, selection]);
+
   return (
     <Form
       invalidSubmit={invalidSubmit}
-      className="usage-metric-filters"
+      className={`usage-metric-filters ${styles.filters}`}
       data-range={draft.range}
-      data-admin={admin}
+      data-admin="false"
+      data-agent={!!agentPicker}
       aria-label="Usage filters"
       onSubmit={(event) => {
         event.preventDefault();
-        if (searchError) {
-          rejectSubmit();
-          return;
-        }
-        const next = resolveDraft();
-        if (validate(next)) onApply(next);
+        if (searchError || error || !complete) rejectSubmit();
       }}
     >
+      <div className="usage-filter-field">
+        <label className={`usage-filter-label ${styles.header}`} htmlFor={searchId}>
+          Sandbox name or ID
+        </label>
+        <span className="sr-only" id={searchHintId}>
+          Open Sandbox details to copy the ID.
+        </span>
+        <Input
+          id={searchId}
+          aria-label="Sandbox name or ID starts with"
+          aria-invalid={searchError ? true : undefined}
+          aria-describedby={searchError ? `${searchHintId} ${searchErrorId}` : searchHintId}
+          placement="usage-filter-control"
+          type="search"
+          placeholder="Starts with…"
+          value={draft.search}
+          onChange={(event) => {
+            const search = event.target.value;
+            update((current) => ({ ...current, search }));
+          }}
+        />
+      </div>
       <label className="usage-filter-field">
-        <span>Time range</span>
+        <span className={styles.header}>Time range</span>
         <Picker
           placement="usage-filter-control"
           label="Usage time range"
@@ -80,90 +166,22 @@ export function MetricFilters({
           onChange={(range: Range) => update((current) => ({ ...current, range }))}
         />
       </label>
-      <CustomRangeFields
-        draft={draft}
-        update={update}
-        fromInput={fromInput}
-        toInput={toInput}
-        errorId={errorId}
-      />
-      {admin && (
-        <div className="usage-filter-discovery">
-          <ReportSelector
-            api={api}
-            selection={selection}
-            admin
-            active={active}
-            kind="owner"
-            value={draft.owner}
-            onChange={(owner) =>
-              update((current) => ({ ...current, owner, sandbox: '', agent: '' }))
-            }
-          />
-        </div>
-      )}
-      {admin && (
-        <label className="usage-filter-field">
-          <span>Status</span>
-          <Picker
-            placement="usage-filter-control"
-            label="Usage Sandbox status"
-            value={draft.status}
-            options={[{ value: '', label: 'Any status' }, ...statusOptions]}
-            onChange={(status) => update((current) => ({ ...current, status }))}
-          />
-        </label>
-      )}
-      {admin && (
-        <label className="usage-filter-field">
-          <span>Runtime version</span>
-          <Input
-            placement="usage-filter-control"
-            aria-label="Usage runtime version"
-            value={draft.runtime}
-            maxLength={255}
-            onChange={(event) => {
-              const runtime = event.target.value;
-              update((current) => ({ ...current, runtime }));
-            }}
-          />
-        </label>
-      )}
-      <div className="usage-filter-field">
-        <label className="usage-filter-label" htmlFor={searchId}>
-          Sandbox name or ID starts with
-        </label>
-        <span className="usage-filter-label" id={searchHintId}>
-          Copy the ID below the Sandbox name.
-        </span>
-        <Input
-          id={searchId}
-          aria-invalid={searchError ? true : undefined}
-          aria-describedby={searchError ? `${searchHintId} ${searchErrorId}` : searchHintId}
-          placement="usage-filter-control"
-          type="search"
-          value={draft.search}
-          onChange={(event) => {
-            const search = event.target.value;
-            update((current) => ({ ...current, search }));
-          }}
-        />
-        {searchError && (
-          <AsyncStatus
-            as="p"
-            live="assertive"
-            className="usage-filter-range-error"
-            id={searchErrorId}
-          >
-            {searchError}
-          </AsyncStatus>
-        )}
+      <div className={styles.toggle}>
+        <Button
+          size="sm"
+          aria-expanded={expanded}
+          aria-controls={filtersId}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? 'Fewer filters' : 'More filters'}
+          {extraCount > 0 ? ` (${extraCount})` : ''}
+        </Button>
       </div>
-      <div className="usage-filter-discovery">
+      <div className={styles.additional} id={filtersId} data-open={expanded}>
         <ReportSelector
           api={api}
-          selection={{ ...selection, owner: draft.owner }}
-          admin={admin}
+          selection={selection}
+          admin={false}
           active={active}
           kind="sandbox"
           value={draft.sandbox}
@@ -171,21 +189,45 @@ export function MetricFilters({
           unavailable={selectionUnavailable && draft.sandbox === selection.sandbox}
           onChange={(sandbox) => update((current) => ({ ...current, sandbox, agent: '' }))}
         />
+        {agentPicker && (
+          <div
+            ref={agentField}
+            className={styles.agent}
+            role="group"
+            aria-label="Agent filter"
+            tabIndex={-1}
+          >
+            {agentPicker(draft, update)}
+          </div>
+        )}
       </div>
-      {agentPicker && <div className="usage-filter-agent">{agentPicker(draft, update)}</div>}
-      <div className="usage-filter-submit">
+      <div className={styles.clear}>
         <Button
-          variant="primary"
-          type="submit"
-          placement="usage-filter-apply"
-          aria-label="Apply usage filters"
+          onClick={() => {
+            const next = { ...defaultSelection, sort: selection.sort, order: selection.order };
+            update(selection);
+            lastApplied.current = '';
+            onApply(next);
+          }}
         >
-          Apply filters
+          Clear filters
         </Button>
       </div>
-      {changed && (
-        <AsyncStatus as="p" live="polite" className="usage-filter-notice">
-          Changes apply when you select Apply filters.
+      <CustomRangeFields
+        draft={draft}
+        update={update}
+        fromInput={fromInput}
+        toInput={toInput}
+        errorId={error ? errorId : undefined}
+      />
+      {searchError && (
+        <AsyncStatus
+          as="p"
+          live="assertive"
+          className="usage-filter-range-error"
+          id={searchErrorId}
+        >
+          {searchError}
         </AsyncStatus>
       )}
       {error && (

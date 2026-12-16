@@ -498,6 +498,13 @@
           "has_more": {
             "type": "boolean"
           },
+          "history_available": {
+            "description": "Whether this gateway supports retained history reads. Absent on older gateways.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "items": {
             "items": {
               "$ref": "#/components/schemas/ChannelActivity"

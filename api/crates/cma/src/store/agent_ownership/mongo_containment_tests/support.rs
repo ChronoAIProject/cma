@@ -50,7 +50,11 @@ impl Fixture {
             .create_collection("test_controls")
             .await
             .unwrap();
-        let router = RoutedStore::new(store.clone(), AgentId("isolated-agent".into())).await;
+        let faulted_id = AgentId("isolated-agent".into());
+        let healthy_id = AgentId("healthy-agent".into());
+        seed_fixture_agent(&store, &faulted_id).await;
+        seed_fixture_agent(&store, &healthy_id).await;
+        let router = RoutedStore::new(store.clone(), faulted_id.clone()).await;
         let manager = OwnershipCoordinator::register_with_policy(
             router.clone(),
             member("containment-member"),
@@ -59,16 +63,8 @@ impl Fixture {
         )
         .await
         .unwrap();
-        let faulted = manager
-            .acquire(&AgentId("isolated-agent".into()))
-            .await
-            .unwrap()
-            .unwrap();
-        let healthy = manager
-            .acquire(&AgentId("healthy-agent".into()))
-            .await
-            .unwrap()
-            .unwrap();
+        let faulted = manager.acquire(&faulted_id).await.unwrap().unwrap();
+        let healthy = manager.acquire(&healthy_id).await.unwrap().unwrap();
         let receiver = Arc::new(Receiver {
             acknowledges: AtomicBool::new(false),
             calls: AtomicUsize::new(0),

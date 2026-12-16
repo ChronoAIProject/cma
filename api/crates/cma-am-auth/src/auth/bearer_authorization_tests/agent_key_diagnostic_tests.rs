@@ -77,6 +77,8 @@ async fn session(
     let subscriber = tracing_subscriber::registry()
         .with(json_layer)
         .with(text_layer);
+    // Include this subscriber when a parallel test first registers a shared callsite.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let response = async {
         app.oneshot(request)
             .instrument(tracing::info_span!("fixture_request", private = CALLER))

@@ -13,6 +13,8 @@ import { ValidatedNumberInput } from './ValidatedNumberInput';
 import { isDrainedHistoricalPool, WarmPoolDiagnostics } from './WarmPoolDiagnostics';
 import { validPoolNumber } from './WarmPoolFields';
 import { WarmPoolImage } from './WarmPoolImage';
+import { WarmPoolDetails } from './WarmPoolDetails';
+import styles from './WarmPools.module.css';
 import { warmPoolIdentity, warmPoolImageContext, warmPoolSizeLabel } from './warmPoolLabels';
 import { WarmPoolWatermarkModal } from './WarmPoolWatermarkModal';
 
@@ -249,19 +251,25 @@ export function WarmPoolRow({
     <Fragment>
       <tr aria-label={`Warm pool ${label}`}>
         <TableCell>
-          <span className="warm-pool-size">{label}</span>
+          <span className={styles.size}>{label}</span>
           {replacementNote && <p className="operator-notice">{replacementNote}</p>}
           {previousRuntime ? (
             <WarmPoolImage image={pool.image} version={runtimeVersion} context={imageContext} />
           ) : null}
-          {currentDefault ? (
-            <span className="warm-pool-tag">Default pool for new Agents</span>
-          ) : null}
+          {currentDefault ? <span className={styles.tag}>Default pool for new Agents</span> : null}
           {pool.config_sha256 ? (
-            <details className="warm-pool-config">
-              <summary aria-label={`Pool configuration — ${poolLabel}`}>Pool configuration</summary>
-              <code className="warm-pool-reference">{pool.config_sha256}</code>
-            </details>
+            <WarmPoolDetails label="Pool configuration" context={poolLabel}>
+              <dl className={styles.diagnostics}>
+                <dt>Pool ID</dt>
+                <dd>
+                  <code>{pool.id}</code>
+                </dd>
+                <dt>SHA-256</dt>
+                <dd>
+                  <code>{pool.config_sha256}</code>
+                </dd>
+              </dl>
+            </WarmPoolDetails>
           ) : null}
           {pool.reconciliation_failure === undefined ? (
             <WarmPoolDiagnostics pool={pool} poolLabel={poolLabel} />
@@ -270,14 +278,34 @@ export function WarmPoolRow({
         <TableCell>
           <Badge tone={status.tone}>{status.label}</Badge>
         </TableCell>
-        <TableCell align="end">{pool.target_replicas}</TableCell>
-        <TableCell align="end">{ready ?? 'Unknown'}</TableCell>
-        <TableCell align="end">{pool.provider_target_replicas ?? 'Unknown'}</TableCell>
-        <TableCell align="end">{pending ?? 'Unknown'}</TableCell>
+        <TableCell align="end">
+          <span className={styles.fieldLabel} aria-hidden="true">
+            Desired
+          </span>
+          {pool.target_replicas}
+        </TableCell>
+        <TableCell align="end">
+          <span className={styles.fieldLabel} aria-hidden="true">
+            Ready
+          </span>
+          {ready ?? 'Unknown'}
+        </TableCell>
+        <TableCell align="end">
+          <span className={styles.fieldLabel} aria-hidden="true">
+            Provider target
+          </span>
+          {pool.provider_target_replicas ?? 'Unknown'}
+        </TableCell>
+        <TableCell align="end">
+          <span className={styles.fieldLabel} aria-hidden="true">
+            Pending
+          </span>
+          {pending ?? 'Unknown'}
+        </TableCell>
         {previousRuntime ? null : (
           <TableCell>
             <form
-              className="warm-pool-target"
+              className={styles.target}
               onSubmit={(event) => {
                 event.preventDefault();
                 if (!canSubmitTarget || enteredTarget === undefined) return;
@@ -289,6 +317,7 @@ export function WarmPoolRow({
               }}
             >
               <ValidatedNumberInput
+                placement={styles.inputPlacement}
                 aria-label={`Ready Sandbox target for ${poolLabel}`}
                 required
                 min={0}
@@ -318,10 +347,10 @@ export function WarmPoolRow({
         <TableActions>
           {retiringAtZero ? (
             drainedHistorical ? (
-              <span className="warm-pool-action-status">Drained</span>
+              <span className={styles.actionStatus}>Drained</span>
             ) : (
-              <div className="warm-pool-row-actions">
-                <span className="warm-pool-action-status">
+              <div className={styles.rowActions}>
+                <span className={styles.actionStatus}>
                   {pool.retirement_status === 'drained'
                     ? 'Drained'
                     : pool.status === 'disabled' && !pool.retirement_status
@@ -361,7 +390,7 @@ export function WarmPoolRow({
       </tr>
       {note ? (
         <TableNote>
-          <div className="warm-pool-note">
+          <div className={styles.note}>
             {!pool.observed ? <p>Waiting for the controller to confirm current capacity.</p> : null}
             {pool.error ? (
               <p className="operator-failure" role="alert">
@@ -369,10 +398,10 @@ export function WarmPoolRow({
               </p>
             ) : null}
             {pool.reconciliation_failure !== undefined ? (
-              <WarmPoolDiagnostics pool={pool} poolLabel={poolLabel} defaultOpen />
+              <WarmPoolDiagnostics pool={pool} poolLabel={poolLabel} />
             ) : null}
             {watermarkDrift ? (
-              <div className="warm-pool-watermark-recovery">
+              <div className={styles.recovery}>
                 <p id={watermarkHintId}>{watermarkGuidance(liveProviderTarget)}</p>
                 <div className="operator-actions">
                   <Button
@@ -431,7 +460,7 @@ export function WarmPoolRow({
               Cancel
             </Button>
             <Button
-              variant="primary"
+              variant="danger"
               disabled={busy || needsReview || pool.target_replicas === 0}
               onClick={() => {
                 // The closing dialog can retain its old handler during its exit animation.
@@ -451,7 +480,7 @@ export function WarmPoolRow({
           </div>
         }
       >
-        <p>
+        <p className={styles.confirmation}>
           Disable pool {pool.id} ({label}), reducing its target from {pool.target_replicas} to 0?
           This removes spare capacity for new work. Claimed Sandboxes keep running.
         </p>

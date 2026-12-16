@@ -115,6 +115,26 @@ async fn standing_portal_denies_reads_sends_and_stream_establishment() {
 }
 
 #[tokio::test]
+async fn portal_loads_browser_and_subject_together_before_forwarding_a_write() {
+    let standing = Arc::new(StandingPause::default());
+    let f = Arc::new(Fixture::with_standing(standing.clone()).await);
+    standing.armed.store(true, Ordering::SeqCst);
+    let send = tokio::spawn({
+        let f = f.clone();
+        async move { f.send(f.post("/v1/channels")).await }
+    });
+    tokio::time::timeout(Duration::from_secs(2), standing.gate.reached.notified())
+        .await
+        .expect("portal reached the standing check");
+    let reads = f.store.browser_session_reads.load(Ordering::SeqCst);
+    f.auth.revoke_browser_login(&f.cookie).await.unwrap();
+    standing.gate.release.notify_one();
+    assert_eq!(send.await.unwrap().status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(f.control.calls.load(Ordering::SeqCst), 0);
+    assert_eq!(reads, 1);
+}
+
+#[tokio::test]
 async fn standing_portal_refuses_before_refreshing_owner_tokens() {
     let standing = Arc::new(Standing::default());
     let f = Fixture::with_standing(standing.clone()).await;

@@ -16,7 +16,10 @@ use layer2_core::account_deletion::OpeningAccountStanding;
 use layer2_core::sandbox::store::{
     PageRequest, SandboxLifecycleCommandDisposition, SandboxLifecycleCommandOutcome,
 };
-use layer2_core::sandbox::{OwnerSandboxQuery, SandboxLifecycleAdmission, SandboxStatus};
+use layer2_core::sandbox::{
+    OwnerSandboxQuery, SandboxInventoryReading, SandboxLifecycleAdmission, SandboxLifecycleResult,
+    SandboxStatus,
+};
 use layer2_core::{Capability, SandboxId};
 use serde::Deserialize;
 
@@ -161,11 +164,24 @@ pub(super) async fn list(
             )
             .await
             .map_err(HierarchyProblem::sandbox_read)?;
+        let listed: Vec<_> = stored
+            .items
+            .iter()
+            .filter_map(|row| match row {
+                SandboxInventoryReading::Personal(value) => Some(&value.sandbox),
+                SandboxInventoryReading::Shared(_) => None,
+            })
+            .collect();
+        let mut results = state
+            .sandboxes
+            .inventory_command_results(&caller, &listed)
+            .await
+            .map_err(HierarchyProblem::sandbox)?;
         let mut items = Vec::with_capacity(stored.items.len());
         for row in stored.items {
             items.push(match row {
-                layer2_core::sandbox::SandboxInventoryReading::Personal(value) => {
-                    personal_summary(&state, &caller, *value).await?
+                SandboxInventoryReading::Personal(value) => {
+                    personal_summary(&state, &caller, *value, &mut results)
                 }
                 shared => shared.into(),
             });
@@ -204,7 +220,7 @@ pub(super) async fn list(
         }));
     }
     let listed: Vec<_> = page.items.iter().map(|row| &row.sandbox).collect();
-    let (names, colors) = tokio::join!(
+    let (names, colors, results) = tokio::join!(
         super::public_names::resolve(&state.users, std::slice::from_ref(&caller.subject)),
         async {
             match &state.colors {
@@ -217,10 +233,12 @@ pub(super) async fn list(
                 None => std::collections::BTreeMap::new(),
             }
         },
+        state.sandboxes.inventory_command_results(&caller, &listed),
     );
+    let mut results = results.map_err(HierarchyProblem::sandbox)?;
     let mut items = Vec::with_capacity(page.items.len());
     for row in page.items {
-        let mut summary = personal_summary(&state, &caller, row).await?;
+        let mut summary = personal_summary(&state, &caller, row, &mut results);
         if let AccessibleSandboxSummaryView::Personal(view) = &mut summary {
             view.sandbox.owner_name = names.get(&view.sandbox.owner).cloned();
             view.sandbox.color = colors.get(&view.sandbox.id).cloned();
@@ -233,28 +251,24 @@ pub(super) async fn list(
     }))
 }
 
-async fn personal_summary(
+fn personal_summary(
     state: &HierarchyState,
     caller: &layer2_core::Caller,
     row: layer2_core::sandbox::SandboxHierarchySummary,
-) -> Result<AccessibleSandboxSummaryView, HierarchyProblem> {
-    let result =
-        if layer2_core::sandbox::SandboxLifecycleAdmission::uses_command_receipt(&row.sandbox) {
-            state
-                .sandboxes
-                .lifecycle_result(caller, &row.sandbox)
-                .await
-                .map_err(HierarchyProblem::sandbox)?
-        } else {
-            state
-                .sandboxes
-                .rotation_lifecycle_result(caller, &row.sandbox)
-        };
+    results: &mut std::collections::BTreeMap<SandboxId, SandboxLifecycleResult>,
+) -> AccessibleSandboxSummaryView {
+    let result = if SandboxLifecycleAdmission::uses_command_receipt(&row.sandbox) {
+        results.remove(&row.sandbox.id)
+    } else {
+        state
+            .sandboxes
+            .rotation_lifecycle_result(caller, &row.sandbox)
+    };
     let mut view = OwnerSandboxSummaryView::from(row);
     if let Some(result) = result {
         view.sandbox.lifecycle.result = Some(result.into());
     }
-    Ok(AccessibleSandboxSummaryView::Personal(Box::new(view)))
+    AccessibleSandboxSummaryView::Personal(Box::new(view))
 }
 
 #[utoipa::path(get, path = "/api/v1/sandboxes/{id}", tag = "sandboxes", params(("id" = String, Path)), responses((status = 200, body = AccessibleSandboxDetailView), (status = 404, body = crate::rest::ProblemDocument)))]

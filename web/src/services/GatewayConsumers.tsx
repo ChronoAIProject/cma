@@ -40,7 +40,15 @@ export function GatewayConsumers({
         </button>
       </div>
       {error ? (
-        <Alert tone="error" live={false} actions={<Button onClick={refresh}>Try again</Button>}>
+        <Alert
+          tone="error"
+          live={false}
+          actions={
+            <Button variant="outline" size="sm" onClick={refresh}>
+              Try again
+            </Button>
+          }
+        >
           <AsyncStatus as="span" live="assertive">
             <span key={errorRevision}>{error}</span>
           </AsyncStatus>
@@ -74,7 +82,7 @@ export function GatewayConsumers({
         ))}
       </Tree>
       {next ? (
-        <Button disabled={busy} onClick={loadMore}>
+        <Button variant="outline" size="sm" disabled={busy} onClick={loadMore}>
           Load more consumers
         </Button>
       ) : null}

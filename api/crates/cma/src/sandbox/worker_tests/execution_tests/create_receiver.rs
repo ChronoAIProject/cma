@@ -99,7 +99,7 @@ impl SandboxReceiverCustody for CreateFixtureReceiver {
     }
 }
 
-async fn with_create_fixture_receiver<F: Future>(
+pub(in crate::sandbox::worker_tests) async fn with_create_fixture_receiver<F: Future>(
     store: &MongoSandboxStore,
     claim: &OperationContext,
     effect: F,

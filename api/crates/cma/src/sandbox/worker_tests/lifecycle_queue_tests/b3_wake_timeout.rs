@@ -211,6 +211,7 @@ async fn publish_wake_timeout_rollback(fixture: WakeTimeoutFixture) {
     use layer2_core::sandbox::agent_io::{
         AgentCommandStore, AgentResponseStatus, CommandFailureCode,
     };
+    use layer3_adapter::owner_protocol::ReceiverPauseLookup;
     use mongodb::bson::doc;
     let WakeTimeoutFixture {
         client,
@@ -266,6 +267,12 @@ async fn publish_wake_timeout_rollback(fixture: WakeTimeoutFixture) {
         );
         let waiting = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
         assert_eq!(waiting.status, SandboxStatus::Reviving);
+        assert!(peer
+            .committed_receiver_stop(reviving.id.as_str(), &source.handle, source.generation)
+            .await
+            .unwrap()
+            .paused_generation
+            .is_none());
         assert_eq!(waiting.pending_followup_update(), Some(followup_image.as_str()));
         assert_eq!(peer.get_command(command_id).await.unwrap().as_ref(), Some(&command));
         assert!(debts.find_one(debt_filter.clone()).await.unwrap().is_none());
@@ -334,6 +341,19 @@ async fn publish_wake_timeout_rollback(fixture: WakeTimeoutFixture) {
         reviving.retained_runtime_binding()
     );
     assert_eq!(paused.lifecycle.home, reviving.lifecycle.home);
+    for (captured, expected) in [
+        (source.generation, Some(source.generation)),
+        (0, None),
+        (source.generation + 1, None),
+    ] {
+        let stop = peer
+            .committed_receiver_stop(paused.id.as_str(), &source.handle, captured)
+            .await
+            .unwrap();
+        assert_eq!(stop.paused_generation, expected);
+        assert!(stop.replacement.is_none());
+        assert!(!stop.retired);
+    }
     assert_eq!(paused.credential.key_generation, mint.generation);
     assert_eq!(paused.credential.current, reviving.credential.current);
     let debt = debts.find_one(debt_filter).await.unwrap().unwrap();

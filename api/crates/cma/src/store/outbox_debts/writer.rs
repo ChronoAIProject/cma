@@ -314,14 +314,18 @@ impl DebtWriter for OutboxDebtStore {
                 Err(WriterError::DuplicateConflict)
             };
         }
-        // Changing the parent as well as the guard serializes this reservation
-        // with lease preemption, even when the same phase remains current.
-        let change = transition_with_fence(
+        // A single-use dispatch cannot be retried on takeover. Leave half a
+        // grant for the POST and durable response, measured on the server.
+        let remaining =
+            (layer2_core::sandbox::lifecycle::ActiveOpLease::LEASE_DURATION / 2).as_millis() as i64;
+        let change = transition_with_fence_where(
             &self.sandboxes,
             tx,
             origin.sandbox_id.as_str(),
             origin.write_fence,
             "provisioning",
+            doc! {"$expr":{"$gt":["$op_lease.lease_until_ms",
+            {"$add":[{"$toLong":"$$NOW"},remaining]}]}},
             doc! {"$set": {"mint_dispatch_guard_key": &guard.debt_key}},
         )
         .await?;

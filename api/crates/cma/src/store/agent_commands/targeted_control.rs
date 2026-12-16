@@ -1,7 +1,8 @@
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AdmittedTargetedControl, AgentResponseStatus, CommandLedgerError,
-    TargetedControlBinding, TargetedControlInspection, TargetedControlReservation,
+    CommandReservation, TargetedControlBinding, TargetedControlInspection,
+    TargetedControlReservation,
 };
 use layer2_core::sandbox::Agent;
 use mongodb::bson::{doc, Document};
@@ -10,17 +11,28 @@ use mongodb::ClientSession;
 
 use super::{reconcile_park, retry::CommandAdmissionRetries, ApplyError};
 use crate::store::sandbox_mongo::{
-    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient, start_transaction,
-    CommitOutcome, MongoSandboxStore,
+    commit_transaction, is_confirmed_body_retry, is_duplicate_key, is_transient,
+    start_read_first_transaction, start_transaction, CommitOutcome, MongoSandboxStore,
 };
 
 mod apply;
+pub(super) use apply::binding;
 mod fences;
 mod publication;
+pub(super) use publication::recover_missed_interrupt;
 pub(in crate::store) use publication::settle_published_interrupt;
 mod settlement;
 #[cfg(test)]
 pub(in crate::store) use settlement::TurnInterruptPublication;
+
+/// Check the actual capped deadline after the last fresh write. An already
+/// committed receipt is recoverable regardless of how long ago it expired.
+pub(super) fn require_live_cancel(record: &AdmittedAgentCommand) -> Result<(), CommandLedgerError> {
+    if record.queue_expired(&layer2_core::now_rfc3339()) {
+        return Err(CommandLedgerError::Conflict);
+    }
+    Ok(())
+}
 
 pub(super) struct TurnCancelAuthority<'a> {
     operation_key: &'a str,
@@ -40,10 +52,48 @@ fn read_turn_cancel<'a>(
             Ok(None)
         };
     }
-    let binding = apply::binding(row)?.ok_or(CommandLedgerError::Corrupt)?;
+    let binding = binding(row)?.ok_or(CommandLedgerError::Corrupt)?;
     let authority = apply::validate_cancel_receipt(row, control, &binding)?
         .ok_or(CommandLedgerError::Corrupt)?;
     Ok(Some((binding, authority)))
+}
+
+pub(in crate::store) fn matches_requested_stop(
+    row: &Document,
+    agent: &Agent,
+    source: &AdmittedAgentCommand,
+    id: &layer2_core::ids::AgentCommandId,
+) -> bool {
+    let Ok(control) = super::records::read(row) else {
+        return false;
+    };
+    let Ok(Some((binding, authority))) = read_turn_cancel(row, &control) else {
+        return false;
+    };
+    let Some(dispatch) = &control.work.dispatch else {
+        return false;
+    };
+    let Some(operation) = &agent.conversation.operation else {
+        return false;
+    };
+    control.status == AgentResponseStatus::InProgress
+        && &binding.command_id == id
+        && binding.agent_created_at == agent.created_at
+        && binding.validate_response(&control, source).is_ok()
+        && control.receipt.envelope.owner
+            == (layer2_core::sandbox::agent_io::AgentOwner::Person {
+                subject: agent.owner.clone(),
+            })
+        && !row.contains_key("turn_cancel_outcome")
+        && !reconcile_park::parked(row)
+        && reconcile_park::stop_response_recheck(row).is_none()
+        && operation.intent.kind() == layer2_core::sandbox::AgentOperationKind::Interrupt
+        && operation.state == layer2_core::sandbox::AgentOperationDelivery::WriteConfirmed
+        && dispatch.operation_sequence == operation.sequence
+        && dispatch.fenced_at == operation.dispatch_fenced_at
+        && dispatch.turn_sequence == operation.turn_sequence
+        && dispatch.runtime_generation == operation.runtime_generation
+        && authority.runtime_generation == operation.runtime_generation
 }
 
 pub(super) fn validate_retained_cancel(
@@ -206,7 +256,7 @@ pub(super) async fn read_receipt(
         return Ok(None);
     };
     let record = read_checked_command(store, &document).await?;
-    let binding = apply::binding(&document)?.ok_or(CommandLedgerError::Corrupt)?;
+    let binding = binding(&document)?.ok_or(CommandLedgerError::Corrupt)?;
     binding.validate(&record)?;
     Ok(Some(AdmittedTargetedControl { record, binding }))
 }
@@ -223,10 +273,11 @@ enum Mode {
 pub(super) async fn reserve_in_session(
     store: &MongoSandboxStore,
     request: &TargetedControlReservation,
+    replacement: Option<&CommandReservation>,
     session: &mut mongodb::ClientSession,
-) -> Result<AdmittedTargetedControl, ApplyError> {
-    match apply::apply(store, request, Mode::Reserve, session).await? {
-        TargetedControlInspection::Existing(value) => Ok(*value),
+) -> Result<(AdmittedTargetedControl, Option<Box<AdmittedAgentCommand>>), ApplyError> {
+    match apply::apply(store, request, Mode::Reserve, replacement, session).await? {
+        (TargetedControlInspection::Existing(value), message) => Ok((*value, message)),
         _ => Err(CommandLedgerError::Corrupt.into()),
     }
 }
@@ -287,18 +338,26 @@ async fn execute(
             .start_session()
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?;
-        start_transaction(&mut session)
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
-        let result = match apply::apply(store, &request, mode, &mut session).await {
-            Ok(result) => result,
+        // A binding can write its authority fence before the resource read.
+        // Otherwise the resource aggregate itself establishes the snapshot.
+        if request.command.binding.is_some() {
+            start_transaction(&mut session).await
+        } else {
+            start_read_first_transaction(&mut session).await
+        }
+        .map_err(|_| CommandLedgerError::Unavailable)?;
+        let mut session = GuardedSession::new(session, true);
+        let result = match apply::apply(store, &request, mode, None, &mut session).await {
+            Ok((result, _)) => result,
             Err(ApplyError::Domain(error)) => {
                 let _ = session.abort_guarded().await;
+                session.disarm();
                 record_outcome("other_refused", attempt);
                 return Err(error);
             }
             Err(ApplyError::Driver(error)) => {
                 let _ = session.abort_guarded().await;
+                session.disarm();
                 if is_confirmed_body_retry(&error) {
                     tracing::warn!(
                         agent_id = %request.command.envelope.agent_id,
@@ -317,9 +376,11 @@ async fn execute(
         };
         if let Err(error) = request.command.require_current_authority() {
             let _ = session.abort_guarded().await;
+            session.disarm();
             record_outcome("other_refused", attempt);
             return Err(error);
         }
+        let mut session = session.disarm();
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => {
                 let outcome = match &result {

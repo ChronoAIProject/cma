@@ -29,7 +29,7 @@ impl Authority {
         let operation = self.admit_renewal(|| match select() {
             Some(attempt) => {
                 waiter = Some(attempt.waiter);
-                LeaseWrite::renewal_with(attempt.write)
+                LeaseWrite::renewal_with(async move { attempt.write.await.map(Some) })
             }
             None => self.start_store_renewal(),
         })?;
@@ -60,6 +60,15 @@ impl Authority {
             retained.take();
         }
         Ok(retained.get_or_insert_with(start).clone())
+    }
+
+    pub(in crate::agent_ownership) async fn renew_challenged_owner(
+        &self,
+        renewal: super::super::ChallengeRenewal,
+        until: Instant,
+    ) -> Result<OwnershipLease, OwnershipError> {
+        let operation = self.admit_renewal(|| LeaseWrite::renewal_with(renewal))?;
+        self.await_renewal(operation, until).await
     }
 
     fn start_store_renewal(&self) -> Arc<LeaseWrite> {
@@ -102,6 +111,19 @@ impl Authority {
             // receiver settlement. The ordinary caller still receives Stale.
             WriteOutcome::RenewalRefused(OwnershipError::Stale) | WriteOutcome::NotIssued(_) => {
                 Ok(())
+            }
+            WriteOutcome::Uncertain(error @ OwnershipError::Unavailable(_)) => {
+                // The write task has finished. A lost reply must fence a live lease,
+                // but cannot pin local custody past store-confirmed expiry. The
+                // subsequent release still matches the exact owner and epoch.
+                let Some(store) = self.store.as_ref() else {
+                    return Err(error);
+                };
+                match tokio::time::timeout_at(until, store.owner(&self.token.agent_id)).await {
+                    Ok(Ok(None)) => Ok(()),
+                    Ok(Err(reason)) => Err(reason),
+                    Ok(Ok(Some(_))) | Err(_) => Err(error),
+                }
             }
             WriteOutcome::RenewalRefused(error) | WriteOutcome::Uncertain(error) => Err(error),
             WriteOutcome::Acquired { .. } | WriteOutcome::ReconciledAcquisition(_) => Err(

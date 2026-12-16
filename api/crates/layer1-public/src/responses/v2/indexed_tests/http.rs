@@ -136,13 +136,11 @@ async fn unbound_submit_switches_to_indexed_output_after_binding() {
     .await;
     let command_store = Arc::new(BindingStore {
         inner: data.store.clone(),
-        bind_after_response_reads: 2,
         bound: AtomicBool::new(false),
         review_required: AtomicBool::new(false),
-        response_reads: AtomicUsize::new(0),
     });
     let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
-        command_store,
+        command_store.clone(),
         data.access.clone(),
         Arc::new(Authority),
     );
@@ -174,6 +172,7 @@ async fn unbound_submit_switches_to_indexed_output_after_binding() {
     assert_eq!(first[0]["type"], "response.created");
     assert!(first.iter().all(|event| event["type"] != "error"));
     assert_eq!(data.source.counts.opens.load(Ordering::SeqCst), 0);
+    command_store.bound.store(true, Ordering::SeqCst);
     let mut completed = false;
     for _ in 0..8 {
         let frame = tokio::time::timeout(Duration::from_secs(2), body.next())
@@ -205,13 +204,11 @@ async fn unbound_submit_can_bind_before_first_snapshot_without_source_probe() {
     .await;
     let command_store = Arc::new(BindingStore {
         inner: data.store.clone(),
-        bind_after_response_reads: 1,
         bound: AtomicBool::new(false),
         review_required: AtomicBool::new(false),
-        response_reads: AtomicUsize::new(0),
     });
     let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
-        command_store,
+        command_store.clone(),
         data.access.clone(),
         Arc::new(Authority),
     );
@@ -237,9 +234,14 @@ async fn unbound_submit_can_bind_before_first_snapshot_without_source_probe() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(data.source.counts.opens.load(Ordering::SeqCst), 0);
-    let bytes = axum::body::to_bytes(response.into_body(), 100_000)
-        .await
-        .unwrap();
+    command_store.bound.store(true, Ordering::SeqCst);
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(4),
+        axum::body::to_bytes(response.into_body(), 100_000),
+    )
+    .await
+    .expect("bound output must complete")
+    .unwrap();
     let events = events(&bytes);
     assert!(events.iter().all(|event| event["type"] != "error"));
     assert!(events
@@ -282,10 +284,8 @@ async fn check_indexed_handoff(answer: String, expected_error: Option<&'static s
     .await;
     let command_store = Arc::new(BindingStore {
         inner: data.store.clone(),
-        bind_after_response_reads: 1,
         bound: AtomicBool::new(false),
         review_required: AtomicBool::new(false),
-        response_reads: AtomicUsize::new(0),
     });
     let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
         command_store.clone(),
@@ -295,16 +295,15 @@ async fn check_indexed_handoff(answer: String, expected_error: Option<&'static s
     let (reads, custody, _) = super::super::shared_tests::install_with_commands(
         data.reads.clone(),
         data.store.clone(),
-        command_store,
+        command_store.clone(),
         &data.agent,
     );
     let state = crate::responses::v2::ResponsesV2State::new(
         data.state.agent_page_origin.clone(),
         commands,
-        reads,
+        reads.clone(),
     );
-    let slots = state.durable_recovery_slots.clone();
-    let capacity = slots.available_permits();
+    let agent = data.agent.clone();
     let router = crate::responses::v2::router(state);
     let submit = observation_scope(
         custody.clone(),
@@ -328,6 +327,7 @@ async fn check_indexed_handoff(answer: String, expected_error: Option<&'static s
         .unwrap()
         .to_owned();
     drop(submit);
+    command_store.bound.store(true, Ordering::SeqCst);
     let response = observation_scope(
         custody.clone(),
         router.oneshot(request(
@@ -365,7 +365,14 @@ async fn check_indexed_handoff(answer: String, expected_error: Option<&'static s
                     .unwrap()
                     .lines()
                     .any(|line| line.starts_with("id:")));
-                assert_eq!(slots.available_permits(), capacity);
+                drop(
+                    crate::observation_test_support::fill_observers(
+                        &reads,
+                        &agent,
+                        &crate::responses::v2::tests::context("owner-a"),
+                    )
+                    .await,
+                );
                 assert!(body.next().await.is_none());
                 return;
             }

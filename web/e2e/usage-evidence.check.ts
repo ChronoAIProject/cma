@@ -3,6 +3,48 @@ import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { seriesFixture } from '../src/usage/metrics/fixtures.test-support';
 
+for (const width of [390, 1280]) {
+  test(`LOCAL close allocation calculation by pointer at ${width}px`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    const boundary = new LocalStartup();
+    const metrics = new LocalUsageMetrics();
+    metrics.measuredVisible = true;
+    await boundary.route(page, baseURL!);
+    await metrics.route(page);
+    await metrics.session(page);
+    await page.setViewportSize({ width, height: 720 });
+    await page.goto('/usage');
+    const usage = page.getByRole('dialog', { name: 'Your usage' });
+    await usage.getByRole('tab', { name: 'Resource usage' }).click();
+    const trigger = usage.getByRole('button', { name: 'How this is calculated' });
+    // Activate in the same frame as the scroll, before the browser delivers its scroll event.
+    await trigger.evaluate((button: HTMLButtonElement) => {
+      button.scrollIntoView({ block: 'center', behavior: 'instant' });
+      button.click();
+    });
+    const method = page.getByRole('dialog', { name: 'How this is calculated' });
+    const close = method.getByRole('button', { name: 'Close calculation' });
+    await expect(close).toBeVisible();
+    await page.screenshot({
+      animations: 'disabled',
+      path: info.outputPath(`calculation-${width}.png`),
+    });
+    await close.click();
+    await expect(method).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await trigger.click();
+    await close.click();
+    await expect(method).toBeHidden();
+    await expect(trigger).toBeFocused();
+    await expect(usage).toBeVisible();
+    expect(boundary.writes).toEqual([]);
+    expect(boundary.errors).toEqual([]);
+    expect(boundary.unexpected).toEqual([]);
+  });
+}
+
 for (const state of ['disabled', 'missing', 'partial', 'unavailable', 'settled'] as const) {
   test(`LOCAL TC-105 ${state}: usage preserves the distinction between allocation and measurements`, async ({
     page,
@@ -46,11 +88,24 @@ for (const state of ['disabled', 'missing', 'partial', 'unavailable', 'settled']
 
     await page.goto('/usage');
     const dialog = page.getByRole('dialog', { name: 'Your usage' });
+    await dialog.getByRole('tab', { name: 'Resource usage' }).click();
     const allocated = dialog.getByRole('region', { name: 'Allocated resource-hours' });
-    await expect(allocated).toContainText(
-      'Resource-hours describe allocation; billing is separate',
+    await expect(dialog.getByText('Usage only, not a bill', { exact: true })).toBeVisible();
+    await expect(
+      allocated.getByRole('term').filter({ hasText: 'Disk (GiB-hours)' }).locator('+ dd'),
+    ).toHaveText('480');
+    const trigger = allocated.getByRole('button', { name: 'How this is calculated' });
+    await trigger.evaluate((button) =>
+      button.scrollIntoView({ block: 'center', behavior: 'instant' }),
     );
-    await expect(allocated).toContainText('480');
+    await trigger.hover();
+    await trigger.press('Enter');
+    const method = page.getByRole('dialog', { name: 'How this is calculated' });
+    await expect(method).toContainText(
+      'Resource-hours equal reserved capacity multiplied by time.',
+    );
+    await method.getByRole('button', { name: 'Close calculation' }).press('Enter');
+    await expect(method).toBeHidden();
     if (state === 'disabled') {
       await expect(dialog.getByRole('region', { name: 'Measured resource charts' })).toHaveCount(0);
       expect(chartRequests).toBe(0);

@@ -256,7 +256,7 @@ enum TaskKind {
 }
 
 enum TaskOutput {
-    Due(Vec<Candidate>),
+    Due(Vec<Candidate>, bool),
     Completed(usize),
     Agent(ScheduleOutcome),
     Reconciled(bool),
@@ -443,7 +443,7 @@ impl ScheduledWork {
                     let Some(view) = routing.snapshot(started).filter(|current| {
                         current.placement_revision() == view.placement_revision()
                     }) else {
-                        return Ok(TaskOutput::Due(Vec::new()));
+                        return Ok(TaskOutput::Due(Vec::new(), false));
                     };
                     let result = crate::worker_supervision::discover(
                         activity,
@@ -458,12 +458,12 @@ impl ScheduledWork {
                     diagnostics::discovered(
                         &attempt,
                         started.elapsed(),
-                        result.as_ref().ok().map(Vec::len),
+                        result.as_ref().ok().map(|(rows, _)| rows.len()),
                         rediscovery_hint
                             .map(|hint| (hint.id, started.duration_since(hint.submitted))),
                     );
                     result
-                        .map(TaskOutput::Due)
+                        .map(|(rows, more)| TaskOutput::Due(rows, more))
                         .map_err(|error| attempt.store(Origin::Discovery, error))
                 }));
             self.kinds.insert(task.id(), metadata);

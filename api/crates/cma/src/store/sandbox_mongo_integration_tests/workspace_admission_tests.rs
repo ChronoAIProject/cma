@@ -98,6 +98,11 @@ async fn sandbox_profile_workspace_origin_replays_the_existing_admission() {
         })
         .await
         .unwrap();
+    first.id = parent
+        .operation_lease()
+        .unwrap()
+        .effect_keys(parent.id.as_str())
+        .bootstrap_workspace_id(0);
     assert_eq!(created, WorkspaceAdmissionResult::Created(first.clone()));
 
     let mut replay = first.clone();
@@ -363,6 +368,11 @@ async fn durable_parent_slot_change_rejects_an_obsolete_workspace_replay() {
         WorkspaceAdmissionResult::Created(_)
     ));
 
+    first.id = stale_parent
+        .operation_lease()
+        .unwrap()
+        .effect_keys(stale_parent.id.as_str())
+        .bootstrap_workspace_id(0);
     let mut durable_parent = stale_parent.clone();
     let mut replacement_profile =
         workspace(&durable_parent, "wks_replacement", "replacement-project").profile;

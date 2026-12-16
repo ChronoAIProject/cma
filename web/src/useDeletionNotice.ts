@@ -82,6 +82,7 @@ export function useDeletionToast({
   authEpoch,
   authorized,
   requests,
+  retiringSandboxIds,
   isStopped,
   eligible,
   disabled,
@@ -92,6 +93,7 @@ export function useDeletionToast({
   readonly authEpoch: number;
   readonly authorized: boolean;
   readonly requests: readonly DeletionRequest[];
+  readonly retiringSandboxIds: ReadonlySet<string>;
   readonly isStopped: (request: DeletionRequest) => boolean;
   readonly eligible: boolean;
   readonly disabled: boolean;
@@ -101,22 +103,28 @@ export function useDeletionToast({
   const pending = requests.filter((request) => !isStopped(request));
   const unknown = pending.filter((request) => !request.accepted).length;
   const stopped = requests.length - pending.length;
-  const kind = pending[0]?.action.kind;
-  const name = pending.every((request) => request.action.kind === kind)
+  const deleting = pending.filter(
+    ({ accepted, action }) =>
+      accepted && (action.kind !== 'delete_sandbox' || retiringSandboxIds.has(action.sandboxId)),
+  );
+  const unverified = pending.length - unknown - deleting.length;
+  const kind = deleting[0]?.action.kind;
+  const name = deleting.every((request) => request.action.kind === kind)
     ? kind === 'delete_sandbox'
       ? 'environment'
       : kind === 'delete_agent'
         ? 'Agent'
         : 'Workspace'
     : 'resource';
-  const count = pending.length;
-  const summary = count
-    ? unknown
-      ? `We couldn’t confirm ${unknown} deletion request${unknown === 1 ? '' : 's'}`
-      : `Deleting ${count} ${name}${count === 1 ? '' : 's'}`
-    : '';
+  const count = deleting.length;
   const message = [
-    summary,
+    unknown ? `We couldn’t confirm ${unknown} deletion request${unknown === 1 ? '' : 's'}` : '',
+    unverified
+      ? unverified === 1
+        ? '1 environment deletion unverified'
+        : `${unverified} environment deletions unverified`
+      : '',
+    count ? `Deleting ${count} ${name}${count === 1 ? '' : 's'}` : '',
     stopped
       ? stopped === 1
         ? '1 deletion needs attention'
@@ -126,7 +134,12 @@ export function useDeletionToast({
     .filter(Boolean)
     .join(' · ');
   const stateRevision = JSON.stringify(
-    requests.map((request) => [identity(request), request.accepted, isStopped(request)]),
+    requests.map((request) => [
+      identity(request),
+      request.accepted,
+      isStopped(request),
+      deleting.includes(request),
+    ]),
   );
   const scope = useMemo(
     () => ({ viewerId, authEpoch, resource, stateRevision }),
@@ -157,11 +170,22 @@ export function useDeletionToast({
     publishToast({
       id: resource,
       scope,
-      tone: stopped || unknown ? 'warning' : 'info',
+      tone: stopped || unknown || unverified ? 'warning' : 'info',
       message,
       action: disabled
         ? undefined
         : { label: 'Deletion status', run: () => callbacks.current.onOpen() },
     });
-  }, [authorized, eligible, disabled, scope, message, stopped, unknown, viewerId, authEpoch]);
+  }, [
+    authorized,
+    eligible,
+    disabled,
+    scope,
+    message,
+    stopped,
+    unknown,
+    unverified,
+    viewerId,
+    authEpoch,
+  ]);
 }

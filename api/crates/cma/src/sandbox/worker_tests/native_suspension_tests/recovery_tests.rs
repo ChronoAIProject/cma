@@ -145,6 +145,7 @@ fn loss_of(active: &Sandbox) -> SandboxRuntimeLossRequest {
     SandboxRuntimeLossRequest {
         sandbox_id: active.id.clone(),
         expected_revision: active.revision,
+        expected_lease: active.operation_lease().cloned(),
         expected_runtime: active.runtime.clone(),
         native_retirement_finality: false,
         retain_runtime: true,

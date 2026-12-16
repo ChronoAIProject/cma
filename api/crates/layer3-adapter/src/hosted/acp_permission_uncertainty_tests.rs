@@ -42,6 +42,52 @@ impl Sink<Message> for UncertainSocket {
 }
 
 #[tokio::test]
+async fn delivered_prompt_with_failed_flush_waits_for_its_original_result() {
+    let (opened, mut server, fail_flush, mut updates) = open(false).await;
+    let prompt_id = crate::PromptIdentity::new("conversation-1", 1, 2);
+    fail_flush.store(true, Ordering::SeqCst);
+    let outcome = opened
+        .channel
+        .input
+        .send_classified(ConversationInput::RecoverablePrompt {
+            content: vec![ContentBlock::from("one reply")],
+            prompt_id: prompt_id.clone(),
+        })
+        .await;
+    assert!(matches!(
+        outcome,
+        crate::ConversationSendOutcome::Ambiguous(_)
+    ));
+    let prompt = receive_json(&mut server).await;
+    assert_eq!(prompt["method"], "session/prompt");
+    assert_eq!(prompt["id"], prompt_id.as_str());
+
+    let mut frame = vec![LANE_RETAINED_OUTPUT];
+    frame.extend(retained_bytes(
+        3,
+        &serde_json::json!({
+            "jsonrpc": "2.0",
+            "id": prompt["id"],
+            "result": PromptResponse::new(TurnStopReason::EndTurn),
+        }),
+    ));
+    server.send(Message::Binary(frame)).await.unwrap();
+    let first = tokio::time::timeout(Duration::from_secs(2), updates.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let delivery = first.delivery();
+    assert!(
+        matches!(delivery.effect,
+        Some(ConversationUpdate::TurnEndedForPrompt { prompt_id: actual, .. })
+            if actual == &prompt_id),
+        "first update: {first:?}"
+    );
+    assert_eq!(delivery.receipt.unwrap().source.cursor, 3);
+    stop(opened).await;
+}
+
+#[tokio::test]
 async fn delivered_answer_with_failed_flush_keeps_original_decision() {
     let (opened, mut server, fail_flush, _received) = open(true).await;
     let permission = accept(&opened.bridge, 3, 1).await;

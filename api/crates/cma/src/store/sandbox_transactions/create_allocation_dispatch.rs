@@ -1,7 +1,7 @@
 //! Serialize provider send authorization and rollback on the exact Create row.
 use std::{sync::Arc, time::Duration};
 
-use layer2_core::sandbox::lifecycle::OpExecPhase;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, OpExecPhase};
 use layer3_adapter::create_allocation::{
     AllocationDispatchJournal, AllocationObject, AllocationPost, AllocationResource,
     AllocationRollbackJournal, AllocationSend, CreateAllocation, CreateAllocationRollback,
@@ -160,22 +160,39 @@ impl AllocationDispatchJournal for MongoAllocationDispatch {
                 ],
             },
         );
-        let mut fields = Document::new();
-        fields.insert(
-            field,
-            doc! {
-                "post": bson::serialize_to_document(post).map_err(|_| invalid())?,
-            },
-        );
+        // Custody loss cancels the provider future. Leave the one send right
+        // untouched when renewal is already due and there is less than a tick.
+        let tick = ActiveOpLease::RENEWAL_INTERVAL.as_millis() as i64;
+        let ready = doc! {"$lt": [
+            {"$add": [{"$toLong": "$$NOW"}, tick]},
+            {"$min": ["$op_lease.lease_until_ms", "$op_lease.deadline_at_ms"]},
+        ]};
+        let entry = doc! {resource(post.resource): {
+            "post": bson::serialize_to_document(post).map_err(|_| invalid())?,
+        }};
         let staged = self
             .store
             .sandboxes
-            .update_one(authority, doc! {"$set": fields})
+            .update_one(
+                authority,
+                vec![doc! {"$set": {
+                    "op_create_provider_posts": {"$cond": [
+                        ready,
+                        {"$mergeObjects": ["$op_create_provider_posts", {"$literal": entry}]},
+                        "$op_create_provider_posts",
+                    ]}
+                }}],
+            )
             .write_concern(majority())
             .await
             .map_err(unavailable)?;
         if staged.modified_count == 1 {
             return Ok(AllocationSend::Send);
+        }
+        if staged.matched_count == 1 {
+            return Err(AdapterError::Unavailable(
+                "Create dispatch requires a renewed lease".into(),
+            ));
         }
         Ok(match self.read(post).await? {
             Some(record) if record.refused => AllocationSend::Refused,

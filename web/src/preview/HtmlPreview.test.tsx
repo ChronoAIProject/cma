@@ -114,13 +114,7 @@ it('takes one renderer Escape per layer and restores each opener', async () => {
 it('restores focus to the expand button while the preview content is rechecked', async () => {
   const source = '<p>Report</p>';
   const preview = (content: string | undefined) => (
-    <HtmlPreview
-      name={name}
-      source={content}
-      busy={false}
-      onDownload={vi.fn()}
-      onClose={vi.fn()}
-    />
+    <HtmlPreview name={name} source={content} busy={false} onDownload={vi.fn()} onClose={vi.fn()} />
   );
   const { rerender } = render(preview(source));
   fireEvent.click(await screen.findByRole('button', { name: 'Expand preview' }));

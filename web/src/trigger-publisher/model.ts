@@ -64,7 +64,9 @@ export function validateStep(
   const errors: Record<string, string> = {};
   if (step === 0 && content.target.inline !== undefined) {
     const inline = content.target.inline;
-    if (inline.image?.id.trim() === '')
+    if (inline.machine_included && inline.image !== undefined)
+      errors['target.inline.image'] = 'A shared desktop cannot use a fixed image.';
+    else if (inline.image?.id.trim() === '')
       errors['target.inline.image'] = 'Choose an image or use the system default.';
     else if (inline.image !== undefined && inline.image.reference === undefined)
       errors['target.inline.image'] = 'The selected image has no immutable successful version.';
@@ -194,8 +196,10 @@ export function resultSentence(profiles: SelectedProfiles): string {
 }
 
 export function inlineResultSentence(target: TriggerInlineTarget): string {
-  const image = target.image?.id ?? 'the system default image';
   const workspace = target.workspace?.repository?.url ?? 'an empty workspace';
   const services = target.agent.services;
-  return `Visitors get an inline Agent from ${image} in ${workspace}${services.length === 0 ? '.' : ` with ${services.join(', ')} access.`}`;
+  const agent = target.machine_included
+    ? 'an Agent with a shared desktop'
+    : `an inline Agent from ${target.image?.id ?? 'the system default image'}`;
+  return `Visitors get ${agent} in ${workspace}${services.length === 0 ? '.' : ` with ${services.join(', ')} access.`}`;
 }

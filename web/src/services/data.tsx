@@ -27,6 +27,8 @@ export function PageStatus({
           live={false}
           actions={
             <Button
+              variant="outline"
+              size="sm"
               ref={retryRef}
               aria-disabled={busy || undefined}
               onClick={() => {

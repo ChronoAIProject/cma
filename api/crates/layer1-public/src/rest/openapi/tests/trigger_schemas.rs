@@ -88,6 +88,16 @@ fn every_trigger_and_launch_wire_schema_is_registered() {
 fn inline_trigger_target_schema_exposes_image_agent_and_repository_contract() {
     let document = serde_json::to_value(document()).expect("OpenAPI serializes");
     let schemas = &document["components"]["schemas"];
+    for name in ["TriggerInlineTargetBody", "TriggerTechnicalPreviewView"] {
+        assert_eq!(
+            schemas[name]["properties"]["machine_included"]["type"],
+            "boolean"
+        );
+        assert!(!schemas[name]["required"]
+            .as_array()
+            .unwrap()
+            .contains(&serde_json::json!("machine_included")));
+    }
     for name in [
         "TriggerImageBody",
         "TriggerRepositoryBody",

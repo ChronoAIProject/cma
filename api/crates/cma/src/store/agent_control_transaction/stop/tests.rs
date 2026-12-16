@@ -1,6 +1,34 @@
 use super::*;
 
 #[test]
+fn stop_and_delete_preserve_the_larger_work_or_operation_fence() {
+    assert!(matches!(control_predecessor(&doc! {}), Ok((None, None))));
+    let mut work = layer2_core::sandbox::AgentWorkState::settled(String::new());
+    work.next_fence = 3;
+    assert_eq!(work.control_fence(1), Some(3));
+    work.next_fence = 11;
+    assert_eq!(work.control_fence(8), Some(11));
+    assert_eq!(work.control_fence(11), Some(11));
+    assert_eq!(work.control_fence(12), Some(12));
+}
+
+#[test]
+fn stop_and_delete_reject_invalid_or_exhausted_work_fences() {
+    let last = i64::MAX as u64;
+    let mut work = layer2_core::sandbox::AgentWorkState::settled(String::new());
+    work.next_fence = 0;
+    assert!(work.control_fence(1).is_none());
+    assert!(control_predecessor(&doc! {"op_lease": {"op_fence": 0i64}}).is_err());
+    work.next_fence = last - 1;
+    assert_eq!(work.control_fence(1), Some(last - 1));
+    assert!(work.control_fence(last).is_none());
+    work.next_fence = last;
+    assert!(work.control_fence(1).is_none());
+    work.next_fence = u64::MAX;
+    assert!(work.control_fence(1).is_none());
+}
+
+#[test]
 fn stop_or_delete_raises_authority_above_a_dispatched_startup_purge() {
     let mut previous = ActiveOpLease::successor(
         None,

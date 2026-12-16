@@ -1,13 +1,16 @@
 //! Event-driven field-selected Watch readiness waits (`0 GETs`, `0` polling loops) for Warm Pool v2.
+mod timing;
+
 use std::fmt::Debug;
 use std::pin::Pin;
 use std::time::Duration;
 
-use futures_util::{Stream, StreamExt};
+use futures_util::{stream, Stream, StreamExt, TryStreamExt};
 use k8s_openapi::api::core::v1::Pod;
 use kube::api::{DynamicObject, WatchEvent, WatchParams};
 use kube::{Api, ResourceExt};
 use serde::de::DeserializeOwned;
+use tokio::time::Instant;
 
 use super::{
     api_error, claim_guard, model, parse_handle, rejected, startup_termination, target_startup,
@@ -15,7 +18,7 @@ use super::{
 };
 use crate::{AdapterError, Result, RuntimeHandle};
 
-type BoxWatchStream<K> = Pin<Box<dyn Stream<Item = kube::Result<WatchEvent<K>>> + Send>>;
+type BoxWatchStream<'a, K> = Pin<Box<dyn Stream<Item = kube::Result<WatchEvent<K>>> + Send + 'a>>;
 
 fn validate_field_selector_name(name: &str) -> kube::Result<()> {
     if name.is_empty()
@@ -43,7 +46,7 @@ fn is_initial_events_end(bm: &kube::core::watch::Bookmark) -> bool {
 enum WatchStep {
     Changed,
     Unchanged,
-    Backoff,
+    Disconnected,
 }
 
 struct SingleObjectWatch<'a, K> {
@@ -51,12 +54,15 @@ struct SingleObjectWatch<'a, K> {
     name: &'a str,
     field_selector: String,
     timeout_secs: u32,
-    stream: Option<BoxWatchStream<K>>,
+    stream: Option<BoxWatchStream<'a, K>>,
     current: Option<K>,
     synced: bool,
     last_rv: String,
     waiting_initial: bool,
-    saw_in_initial: bool,
+    retry_at: Option<Instant>,
+    attempts: u32,
+    first_seen: Option<Instant>,
+    last_change: Option<Instant>,
 }
 
 impl<'a, K> SingleObjectWatch<'a, K>
@@ -74,48 +80,43 @@ where
             synced: false,
             last_rv: String::new(),
             waiting_initial: false,
-            saw_in_initial: false,
-        }
-    }
-
-    async fn ensure_connected(&mut self) -> Result<WatchStep> {
-        if self.stream.is_some() {
-            return Ok(WatchStep::Unchanged);
-        }
-        let wp = if self.last_rv.is_empty() {
-            self.waiting_initial = true;
-            self.saw_in_initial = false;
-            WatchParams::streaming_lists()
-                .fields(&self.field_selector)
-                .timeout(self.timeout_secs)
-        } else {
-            self.waiting_initial = false;
-            WatchParams::default()
-                .fields(&self.field_selector)
-                .timeout(self.timeout_secs)
-        };
-        match self.api.watch(&wp, &self.last_rv).await {
-            Ok(stream) => {
-                self.stream = Some(Box::pin(stream));
-                Ok(WatchStep::Unchanged)
-            }
-            Err(kube::Error::Api(status)) if status.code == 410 => {
-                self.last_rv.clear();
-                Ok(WatchStep::Unchanged)
-            }
-            Err(error) => match api_error(error) {
-                AdapterError::Unavailable(_) => Ok(WatchStep::Backoff),
-                permanent => Err(permanent),
-            },
+            retry_at: None,
+            attempts: 0,
+            first_seen: None,
+            last_change: None,
         }
     }
 
     async fn recv(&mut self) -> Option<kube::Result<WatchEvent<K>>> {
-        self.stream
-            .as_mut()
-            .expect("watch stream connected before select")
-            .next()
-            .await
+        if let Some(retry_at) = self.retry_at {
+            tokio::time::sleep_until(retry_at).await;
+            self.retry_at = None;
+        }
+        let stream = self.stream.get_or_insert_with(|| {
+            self.attempts = self.attempts.saturating_add(1);
+            self.waiting_initial = true;
+            // Revalidate the named object on the same watch, even if the sibling changes
+            // while this request is opening. A quiet object may have no further events.
+            let params = WatchParams::streaming_lists()
+                .fields(&self.field_selector)
+                .timeout(self.timeout_secs);
+            let api = self.api;
+            let rv = self.last_rv.clone();
+            // Keep the open future as well as the decoder across sibling selections.
+            Box::pin(stream::once(async move { api.watch(&params, &rv).await }).try_flatten())
+        });
+        stream.next().await
+    }
+
+    fn disconnect(&mut self, expired: bool, backoff: bool) -> WatchStep {
+        self.stream = None;
+        self.current = None;
+        self.synced = false;
+        if expired || self.waiting_initial {
+            self.last_rv.clear();
+        }
+        self.retry_at = backoff.then(|| Instant::now() + Duration::from_millis(50));
+        WatchStep::Disconnected
     }
 
     fn handle_item(&mut self, item: Option<kube::Result<WatchEvent<K>>>) -> Result<WatchStep> {
@@ -127,9 +128,14 @@ where
                 if let Some(rv) = obj.resource_version().filter(|v| !v.is_empty()) {
                     self.last_rv = rv;
                 }
-                if self.waiting_initial {
-                    self.saw_in_initial = true;
+                let now = Instant::now();
+                if self.current.as_ref().is_none_or(|previous| {
+                    previous.meta().uid != obj.meta().uid
+                        || previous.meta().generation != obj.meta().generation
+                }) {
+                    self.first_seen = Some(now);
                 }
+                self.last_change = Some(now);
                 self.current = Some(obj);
                 self.synced = true;
                 Ok(WatchStep::Changed)
@@ -156,81 +162,65 @@ where
                 }
                 if self.waiting_initial && is_initial_events_end(&bm) {
                     self.waiting_initial = false;
-                    let cleared = if !self.saw_in_initial {
-                        self.current.take().is_some()
-                    } else {
-                        false
-                    };
-                    let became_synced = !self.synced;
-                    self.synced = true;
-                    if cleared || became_synced {
+                    if !self.synced {
+                        self.synced = true;
                         return Ok(WatchStep::Changed);
                     }
                 }
                 Ok(WatchStep::Unchanged)
             }
-            Some(Ok(WatchEvent::Error(status))) => {
-                self.stream = None;
+            Some(Ok(WatchEvent::Error(status))) | Some(Err(kube::Error::Api(status))) => {
                 if status.code == 410 {
-                    self.last_rv.clear();
-                    return Ok(WatchStep::Unchanged);
+                    return Ok(self.disconnect(true, false));
                 }
-                match api_error(kube::Error::Api(status)) {
-                    AdapterError::Unavailable(_) => Ok(WatchStep::Backoff),
-                    permanent => Err(permanent),
-                }
+                self.watch_error(kube::Error::Api(status))
             }
-            Some(Err(error)) => {
-                self.stream = None;
-                match api_error(error) {
-                    AdapterError::Unavailable(_) => Ok(WatchStep::Backoff),
-                    permanent => Err(permanent),
-                }
-            }
-            None => {
-                self.stream = None;
-                if self.waiting_initial {
-                    self.last_rv.clear();
-                    return Ok(WatchStep::Backoff);
-                }
-                Ok(WatchStep::Unchanged)
-            }
+            Some(Err(error)) => self.watch_error(error),
+            None => Ok(self.disconnect(false, self.waiting_initial)),
+        }
+    }
+    fn watch_error(&mut self, error: kube::Error) -> Result<WatchStep> {
+        match api_error(error) {
+            AdapterError::Unavailable(_) => Ok(self.disconnect(false, true)),
+            permanent => Err(permanent),
+        }
+    }
+}
+
+struct ReadinessWatches<'a> {
+    member: SingleObjectWatch<'a, DynamicObject>,
+    pod: SingleObjectWatch<'a, Pod>,
+}
+
+impl<'a> ReadinessWatches<'a> {
+    fn new(client: &'a AgentSandboxClient, name: &'a str, timeout: Duration) -> Self {
+        let seconds = timeout.as_secs().clamp(1, 290) as u32;
+        Self {
+            member: SingleObjectWatch::new(&client.sandboxes, name, seconds),
+            pod: SingleObjectWatch::new(&client.pods, name, seconds),
         }
     }
 }
 
 async fn watch_sandbox_and_pod<T>(
-    client: &AgentSandboxClient,
-    name: &str,
-    timeout_hint: Duration,
+    watches: &mut ReadinessWatches<'_>,
     mut on_backoff: impl FnMut(),
     mut on_state: impl FnMut(Option<&DynamicObject>, bool, Option<&Pod>, bool) -> Result<Option<T>>,
 ) -> Result<T> {
-    validate_field_selector_name(name).map_err(api_error)?;
-    let timeout_secs = timeout_hint.as_secs().clamp(1, 290) as u32;
-    let mut sbx_watch = SingleObjectWatch::new(&client.sandboxes, name, timeout_secs);
-    let mut pod_watch = SingleObjectWatch::new(&client.pods, name, timeout_secs);
-
+    let ReadinessWatches {
+        member: sbx_watch,
+        pod: pod_watch,
+    } = watches;
+    validate_field_selector_name(sbx_watch.name).map_err(api_error)?;
     loop {
-        let (sbx_conn, pod_conn) =
-            tokio::try_join!(sbx_watch.ensure_connected(), pod_watch.ensure_connected())?;
-        if matches!(sbx_conn, WatchStep::Backoff) || matches!(pod_conn, WatchStep::Backoff) {
-            on_backoff();
-            tokio::time::sleep(Duration::from_millis(50)).await;
-            continue;
-        }
-        if sbx_watch.stream.is_none() || pod_watch.stream.is_none() {
-            continue;
-        }
         let step = tokio::select! {
             item = sbx_watch.recv() => sbx_watch.handle_item(item)?,
             item = pod_watch.recv() => pod_watch.handle_item(item)?,
         };
         match step {
             WatchStep::Unchanged => continue,
-            WatchStep::Backoff => {
+            WatchStep::Disconnected => {
                 on_backoff();
-                tokio::time::sleep(Duration::from_millis(50)).await;
                 continue;
             }
             WatchStep::Changed => {}
@@ -345,14 +335,19 @@ impl AgentSandboxClient {
     ) -> Result<WaitReadyOutcome> {
         if self.has_reflector() {
             let (name, uid) = parse_handle(runtime)?;
-            return tokio::time::timeout(
+            let mut timing =
+                timing::WaitTiming::new(self, runtime, name, uid, timeout, resumed_generation);
+            let result = tokio::time::timeout(
                 timeout,
                 watch_sandbox_and_pod(
-                    self,
-                    name,
-                    timeout,
+                    &mut timing.watches,
                     || {},
                     |sbx, _sbx_synced, pod, _pod_synced| {
+                        if let Some(delay) = pod.and_then(|p| {
+                            timing::SchedulingDelay::pending(p, &self.config, name, uid)
+                        }) {
+                            timing.delay = Some(delay);
+                        }
                         let Some(object) = sbx else {
                             return Ok(None);
                         };
@@ -362,8 +357,15 @@ impl AgentSandboxClient {
                     },
                 ),
             )
-            .await
-            .map_err(|_| unavailable("Sandbox readiness is still pending"))?;
+            .await;
+            timing.outcome = match &result {
+                Err(_) => "timeout",
+                Ok(Err(_)) => "error",
+                Ok(Ok(WaitReadyOutcome::Ready(_))) => "ready",
+                Ok(Ok(WaitReadyOutcome::TargetStartupExited(_))) => "startup_exited",
+                Ok(Ok(WaitReadyOutcome::WaitingBlocked { .. })) => "startup_blocked",
+            };
+            return result.map_err(|_| unavailable("Sandbox readiness is still pending"))?;
         }
         tokio::time::timeout(timeout, async {
             let started = tokio::time::Instant::now();
@@ -396,9 +398,7 @@ impl AgentSandboxClient {
             "bind",
             &readiness,
             watch_sandbox_and_pod(
-                self,
-                name,
-                claim_guard::BUDGET,
+                &mut ReadinessWatches::new(self, name, claim_guard::BUDGET),
                 || readiness.set_pending(false),
                 |sbx, sbx_synced, pod, pod_synced| {
                     let Some(member) = sbx else {

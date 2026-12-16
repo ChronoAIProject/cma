@@ -68,6 +68,7 @@ async fn activity_summary_reads_are_bounded_projected_and_never_count_or_write()
         "record.detail.credential_kind",
         "record.detail.actor_scope",
         "record.detail.http_status",
+        "record.detail.duration_ms",
     ];
     assert_eq!(projection.len(), fields.len());
     for field in fields {

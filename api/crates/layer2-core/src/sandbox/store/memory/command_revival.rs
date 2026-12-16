@@ -21,7 +21,7 @@ pub(super) fn validate(
     proof
         .validate_snapshot(&snapshot)
         .map_err(|_| SandboxStoreError::Conflict)?;
-    validate_command_revival_transition(&snapshot.lineage.sandbox, candidate, at, event)?;
+    validate_command_revival_transition(&snapshot.lineage.sandbox, candidate, at, event, None)?;
     let resources = proof
         .authorization_audits()
         .map_err(|_| SandboxStoreError::Conflict)?;

@@ -401,6 +401,7 @@ async fn mongo_no_agent_stalled_revival_keeps_retained_source_and_reserved_gener
         .recover_runtime_loss(SandboxRuntimeLossRequest {
             sandbox_id: sandbox.id.clone(),
             expected_revision: sandbox.revision,
+            expected_lease: sandbox.operation_lease().cloned(),
             expected_runtime: sandbox.runtime.clone(),
             native_retirement_finality: false,
             retain_runtime: true,

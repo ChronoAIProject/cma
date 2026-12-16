@@ -1540,6 +1540,25 @@ async fn roll_back_after_late_batch(state: LateBatchFenced) {
     let binding = reviving.retained_runtime_binding().unwrap();
     let command_id = &command.receipt.envelope.command_id;
     let current = peer.get_sandbox(&reviving.id).await.unwrap().unwrap();
+    // The controller published another status version before the first
+    // rollback suspend could be applied. A takeover must observe it again.
+    let stale = layer3_adapter::RuntimeTransitionPermit {
+        operation_id: fenced
+            .keys()
+            .supervisor_operation_key("revive.rollback_suspend")
+            .to_string(),
+        action: layer3_adapter::RuntimeTransitionAction::Suspend,
+        generation: fenced.runtime_generation,
+        resource_version: "previous-status".into(),
+        ..resume.clone()
+    };
+    assert_eq!(
+        store
+            .retained_revive_rollback_permit(&fenced, &current, Some(&stale))
+            .await
+            .unwrap(),
+        Confirmed::Applied(Some(stale))
+    );
     let rollback_worker = retained_worker(store.clone(), provider.clone()).await;
     let mut prove = placed(
         &store,
@@ -1552,6 +1571,10 @@ async fn roll_back_after_late_batch(state: LateBatchFenced) {
             _ = &mut prove => panic!("rollback returned ahead of successor Pod absence"),
         }
         assert_eq!(*provider.fenced_permit.lock().unwrap(), Some(resume));
+        assert_eq!(
+            provider.physical_transitions.lock().unwrap()[0].resource_version,
+            "fixture-version"
+        );
         assert_eq!(
             *provider.suspended_generation.lock().unwrap(),
             Some(ctx.runtime_generation)

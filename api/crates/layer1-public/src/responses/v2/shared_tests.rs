@@ -7,6 +7,7 @@ pub(super) struct Facts {
     commands: Arc<dyn AgentCommandStore>,
     pub generation: AtomicUsize,
     ready: AtomicBool,
+    pub(super) unavailable: AtomicBool,
     revoke_on_fresh: std::sync::Mutex<Option<(usize, Arc<AgentObservationAuthority>)>>,
 }
 #[async_trait]
@@ -51,6 +52,11 @@ impl AgentObservationStore for Facts {
         &self,
         tokens: &[AgentObservationToken],
     ) -> Result<Vec<Result<ResourceAccessSnapshot, AgentReadError>>, AgentReadError> {
+        if self.unavailable.load(Ordering::SeqCst) {
+            return Err(AgentReadError::Unavailable(
+                "observation store unavailable".into(),
+            ));
+        }
         let mut rows = Vec::new();
         for token in tokens {
             rows.push(
@@ -123,6 +129,7 @@ pub(super) fn install_with_commands(
         commands,
         generation: AtomicUsize::new(1),
         ready: AtomicBool::new(true),
+        unavailable: AtomicBool::new(false),
         revoke_on_fresh: std::sync::Mutex::new(None),
     });
     let service = AgentObservationService::new(reads.clone(), facts.clone());
@@ -138,19 +145,7 @@ pub(super) fn install_with_commands(
     (reads.with_observation(service), custody, facts)
 }
 
-#[tokio::test]
-async fn command_only_rejection_invalidates_shared_queued_projection_without_log_change() {
-    let f = fixture_mode(None, true, true).await;
-    let response = create(&f, false).await;
-    let mut body = response.into_body().into_data_stream();
-    let first = body.next().await.unwrap().unwrap();
-    assert_eq!(events(&first)[0]["type"], "response.created");
-    let agent = f
-        .store
-        .get_agent(&AgentId("agt_fixture".into()))
-        .await
-        .unwrap()
-        .unwrap();
+async fn reject_queued(f: &Fixture) {
     let record = f
         .store
         .command_work_page(&PageRequest::default())
@@ -167,6 +162,22 @@ async fn command_only_rejection_invalidates_shared_queued_projection_without_log
         )
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn command_only_rejection_invalidates_shared_queued_projection_without_log_change() {
+    let f = fixture_mode(None, true, true).await;
+    let response = create(&f, false).await;
+    let mut body = response.into_body().into_data_stream();
+    let first = body.next().await.unwrap().unwrap();
+    assert_eq!(events(&first)[0]["type"], "response.created");
+    let agent = f
+        .store
+        .get_agent(&AgentId("agt_fixture".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    reject_queued(&f).await;
     let next = tokio::time::timeout(Duration::from_secs(3), body.next())
         .await
         .unwrap()
@@ -199,22 +210,7 @@ async fn personal_response_resumes_at_the_same_cursor_after_shared_custody_is_lo
     assert_eq!(events(&first)[0]["sequence_number"], 0);
 
     observer.unwrap().0.revoke();
-    let record = f
-        .store
-        .command_work_page(&PageRequest::default())
-        .await
-        .unwrap()
-        .items
-        .remove(0);
-    f.store
-        .reject_unclaimed_command(
-            &record.receipt.envelope.command_id,
-            record.revision,
-            CommandFailureCode::AuthorityRevoked,
-            layer2_core::now_rfc3339(),
-        )
-        .await
-        .unwrap();
+    reject_queued(&f).await;
 
     let frame = tokio::time::timeout(Duration::from_secs(4), body.next())
         .await
@@ -262,6 +258,51 @@ async fn personal_replay_keeps_shared_subscription_refusals() {
 }
 
 #[tokio::test]
+async fn personal_shared_replay_rechecks_standing_before_releasing_a_buffered_frame() {
+    use crate::rest::shared_stream_tests::ChangingStanding;
+    let standing = Arc::new(ChangingStanding::default());
+    let (f, _) = fixture_with_events_and_standing(None, true, true, standing.clone(), false).await;
+    let response = create(&f, false).await;
+    let id = response.headers()["x-cma-response-id"]
+        .to_str()
+        .unwrap()
+        .to_owned();
+    drop(response);
+    reject_queued(&f).await;
+    for deleting in ["unrelated", "owner-a", "outage"] {
+        *standing.0.lock().unwrap() = None;
+        let response = f
+            .router
+            .clone()
+            .oneshot(request(
+                Method::GET,
+                &format!("/api/v2/responses/{id}/events"),
+                "owner-a",
+                None,
+                None,
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let mut body = response.into_body().into_data_stream();
+        assert_eq!(
+            events(&body.next().await.unwrap().unwrap())[0]["type"],
+            "response.created"
+        );
+        *standing.0.lock().unwrap() = Some(deleting);
+        let next = body.next().await.unwrap().unwrap();
+        if deleting == "unrelated" {
+            assert_eq!(events(&next)[0]["type"], "response.failed");
+            assert!(String::from_utf8_lossy(&next).contains("id: 1"));
+        } else {
+            assert_eq!(events(&next)[0]["type"], "error", "{deleting}");
+            assert!(!String::from_utf8_lossy(&next).contains("id: "));
+        }
+        assert!(body.next().await.is_none());
+    }
+}
+
+#[tokio::test]
 async fn cached_projection_never_shares_metadata_or_survives_revocation_under_backpressure() {
     let f = fixture_mode(None, true, true).await;
     let response = create(&f, false).await;
@@ -295,22 +336,7 @@ async fn cached_projection_never_shares_metadata_or_survives_revocation_under_ba
     assert_ne!(owner["metadata"], json!({}));
     let (_, shared) = read_json(&f.router, Method::GET, &path, "reader", None).await;
     assert_eq!(shared["metadata"], json!({}));
-    let record = f
-        .store
-        .command_work_page(&PageRequest::default())
-        .await
-        .unwrap()
-        .items
-        .remove(0);
-    f.store
-        .reject_unclaimed_command(
-            &record.receipt.envelope.command_id,
-            record.revision,
-            CommandFailureCode::AuthorityRevoked,
-            layer2_core::now_rfc3339(),
-        )
-        .await
-        .unwrap();
+    reject_queued(&f).await;
     let response = f
         .router
         .clone()

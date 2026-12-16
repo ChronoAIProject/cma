@@ -260,7 +260,12 @@ async fn bootstrap_readiness_after_observation_budget_does_not_wait_for_failure_
         .await
         .unwrap();
     assert_eq!(claim.lease.op_id, original.op_id);
-    assert_eq!(claim.lease.deadline_at_ms, original.deadline_at_ms);
+    assert_eq!(claim.lease.op_fence, original.op_fence);
+    let claimed_at = ready_at.duration_since(SystemTime::UNIX_EPOCH).unwrap();
+    assert_eq!(
+        claim.lease.deadline_at_ms,
+        i64::try_from((claimed_at + original.op_kind.hard_deadline()).as_millis()).unwrap()
+    );
     publish_sdk_startup(h, claim).await;
     let ready = h.stored(&agent.id).await;
     assert_eq!(ready.status, AgentStatus::Ready);

@@ -29,8 +29,10 @@ mod identity;
 mod identity_cooldown;
 mod identity_evidence;
 mod identity_flight;
+mod polling;
 pub use crate::provider::identity_http;
 mod identity_lifetime;
+mod inventory_admission;
 use crate::provider::identity_observations;
 pub mod identity_retry;
 use crate::provider::identity_throttle;
@@ -139,6 +141,7 @@ pub struct AuthState {
     creation_outcomes_enabled: bool,
     create_refusal_evidence_enabled: bool,
     standing: Arc<dyn layer2_core::account_deletion::AccountStanding>,
+    standing_reads: account_standing::ReadChecks,
     defer_personal_sandbox_list_standing: bool,
     account_deletion_enabled: bool,
     privacy_export_enabled: bool,
@@ -170,7 +173,9 @@ pub struct AuthState {
     pub(super) metadata: RwLock<Option<ProviderMetadata>>,
     identity_store: Arc<dyn identity_flight::IdentityStore>,
     identity_cooldowns: identity_cooldown::Cooldowns,
+    inventory_admission: inventory_admission::InventoryAdmission,
     verification_slots: tokio::sync::Semaphore,
+    verification_waiters: tokio::sync::Semaphore,
     cookie_verifications: cookie_authorization::VerificationFlights,
     bearer_verifications: bearer_authorization::VerificationFlights,
     pub(in crate::auth) signup_options_cache: signup_options::SignupOptionsCache,
@@ -266,8 +271,14 @@ impl AuthState {
         &self,
         headers: &HeaderMap,
     ) -> Result<Option<RequestAuth>, StoreError> {
-        self.resolve_request_with_proxy_inventory(headers, false, None, false, false)
-            .await
+        self.resolve_request_with_proxy_inventory(
+            headers,
+            false,
+            None,
+            false,
+            bearer_authorization::BearerUse::Request,
+        )
+        .await
     }
 
     async fn resolve_request_with_proxy_inventory(
@@ -276,7 +287,7 @@ impl AuthState {
         personal_inventory: bool,
         browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
         read_only: bool,
-        need_profile: bool,
+        bearer_use: bearer_authorization::BearerUse,
     ) -> Result<Option<RequestAuth>, StoreError> {
         if self.rejects_unverified_proxy_headers(headers) {
             return Ok(None);
@@ -327,15 +338,28 @@ impl AuthState {
                 if let Some(cookie) = session_routes::request_cookie(headers, AUTH_COOKIE) {
                     let id = SecretDigest::identify(AUTH_COOKIE_DOMAIN, cookie);
                     if let Some((login, state)) = self.read_browser_session(&id).await? {
+                        let usage = match bearer_use {
+                            bearer_authorization::BearerUse::Read if browser_proof.is_some() => {
+                                bearer_authorization::BearerUse::Profile
+                            }
+                            other => other,
+                        };
                         return self
-                            .resolve_browser_session(id, login, state, browser_proof, read_only)
+                            .resolve_browser_session(
+                                id,
+                                login,
+                                state,
+                                browser_proof,
+                                read_only,
+                                usage,
+                            )
                             .await;
                     }
                 }
                 let Some(token) = bearer else {
                     return Ok(None);
                 };
-                identity::request_for_bearer_with_profile(self, token, need_profile).await
+                identity::request_for_bearer_use(self, token, bearer_use).await
             }
         }
     }

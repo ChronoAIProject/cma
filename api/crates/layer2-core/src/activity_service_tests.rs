@@ -25,6 +25,107 @@ impl ActivityStore for Store {
     }
 }
 
+#[derive(Default)]
+struct ReservationStore {
+    records: Mutex<Vec<ActivityRecord>>,
+    writes: AtomicUsize,
+    reads: AtomicUsize,
+}
+#[async_trait::async_trait]
+impl ActivityStore for ReservationStore {
+    async fn append(&self, record: &ActivityRecord) -> Result<(), StoreError> {
+        self.reserve_attempts(std::slice::from_ref(record)).await
+    }
+    async fn reserve_attempts(&self, records: &[ActivityRecord]) -> Result<(), StoreError> {
+        self.writes.fetch_add(1, Ordering::Relaxed);
+        self.records.lock().unwrap().extend_from_slice(records);
+        Ok(())
+    }
+    async fn attempt(&self, id: &ActivityId) -> Result<Option<ActivityRecord>, StoreError> {
+        Ok(self.attempts(std::slice::from_ref(id)).await?.pop())
+    }
+    async fn attempts(&self, ids: &[ActivityId]) -> Result<Vec<ActivityRecord>, StoreError> {
+        self.reads.fetch_add(1, Ordering::Relaxed);
+        Ok(self
+            .records
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|r| ids.contains(&r.id))
+            .cloned()
+            .collect())
+    }
+    async fn list(&self, _: &ActivityQuery) -> Result<Page<ActivityRecord>, StoreError> {
+        unreachable!()
+    }
+}
+
+#[tokio::test]
+async fn one_read_confirms_only_exact_attempts_after_an_ambiguous_batch() {
+    let store = Arc::new(ReservationStore::default());
+    let service = ActivityService::new(store.clone());
+    let rows: Vec<_> = (0..64)
+        .map(|_| ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded))
+        .collect();
+    let mut stored = rows[..32].to_vec();
+    stored[0].outcome = ActivityOutcome::Failed("different".into());
+    stored.reverse();
+    *store.records.lock().unwrap() = stored;
+    let until = Instant::now() + Duration::from_secs(2);
+    let mut cancelled = Box::pin(service.confirm_reservation(&rows[2], until));
+    assert!(futures_util::poll!(cancelled.as_mut()).is_pending());
+    drop(cancelled);
+    let results = futures_util::future::join_all(rows.iter().enumerate().map(|(i, row)| {
+        service.confirm_reservation(row, if i == 1 { Instant::now() } else { until })
+    }))
+    .await;
+    for (i, result) in results.into_iter().enumerate() {
+        assert_eq!(result.unwrap(), (2..32).contains(&i));
+    }
+    assert_eq!(store.reads.load(Ordering::Relaxed), 1);
+}
+
+#[tokio::test]
+async fn simultaneous_reservations_keep_distinct_attempts() {
+    let store = Arc::new(ReservationStore::default());
+    let service = ActivityService::new(store.clone());
+    let records: Vec<_> = (0..100)
+        .map(|_| ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded))
+        .collect();
+    let until = Instant::now() + Duration::from_secs(2);
+    let result = futures_util::future::join_all(
+        records
+            .iter()
+            .map(|record| service.reserve_concurrent(record, until)),
+    )
+    .await;
+    assert!(result.iter().all(Result::is_ok));
+    assert_eq!(store.writes.load(Ordering::Relaxed), 1);
+    let retained = store.records.lock().unwrap();
+    assert_eq!(retained.len(), records.len());
+    assert!(records.iter().all(|row| retained.contains(row)));
+}
+
+#[tokio::test(start_paused = true)]
+async fn cancelled_or_expired_reservations_never_join_a_new_write() {
+    let store = Arc::new(Store::default());
+    store.fail_at.store(usize::MAX, Ordering::Relaxed);
+    let service = ActivityService::new(store.clone());
+    let abandoned = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded);
+    let fresh = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded);
+    let until = Instant::now() + Duration::from_secs(2);
+    let mut cancelled = Box::pin(service.reserve_concurrent(&abandoned, until));
+    assert!(futures_util::poll!(cancelled.as_mut()).is_pending());
+    drop(cancelled);
+    tokio::time::advance(Duration::from_secs(2)).await;
+    assert!(service.reserve_concurrent(&abandoned, until).await.is_err());
+    service
+        .reserve_concurrent(&fresh, Instant::now() + Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(*store.records.lock().unwrap(), [fresh]);
+}
+
 #[tokio::test]
 async fn activity_batch_default_preserves_order_and_propagates_first_failure() {
     let records: Vec<_> = (0..3)

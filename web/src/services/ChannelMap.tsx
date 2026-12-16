@@ -68,9 +68,15 @@ export function ChannelMap({
             {activityPreview}
             <div className="channel-map__actions">
               {groups[0]?.length === 0 && <p>No sources configured</p>}
-              {onActivity ? <Button onClick={onActivity}>Activity</Button> : null}
+              {onActivity ? (
+                <Button variant="outline" size="sm" onClick={onActivity}>
+                  Activity
+                </Button>
+              ) : null}
               {canAddProducer && !channel.definition.connection_ref ? (
                 <Button
+                  variant="outline"
+                  size="sm"
                   disabled={groups[0]!.length >= 4}
                   title={
                     groups[0]!.length >= 4 ? 'This channel supports up to 4 producers.' : undefined

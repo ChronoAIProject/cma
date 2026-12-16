@@ -65,13 +65,20 @@ impl TriggerComposition {
         let definitions = dependencies.stores.trigger_definitions.clone();
         let profiles = dependencies.stores.sandbox_profiles.clone();
         let resources = dependencies.stores.sandbox_model.clone();
-        let launch_policy = Arc::new(LiveLaunchPolicy::new(Arc::clone(&dependencies.settings)));
+        let launch_policy = Arc::new(LiveLaunchPolicy::new(
+            Arc::clone(&dependencies.settings),
+            dependencies.stores.sandbox_model.writer_policy.clone(),
+        ));
         let inline_materializer = InlineTriggerProfileMaterializer::new(
             dependencies.stores.sandbox_profiles.clone(),
             dependencies.profile_bounds,
             dependencies.capacity,
             dependencies.profile_scanner,
             dependencies.image_resolver,
+        )
+        .with_machine_source(
+            dependencies.stores.runtime_switch_database(),
+            dependencies.stores.released_runtime.clone(),
         );
         let triggers = TriggerService::new_with_inline_materializer(
             definitions.clone(),

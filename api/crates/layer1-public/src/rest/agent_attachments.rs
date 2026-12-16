@@ -1,8 +1,9 @@
 //! Bounded owner-authorized binary uploads; file bytes never enter the activity log.
 use super::idempotency::IdempotencyKey;
+use super::transfer_budget::TransferBudget;
 use crate::{AuthenticatedCaller, AuthenticatedResourceCaller, DelegatedCredential};
 use axum::{
-    body::Body,
+    body::{Body, HttpBody},
     extract::{Path, Query, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -19,12 +20,11 @@ use layer2_core::{
 };
 use serde::{Deserialize, Serialize};
 use std::{sync::Arc, time::Duration};
-use tokio::sync::Semaphore;
 use utoipa::ToSchema;
 
 pub(crate) struct AttachmentState {
     service: Arc<AgentAttachmentService>,
-    uploads: Semaphore,
+    uploads: TransferBudget,
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -60,7 +60,7 @@ pub fn agent_attachments_router(service: Arc<AgentAttachmentService>) -> Router 
         .layer(axum::middleware::from_fn(private_headers))
         .with_state(Arc::new(AttachmentState {
             service,
-            uploads: Semaphore::new(2),
+            uploads: TransferBudget::new(),
         }))
 }
 async fn private_headers(
@@ -113,7 +113,10 @@ pub(crate) async fn upload(
             Ok(_) => return AttachmentProblem(AttachmentError::TooLarge).into_response(),
             Err(_) => return AttachmentProblem(AttachmentError::Invalid).into_response(),
         },
-        Ok(None) => None,
+        Ok(None) => body
+            .size_hint()
+            .exact()
+            .and_then(|size| usize::try_from(size).ok()),
         Err(e) => return e.into_response(),
     };
     let admission = match state
@@ -137,7 +140,7 @@ pub(crate) async fn upload(
         Ok(a) => a,
         Err(e) => return AttachmentProblem(e).into_response(),
     };
-    let Ok(_permit) = state.uploads.try_acquire() else {
+    let Some(_permit) = state.uploads.acquire(expected, MAX_ATTACHMENT_BYTES).await else {
         return super::problem_response(
             StatusCode::TOO_MANY_REQUESTS,
             super::problem_document(
@@ -195,6 +198,9 @@ async fn read_body(body: Body, expected: Option<usize>) -> Result<Vec<u8>, Attac
         if chunk.len() > MAX_ATTACHMENT_BYTES.saturating_sub(bytes.len()) {
             return Err(AttachmentProblem(AttachmentError::TooLarge));
         }
+        if expected.is_some_and(|len| chunk.len() > len.saturating_sub(bytes.len())) {
+            return Err(AttachmentProblem(AttachmentError::Invalid));
+        }
         bytes.extend_from_slice(&chunk);
     }
     if expected.is_some_and(|n| n != bytes.len()) {
@@ -232,6 +238,7 @@ mod tests {
             [0, 255, 7]
         );
         assert!(read_body(Body::from("partial"), Some(8)).await.is_err());
+        assert!(read_body(Body::from("understated"), Some(1)).await.is_err());
         assert!(
             read_body(Body::from(vec![0; MAX_ATTACHMENT_BYTES + 1]), None)
                 .await

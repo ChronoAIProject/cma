@@ -69,6 +69,7 @@ pub(super) async fn assert_public_terminal(app: &Router, failed: &Sandbox) {
 
 async fn admit_terminal_fixture(store: &MongoSandboxStore, parent: &Sandbox) -> OperationContext {
     store.install_sandbox_admission_routing_fixture().unwrap();
+    crate::store::sandbox_mongo_integration_tests::workspace_admission_tests::seed_fixture_default_profiles(store).await;
     let admission = SandboxAdmission::new(
         parent.clone(),
         SandboxAdmissionName::Allocate(parent.name.clone()),

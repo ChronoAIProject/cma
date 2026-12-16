@@ -24,6 +24,7 @@ impl ActivityStore for MemoryActivity {
 }
 
 struct MemoryStore {
+    activity: Arc<MemoryActivity>,
     stored: Mutex<StoredPlatformSettings>,
     reads: Mutex<usize>,
     conflicts_remaining: Mutex<usize>,
@@ -32,6 +33,7 @@ struct MemoryStore {
 impl Default for MemoryStore {
     fn default() -> Self {
         Self {
+            activity: Default::default(),
             stored: Mutex::new(StoredPlatformSettings {
                 changes: Default::default(),
                 revision: 0,
@@ -50,20 +52,12 @@ impl PlatformSettingsStore for MemoryStore {
         Ok(self.stored.lock().unwrap().clone())
     }
 
-    async fn replace(
-        &self,
-        expected_revision: u64,
-        settings: &PlatformSettings,
-    ) -> Result<StoredPlatformSettings, StoreError> {
-        self.replace_with_changes(expected_revision, settings, &Default::default())
-            .await
-    }
-
-    async fn replace_with_changes(
+    async fn replace_audited(
         &self,
         expected_revision: u64,
         settings: &PlatformSettings,
         changes: &PlatformSettingChanges,
+        audit: &crate::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         let mut conflicts = self.conflicts_remaining.lock().unwrap();
         if *conflicts > 0 {
@@ -84,6 +78,7 @@ impl PlatformSettingsStore for MemoryStore {
                 actual: stored.revision,
             });
         }
+        self.activity.records.lock().unwrap().push(audit.clone());
         *stored = StoredPlatformSettings {
             changes: changes.clone(),
             revision: expected_revision + 1,
@@ -106,7 +101,7 @@ fn service() -> (
     Arc<MemoryActivity>,
 ) {
     let store = Arc::new(MemoryStore::default());
-    let activity = Arc::new(MemoryActivity::default());
+    let activity = store.activity.clone();
     let activity_service = ActivityService::new(activity.clone());
     (
         PlatformSettingsService::new(store.clone(), activity_service),

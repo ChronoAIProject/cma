@@ -1,4 +1,5 @@
 //! Compose CMAEG and drain turns, deliveries and connections on termination.
+use crate::startup::{Refusal, StartupCheck};
 use std::sync::Arc;
 use tokio::sync::oneshot;
 use tower_http::{catch_panic::CatchPanicLayer, limit::RequestBodyLimitLayer};
@@ -23,10 +24,7 @@ pub(crate) struct ServeFeatureFlags {
 }
 
 /// Compose CMAEG from `config` and run it until a process termination signal arrives.
-pub(crate) async fn serve(
-    mut config: Config,
-    features: ServeFeatureFlags,
-) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+pub(crate) async fn serve(mut config: Config, features: ServeFeatureFlags) -> Result<(), Refusal> {
     let ServeFeatureFlags {
         commonmark_relay,
         complete_replies,
@@ -38,7 +36,8 @@ pub(crate) async fn serve(
         whatsapp_templates,
         telegram_effects,
     } = features;
-    let replicas = crate::replicas::config::Config::from_env()?;
+    let replicas =
+        crate::replicas::config::Config::from_env().check("parse CMAEG_REPLICAS_ENABLED")?;
     let kubernetes_service_host =
         crate::effective_config::native(&registry::KUBERNETES_SERVICE_HOST);
     crate::effective_config::masked(
@@ -53,28 +52,46 @@ pub(crate) async fn serve(
         replicas.enabled,
         config.listen,
         kubernetes_service_host.as_deref(),
-    )?;
-    config.console.validate_replica_mode(replicas.enabled)?;
-    let http_listener = listener::Http::prepare(&mut config).await?;
-    let service_auth = service_auth::ServiceAuth::from_config(&config)?;
-    let request_audit = crate::request_audit::Writer::configured(&config, &service_auth)?;
+    ).check("validate_replica_mode (CMAEG_REPLICAS_ENABLED=true is required for non-loopback Kubernetes listeners)")?;
+    config
+        .console
+        .validate_replica_mode(replicas.enabled)
+        .check("validate CMAEG_CONSOLE_SHARED_SESSIONS")?;
+    let http_listener = listener::Http::prepare(&mut config)
+        .await
+        .check("prepare HTTP listener (CMAEG_LISTEN)")?;
+    let service_auth =
+        service_auth::ServiceAuth::from_config(&config).check("configure CMA service account")?;
+    let request_audit = crate::request_audit::Writer::configured(&config, &service_auth)
+        .check("configure CMAEG_REQUEST_AUDIT_ENABLED")?;
     // Prove the renewable credential before advertising gateway readiness.
-    service_auth.bearer().await?;
+    service_auth
+        .bearer()
+        .await
+        .check("acquire CMA service-account bearer")?;
     let crate::serve_storage::Composition {
         records,
         creator_auth,
         browser,
         mongo_options,
-    } = crate::serve_storage::compose(&config, service_auth.clone()).await?;
-    let sender_stop = crate::serve_storage::sender_stop(&config, &records).await?;
-    let console_sessions = console::prepare_sessions(&config.console, &records).await?;
-    let metrics = telemetry::install()?;
+    } = crate::serve_storage::compose(&config, service_auth.clone())
+        .await
+        .check("open Gateway record storage (CMAEG_MONGODB_URI, CMAEG_MONGODB_DATABASE)")?;
+    let sender_stop = crate::serve_storage::sender_stop(&config, &records)
+        .await
+        .check("open sender-stop store (eg_sender_stop_records)")?;
+    let console_sessions = console::prepare_sessions(&config.console, &records)
+        .await
+        .check("open Console session store")?;
+    let metrics = telemetry::install().check("install Gateway metrics recorder")?;
     let (providers, runtime_switch_worker) =
-        crate::runtime_policy::providers(&config, service_auth, records.worker_credentials())?;
+        crate::runtime_policy::providers(&config, service_auth, records.worker_credentials())
+            .check("configure provider runtime policy (CMAEG_RUNTIME_SWITCH_SOURCE)")?;
     let resource_connections = connections::relay_resources::ResourceConnections::new(
         creator_auth.clone(),
         &config.management.nyxid_base_url,
-    )?;
+    )
+    .check("configure relay resource connections (CMAEG_NYXID_BASE_URL)")?;
     let mut observers = console::observer::Observers::new(config.console.enabled);
     let mut state = http::ManagementState::observed(
         providers.clone(),
@@ -84,26 +101,34 @@ pub(crate) async fn serve(
         config.channel_cache.clone(),
         observers.index.clone(),
     );
-    crate::channels::profile_revision::configure(&config, &mut state)?;
+    crate::channels::profile_revision::configure(&config, &mut state)
+        .check("configure channel profile revisions")?;
     state.sender_stop = sender_stop;
-    state.channel_update_receipts_enabled = crate::config::channel_update_receipts_enabled()?;
-    activity::configure(&config, &mut state, &mut observers).await?;
-    let telegram = Arc::new(telegram::TelegramClient::production(
-        config.delivery.reply_timeout,
-    )?);
+    state.channel_update_receipts_enabled = crate::config::channel_update_receipts_enabled()
+        .check("configure CMAEG_CHANNEL_UPDATE_RECEIPTS_ENABLED")?;
+    activity::configure(&config, &mut state, &mut observers)
+        .await
+        .check("open activity history store")?;
+    let telegram = Arc::new(
+        telegram::TelegramClient::production(config.delivery.reply_timeout)
+            .check("configure Telegram HTTP client")?,
+    );
     state.telegram = Some(telegram.clone());
     state.media_enabled = config.media.enabled;
-    source_settings::configure(&config, &mut state).await?;
+    source_settings::configure(&config, &mut state)
+        .await
+        .check("configure channel source settings")?;
     state.outbound_messages_writes_enabled = config.outbound_messages_writes_enabled;
     state.outbound_relay = Some(
         delivery::relay_client::RelayClient::new(
             &config.management.nyxid_base_url,
             config.delivery.reply_timeout,
-        )?
+        )
+        .check("configure relay delivery client")?
         .with_native_media(native_media)
         .with_whatsapp_templates(whatsapp_templates),
     );
-    let whatsapp = crate::whatsapp::Client::production()?;
+    let whatsapp = crate::whatsapp::Client::production().check("configure WhatsApp HTTP client")?;
     state.whatsapp = Some(Arc::new(whatsapp.clone()));
     let whatsapp_receipts = Arc::new(crate::whatsapp::receipts::Store::new(
         (*state.records).clone(),
@@ -119,7 +144,8 @@ pub(crate) async fn serve(
     );
     let replica_runtime = http_listener
         .start_replicas(replicas.enabled, &config, &state, &drain_control)
-        .await?;
+        .await
+        .check("start replica membership")?;
     let (scheduler, outcomes) = delivery::router::ShardedScheduler::channel(256);
     let delivery: std::sync::Arc<dyn delivery::router::DeliverySink> = Arc::new(scheduler);
     let registry = delivery::sync::SyncRegistry::default();
@@ -150,15 +176,19 @@ pub(crate) async fn serve(
             state.whatsapp_flows_ready() && state.native_whatsapp_admission_enabled,
         ),
     ));
-    let native_typing = source_settings::native_typing(&state)?;
+    let native_typing =
+        source_settings::native_typing(&state).check("configure native typing clients")?;
     let (native_lark_controls, native_lark_thread_start) = source_settings::lark_issuance(&state);
     let tool_providers = Arc::new(config.media.tool_providers.clone());
     // The recorder is installed before the Console registers its gauge.
-    let console =
-        console::compose(&config, &state, observers.queue.take(), console_sessions).await?;
+    let console = console::compose(&config, &state, observers.queue.take(), console_sessions)
+        .await
+        .check("compose Console")?;
     // Before the listener binds: a configured transformer must pass its
     // sandbox self-check, or the gateway does not start.
-    let transformer = media::transform::setup::start_configured(&config).await?;
+    let transformer = media::transform::setup::start_configured(&config)
+        .await
+        .check("check media transformer sandbox (CMAEG_MEDIA_FFMPEG_DIR)")?;
     // Inbound media and outbound voice share one transformer and its budgets.
     let media = media::service::compose(
         &config,
@@ -169,16 +199,18 @@ pub(crate) async fn serve(
             telegram: telegram.clone(),
             transformer,
         },
-    )?;
+    )
+    .check("compose inbound media (CMAEG_MEDIA_ENABLED)")?;
     let delivery_engine = delivery::engine::DeliveryEngine::start_observed(
         outcomes,
         state.master_keys.clone(),
         delivery::relay_client::RelayClient::new(
             &config.management.nyxid_base_url,
             config.delivery.reply_timeout,
-        )?
+        )
+        .check("configure relay delivery client")?
         .with_native_lark(
-            crate::native_lark::Client::production()?,
+            crate::native_lark::Client::production().check("configure native Lark client")?,
             Arc::new(crate::native_lark::receipts::Store::new(
                 (*state.records).clone(),
                 state.master_keys.clone(),
@@ -239,8 +271,10 @@ pub(crate) async fn serve(
             whatsapp_forms: Some(whatsapp_forms.clone()),
         },
     )
-    .await?;
-    let lark_effects = source_settings::lark_effects(native_lark_controls)?;
+    .await
+    .check("compose routed delivery")?;
+    let lark_effects =
+        source_settings::lark_effects(native_lark_controls).check("configure Lark effects")?;
     let ingress = ingress::IngressState::new(
         state.resolver.clone(),
         state.master_keys.clone(),
@@ -248,7 +282,8 @@ pub(crate) async fn serve(
         routed
             .ingress
             .completion_launcher(observers.activity.clone()),
-    )?
+    )
+    .check("configure gateway ingress")?
     .with_profile_revisions(config.profile_revisions_enabled)
     .with_whatsapp_receipts(whatsapp_receipts)
     .with_telegram(telegram.clone())
@@ -260,16 +295,20 @@ pub(crate) async fn serve(
     .with_activity_observer(observers.activity.clone());
     let tools_state = tools::ToolsState {
         native_typing: Some(native_typing),
-        native_lark_conversation_history: source_settings::lark_history()?,
-        discord_conversation_history: Some(source_settings::discord_history()?),
+        native_lark_conversation_history: source_settings::lark_history()
+            .check("configure Lark history")?,
+        discord_conversation_history: Some(
+            source_settings::discord_history().check("configure Discord history")?,
+        ),
         telegram_topics: source_settings::telegram_topics(&state, telegram.clone()),
         discord_threads: state
             .native_discord_thread_lifecycle_enabled
             .then(|| crate::discord::DiscordRest::new().map(tools::DiscordThreads::new))
-            .transpose()?
+            .transpose()
+            .check("configure Discord HTTP client")?
             .map(Arc::new),
         discord_thread_history: Some(Arc::new(tools::DiscordThreadHistory::new(
-            crate::discord::DiscordRest::new()?,
+            crate::discord::DiscordRest::new().check("configure Discord HTTP client")?,
         ))),
         complete_replies_enabled: complete_replies,
         commonmark_relay,
@@ -277,7 +316,7 @@ pub(crate) async fn serve(
         telegram_effects_issuance_enabled: telegram_effects,
         native_media_edits: Some(Arc::new(crate::native_media::Client::new(
             telegram.clone(),
-            crate::discord::DiscordRest::new()?,
+            crate::discord::DiscordRest::new().check("configure Discord HTTP client")?,
             true,
         ))),
         native_whatsapp_forms: Some(whatsapp_forms.clone()),
@@ -286,7 +325,8 @@ pub(crate) async fn serve(
         lark_effects: Some(Arc::new(
             tools::message_effects::lark_transport::LarkEffectsClient::new(
                 &config.management.nyxid_base_url,
-            )?,
+            )
+            .check("configure Lark effects transport")?,
         )),
         telegram_effects: Some(Arc::new(tools::MessageEffectsClient::new(telegram))),
         whatsapp_templates_enabled: whatsapp_templates,
@@ -313,16 +353,18 @@ pub(crate) async fn serve(
             config.native_whatsapp_structured_replies_enabled,
         ),
         whatsapp_reactions: Some(Arc::new(tools::WhatsappReactionsClient::new(
-            crate::whatsapp::Client::production()?,
+            crate::whatsapp::Client::production().check("configure WhatsApp HTTP client")?,
             config.native_whatsapp_reactions_enabled,
         ))),
         relay_text_edits_enabled: relay_text_edits,
         native_discord_edits_enabled: true,
         discord_effects_issuance_enabled: effect(&registry::DISCORD_EFFECTS_ISSUANCE, true),
         discord_effects: Some(Arc::new(
-            tools::DiscordEffectsClient::new(crate::discord::DiscordRest::new()?)
-                .with_card_effects(true)
-                .with_received_reactions(true),
+            tools::DiscordEffectsClient::new(
+                crate::discord::DiscordRest::new().check("configure Discord HTTP client")?,
+            )
+            .with_card_effects(true)
+            .with_received_reactions(true),
         )),
         lark_cards_enabled: lark_cards,
         resolver: state.resolver.clone(),
@@ -344,12 +386,16 @@ pub(crate) async fn serve(
         .ingress
         .completion_launcher(observers.activity.clone());
     let _connection_worker = connections.start_completion_worker(completion_launcher);
-    let (listener, ephemeral) = http_listener.bind(config.listen).await?;
+    let (listener, ephemeral) = http_listener
+        .bind(config.listen)
+        .await
+        .check("bind HTTP listener (CMAEG_LISTEN)")?;
     let github_initialization =
         crate::github::Initialization::start(state.clone(), ingress.clone(), mongo_options);
     let ingress = ingress.with_receipt_observer(Arc::new(connections.clone()));
-    let metrics =
-        crate::serve_routed::start_metrics(config.metrics_listen, metrics, &routed).await?;
+    let metrics = crate::serve_routed::start_metrics(config.metrics_listen, metrics, &routed)
+        .await
+        .check("bind metrics listener (CMAEG_METRICS_LISTEN)")?;
     let replica_routes = routed.replica_routes.clone();
     let routed_tool_replies = routed.tool_replies.clone();
     let routed_workers = crate::serve_routed::start_workers(routed, state.readiness.clone());
@@ -377,8 +423,9 @@ pub(crate) async fn serve(
             .as_ref()
             .map(|runtime| runtime.partitions.membership()),
     )
-    .map_err(|_| std::io::Error::other("native Discord runtime configuration is invalid"))?;
-    listener::announce(&listener, metrics.address(), ephemeral)?;
+    .map_err(|_| Refusal::reason("configure native Discord runtime"))?;
+    listener::announce(&listener, metrics.address(), ephemeral)
+        .check("announce gateway listeners")?;
     tracing::info!(bind = %config.listen, "CMAEG listening");
     let (shutdown_started, shutdown_signal) = oneshot::channel();
     let snapshot_log =
@@ -431,6 +478,7 @@ pub(crate) async fn serve(
         },
     )
     .await
+    .check("serve HTTP listener (CMAEG_LISTEN)")
 }
 
 #[path = "serve_listener.rs"]

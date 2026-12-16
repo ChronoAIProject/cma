@@ -189,7 +189,7 @@ impl ReceiverFence {
                 .with_native_identity(identity);
         // Keep captured receiver identity and pool entries isolated on the
         // detached TransportState while inheriting the shared physical
-        // 16-session gate from `self.template.native_sessions`.
+        // session gate from `self.template.native_sessions`.
         let mut transport = self.template.clone();
         transport.state = Arc::new(Mutex::new(
             native_pool::revoke_state(&endpoint).ok_or_else(native_pool::retired)?,

@@ -12,6 +12,8 @@ use tokio::sync::Mutex;
 /// In-memory implementation used by focused auth tests and trusted bring-up.
 #[derive(Default, Clone)]
 pub struct MemoryAuthStore {
+    #[cfg(test)]
+    pub(crate) browser_session_reads: Arc<std::sync::atomic::AtomicUsize>,
     unavailable: Arc<AtomicBool>,
     attempts: Arc<Mutex<HashMap<SecretDigest, LoginAttempt>>>,
     browsers: Arc<Mutex<BrowserCustody>>,
@@ -397,6 +399,8 @@ impl AuthStore for MemoryAuthStore {
         &self,
         id: &SecretDigest,
     ) -> Result<Option<(BrowserLogin, Option<SubjectAuthState>)>, StoreError> {
+        #[cfg(test)]
+        self.browser_session_reads.fetch_add(1, Ordering::Relaxed);
         let Some(login) = self.browser_login(id).await? else {
             return Ok(None);
         };

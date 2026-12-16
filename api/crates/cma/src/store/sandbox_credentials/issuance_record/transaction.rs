@@ -77,21 +77,21 @@ where
         &mut self,
         session: &mut Self::Session,
     ) -> Result<AdmittedIssuanceStep, IssuanceWriteError> {
+        // Stage the intent before writing the parent so reads and preparation
+        // cannot block its heartbeat. Authority refusal aborts both writes.
+        if !self.body.execute(session).await? {
+            return Ok(AdmittedIssuanceStep::Refuse);
+        }
         match self
             .store
             .write_admitted_issuance(session, self.sandbox, self.authority, self.generation)
             .await?
         {
-            TransitionOutcome::Applied => {}
+            TransitionOutcome::Applied => Ok(AdmittedIssuanceStep::Commit),
             TransitionOutcome::StaleFence | TransitionOutcome::Superseded => {
-                return Ok(AdmittedIssuanceStep::AuthorityRefused);
+                Ok(AdmittedIssuanceStep::AuthorityRefused)
             }
         }
-        Ok(if self.body.execute(session).await? {
-            AdmittedIssuanceStep::Commit
-        } else {
-            AdmittedIssuanceStep::Refuse
-        })
     }
 
     async fn abort(

@@ -6,6 +6,7 @@ import { isDrainedHistoricalPool } from './WarmPoolDiagnostics';
 import { WarmPoolImage } from './WarmPoolImage';
 import { WarmPoolRow, warmPoolColumns } from './WarmPoolRow';
 import { warmPoolDisambiguators, warmPoolSizeLabel } from './warmPoolLabels';
+import styles from './WarmPools.module.css';
 
 export { isDrainedHistoricalPool } from './WarmPoolDiagnostics';
 
@@ -47,17 +48,19 @@ export function WarmPoolRuntime({
     versions?.find((release) => release.image === image)?.version;
   const disambiguators = warmPoolDisambiguators(pools, versionFor);
   return (
-    <section className="warm-pool-runtime warm-pool-list" aria-label={title}>
-      <h3>{title}</h3>
-      {displayedImage ? (
-        <WarmPoolImage
-          image={displayedImage}
-          version={versionFor(displayedImage)}
-          context={title}
-        />
-      ) : (
-        <p className="operator-notice">No runtime image configured.</p>
-      )}
+    <section className={styles.runtime} aria-label={title}>
+      <header className={styles.header}>
+        <h3>{title}</h3>
+        {displayedImage ? (
+          <WarmPoolImage
+            image={displayedImage}
+            version={versionFor(displayedImage)}
+            context={title}
+          />
+        ) : (
+          <p className="operator-notice">No runtime image configured.</p>
+        )}
+      </header>
       {selected ? (
         <p className="operator-notice">New Agents use {warmPoolSizeLabel(selected)}.</p>
       ) : null}
@@ -72,7 +75,7 @@ export function WarmPoolRuntime({
       {displayedImage ? (
         <Table
           label={currentLabel}
-          placement="warm-pool-table"
+          placement={styles.tablePlacement}
           columns={warmPoolColumns(false)}
           actions="Actions"
           empty={selected === null ? 'No active pool.' : 'Active pool unknown.'}
@@ -101,14 +104,14 @@ export function WarmPoolRuntime({
         </Alert>
       ) : null}
       {actionablePrevious.length > 0 ? (
-        <details className="warm-pool-create" open={actionablePrevious.length > 0}>
+        <details className={styles.disclosure} open>
           <summary aria-label={`${historyLabel} (${actionablePrevious.length}) — ${title}`}>
             {historyLabel} ({actionablePrevious.length})
           </summary>
-          <div className="warm-pool-list">
+          <div className={styles.list}>
             <Table
               label={previousLabel}
-              placement="warm-pool-table"
+              placement={styles.tablePlacement}
               columns={warmPoolColumns(true)}
               actions="Actions"
             >
@@ -130,7 +133,7 @@ export function WarmPoolRuntime({
       ) : null}
       {drainedPrevious.length > 0 ? (
         <details
-          className="warm-pool-create"
+          className={styles.disclosure}
           open={drainedPrevious.some((pool) => pool.id === disabled?.id)}
         >
           <summary
@@ -138,14 +141,14 @@ export function WarmPoolRuntime({
           >
             Retained previous templates ({drainedPrevious.length})
           </summary>
-          <div className="warm-pool-list">
+          <div className={styles.list}>
             <p className="operator-notice">
               Spare capacity is at 0. These templates remain retained while older Sandboxes still
               reference them and will prune once those Sandboxes retire.
             </p>
             <Table
               label={retainedLabel}
-              placement="warm-pool-table"
+              placement={styles.tablePlacement}
               columns={warmPoolColumns(true)}
               actions="Actions"
             >

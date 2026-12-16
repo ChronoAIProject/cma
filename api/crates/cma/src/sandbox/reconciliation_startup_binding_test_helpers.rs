@@ -1,6 +1,58 @@
 use super::*;
 
 impl BindingObservation<'_> {
+    pub(in crate::sandbox::reconciliation) async fn check_unchanged(
+        &self,
+        publisher: &MongoBindingPublisher<'_>,
+        scope: &WorkScope<'_>,
+        row: &Sandbox,
+        app: &str,
+    ) {
+        use mongodb::bson::doc;
+        let admin = publisher.client.database("admin");
+        let filter = doc! { "_id": row.id.as_str() };
+        let lease = publisher
+            .sandboxes
+            .find_one_and_update(filter.clone(), doc! { "$unset": { "op_lease": "" } })
+            .await
+            .unwrap()
+            .unwrap();
+        let observation = BindingObservation {
+            sandbox: row,
+            lease: None,
+            ..*self
+        };
+        admin
+            .run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": "alwaysOn",
+                "data": { "appName": app, "failCommands": ["update"], "errorCode": 2_i32 },
+            })
+            .await
+            .unwrap();
+        let result = publisher.publish_binding(scope, observation).await;
+        admin
+            .run_command(doc! {
+                "configureFailPoint": "failCommand", "mode": "off",
+            })
+            .await
+            .unwrap();
+        publisher
+            .sandboxes
+            .update_one(
+                filter,
+                doc! {
+                    "$set": { "op_lease": lease.get_document("op_lease").unwrap() }
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.unwrap(), Publication::AlreadyObserved);
+        assert_eq!(
+            publisher.publish_binding(scope, observation).await.unwrap(),
+            Publication::Superseded
+        );
+    }
+
     pub(in crate::sandbox::reconciliation) async fn exercise_fixture_bindings(
         &self,
         publisher: &MongoBindingPublisher<'_>,

@@ -218,19 +218,26 @@ export function registerRedesignHomeCases() {
               });
             return channels[0]! * 0.2126 + channels[1]! * 0.7152 + channels[2]! * 0.0722;
           };
-          const ring = luminance(style.outlineColor);
-          const surfaces = [style.backgroundColor, getComputedStyle(document.body).backgroundColor];
+          // The ordinary focus ring has a 2px halo and a solid 2px outer band.
+          // Forced colors use the outline checked below.
+          const layers = style.boxShadow.match(
+            /^(rgb\([^)]+\)) 0px 0px 0px 2px, (rgb\([^)]+\)) 0px 0px 0px 4px$/,
+          );
+          if (!layers) throw new Error('Expected the shared two-layer keyboard focus ring');
+          const ring = luminance(layers[2]!);
+          const surfaces = [
+            layers[1]!,
+            style.backgroundColor,
+            getComputedStyle(document.body).backgroundColor,
+          ];
           return {
-            width: style.outlineWidth,
-            style: style.outlineStyle,
+            shadow: style.boxShadow,
             contrasts: surfaces.map((surface) => {
               const background = luminance(surface);
               return (Math.max(ring, background) + 0.05) / (Math.min(ring, background) + 0.05);
             }),
           };
         });
-        expect(focus.width).toBe('2px');
-        expect(focus.style).toBe('solid');
         for (const ratio of focus.contrasts) expect(ratio).toBeGreaterThanOrEqual(3);
         await info.attach('focus-contrast', {
           body: JSON.stringify(focus),
@@ -240,6 +247,7 @@ export function registerRedesignHomeCases() {
         await page.emulateMedia({ forcedColors: 'active' });
         await expect(page.locator('.task-home__composer')).toHaveCSS('outline-style', 'solid');
         await expect(page.locator('.task-home__composer')).toHaveCSS('outline-width', '2px');
+        await expect(page.locator('.task-home__composer')).toHaveCSS('outline-offset', '2px');
         await capture(page, info, theme, `focus-forced-colors-${width}`);
         await page.emulateMedia({ forcedColors: 'none', reducedMotion: 'no-preference' });
         await expect(input).toBeFocused();

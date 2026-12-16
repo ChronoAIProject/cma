@@ -1,5 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
 import { beforeEach, expect, it, vi } from 'vitest';
+import { observation } from './controls.fixture';
+import { queuedReceipt } from './queued.fixture';
 import { useAgentController } from '../controller';
 import {
   accepted,
@@ -11,9 +13,94 @@ import {
   json,
   page,
   completedInputReceipt,
+  queuedPage,
 } from './controller.fixture';
 
 beforeEach(() => sessionStorage.clear());
+
+it('refuses to resume after an account change during EOF recovery', async () => {
+  const h = harness();
+  const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+  await waitFor(() => expect(h.streaming).toBe(true));
+  await act(async () => h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding));
+  h.currentUser.mockResolvedValue('bob');
+  await act(async () => h.end());
+  await waitFor(() => expect(view.result.current.state.status).toBe('error'));
+  expect(view.result.current.state).not.toHaveProperty('conversation');
+  expect(h.fetch.mock.calls.filter(([url]) => String(url).includes('/events?'))).toHaveLength(1);
+  expect(h.post).not.toHaveBeenCalled();
+  view.unmount();
+});
+
+it.each(['Stop', 'Interrupt + Send', 'Remove queued', 'Complete'] as const)(
+  'resumes a tool-active Agent after EOF without repeating %s',
+  async (action) => {
+    const h = harness();
+    const original = { ...binding, response_id: 'resp_active', command_id: 'cmd_active' };
+    h.observe.mockImplementation(async () =>
+      json(observation(original.response_id, 1, 10, original.command_id)),
+    );
+    const view = renderHook(() => useAgentController(h.client, 'agt_1'));
+    await waitFor(() =>
+      expect(h.streaming && view.result.current.inputAvailability.allowed).toBe(true),
+    );
+    await act(async () => {
+      h.durable(1, { type: 'turn_started', turn_sequence: 1 }, original);
+      h.durable(2, {
+        type: 'tool_started',
+        call_id: 'read',
+        title: 'Read files',
+        kind: 'read',
+        status: 'running',
+      });
+    });
+    const accepted = vi.fn();
+    if (action === 'Stop') await act(() => view.result.current.interrupt());
+    if (action === 'Interrupt + Send')
+      await act(() => view.result.current.interruptWithMessage!('Continue', accepted));
+    if (action === 'Remove queued') {
+      h.listQueued.mockImplementation(async () => json(queuedPage()));
+      h.cancelQueued.mockImplementation(async (id, init) => {
+        h.listQueued.mockImplementation(async () => json({ ...queuedPage(), data: [] }));
+        return json(queuedReceipt(id, JSON.parse(String(init?.body))));
+      });
+      await act(() => view.result.current.send('Cancel this waiting message', accepted));
+      await waitFor(() => expect(view.result.current.queuedInputs?.items).toHaveLength(1));
+      await act(() =>
+        view.result.current.queuedInputs!.remove(view.result.current.queuedInputs!.items[0]!),
+      );
+    }
+    const reads = () => h.fetch.mock.calls.filter(([url]) => String(url).includes('/events?'));
+    const before = reads().length;
+    await act(async () => h.end());
+    await waitFor(() => expect(reads()).toHaveLength(before + 1));
+    expect(String(reads().at(-1)![0])).toContain(cursor(2));
+    expect(reads().at(-1)![1]?.method).toBe('GET');
+    const stopped = action === 'Stop' || action === 'Interrupt + Send';
+    await act(async () => {
+      h.durable(3, { type: 'tool_updated', call_id: 'read', title: null, status: 'completed' });
+      h.durable(4, { type: stopped ? 'turn_cancelled' : 'turn_completed', turn_sequence: 1 });
+    });
+    expect(view.result.current.state).toMatchObject({
+      conversation: {
+        cursor: 4,
+        activeRunId: undefined,
+        turnOutcomes: { '1': stopped ? 'interrupted' : 'completed' },
+        toolCalls: [{ id: 'read', status: 'completed' }],
+      },
+    });
+    expect(view.result.current.actionError).toBeUndefined();
+    expect(accepted).toHaveBeenCalledTimes(
+      action === 'Interrupt + Send' || action === 'Remove queued' ? 1 : 0,
+    );
+    expect(h.post).toHaveBeenCalledTimes(action === 'Remove queued' ? 1 : 0);
+    expect(h.cancelQueued).toHaveBeenCalledTimes(action === 'Remove queued' ? 1 : 0);
+    expect(h.interrupt).toHaveBeenCalledTimes(action === 'Interrupt + Send' ? 1 : 0);
+    expect(h.control).toHaveBeenCalledTimes(action === 'Stop' ? 1 : 0);
+    expect(h.client.runAgent).not.toHaveBeenCalled();
+    view.unmount();
+  },
+);
 
 it.each(['pending', 'accepted'] as const)(
   'retains a %s v2 input across access suspension and resumes observation without resubmitting',

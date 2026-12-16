@@ -290,7 +290,7 @@ impl AgentOperationService {
             ));
         }
         for _ in 0..super::agent_operation_service::MAX_OPERATION_COMMIT_RETRIES {
-            let current = self.owned_agent(caller, id).await?;
+            let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
             if current.work.live_skills.last().is_some_and(|item| {
                 item.status == AgentSkillInstallStatus::Pending && item.reference == reference
             }) {
@@ -350,8 +350,8 @@ impl AgentOperationService {
             if current.work.live_skills.len() >= MAX_ATTEMPTS {
                 return Err(AgentOperationError::SkillHistoryFull);
             }
-            self.require_agent_connections(&current).await?;
-            let (parent, queues) = self.parent_admission(&current).await?;
+            let parent_snapshot = self.connected_parent(&current, parent_snapshot).await?;
+            let (parent, queues) = self.check_parent_admission(&current, &parent_snapshot)?;
             // A ready child can precede the parent's final active publication.
             // Skill stores only admit an active parent; do not spin on a
             // deterministic store refusal and misreport it as an operation lock.

@@ -149,6 +149,19 @@ pub(super) fn workspace_document(workspace: &Workspace) -> Result<Document, Sand
 pub(super) fn read_workspace(document: &Document) -> Result<Workspace, SandboxStoreError> {
     let workspace: Workspace =
         super::work_schema::read(document).map_err(SandboxStoreError::Corrupt)?;
+    validate_workspace_record(document, workspace)
+}
+
+pub(super) fn read_list_workspace(document: &mut Document) -> Result<Workspace, SandboxStoreError> {
+    let workspace =
+        super::work_schema::take_record(document).map_err(SandboxStoreError::Corrupt)?;
+    validate_workspace_record(document, workspace)
+}
+
+fn validate_workspace_record(
+    document: &Document,
+    workspace: Workspace,
+) -> Result<Workspace, SandboxStoreError> {
     let status = record_bson(&workspace.status).map_err(SandboxStoreError::Corrupt)?;
     let (origin_type, origin_index, origin_launch_id) = origin_fields(&workspace.origin);
     let revision =

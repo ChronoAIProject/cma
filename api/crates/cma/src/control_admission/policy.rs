@@ -99,7 +99,15 @@ impl LifecycleAdmissionPolicy for Policy {
         if !self.config.enabled {
             return Ok(None);
         }
-        let permit = self.resources.try_stage(caller, target, class, 1)?;
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+        let permit =
+            tokio::time::timeout_at(deadline, self.resources.stage(caller, target, class, 1))
+                .await
+                .map_err(|_| Refusal::Capacity)??;
+        // Tokio polls the operation first if the deadline and a slot coincide.
+        if tokio::time::Instant::now() >= deadline {
+            return Err(Refusal::Capacity);
+        }
         let now = self.clock.now();
         let caller = identity(caller);
         self.locally_eligible(caller, class, now)?;
@@ -118,7 +126,7 @@ impl LifecycleAdmissionPolicy for Policy {
                 (result, permit)
             },
         )));
-        let result = tokio::time::timeout(Duration::from_secs(2), &mut charging).await;
+        let result = tokio::time::timeout_at(deadline, &mut charging).await;
         let (delay, outcome) = match result {
             Ok(Ok((Ok(None), permit))) => (
                 Duration::from_millis(u64::from(60_000_u32.div_ceil(rate))),

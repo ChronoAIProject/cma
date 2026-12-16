@@ -453,6 +453,7 @@ impl Bridge {
             armed: true,
         };
 
+        bridge.check_owner().await?;
         bridge
             .handshake(
                 resume_conversation,
@@ -462,6 +463,7 @@ impl Bridge {
                 open_reply_loss,
             )
             .await?;
+        bridge.check_owner().await?;
         if reader_task.is_finished() {
             return Err(make(
                 AdapterError::Unavailable,

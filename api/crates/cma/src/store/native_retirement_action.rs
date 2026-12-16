@@ -47,7 +47,6 @@ pub(super) use child_write::{adds_obligation, fence_obligation, insert_child};
 pub(in crate::store) use terminal_log::publish_legacy_agent_retirement;
 use transaction::unavailable;
 pub(in crate::store) use transaction::{plan_workspaces_and_worktrees, slot_release_origin};
-#[cfg(test)]
 use transaction::{RetirementAttemptError, RetirementTransactionStart};
 /// Reserve past occupied U4 identities and retain each reservation in the seal.
 pub(in crate::store) async fn advance_past_migrated_debt(
@@ -355,6 +354,43 @@ pub(in crate::store) fn settled_home_fields(
         );
     }
     Ok(fields)
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn seal_operator_retirement(
+        &self,
+        target: &crate::sandbox::native_retire::RetireTarget<'_>,
+        now_ms: i64,
+    ) -> Result<(), SandboxStoreError> {
+        let sandbox_id = target.sandbox_id.clone();
+        let owner = target.owner.clone();
+        let op_id = target.op_id.to_owned();
+        let write_fence = target.write_fence;
+        let write_store = self.clone();
+        let verify_store = self.clone();
+        let outcome = self
+            .retirement_transaction_attempts(
+                RetirementTransactionStart::CallerScope,
+                async move |tx| {
+                    let target = crate::sandbox::native_retire::RetireTarget {
+                        sandbox_id: &sandbox_id,
+                        owner: &owner,
+                        op_id: &op_id,
+                        write_fence,
+                    };
+                    let mut scope = TransactionScope::start_retirement(tx)
+                        .await
+                        .map_err(RetirementAttemptError::Start)?;
+                    Box::pin(scope.seal_operator_admission(&write_store, &target, now_ms))
+                        .await
+                        .map_err(RetirementAttemptError::Body)
+                },
+                async move |outcome| verify_store.confirm_retirement_seal(outcome, None).await,
+            )
+            .await?;
+        self.notify_outbox_committed(&outcome.receipt().sandbox_id);
+        Ok(())
+    }
 }
 
 #[cfg(test)]

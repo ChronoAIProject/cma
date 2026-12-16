@@ -220,44 +220,6 @@ impl WakeAfterCommit {
         self.route(bucket, kind, || {});
     }
 
-    /// Notify live peers once the initial membership view is published so they
-    /// refresh Mongo membership immediately after an AM incarnation restart.
-    pub(crate) fn spawn_startup_peer_refresh(&self) {
-        if self.peer.is_none() {
-            return;
-        }
-        let wake = self.clone();
-        tokio::spawn(async move {
-            let deadline = Instant::now() + Duration::from_secs(5);
-            loop {
-                if let Some(view) = wake.routing.snapshot(Instant::now()) {
-                    let mut notified = BTreeSet::new();
-                    if let Some(peer) = &wake.peer {
-                        for bucket in 0..layer2_core::SHARD_BUCKET_COUNT {
-                            if let Some(owner) = view.owner_of(bucket) {
-                                if owner.instance_id != wake.local
-                                    && notified.insert(owner.instance_id.clone())
-                                {
-                                    peer.enqueue(
-                                        wake.clone(),
-                                        owner.instance_id.clone(),
-                                        bucket,
-                                        inbound::PokeKind::StartupRefresh,
-                                    );
-                                }
-                            }
-                        }
-                    }
-                    return;
-                }
-                if Instant::now() >= deadline {
-                    return;
-                }
-                tokio::time::sleep(Duration::from_millis(25)).await;
-            }
-        });
-    }
-
     /// Wake `kind` on the owner of `bucket`. When this member owns it,
     /// `local` runs before the lane is notified.
     fn route(&self, bucket: u16, kind: WorkKind, local: impl FnOnce()) {
@@ -475,7 +437,7 @@ pub(super) async fn serve(State(relay): State<Arc<Relay>>, request: Request) -> 
     let Ok(Hint { shard_id }) = serde_json::from_slice(&inbound.body) else {
         return StatusCode::BAD_REQUEST;
     };
-    if let Err(status) = inbound.owns(&relay, shard_id) {
+    if let Err(status) = inbound.owns(&relay, shard_id).await {
         return status;
     }
     inbound.notify_lanes();

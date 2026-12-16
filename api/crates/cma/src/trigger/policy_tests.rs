@@ -54,10 +54,12 @@ impl PlatformSettingsStore for CountedSettings {
         self.result.lock().unwrap().clone()
     }
 
-    async fn replace(
+    async fn replace_audited(
         &self,
         _expected_revision: u64,
         _settings: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         unreachable!("launch policy reads never replace platform settings")
     }
@@ -81,7 +83,7 @@ fn live_policy(store: Arc<CountedSettings>) -> LiveLaunchPolicy {
         store,
         ActivityService::new(Arc::new(NoopActivity)),
     ));
-    LiveLaunchPolicy::new(settings)
+    LiveLaunchPolicy::new(settings, Default::default())
 }
 
 #[tokio::test]

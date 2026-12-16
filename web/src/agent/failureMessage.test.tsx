@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthContextProvider, useAuthenticatedSubject } from '../auth/context';
@@ -30,6 +30,7 @@ const bodies: readonly [string, unknown][] = [
 ];
 const categories = [
   'provider_failure',
+  'provider_turn_failed',
   `unknown-${sentinel}`,
   undefined,
   { class: 'upstream_unavailable', status: 503 },
@@ -137,6 +138,7 @@ async function renderCreditsRecovery(
 }
 
 it.each([
+  ['provider_turn_failed', 'The model service reported an error', 'Model service error', 503],
   ['upstream_timeout', 'Service request timed out', 'Upstream request timed out', 504],
   ['upstream_unavailable', 'Service temporarily unavailable', 'Upstream service unavailable', 502],
   ['insufficient_credits', 'Out of model credits', 'Insufficient model credits', 402],
@@ -151,7 +153,7 @@ it.each([
     expect(within(card).getByRole('heading', { name: heading })).toBeVisible();
     const details = within(card).getByRole('button', { name: 'Details' });
     expect(details).toHaveAttribute('aria-expanded', 'false');
-    details.focus();
+    act(() => details.focus());
     await user.keyboard('[Enter]');
     expect(details).toHaveAttribute('aria-expanded', 'true');
     expect(within(card).getByText(label, { exact: true })).toBeVisible();
@@ -283,6 +285,11 @@ it.each([
 });
 
 const cards = [
+  [
+    'provider_turn_failed',
+    'The model service reported an error',
+    'The cause is unknown. Review saved work before sending another message.',
+  ],
   [
     'upstream_unavailable',
     'Service temporarily unavailable',

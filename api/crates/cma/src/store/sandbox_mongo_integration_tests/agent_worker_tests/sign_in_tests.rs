@@ -1,10 +1,10 @@
-use super::publication_tests::{ensure_startup_runtime, prepare_startup_ready};
+use super::publication_tests::prepare_startup_ready;
 use super::*;
 use crate::store::agent_worker_reconcile::reconcile_publication;
 use crate::store::agent_worker_transaction::PublicationReceipt;
 use layer2_core::sandbox::lifecycle::MajorOpKind;
 use layer2_core::sandbox::store::AgentStartupPublication;
-use layer2_core::sandbox::{AgentCleanupDebt, SandboxSignInState};
+use layer2_core::sandbox::{AgentCleanupDebt, AgentWorkLease, SandboxSignInState};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -13,7 +13,6 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let mut claim = claim_startup_fixture(&store, "sign_in").await;
     let mut parent = claim.sandbox.clone();
-    ensure_startup_runtime(&store, &mut parent).await;
     let expected = parent.revision;
     parent.profile.content.model_access = ModelAccess::OwnCredentials;
     parent.credential.sign_in = SandboxSignInState::Complete;
@@ -21,15 +20,22 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     store.save_sandbox(expected, parent.clone()).await.unwrap();
     let at = layer2_core::now_rfc3339();
     let mut current = claim.agent.clone();
-    let open = claim
-        .lease
-        .effect_keys(current.id.as_str())
-        .supervisor_operation_key("open_agent_complete");
+    let proof = prepare_startup_ready(&store, &claim, "conversation-sign-in").await;
+    // The retained generic publisher compares the work lease as well as the numbered fence.
+    assert_eq!(current.work.next_fence, claim.lease.op_fence);
+    current.work.lease = Some(AgentWorkLease {
+        holder: claim.lease.owner_member.clone(),
+        fence: claim.lease.op_fence,
+        expires_at: mongodb::bson::DateTime::from_millis(claim.lease.lease_until_ms)
+            .try_to_rfc3339_string()
+            .unwrap(),
+    });
+    current.work.next_fence += 1;
     current.work.resolved_skills = Some(vec![]);
-    current
-        .work
-        .cleanup_debt
-        .push(AgentCleanupDebt::open(open.to_string(), "a".repeat(64)));
+    current.work.cleanup_debt.push(AgentCleanupDebt::open(
+        proof.effect_key.clone(),
+        proof.open_request_sha256.clone(),
+    ));
     replace_agent_fixture(&store, &current).await;
     let mut next = current.clone();
     next.revision += 1;
@@ -51,6 +57,16 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     };
     let mut forged = notice.clone();
     forged.fence += 1;
+    let admitted = store.agent_log(&current.id, 0, 10).await.unwrap();
+    assert_eq!(admitted.len(), 1);
+    assert_eq!(admitted[0].seq, current.conversation.last_seq);
+    assert_eq!(
+        admitted[0].kind,
+        AgentLogKind::Created {
+            workspace_id: current.workspace_id.clone(),
+            worktree_id: current.worktree_id.clone(),
+        }
+    );
     assert_eq!(
         store.commit_agent_work(forged).await,
         Err(SandboxStoreError::Conflict)
@@ -59,11 +75,8 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
         store.get_sandbox(&parent.id).await.unwrap(),
         Some(parent.clone())
     );
-    assert!(store
-        .agent_log(&current.id, 0, 10)
-        .await
-        .unwrap()
-        .is_empty());
+    assert_eq!(store.agent_log(&current.id, 0, 10).await.unwrap(), admitted);
+    let expected_notice = notice.agent_logs[0].clone();
     store.commit_agent_work(notice.clone()).await.unwrap();
     assert_eq!(
         store.commit_agent_work(notice).await,
@@ -72,7 +85,11 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     let waiting = store.get_sandbox(&parent.id).await.unwrap().unwrap();
     assert_eq!(waiting.credential.sign_in, SandboxSignInState::Required);
     assert_eq!(waiting.revision, parent.revision + 1);
-    assert_eq!(store.agent_log(&current.id, 0, 10).await.unwrap().len(), 1);
+    let logs = store.agent_log(&current.id, 0, 10).await.unwrap();
+    assert_eq!(logs.len(), 2);
+    assert_eq!(logs[0], admitted[0]);
+    assert_eq!(logs[1].seq, next.conversation.last_seq);
+    assert_eq!(logs[1].kind, expected_notice);
     let mut pausing = client.start_session().await.unwrap();
     start_transaction(&mut pausing).await.unwrap();
     let pause_snapshot = store
@@ -156,7 +173,6 @@ async fn startup_sign_in_notice_and_completion_are_atomic_with_parent_state() {
     );
     claim.agent = next;
     claim.sandbox = waiting.clone();
-    let proof = prepare_startup_ready(&store, &claim, "conversation-sign-in").await;
     assert_eq!(
         store
             .publish_startup_ready(&claim, &proof, &at)

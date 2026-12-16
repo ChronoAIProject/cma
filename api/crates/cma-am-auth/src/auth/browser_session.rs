@@ -1,5 +1,6 @@
 //! Select the joined reader without changing the default request chain.
 use super::{
+    bearer_authorization::BearerUse,
     cookie_authorization::{
         self, BrowserVerification, CustodyError, PROVIDER_VERIFICATION_TIMEOUT,
     },
@@ -37,6 +38,7 @@ impl AuthState {
         state: Option<SubjectAuthState>,
         browser_proof: Option<&mut Option<relay::BrowserRelayProof>>,
         read_only: bool,
+        usage: BearerUse,
     ) -> Result<Option<RequestAuth>, StoreError> {
         if login.expires_at <= SystemTime::now() {
             if !read_only {
@@ -72,19 +74,19 @@ impl AuthState {
         }
         let deadline = Instant::now() + PROVIDER_VERIFICATION_TIMEOUT;
         let result = match self
-            .verify_browser_attempt(&id, &login, &state, deadline)
+            .verify_browser_attempt(&id, &login, &state, deadline, usage)
             .await
         {
             Ok(result) => result,
             Err(CustodyError::Store(error)) => return Err(error),
             Err(
                 error @ (CustodyError::Changed
-                | CustodyError::PublicationChanged(_)
+                | CustodyError::PublicationChanged
                 | CustodyError::ConsumptionChanged),
             ) => {
                 let counter = if matches!(
                     error,
-                    CustodyError::PublicationChanged(_) | CustodyError::ConsumptionChanged
+                    CustodyError::PublicationChanged | CustodyError::ConsumptionChanged
                 ) {
                     "cma_browser_cookie_publication_recovery_total"
                 } else {
@@ -159,14 +161,14 @@ impl AuthState {
             ));
         }
         let eligible = usable_successor(previous, &state)
-            || (unchanged && matches!(cause, CustodyError::PublicationChanged(_)));
+            || (unchanged && matches!(cause, CustodyError::PublicationChanged));
         if !eligible {
             return Ok(None);
         }
         metrics::counter!(counter, "outcome" => "retry").increment(1);
         // A token may expire between the generation check and verification.
         Ok(self
-            .verify_browser_attempt(id, &login, &state, deadline)
+            .verify_browser_attempt(id, &login, &state, deadline, BearerUse::Request)
             .await?
             .filter(|(_, receipt)| receipt.is_some()))
     }
@@ -177,6 +179,7 @@ impl AuthState {
         login: &BrowserLogin,
         state: &SubjectAuthState,
         deadline: Instant,
+        usage: BearerUse,
     ) -> Result<Option<(RequestAuth, Option<BrowserVerification>)>, CustodyError> {
         let budget = deadline.saturating_duration_since(Instant::now());
         if budget.is_zero() {
@@ -188,6 +191,7 @@ impl AuthState {
             &login.subject,
             state,
             budget,
+            usage,
             &mut receipt,
         )
         .await?;

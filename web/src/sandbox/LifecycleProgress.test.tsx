@@ -95,7 +95,7 @@ it.each([
   ['pausing', 'pause_sandbox', 'Pausing environment'],
   ['provisioning', undefined, 'Starting'],
   ['reviving', 'revive_sandbox', 'Resuming environment'],
-] as const)('describes background progress accurately when %s', (status, opKind, label) => {
+] as const)('describes background progress accurately when %s', async (status, opKind, label) => {
   const sandbox = sandboxFixture(status);
   render(
     <LifecycleProgress
@@ -109,6 +109,7 @@ it.each([
       }}
     />,
   );
+  await act(async () => {});
   expect(screen.getAllByText(label)[0]).toBeVisible();
   const background = screen.queryByText('This continues if you leave this page.');
   if (opKind) expect(background).toBeVisible();
@@ -161,19 +162,27 @@ it('retains the last stage during an outage, recovers and aborts on unmount', as
   );
   await act(async () => {});
   await act(() => vi.advanceTimersByTimeAsync(1500));
-  expect(screen.getByText(/Status updates interrupted/)).toHaveAttribute('role', 'status');
+  expect(within(view.container).getByText(/Status updates interrupted/)).toHaveAttribute(
+    'role',
+    'status',
+  );
   expect(screen.getByText('Last confirmed stage')).toBeInTheDocument();
   expect(screen.queryByText(/private diagnostic/)).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(5000));
   expect(
     screen.queryByText(/Status updates interrupted/, { selector: ':not([aria-hidden="true"])' }),
   ).not.toBeInTheDocument();
-  expect(screen.getAllByText('Recovering environment')[0]).toBeInTheDocument();
+  expect(within(view.container).getByText('Recovering environment')).toBeVisible();
   expect(screen.queryByText('Done')).not.toBeInTheDocument();
   const signal = readSandbox.mock.calls.at(-1)?.[1].signal as AbortSignal;
+  const reads = readSandbox.mock.calls.length;
   view.unmount();
   expect(signal.aborted).toBe(true);
+  // React Aria restores focus and checks for detached transitions over two frames.
+  await act(() => vi.advanceTimersByTimeAsync(32));
   expect(vi.getTimerCount()).toBe(0);
+  await act(() => vi.advanceTimersByTimeAsync(10_000));
+  expect(readSandbox).toHaveBeenCalledTimes(reads);
 });
 
 it.each([401, 403, 404])('clears last progress after HTTP %i', async (status) => {
@@ -235,9 +244,13 @@ it('shows sandbox progress inside the preparing row of the actual Launch journey
       <Progress client={client} id={PUBLIC_RECORD.id} onNavigate={vi.fn()} />
     </CmaClientProvider>,
   );
-  const region = await screen.findByRole('region', { name: 'Sandbox progress' });
-  const row = screen.getByRole('heading', { name: 'Sandbox ready' }).closest('li')!;
-  expect(row).toContainElement(region);
+  const row = (await screen.findByRole('heading', { name: 'Sandbox' })).closest('li')!;
+  const details = await within(row).findByRole('button', { name: 'Activity details' });
+  expect(within(row).getByText(/Elapsed:/)).toBeVisible();
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  fireEvent.click(details);
+  const dialog = await screen.findByRole('dialog', { name: 'Sandbox progress' });
+  const region = within(dialog).getByRole('region', { name: 'Sandbox progress' });
   expect(
     within(region).getByText('The Sandbox is carrying out the recorded operation.'),
   ).toBeInTheDocument();

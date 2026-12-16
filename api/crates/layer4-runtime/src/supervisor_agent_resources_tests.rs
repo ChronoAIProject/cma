@@ -509,6 +509,11 @@ pub(crate) mod v4_slots {
     mod worktree_successor_tests {
         include!("supervisor_worktree_successor_tests.rs");
     }
+
+    #[cfg(target_os = "linux")]
+    mod slot_custodian_tests {
+        include!("supervisor_slot_custodian_tests.rs");
+    }
 }
 
 impl Supervisor {

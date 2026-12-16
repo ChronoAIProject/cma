@@ -330,8 +330,11 @@ fn parked_by_pause(parent: &Sandbox, child: &Agent) -> bool {
         && child.status == AgentStatus::Paused
         && child.sandbox_id == parent.id
         && child.owner == parent.owner
-        && generation.is_some()
-        && child.conversation.runtime_generation == generation
+        // Agent restarts advance the conversation independently. Revive
+        // advances it once more, so the current boot is a lower bound.
+        && generation
+            .zip(child.conversation.runtime_generation)
+            .is_some_and(|(boot, turn)| boot > 0 && turn >= boot && turn < u64::MAX)
         && parked.op_kind == pause.op_kind
         && parked.op_id == pause.op_id
         && parked.phase == OpExecPhase::Executing

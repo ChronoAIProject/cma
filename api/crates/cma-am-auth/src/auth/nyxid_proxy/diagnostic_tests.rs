@@ -86,3 +86,17 @@ fn a_rejected_assertion_records_only_its_fixed_reason() {
     assert_eq!(field(&records[0], "stage"), Some("assertion"));
     assert_eq!(field(&records[0], "reason"), Some("token_destination"));
 }
+
+#[test]
+fn a_signing_key_throttle_records_the_phase_and_fixed_cause() {
+    use cma_service_auth::signing_keys::TransportCause;
+
+    let records = captured(|| super::note_key_fetch_failure(TransportCause::Http429));
+    assert_eq!(records.len(), 1);
+    let event = &records[0];
+    assert_eq!(field(event, "request_hash"), Some(SAFE_REQUEST));
+    assert_eq!(field(event, "endpoint"), Some("identity_proxy"));
+    assert_eq!(field(event, "stage"), Some("signing_keys"));
+    assert_eq!(field(event, "reason"), Some("http_429"));
+    assert_eq!(field(event, "disposition"), Some("rate_limited"));
+}

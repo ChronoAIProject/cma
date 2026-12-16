@@ -22,6 +22,7 @@ mod binding_diagnostics;
 mod bot_setups;
 mod commands;
 mod composition;
+mod concurrency;
 mod config;
 mod connections;
 mod control_admission;
@@ -380,10 +381,19 @@ async fn cors(State(policy): State<Arc<CorsPolicy>>, request: Request, next: Nex
         .append(header::VARY, HeaderValue::from_static("origin"));
     if let Some(origin) = origin {
         add_cors_grant(response.headers_mut(), origin);
-        response.headers_mut().insert(
-            header::ACCESS_CONTROL_EXPOSE_HEADERS,
-            HeaderValue::from_static("link, retry-after, x-request-id"),
-        );
+        let exposed = if response.status() == axum::http::StatusCode::NO_CONTENT
+            && response
+                .headers()
+                .get("preference-applied")
+                .is_some_and(|v| v == "return=minimal")
+        {
+            HeaderValue::from_static("link, retry-after, x-request-id, preference-applied, x-cma-command-id, x-cma-response-id")
+        } else {
+            HeaderValue::from_static("link, retry-after, x-request-id")
+        };
+        response
+            .headers_mut()
+            .insert(header::ACCESS_CONTROL_EXPOSE_HEADERS, exposed);
     }
     response
 }

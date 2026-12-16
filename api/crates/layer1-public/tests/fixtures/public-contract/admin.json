@@ -58,12 +58,21 @@
             },
             "marketplace": {
               "enabled": true
+            },
+            "concurrency": {
+              "ordinary_relay_requests": null,
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
           "model_request_budget_writes_available": false,
           "platform_spend_writes_available": false,
-          "setting_changes": {}
+          "setting_changes": {},
+          "concurrency_defaults": {
+            "ordinary_relay_requests": 256,
+            "file_preview_concurrency": 8
+          }
         },
         "bodyKind": "json"
       },
@@ -134,6 +143,11 @@
             },
             "marketplace": {
               "enabled": false
+            },
+            "concurrency": {
+              "ordinary_relay_requests": null,
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
@@ -146,6 +160,10 @@
               "at": "2026-09-05T00:00:00Z",
               "revision": 1
             }
+          },
+          "concurrency_defaults": {
+            "ordinary_relay_requests": 256,
+            "file_preview_concurrency": 8
           }
         },
         "bodyKind": "json"
@@ -284,6 +302,11 @@
             },
             "marketplace": {
               "enabled": false
+            },
+            "concurrency": {
+              "ordinary_relay_requests": null,
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
@@ -302,6 +325,10 @@
               "at": "2026-09-05T00:00:00Z",
               "revision": 2
             }
+          },
+          "concurrency_defaults": {
+            "ordinary_relay_requests": 256,
+            "file_preview_concurrency": 8
           }
         },
         "bodyKind": "json"
@@ -373,6 +400,11 @@
             },
             "marketplace": {
               "enabled": true
+            },
+            "concurrency": {
+              "ordinary_relay_requests": null,
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
@@ -391,6 +423,10 @@
               "at": "2026-09-05T00:00:00Z",
               "revision": 3
             }
+          },
+          "concurrency_defaults": {
+            "ordinary_relay_requests": 256,
+            "file_preview_concurrency": 8
           }
         },
         "bodyKind": "json"
@@ -527,6 +563,11 @@
             },
             "marketplace": {
               "enabled": true
+            },
+            "concurrency": {
+              "ordinary_relay_requests": null,
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
@@ -551,6 +592,10 @@
               "at": "2026-09-05T00:00:00Z",
               "revision": 4
             }
+          },
+          "concurrency_defaults": {
+            "ordinary_relay_requests": 256,
+            "file_preview_concurrency": 8
           }
         },
         "bodyKind": "json"
@@ -618,6 +663,11 @@
             },
             "marketplace": {
               "enabled": true
+            },
+            "concurrency": {
+              "ordinary_relay_requests": null,
+              "file_preview_concurrency": null,
+              "agent_open_concurrency": null
             }
           },
           "model_budget_writes_available": false,
@@ -642,6 +692,10 @@
               "at": "2026-09-05T00:00:00Z",
               "revision": 5
             }
+          },
+          "concurrency_defaults": {
+            "ordinary_relay_requests": 256,
+            "file_preview_concurrency": 8
           }
         },
         "bodyKind": "json"

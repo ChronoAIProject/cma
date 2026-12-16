@@ -6,6 +6,9 @@ use crate::{
 };
 
 pub const SEAL_VERSION: u32 = 1;
+/// A disjoint version prevents any older consumer from interpreting a refusal
+/// to accept input as proof of execution.
+pub const UNWRITTEN_VERSION: u32 = 2;
 pub const MAX_SEAL_BYTES: usize = 4_096;
 
 /// Keep a single released digest valid when adding qualified runtime variants.
@@ -73,9 +76,8 @@ pub enum SealedOutput {
     Through { source: RuntimeOutputSource },
 }
 
-/// An authenticated provider operation has stopped this exact accepted prompt,
-/// with no canonical result and with all of its producers ordered before this
-/// final output position. The provider must keep this receipt across handoff.
+/// A producer has either stopped this exact accepted prompt or permanently
+/// refused it before admission. Both claims bind a final output position.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StaleTurnSeal {
@@ -92,8 +94,17 @@ impl StaleTurnSeal {
     }
 
     pub fn matches(&self, expected: &StaleTurnTarget) -> bool {
+        self.version == SEAL_VERSION && self.matches_target(expected)
+    }
+
+    pub fn matches_unwritten(&self, expected: &StaleTurnTarget) -> bool {
+        self.version == UNWRITTEN_VERSION
+            && expected.stream_id.is_some()
+            && self.matches_target(expected)
+    }
+
+    fn matches_target(&self, expected: &StaleTurnTarget) -> bool {
         if &self.target != expected
-            || self.version != SEAL_VERSION
             || !expected.is_valid()
             || self.prompt_id != expected.prompt().as_str()
             || !identifier(&self.stop_receipt_id, 256)
@@ -150,6 +161,16 @@ pub struct StaleTurnEvidence {
 /// a cancelled read cannot leave a detached probe running.
 #[async_trait::async_trait]
 pub trait StaleTurnProducer: Send + Sync {
+    /// Refuse late input only when this exact stream has never admitted the
+    /// prompt. A producer without that history must leave the turn untouched.
+    async fn decline_unwritten(
+        &self,
+        _request: &StaleTurnStopRequest,
+        _max_evidence_bytes: usize,
+    ) -> Result<StaleTurnEvidence, StaleTurnHold> {
+        Err(StaleTurnHold::Unsupported)
+    }
+
     /// Stop reading producer evidence at the supplied cumulative byte bound.
     async fn observe_stale_turn_seal(
         &self,

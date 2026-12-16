@@ -50,10 +50,12 @@ impl PlatformSettingsStore for Settings {
         }
         Ok(self.0.lock().unwrap().clone())
     }
-    async fn replace(
+    async fn replace_audited(
         &self,
         _: u64,
         _: &crate::PlatformSettings,
+        _: &crate::PlatformSettingChanges,
+        _: &crate::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         unreachable!()
     }

@@ -1,5 +1,6 @@
 //! Response-specific reads retain the stream's nonrenewing release authority.
 use super::{visibility::ResponseLogView, *};
+use crate::dependency_diagnostics::response_integrity::Branch;
 use crate::sandbox::{
     agent_io::CommandOutputBinding,
     store::{AgentResponseCapture, AgentResponseLogWindow},
@@ -291,6 +292,7 @@ impl AgentReadService {
             let capture = store
                 .agent_bound_response_window(&agent, binding, allow_advance)
                 .await
+                .inspect_err(|_| Branch::LegacyWindow.record())
                 .map_err(capture_open_error)?;
             if let Some(captured) = capture.advanced {
                 agent = captured;
@@ -305,6 +307,7 @@ impl AgentReadService {
             .store
             .agent_bound_log_prefix(&agent, binding)
             .await
+            .inspect_err(|_| Branch::LegacyPrefix.record())
             .map_err(log_store_error)?;
         Self::project_complete_snapshot(agent, entries, view)
     }

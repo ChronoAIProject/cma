@@ -1,7 +1,7 @@
 //! Publish a router and take request custody under the same process-drain latch.
 use crate::{
     agent_manager::{relay::Relay, shard_router::ShardRouter, AgentManager, DrainCause},
-    startup::admission::unavailable,
+    startup::admission::{unavailable, PostDispatch, HEADER_BUDGET},
 };
 use axum::{
     body::{Body, Bytes},
@@ -27,8 +27,8 @@ use tower::ServiceExt as _;
 mod inventory;
 #[cfg(test)]
 mod inventory_tests;
+mod prestop;
 
-const HEADER_BUDGET: Duration = Duration::from_millis(1500);
 const BOUNDED_REQUESTS: usize = 128;
 const GENERATION_REQUESTS: u32 = 65_536;
 
@@ -49,7 +49,8 @@ struct Stop {
 
 enum Service {
     Waiting,
-    Serving(Arc<Generation>),
+    Withdrawn,
+    Serving(Arc<Generation>, Option<Instant>),
     Draining(Option<Arc<Relay>>),
 }
 
@@ -80,24 +81,39 @@ impl Gate {
         }
     }
 
+    pub(super) fn router_for(&self, auth: &crate::auth::AuthMode) -> Router {
+        let verification_budget = match auth {
+            crate::auth::AuthMode::Provider { .. } => crate::auth::identity_retry::DEADLINE,
+            crate::auth::AuthMode::Trusted { .. } => Duration::ZERO,
+        };
+        Router::new()
+            .fallback(dispatch)
+            .with_state((self.clone(), verification_budget))
+    }
+
+    #[cfg(test)]
     pub(super) fn router(&self) -> Router {
-        Router::new().fallback(dispatch).with_state(self.clone())
+        self.router_for(&crate::auth::AuthMode::Trusted {
+            subject: "fixture".into(),
+        })
     }
 
     pub(super) fn publish(&self, generation: Arc<Generation>) -> bool {
         let mut state = self.state.lock().unwrap();
-        if !matches!(*state, Service::Waiting) || !generation.available() {
+        if !matches!(*state, Service::Waiting | Service::Withdrawn) || !generation.available() {
             return false;
         }
-        *state = Service::Serving(generation);
+        *state = Service::Serving(generation, None);
         true
     }
 
     pub(super) fn withdraw(&self) {
         let mut state = self.state.lock().unwrap();
-        if let Service::Serving(generation) = &*state {
+        if let Service::Serving(_, Some(_)) = &*state {
+            self.close_locked(&mut state, DrainCause::PreStop);
+        } else if let Service::Serving(generation, None) = &*state {
             generation.drain_placement();
-            *state = Service::Waiting;
+            *state = Service::Withdrawn;
         }
     }
 
@@ -106,24 +122,26 @@ impl Gate {
     }
 
     pub(super) fn close_for(&self, cause: DrainCause) {
-        let mut state = self.state.lock().unwrap();
-        if !matches!(*state, Service::Draining(_)) {
-            let relay = match &*state {
-                Service::Serving(generation) => {
-                    generation.drain_placement();
-                    if let Some(manager) = &generation.manager {
-                        manager.stop_admission();
-                    }
-                    generation.relay.clone()
+        self.close_locked(&mut self.state.lock().unwrap(), cause);
+    }
+
+    fn close_locked(&self, state: &mut Service, cause: DrainCause) {
+        let (relay, announced) = match state {
+            Service::Draining(_) => return,
+            Service::Waiting | Service::Withdrawn => (None, None),
+            Service::Serving(generation, announced) => {
+                generation.drain_placement();
+                if let Some(manager) = &generation.manager {
+                    manager.stop_admission();
                 }
-                _ => None,
-            };
-            *state = Service::Draining(relay);
-            self.stop.send_replace(Some(Stop {
-                deadline: Instant::now() + super::PRESTOP_LIMIT,
-                cause,
-            }));
-        }
+                (generation.relay.clone(), *announced)
+            }
+        };
+        *state = Service::Draining(relay);
+        self.stop.send_replace(Some(Stop {
+            deadline: announced.unwrap_or_else(Instant::now) + super::PRESTOP_LIMIT,
+            cause,
+        }));
     }
 
     pub(super) fn stopping(&self) -> bool {
@@ -142,37 +160,35 @@ impl Gate {
         let _ = self.stop.subscribe().wait_for(Option::is_some).await;
     }
 
-    pub(super) async fn drain(&self) -> Result<(), String> {
-        self.close_for(DrainCause::PreStop);
-        let mut done = self.done.subscribe();
-        let confirmed = async {
-            done.wait_for(Option::is_some)
-                .await
-                .is_ok_and(|result| *result == Some(true))
-        };
-        if matches!(
-            tokio::time::timeout(super::PRESTOP_LIMIT, confirmed).await,
-            Ok(true)
-        ) {
-            Ok(())
-        } else {
-            Err("Agent Manager shutdown did not confirm drain".into())
-        }
-    }
-
     pub(super) fn drained(&self, result: &Result<(), String>) {
         self.done.send_replace(Some(result.is_ok()));
     }
 
-    fn admit(&self) -> Result<(Arc<Generation>, OwnedSemaphorePermit), &'static str> {
-        let state = self.state.lock().unwrap();
-        let generation = match &*state {
+    fn admit(
+        &self,
+        readiness: bool,
+    ) -> Result<(Arc<Generation>, OwnedSemaphorePermit), &'static str> {
+        let mut state = self.state.lock().unwrap();
+        let (generation, announced) = match &*state {
             Service::Waiting => return Err("startup"),
+            Service::Withdrawn => return Err("withdrawn"),
             Service::Draining(_) => return Err("draining"),
-            Service::Serving(generation) => generation,
+            Service::Serving(generation, announced) => (generation, announced),
         };
         if !generation.available() {
+            if announced.is_some() {
+                self.close_locked(&mut state, DrainCause::PreStop);
+            }
             return Err("store");
+        }
+        if let Some(at) = announced {
+            if Instant::now() >= *at + prestop::PROPAGATION {
+                self.close_locked(&mut state, DrainCause::PreStop);
+                return Err("draining");
+            }
+            if readiness {
+                return Err("draining");
+            }
         }
         let permit = generation
             .requests
@@ -253,25 +269,46 @@ impl Generation {
     }
 }
 
-async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
+async fn dispatch(
+    State((gate, verification_budget)): State<(Gate, Duration)>,
+    mut request: Request,
+) -> Response {
     let started = Instant::now();
     let inventory_route = inventory::route(&request);
-    let (generation, permit) = match gate.admit() {
+    let readiness = matches!(*request.method(), Method::GET | Method::HEAD)
+        && matches!(request.uri().path(), "/ready" | "/readyz");
+    let (generation, permit) = match gate.admit(readiness) {
         Ok(admitted) => admitted,
         Err(reason) => {
+            let route = if readiness {
+                "readiness"
+            } else if request.uri().path() == "/auth/session" {
+                "session"
+            } else {
+                "other"
+            };
+            metrics::counter!("cma_generation_gate_refusals_total", "route" => route, "reason" => reason).increment(1);
+            if !readiness && matches!(reason, "startup" | "withdrawn") {
+                tracing::info!(parent: None, stage = "generation_admission", route, reason,
+                    "Agent Manager refused a request before dispatch");
+            }
+            // Keep the established public refusal identical during recovery.
+            let reason = if reason == "withdrawn" {
+                "startup"
+            } else {
+                reason
+            };
             if let Some(route) = inventory_route {
                 inventory::record_outcome(route, reason);
             }
             return gate.refuse(&request, reason);
         }
     };
-    if matches!(*request.method(), Method::GET | Method::HEAD)
-        && matches!(request.uri().path(), "/ready" | "/readyz")
-    {
+    if readiness {
         let response = dispatch_admitted(generation.clone(), request, permit).await;
         let state = gate.state.lock().unwrap();
         return match &*state {
-            Service::Serving(current)
+            Service::Serving(current, None)
                 if Arc::ptr_eq(current, &generation) && current.available() =>
             {
                 if response.status() == StatusCode::OK {
@@ -285,41 +322,75 @@ async fn dispatch(State(gate): State<Gate>, request: Request) -> Response {
                 }
                 response
             }
-            Service::Draining(_) => unavailable("draining"),
+            Service::Draining(_) | Service::Serving(_, Some(_)) => unavailable("draining"),
             _ => unavailable("store"),
         };
     }
     if generation.dependency.is_none() || !(inventory_route.is_some() || covered(&request)) {
         return dispatch_admitted(generation, request, permit).await;
     }
-    let inventory_slot = if let Some(route) = inventory_route {
-        let Ok(slot) = gate.inventory.clone().try_acquire_owned() else {
-            return inventory::refuse(route, "capacity");
-        };
-        Some(slot)
+    let mut until = started + verification_budget + HEADER_BUDGET;
+    // Lists have their own longer response deadline. Other provider routes
+    // leave the handler budget intact even after waiting for a shared slot.
+    let queue_until = if inventory_route.is_some() {
+        until
     } else {
-        None
+        started + verification_budget.max(HEADER_BUDGET)
     };
-    let Ok(slot) = gate.bounded.clone().try_acquire_owned() else {
-        if let Some(route) = inventory_route {
-            return inventory::refuse(route, "capacity");
+    let slots = match inventory::reserve(&gate, &generation, queue_until, inventory_route.is_some())
+        .await
+    {
+        Ok(slots) => slots,
+        Err(reason) => {
+            if let Some(route) = inventory_route {
+                return inventory::refuse(route, reason);
+            }
+            return unavailable(reason);
         }
-        return unavailable("capacity");
     };
+    let mut post_wait = None;
+    if inventory_route.is_none() {
+        if matches!(*request.method(), Method::GET | Method::HEAD) {
+            // Single-resource reads and list reads share a response budget.
+            // The handler uses the same absolute deadline to release its permit.
+            until = started + inventory::HEADER_BUDGET;
+            request
+                .extensions_mut()
+                .insert(crate::activity::ReadDeadline(until));
+        } else if !verification_budget.is_zero() {
+            post_wait = Some(PostDispatch::track(&mut request, until));
+        }
+    }
     // Retain generation custody through a disconnect so durable writes can settle.
     let inventory_generation = inventory_route.map(|route| (route, generation.clone()));
+    let submission = post_wait.as_ref().map(Arc::downgrade);
     let mut request = tokio::spawn(async move {
-        let _slot = slot;
-        let _inventory_slot = inventory_slot;
-        dispatch_admitted(generation, request, permit).await
+        let _slots = slots;
+        let dispatch = dispatch_admitted(generation, request, permit);
+        match submission {
+            Some(waiting) => {
+                crate::auth::identity_retry::SubmissionDeadline::scope(waiting, dispatch).await
+            }
+            None => dispatch.await,
+        }
     });
     if let Some((route, generation)) = inventory_generation {
         return inventory::wait_for_headers(&gate, &generation, route, started, request).await;
     }
-    match tokio::time::timeout_at(started + HEADER_BUDGET, &mut request).await {
-        Ok(Ok(response)) => response,
-        Ok(Err(_)) => unavailable("request"),
-        Err(_) => unavailable("deadline"),
+    let deadline = async {
+        match post_wait.as_ref() {
+            Some(waiting) => {
+                if let Some(dispatched) = waiting.expired().await {
+                    tokio::time::sleep_until(dispatched + inventory::HEADER_BUDGET).await;
+                }
+            }
+            None => tokio::time::sleep_until(until).await,
+        }
+    };
+    tokio::select! {
+        biased;
+        response = &mut request => response.unwrap_or_else(|_| unavailable("request")),
+        _ = deadline => unavailable("deadline"),
     }
 }
 
@@ -429,3 +500,6 @@ impl http_body::Body for TrackedBody {
 #[cfg(test)]
 #[path = "gate_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+mod authenticated_read_tests;

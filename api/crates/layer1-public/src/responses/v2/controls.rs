@@ -67,6 +67,7 @@ pub(super) fn decode_body(
 pub(super) async fn observe(
     State(state): State<ResponsesV2State>,
     auth: Auth,
+    opening: super::routes::Opening,
     Path((agent_id, response_id)): Path<(String, String)>,
     query: QueryResult,
 ) -> Response {
@@ -78,13 +79,14 @@ pub(super) async fn observe(
     }
     match state
         .commands
-        .observe_response_controls(
+        .observe_response_controls_with_opening(
             &auth.context,
             auth.credential
                 .as_ref()
                 .map(|credential| credential.value()),
             &AgentId(agent_id),
             &AgentResponseId(response_id),
+            opening.as_deref(),
         )
         .await
     {

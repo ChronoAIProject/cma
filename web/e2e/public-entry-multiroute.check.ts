@@ -19,7 +19,7 @@ for (const otherStatus of [201, 503] as const) {
     expect(await flow.original.stored()).toBe(bytes);
     expect(flow.posts).toEqual([]);
     await page.getByRole('button', { name: 'Try it', exact: true }).click();
-    await expect(page.getByRole('alert')).toContainText('earlier request');
+    await expect(page.getByRole('main').getByRole('alert')).toContainText('earlier request');
     await expect(page.getByRole('button', { name: 'Try it', exact: true })).toBeDisabled();
     expect(flow.posts).toEqual([]);
     expect(await flow.original.stored()).toBe(bytes);
@@ -82,7 +82,9 @@ test('LOCAL expired A blocks B and remains fenced after following its recovery l
   );
   expect(await flow.original.stored()).toBe(bytes);
   await page.getByRole('link', { name: 'Return to saved request' }).click();
-  await expect(page.getByRole('alert')).toContainText('original request is saved');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText(
+    'original request is saved',
+  );
   await expect(page.getByRole('button', { name: 'Try it', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled();
   expect(flow.original.posts).toHaveLength(1);

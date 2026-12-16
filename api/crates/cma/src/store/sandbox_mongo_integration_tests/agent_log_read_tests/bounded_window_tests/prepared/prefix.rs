@@ -118,6 +118,46 @@ async fn complete_prefix_proof_removes_only_the_reopened_tail_queries() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn legacy_event_page_preserves_the_authorized_prefix_across_an_append() {
+    for mode in ["legacy", "prepared"] {
+        let f = fixture(mode).await;
+        let captured = f.store.get_agent(&f.id).await.unwrap().unwrap();
+        let after = captured.conversation.last_seq - 1;
+        let original = f.store.agent_log(&f.id, after, 1).await.unwrap();
+        f.store
+            .append_agent_log(
+                &f.id,
+                NOW.into(),
+                AgentLogKind::ModeChanged {
+                    mode: "next".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let page = f
+            .store
+            .agent_log_page_projection(&captured, after, 2)
+            .await
+            .expect("a later append preserves the authorized event prefix");
+        match page {
+            Some(entries) => assert_eq!(entries, original),
+            None => {
+                assert_eq!(mode, "legacy");
+                let prefix = f
+                    .store
+                    .agent_log_prefix_with_tail(&captured)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(&prefix[after as usize..], original.as_slice());
+            }
+        }
+        f.cleanup().await;
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn complete_prefix_proof_binds_captured_identity_and_preserves_concurrent_append() {
     let fixture = fixture("legacy").await;
     let captured = fixture.store.get_agent(&fixture.id).await.unwrap().unwrap();

@@ -211,6 +211,65 @@ async fn concurrent_single_and_prepaid_charges_retain_the_final_debt_horizon() {
 
 #[tokio::test]
 #[ignore = "requires disposable MongoDB 8.0.13 replica set with failpoints"]
+async fn prepaid_majority_readback_cannot_reuse_another_charge_or_repeat_a_debit() {
+    let mut f = Fixture::new().await;
+    let now = DateTime::now().timestamp_millis() + 86_400_000;
+    Arc::get_mut(&mut f.left)
+        .unwrap()
+        .set_test_clock_millis(now);
+    Arc::get_mut(&mut f.right)
+        .unwrap()
+        .set_test_clock_millis(now);
+    for expected_accept in [true, false] {
+        f.admin
+            .run_command(doc! {
+                "configureFailPoint":"failCommand", "mode":{"times":1}, "data":{
+                    "failCommands":["findAndModify"], "appName":&f.app,
+                    "writeConcernError":{"code":64, "codeName":"WriteConcernFailed",
+                        "errmsg":"synthetic acknowledgement uncertainty"}
+                }
+            })
+            .await
+            .unwrap();
+        f.take();
+        let outcome = f.left.charge_prepaid("paid", 3, 3).await;
+        let trace = f.take();
+        f.clear_failpoint().await;
+        assert_eq!(
+            trace
+                .iter()
+                .filter(|q| q.contains_key("findAndModify"))
+                .count(),
+            1
+        );
+        if expected_accept {
+            assert_eq!(outcome.unwrap(), None);
+        } else {
+            assert!(
+                matches!(outcome, Err(StoreError::Unavailable(_))),
+                "{outcome:?}"
+            );
+        }
+        let write = trace
+            .iter()
+            .find(|q| q.contains_key("findAndModify"))
+            .unwrap();
+        let read = trace.iter().find(|q| q.contains_key("find")).unwrap();
+        assert_eq!(
+            write.get_document("lsid").unwrap(),
+            read.get_document("lsid").unwrap()
+        );
+        let concern = read.get_document("readConcern").unwrap();
+        assert_eq!(concern.get_str("level").unwrap(), "majority");
+        assert!(concern.contains_key("afterClusterTime"));
+        assert_eq!(f.right.check("paid", 3).await.unwrap(), Some(20));
+        assert_eq!(row(&f, "paid").await.get_i64("tat").unwrap(), now + 60_000);
+    }
+    f.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable MongoDB 8.0.13 replica set with failpoints"]
 async fn uncertain_acknowledgement_keeps_charged_debt_and_its_expiration() {
     let mut f = Fixture::new().await;
     let now = DateTime::now().timestamp_millis() + 86_400_000;
@@ -233,7 +292,7 @@ async fn uncertain_acknowledgement_keeps_charged_debt_and_its_expiration() {
     let outcome = f.left.charge("uncertain", u32::MAX, u32::MAX).await;
     f.clear_failpoint().await;
     assert!(
-        matches!(&outcome, Err(StoreError::Unavailable(message)) if message.contains("synthetic acknowledgement uncertainty")),
+        matches!(&outcome, Err(StoreError::Unavailable(message)) if message == "request budget: write_concern"),
         "{outcome:?}"
     );
     // The injected error skips the majority wait. An independent majority write

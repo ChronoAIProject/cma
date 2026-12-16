@@ -2,7 +2,10 @@
 
 use std::sync::Arc;
 
-use crate::agent_manager::relay::{ChargedQueuedCancellation, DeferQueuedCancellationActivity};
+use crate::{
+    agent_manager::relay::{ChargedQueuedCancellation, DeferQueuedCancellationActivity},
+    startup::admission::{unavailable, PostDispatch},
+};
 use axum::{
     extract::{MatchedPath, Request, State},
     http::{Method, StatusCode},
@@ -11,13 +14,30 @@ use axum::{
 };
 use layer1_public::{responses::v2::QueuedCancellationNeedsOwner, AuthenticatedSubject};
 use layer2_core::{
-    ActivityAction, ActivityOutcome, ActivityRecord, ActivityService, ActivityTarget, SubjectId,
+    ActivityAction, ActivityOutcome, ActivityRecord, ActivityService, ActivityTarget, DetailKey,
+    SubjectId,
 };
 
 pub(crate) mod gateway;
 pub(crate) mod ingress;
 mod policy;
 pub(crate) mod queue;
+
+/// Bound only the read handler. The ingress audit still owns admission,
+/// verified identity binding and final disposition under generation custody.
+#[derive(Clone, Copy)]
+pub(crate) struct ReadDeadline(pub(crate) tokio::time::Instant);
+
+async fn dispatch(request: Request, next: Next) -> Response {
+    let Some(&ReadDeadline(until)) = request.extensions().get::<ReadDeadline>() else {
+        return next.run(request).await;
+    };
+    tokio::select! {
+        biased;
+        _ = tokio::time::sleep_until(until) => unavailable("deadline"),
+        response = next.run(request) => response,
+    }
+}
 
 pub struct ActivityRecorder {
     activity: Arc<ActivityService>,
@@ -69,7 +89,8 @@ pub(crate) struct PendingActivity {
     recorder: Arc<ActivityRecorder>,
     method: Method,
     matched_route: Option<String>,
-    path: String,
+    started: tokio::time::Instant,
+    at: String,
     actor: Option<SubjectId>,
     sampling: bool,
 }
@@ -97,9 +118,12 @@ impl PendingActivity {
     }
 
     pub(crate) async fn record(self, status: StatusCode) {
-        let action = classify(&self.method, &self.path);
-        let mut activity =
-            ActivityRecord::new(action, outcome(status)).on(ActivityTarget::Resource(self.path));
+        let elapsed = self.started.elapsed();
+        let route = self.matched_route.as_deref().unwrap_or("unknown");
+        let action = classify(&self.method, route);
+        let mut activity = ActivityRecord::new(action, outcome(status))
+            .on(ActivityTarget::Resource(route.to_owned()));
+        activity.at = self.at;
         activity.actor = self.actor;
         if !policy::RequestAuditPolicy::new(self.sampling).retain(
             &self.method,
@@ -108,6 +132,26 @@ impl PendingActivity {
             &activity,
         ) {
             return;
+        }
+        if matches!(
+            self.method,
+            Method::GET
+                | Method::HEAD
+                | Method::POST
+                | Method::PUT
+                | Method::PATCH
+                | Method::DELETE
+        ) {
+            activity
+                .detail
+                .record(DetailKey::RequestMethod, self.method.as_str());
+            activity.detail.record(DetailKey::RequestRoute, route);
+            activity
+                .detail
+                .record(DetailKey::HttpStatus, status.as_u16().to_string());
+            activity
+                .detail
+                .record(DetailKey::DurationMs, elapsed.as_millis().to_string());
         }
         if let Some(sink) = &self.recorder.sink {
             sink.try_enqueue(activity);
@@ -125,13 +169,16 @@ pub async fn record(
     request: Request,
     next: Next,
 ) -> Response {
+    if !PostDispatch::start_if_live(&request) {
+        return unavailable("deadline");
+    }
     if cma_am_auth::request_audit::active()
         || request
             .extensions()
             .get::<ingress::AuditedPeerHop>()
             .is_some()
     {
-        return next.run(request).await;
+        return dispatch(request, next).await;
     }
     if request
         .extensions()
@@ -149,13 +196,8 @@ pub async fn record(
         .extensions()
         .get::<MatchedPath>()
         .map(|path| path.as_str().to_owned());
-    let path = request
-        .extensions()
-        .get::<MatchedPath>()
-        .map(MatchedPath::as_str)
-        .unwrap_or_else(|| request.uri().path())
-        .to_owned();
-    if matches!(path.as_str(), "/livez" | "/ready" | "/readyz")
+    let path = matched_route.as_deref().unwrap_or("unknown");
+    if matches!(path, "/livez" | "/ready" | "/readyz")
         || path == layer1_public::rest::creation_outcomes::LOOKUP_PATH
         || path == "/api/v1/account/deletion"
     {
@@ -179,10 +221,11 @@ pub async fn record(
         recorder,
         method,
         matched_route,
-        path,
+        started: tokio::time::Instant::now(),
+        at: layer2_core::now_rfc3339(),
         actor,
     };
-    let mut response = next.run(request).await;
+    let mut response = dispatch(request, next).await;
     if pending.is_usage_view_probe(&response) {
         return response;
     }

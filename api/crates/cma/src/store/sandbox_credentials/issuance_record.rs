@@ -246,15 +246,6 @@ impl MongoSandboxCredentialStore {
                 &mut self,
                 session: &mut ClientSession,
             ) -> Result<bool, IssuanceWriteError> {
-                if let CredentialIssuanceFence::Create(ctx) = self.authority {
-                    if !self
-                        .store
-                        .reserve_create_guard(session, ctx, self.intent)
-                        .await?
-                    {
-                        return Ok(false);
-                    }
-                }
                 let existing = self
                     .store
                     .intents
@@ -304,7 +295,10 @@ impl MongoSandboxCredentialStore {
                         .await
                         .map_err(IssuanceWriteError::Driver)?
                         .ok_or_else(corrupt)?;
-                    if row.get_i64("credential_issuance_fence").ok() != Some(1) {
+                    if !matches!(
+                        row.get("credential_issuance_fence"),
+                        None | Some(bson::Bson::Int64(0) | bson::Bson::Int32(0))
+                    ) {
                         return Err(corrupt().into());
                     }
                     doc! { "_id": self.sandbox.id.as_str(), "record": { "$exists": false } }
@@ -317,10 +311,20 @@ impl MongoSandboxCredentialStore {
                     .intents
                     .replace_one(filter, self.replacement.clone())
                     .upsert(true)
-                    .session(session)
+                    .session(&mut *session)
                     .await
                     .map_err(IssuanceWriteError::Driver)?;
-                Ok(result.matched_count == 1 || result.upserted_id.is_some())
+                if result.matched_count != 1 && result.upserted_id.is_none() {
+                    return Ok(false);
+                }
+                match self.authority {
+                    CredentialIssuanceFence::Create(ctx) => {
+                        self.store
+                            .reserve_create_guard(session, ctx, self.intent)
+                            .await
+                    }
+                    _ => Ok(true),
+                }
             }
         }
         let body = ReserveBody {

@@ -371,3 +371,62 @@ async fn personal_command_cannot_bind_an_organization_with_the_same_owner_subjec
 
 #[path = "command_driver_pacing_tests.rs"]
 mod pacing;
+
+#[tokio::test]
+async fn expired_claimed_interrupt_stops_retrying_an_unbound_conflict() {
+    use super::super::ledger_tests::{record, reservation};
+    use std::time::SystemTime;
+
+    let (store, ready, parent) = fixture(AgentStatus::Ready).await;
+    let (sender, inputs) = recording_sender(Ok(()));
+    let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
+    let service = AgentOperationService::new(store.clone(), registry.clone());
+    service
+        .send_message(&owner(), &ready.id, "original".into())
+        .await
+        .unwrap();
+    let agent = store.get_agent(&ready.id).await.unwrap().unwrap();
+    let active_turn = agent.conversation.active_turn.unwrap();
+    inputs.lock().unwrap().clear();
+
+    // The claim predates the queue deadline and its lease is still valid today.
+    let now = SystemTime::now();
+    let mut request = reservation(&agent, &parent, "cancel");
+    request.response_id = None;
+    request.envelope.command = AgentCommand::Interrupt;
+    request.envelope.request_fingerprint = request.envelope.command.fingerprint().unwrap();
+    request.admitted_at = crate::rfc3339_at(now - Duration::from_secs(6));
+    request.queue_deadline = crate::rfc3339_at(now - Duration::from_secs(1));
+    let original = record(store.reserve_command(request).await.unwrap());
+    let claimed = store
+        .claim_next_command(CommandClaimRequest {
+            agent_id: agent.id.clone(),
+            holder: "worker".into(),
+            now: crate::rfc3339_at(now - Duration::from_secs(4)),
+            expires_at: crate::rfc3339_at(now + Duration::from_secs(26)),
+        })
+        .await
+        .unwrap()
+        .unwrap();
+
+    let before = registry.resolutions();
+    assert_eq!(
+        service.execute_claimed_command(&owner(), &claimed).await,
+        Err(AgentOperationError::Conflict)
+    );
+    let lookups = registry.resolutions() - before;
+    assert!(
+        lookups <= 1,
+        "expired binding conflict repeated runtime lookup ({lookups} total)"
+    );
+    assert!(inputs.lock().unwrap().is_empty());
+    let current = store
+        .get_command(&original.receipt.envelope.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(current.receipt, original.receipt);
+    assert_eq!(current.target_turn, Some(active_turn));
+    assert_eq!(current.queue_deadline, original.queue_deadline);
+    assert!(current.work.dispatch.is_none());
+}

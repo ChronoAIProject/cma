@@ -31,10 +31,22 @@ async fn schedule_pause(f: &FencedNativeFixture, active: &Sandbox, now: SystemTi
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn owner_restart_after_two_native_pause_revives_preserves_stop_and_conversation() {
-    Box::pin(owner_restart_after_pause_revive()).await;
+    Box::pin(owner_restart_after_pause_revive(false, 2)).await;
 }
 
-async fn owner_restart_after_pause_revive() {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn owner_restart_after_rollback_and_native_revive_preserves_stop_and_conversation() {
+    Box::pin(owner_restart_after_pause_revive(true, 2)).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn owner_restart_after_rollback_and_multiple_legacy_revives_preserves_conversation() {
+    Box::pin(owner_restart_after_pause_revive(true, 3)).await;
+}
+
+async fn owner_restart_after_pause_revive(rollback: bool, rounds: usize) {
     use crate::sandbox::agent_process_proof::RestartObservation;
     use crate::store::{MongoOperationStore, MongoSandboxStore};
     use layer2_core::sandbox::store::{AgentControlStore, AgentControlTarget, AgentStopRequest};
@@ -60,21 +72,28 @@ async fn owner_restart_after_pause_revive() {
     let (_, agent_worker) =
         super::binding_retirement_tests::binding_workers(&fixture, fixture.adapter(&image)).await;
     let store = &fixture.store;
-    store
+    let stopping = store
         .schedule_agent_stop(AgentStopRequest {
             target: AgentControlTarget::from(&ready),
             reason: AgentStopReason::Owner,
             requested_at: layer2_core::now_rfc3339(),
         })
         .await
-        .unwrap();
+        .unwrap()
+        .into_agent();
+    assert!(ready.operation_lease().is_none());
+    assert_eq!(
+        stopping.operation_lease().unwrap().op_fence,
+        ready.work.next_fence
+    );
+    assert_eq!(stopping.work.next_fence, ready.work.next_fence + 1);
     assert!(agent_worker
         .run_one(&ready.id, SystemTime::now())
         .await
         .unwrap());
-    let stopped = store.get_agent(&ready.id).await.unwrap().unwrap();
+    let mut stopped = store.get_agent(&ready.id).await.unwrap().unwrap();
     assert_eq!(stopped.status, AgentStatus::Stopped);
-    let receipt = store
+    let mut receipt = store
         .read_owner_stop_acknowledgement(&stopped)
         .await
         .unwrap()
@@ -85,8 +104,57 @@ async fn owner_restart_after_pause_revive() {
         Some(&receipt.runtime.boot_id)
     );
 
+    let agents = fixture
+        .database()
+        .collection::<mongodb::bson::Document>("agents");
+    let selector = mongodb::bson::doc! {"_id": ready.id.as_str()};
+    let service = AgentRestartService::new(
+        store.clone(),
+        Arc::new(RestartObservation {
+            store: store.clone(),
+        }),
+    );
+    let caller = Caller::new(
+        ready.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
     let mut parent = original;
-    for _ in 0..2 {
+    let mut legacy_closure = None;
+    for round in 0..rounds {
+        if rollback && round == 1 {
+            let old = agents.find_one(selector.clone()).await.unwrap().unwrap();
+            legacy_closure = Some(
+                old.get_document("owner_stop_revive_closure")
+                    .unwrap()
+                    .clone(),
+            );
+            service
+                .restart(&caller, &ready.id, "restart-rolled-back")
+                .await
+                .unwrap();
+            let now = mongodb::bson::DateTime::now().timestamp_millis();
+            agents
+                .update_one(
+                    selector.clone(),
+                    mongodb::bson::doc! {"$set": {"op_lease.deadline_at_ms": now + 1_000}},
+                )
+                .await
+                .unwrap();
+            assert!(agent_worker
+                .run_one(&ready.id, SystemTime::now())
+                .await
+                .unwrap());
+            stopped = store.get_agent(&ready.id).await.unwrap().unwrap();
+            assert_eq!(stopped.status, AgentStatus::Stopped);
+            let (finality, qualified) = store
+                .read_restart_stop(&stopped, &parent)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(qualified.is_none());
+            assert_ne!(finality.stop, receipt);
+            receipt = finality.stop;
+        }
         let paused = fixture.pause(&parent).await;
         store
             .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
@@ -114,22 +182,23 @@ async fn owner_restart_after_pause_revive() {
         );
         assert_eq!(
             store
-                .read_owner_stop_acknowledgement(&stopped)
+                .read_restart_stop(&stopped, &revived)
                 .await
                 .unwrap()
                 .unwrap()
+                .0
                 .stop,
             receipt,
         );
         parent = revived;
     }
 
-    let agents = fixture
-        .database()
-        .collection::<mongodb::bson::Document>("agents");
-    let selector = mongodb::bson::doc! {"_id": ready.id.as_str()};
     let row = agents.find_one(selector.clone()).await.unwrap().unwrap();
     let closure = row.get_document("owner_stop_revive_closure").unwrap();
+    assert_eq!(
+        closure.get_i64("stopped_revision").unwrap(),
+        i64::try_from(stopped.revision).unwrap()
+    );
     agents
         .update_one(
             selector.clone(),
@@ -139,27 +208,40 @@ async fn owner_restart_after_pause_revive() {
         )
         .await
         .unwrap();
-    let service = AgentRestartService::new(
-        store.clone(),
-        Arc::new(RestartObservation {
-            store: store.clone(),
-        }),
-    );
-    let caller = Caller::new(
-        ready.owner.clone(),
-        Authorization::new([Capability::UseOwnSandboxes]),
-    );
     assert!(matches!(
         service
             .restart(&caller, &ready.id, "restart-with-wrong-home")
             .await,
         Err(layer2_core::sandbox::AgentServiceError::ControlConflict)
     ));
+    if rounds > 2 {
+        let mut foreign = legacy_closure.clone().unwrap();
+        foreign
+            .get_document_mut("runtime")
+            .unwrap()
+            .insert("boot_id", "unrelated-boot");
+        agents
+            .update_one(
+                selector.clone(),
+                mongodb::bson::doc! {
+                    "$set": {"owner_stop_revive_closure": foreign}
+                },
+            )
+            .await
+            .unwrap();
+        assert!(matches!(
+            service
+                .restart(&caller, &ready.id, "restart-with-wrong-legacy-boot")
+                .await,
+            Err(layer2_core::sandbox::AgentServiceError::ControlConflict)
+        ));
+    }
     agents
         .update_one(
             selector,
             mongodb::bson::doc! {
-                "$set": {"owner_stop_revive_closure": closure},
+                // Older releases left the prior Stop's witness across rollback.
+                "$set": {"owner_stop_revive_closure": legacy_closure.as_ref().unwrap_or(closure)},
             },
         )
         .await
@@ -179,6 +261,10 @@ async fn owner_restart_after_pause_revive() {
         .restart(&caller, &ready.id, "restart-after-revive")
         .await
         .unwrap();
+    let restarting = store.get_agent(&ready.id).await.unwrap().unwrap();
+    let restart_fence = restarting.operation_lease().unwrap().op_fence;
+    assert!(restart_fence >= stopped.work.next_fence);
+    assert_eq!(restarting.work.next_fence, restart_fence + 1);
     let source = accepted.source.as_ref().unwrap();
     let binding = parent.runtime.as_ref().unwrap();
     assert_eq!(source.stop, receipt);

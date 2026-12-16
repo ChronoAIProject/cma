@@ -186,6 +186,7 @@ for (const theme of ['light', 'dark'] as const) {
     await page.evaluate(() => document.fonts.ready);
 
     const dialog = page.getByRole('dialog', { name: 'Your usage' });
+    await dialog.getByRole('tab', { name: 'Resource usage' }).click();
     const chart = dialog.getByRole('region', { name: 'Allocation comparison chart' });
     await expect(chart).toBeVisible();
 

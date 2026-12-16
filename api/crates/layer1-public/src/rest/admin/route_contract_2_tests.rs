@@ -263,6 +263,119 @@ async fn activity_summary_is_explicit_preserves_full_records_and_refuses_bad_que
 }
 
 #[tokio::test]
+async fn activity_requests_are_actor_scoped_minimal_and_include_successful_reads() {
+    use layer2_core::DetailKey;
+
+    let fixture = fixture(true);
+    let actor = SubjectId::new("operator-a");
+    let domain = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded)
+        .by(actor.clone())
+        .on(ActivityTarget::Subject(SubjectId::new("omitted-target")));
+    fixture.activity.append(&domain).await.unwrap();
+    let mut row = domain.clone();
+    row.id = layer2_core::ActivityId::generate();
+    for (key, value) in [
+        (DetailKey::RequestMethod, "GET"),
+        (DetailKey::RequestRoute, "/api/v1/agents/{id}/history"),
+        (DetailKey::ActivityChannel, "web"),
+        (DetailKey::HttpStatus, "200"),
+        (DetailKey::DurationMs, "19"),
+        (DetailKey::RequestId, "omitted-request"),
+        (DetailKey::CredentialKind, "omitted-credential"),
+        (DetailKey::ActorScope, "omitted-scope"),
+        (DetailKey::ResourceName, "omitted-name"),
+    ] {
+        row.detail.record(key, value);
+    }
+    let mut other = row.clone().by(SubjectId::new("operator-b"));
+    other.id = layer2_core::ActivityId::generate();
+    fixture.activity.append(&other).await.unwrap();
+    fixture.activity.append(&row).await.unwrap();
+    let path = "/api/v1/admin/activity?actor=operator-a&view=requests&limit=1";
+    let response = send(
+        &fixture.app,
+        Method::GET,
+        path,
+        None,
+        [Capability::ReadActivityLog],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()["cache-control"], "private, no-store");
+    let body = response_json(response).await;
+    assert_eq!(
+        body["items"],
+        json!([{
+            "id":row.id.0, "at":row.at, "actor":"operator-a", "action":"read",
+            "outcome":{"status":"succeeded"}, "channel":"web", "method":"GET",
+            "route":"/api/v1/agents/{id}/history", "http_status":200, "duration_ms":19
+        }])
+    );
+    let denied = send(
+        &fixture.app,
+        Method::GET,
+        path,
+        None,
+        [Capability::ReadUserDirectory],
+    )
+    .await;
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    for suffix in [
+        "",
+        "&actor=",
+        "&actor=%20operator-a",
+        "&actor=operator-a%0A",
+        "&actor=operator-a&cursor=123%3Aanything",
+        "&actor=operator-a&actor=operator-b",
+    ] {
+        let bad = send(
+            &fixture.app,
+            Method::GET,
+            &format!("/api/v1/admin/activity?view=requests{suffix}"),
+            None,
+            [Capability::ReadActivityLog],
+        )
+        .await;
+        assert_eq!(bad.status(), StatusCode::BAD_REQUEST, "{suffix}");
+    }
+}
+
+#[tokio::test]
+async fn activity_requests_preserve_unknown_dispositions_and_never_project_raw_paths() {
+    use layer2_core::{DetailKey, ACTIVITY_OUTCOME_UNCONFIRMED};
+
+    let fixture = fixture(false);
+    let mut row = ActivityRecord::new(
+        ActivityAction::Create,
+        ActivityOutcome::Failed(ACTIVITY_OUTCOME_UNCONFIRMED.into()),
+    )
+    .by(SubjectId::new("operator-a"))
+    .on(ActivityTarget::Resource("/omitted-actual-id".into()));
+    row.detail.record(DetailKey::RequestMethod, "POST");
+    row.detail
+        .record(DetailKey::RequestRoute, "/unsafe?omitted-query");
+    row.detail
+        .record(DetailKey::ActivityChannel, "omitted-channel");
+    fixture.activity.append(&row).await.unwrap();
+    let response = send(
+        &fixture.app,
+        Method::GET,
+        "/api/v1/admin/activity?actor=operator-a&view=requests",
+        None,
+        [Capability::ReadActivityLog],
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response_json(response).await;
+    assert!(!body.to_string().contains("omitted"));
+    let item = &body["items"][0];
+    assert_eq!(item["route"], "unknown");
+    assert_eq!(item["outcome"]["code"], ACTIVITY_OUTCOME_UNCONFIRMED);
+    assert!(item.get("http_status").is_none());
+    assert!(item.get("duration_ms").is_none());
+}
+
+#[tokio::test]
 async fn activity_coverage_is_policy_only_and_requires_activity_permission() {
     use std::sync::atomic::Ordering::Relaxed;
     let fixture = fixture(false);

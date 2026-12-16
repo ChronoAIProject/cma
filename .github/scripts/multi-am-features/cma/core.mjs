@@ -293,6 +293,12 @@ export class API {
                 'agui_completion_receipt_invalid');
               handle.runOutcome = event.outcome?.type;
             }
+            if (event.type === 'response.output_text.delta') {
+              handle.outputText = (handle.outputText ?? '') + event.delta;
+            }
+            if (!agui && ['response.completed', 'response.incomplete', 'response.failed'].includes(event.type)) {
+              handle.terminalResponse = event.response;
+            }
             handle.events.push({type: event.type, sequence_number: event.sequence_number});
           }
         }

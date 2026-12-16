@@ -59,6 +59,7 @@ pub(crate) struct ControlPlaneComposition {
     pub router: Router,
     pub agent_manager: Option<Arc<crate::agent_manager::AgentManager>>,
     pub agent_relay: Option<Arc<crate::agent_manager::relay::Relay>>,
+    pub concurrency_settings: Arc<crate::store::MongoPlatformSettingsStore>,
     pub runtime_switch_refresh: Option<crate::runtime_policy::Refresh>,
     pub shard_router: Arc<crate::agent_manager::shard_router::ShardRouter>,
     pub(super) shard_membership: Option<agent_manager::ShardMembership>,

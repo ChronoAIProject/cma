@@ -34,9 +34,10 @@ export function useChannelActivity(channelId: string, owner: string, active: boo
       (status) => setConnection({ scope, status }),
     );
   }, [channelId, scope, active, revision]);
+  const page = stored?.scope === scope ? stored.page : undefined;
   return {
-    history: active ? { channelId, owner } : undefined,
-    page: stored?.scope === scope ? stored.page : undefined,
+    history: active && page?.history_available !== false ? { channelId, owner } : undefined,
+    page,
     connection: connection.scope === scope ? connection.status : 'connecting',
     retry: () => {
       setConnection({ scope, status: 'connecting' });

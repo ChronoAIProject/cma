@@ -1,14 +1,12 @@
 use super::*;
 
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
-async fn ready_agent_file_reads_survive_owner_admission_closing() {
+async fn owner_and_peer() -> (Client, Database, Agent, [Replica; 2]) {
     let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
     let admin = Client::with_uri_str(&uri).await.unwrap();
     let name = format!("cma_file_handoff_{}", uuid::Uuid::new_v4().simple());
     let db = admin.database(&name);
     let agent = resources(&admin, &name).await;
-    let replicas = [
+    let mut replicas = [
         Replica::bind(&uri, &db, &agent, 0, None).await,
         Replica::bind(&uri, &db, &agent, 1, None).await,
     ];
@@ -19,8 +17,58 @@ async fn ready_agent_file_reads_survive_owner_admission_closing() {
         .iter()
         .position(|replica| replica.instance.coordinator.instance_id == selected)
         .unwrap();
-    let owner = &replicas[owner_index];
-    let peer = &replicas[1 - owner_index];
+    replicas.swap(0, owner_index);
+    (admin, db, agent, replicas)
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
+async fn signed_file_reads_recover_when_the_receiver_has_an_older_grant() {
+    use mongodb::bson::{doc, Document};
+    let (_admin, db, agent, replicas) = owner_and_peer().await;
+    let [owner, peer] = &replicas;
+    let authority = owner
+        .instance
+        .coordinator
+        .acquire(&agent.id)
+        .await
+        .unwrap()
+        .unwrap();
+    // Grant publication can precede the receiver observing its new epoch.
+    let updated = db
+        .collection::<Document>("cma_agent_manager_owners")
+        .update_one(
+            doc! {"_id":agent.id.as_str(), "epoch":authority.token.epoch as i64},
+            doc! {"$inc":{"epoch":1_i64}},
+        )
+        .await
+        .unwrap();
+    assert_eq!(updated.modified_count, 1);
+    assert_reads(&reads(peer, &agent.id, "stale_receiver").await);
+    peer.relay_log.assert_correlated(
+        &owner.relay_log,
+        "read",
+        "peer_owner_handoff",
+        StatusCode::OK,
+    );
+    assert_eq!(owner.probe.requests.load(SeqCst), 3);
+    assert_eq!(owner.runtime.reads.load(SeqCst), 0);
+    assert_eq!(peer.runtime.reads.load(SeqCst), 3);
+    // The public request can also reach the displaced receiver directly.
+    // Its file service still revalidates the caller and exact runtime binding.
+    assert_reads(&reads(owner, &agent.id, "stale_ingress").await);
+    assert_eq!(owner.runtime.reads.load(SeqCst), 3);
+    assert_eq!(peer.runtime.reads.load(SeqCst), 3);
+    drop(replicas);
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
+async fn ready_agent_file_reads_survive_owner_admission_closing() {
+    let (admin, db, agent, replicas) = owner_and_peer().await;
+    let name = db.name().to_owned();
+    let [owner, peer] = &replicas;
     let authority = owner
         .instance
         .coordinator

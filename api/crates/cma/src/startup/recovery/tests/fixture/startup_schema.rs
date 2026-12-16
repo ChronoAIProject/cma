@@ -260,6 +260,7 @@ fn command(
     cli.env_clear()
         .env("CHRONO_MONGODB_DATABASE", db.name())
         .env("CHRONO_DEPLOYMENT_ID", "fixture")
+        .env("CHRONO_WARM_POOL_V2_ENABLED", "true")
         .env("CHRONO_FEATURE_SWITCHES",
             "CHRONO_ADMISSION_CEILINGS_WRITES_ENABLED=true,CHRONO_VISITOR_TWO_SANDBOX_DEFAULTS_ENABLED=true");
     if native {

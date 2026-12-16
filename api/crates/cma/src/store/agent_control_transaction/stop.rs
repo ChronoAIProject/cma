@@ -212,6 +212,11 @@ async fn apply_control(
             })?,
         };
     }
+    lease.op_fence = current
+        .agent
+        .work
+        .control_fence(lease.op_fence)
+        .ok_or_else(conflict)?;
     // The admitting HTTP request reserves the operation, while shard-routed
     // workers own the first execution claim.
     lease.lease_until_ms = 0;

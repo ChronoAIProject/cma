@@ -229,7 +229,10 @@ async fn startup_during_install_continues_on_the_adopted_old_image() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn startup_missing_runtime_without_checkpoint_fails_atomically() {
+async fn missing_runtime_without_checkpoint_is_held_until_loss_is_confirmed() {
+    use layer2_core::sandbox::store::{
+        SandboxReconciliationStore, SandboxRuntimeLossOutcome, SandboxRuntimeLossRequest,
+    };
     let fixture = fenced::MongoReconciliation::open().await;
     let harness = &fixture.harness;
     let (mut active, _initial_now) = fixture.active_snapshot().await;
@@ -249,6 +252,28 @@ async fn startup_missing_runtime_without_checkpoint_fails_atomically() {
     let now = SystemTime::now();
     let reconciler = fixture.reconciler(fixture.adapter(&pinned_runtime_image()));
     reconciler.initialize(now).await.unwrap();
+    assert!(reconciler.binding_is_held(&active.id));
+    assert_eq!(fixture.stored(&active.id).await, active);
+
+    // A missing inspection leaves custody intact. Confirmed loss goes through the
+    // transaction that resolves the Sandbox and its work together.
+    assert_eq!(
+        fixture
+            .store
+            .recover_runtime_loss(SandboxRuntimeLossRequest {
+                sandbox_id: active.id.clone(),
+                expected_revision: active.revision,
+                expected_lease: active.operation_lease().cloned(),
+                expected_runtime: active.runtime.clone(),
+                native_retirement_finality: false,
+                retain_runtime: false,
+                interruption_cause: Default::default(),
+                observed_at: rfc3339_at(now),
+            })
+            .await
+            .unwrap(),
+        SandboxRuntimeLossOutcome::Failed
+    );
     let failed = fixture.stored(&active.id).await;
     assert_eq!(failed.status, SandboxStatus::Failed);
     assert_eq!(failed.failure.as_ref().unwrap().class, "runtime_lost");

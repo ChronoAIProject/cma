@@ -1,7 +1,7 @@
 //! Prove current Pod ownership at the storage release boundary.
 use std::{collections::BTreeSet, time::Duration};
 
-use futures_util::{pin_mut, TryStreamExt};
+use futures_util::{future::try_join_all, pin_mut, TryStreamExt};
 use kube::{
     api::{DynamicObject, WatchEvent, WatchParams},
     core::PartialObjectMeta,
@@ -13,6 +13,7 @@ use super::{
     api_error,
     association::{associated, owners, warm_pool_label_matches, CLAIM_UID_LABEL},
     cleanup::CleanupObservation,
+    management::INVENTORY_DISCOVERY_CONCURRENCY,
     model, unavailable, AgentSandboxPools, NativePoolClaim, NativePoolCleanup, Result, API_VERSION,
 };
 
@@ -44,12 +45,16 @@ impl AgentSandboxPools {
             .chain(original.members.iter().map(|m| m.name.as_str()))
             .collect();
         let tracking: BTreeSet<_> = names.iter().map(|name| pods::name_hash(name)).collect();
+        let bound = original.members.iter().any(|member| {
+            claim.sandbox_name.as_ref() == Some(&member.name) && member.pvc_uid.is_some()
+        });
         let stream = self
             .pods
             .watch_metadata(&WatchParams::streaming_lists().timeout(10), "")
             .await
             .map_err(api_error)?;
         pin_mut!(stream);
+        let mut parents = Vec::with_capacity(INVENTORY_DISCOVERY_CONCURRENCY);
         for _ in 0..=10_000 {
             let Some(event) = stream.try_next().await.map_err(api_error)? else {
                 break;
@@ -78,7 +83,12 @@ impl AgentSandboxPools {
                             "native member Pods remain present",
                         ));
                     }
-                    self.exclude_pod_parent(&pod, claim, &names).await?;
+                    parents.push(pod);
+                    if parents.len() == INVENTORY_DISCOVERY_CONCURRENCY {
+                        self.exclude_pod_parents(&parents, claim, &names, bound)
+                            .await?;
+                        parents.clear();
+                    }
                 }
                 WatchEvent::Bookmark(end)
                     if end
@@ -89,6 +99,10 @@ impl AgentSandboxPools {
                         && !end.metadata.resource_version.is_empty()
                         && end.metadata.resource_version != "0" =>
                 {
+                    // The bookmark completes the Pod snapshot. Every parent in
+                    // its final partial batch must also be proven foreign.
+                    self.exclude_pod_parents(&parents, claim, &names, bound)
+                        .await?;
                     return Ok(CleanupObservation::Absent {
                         pod_list_version: end.metadata.resource_version,
                     });
@@ -99,11 +113,27 @@ impl AgentSandboxPools {
         Err(unavailable("incomplete initial Pod ownership watch"))
     }
 
+    async fn exclude_pod_parents(
+        &self,
+        pods: &[PartialObjectMeta<DynamicObject>],
+        claim: &NativePoolClaim,
+        names: &BTreeSet<&str>,
+        bound: bool,
+    ) -> Result<()> {
+        try_join_all(
+            pods.iter()
+                .map(|pod| self.exclude_pod_parent(pod, claim, names, bound)),
+        )
+        .await?;
+        Ok(())
+    }
+
     async fn exclude_pod_parent(
         &self,
         pod: &PartialObjectMeta<DynamicObject>,
         claim: &NativePoolClaim,
         names: &BTreeSet<&str>,
+        bound: bool,
     ) -> Result<()> {
         let uncertain = || unavailable("native Pod parent finality remains uncertain");
         let pool = &claim.request.pool;
@@ -143,7 +173,15 @@ impl AgentSandboxPools {
                     .filter(|s| hex(s, 52))
                     .is_some_and(|config| {
                         let prefix = format!("{}-", model::pool_name(config));
-                        owner.name.strip_prefix(&prefix).is_some_and(dns_label) && !pool_match
+                        // Target names, UIDs and tracking hashes were ruled out
+                        // above. A terminating sibling can outlive its Sandbox.
+                        owner.name.strip_prefix(&prefix).is_some_and(dns_label)
+                            && (!pool_match
+                                || (bound
+                                    && config == &pool.config_sha256[..52]
+                                    && pod.metadata.deletion_timestamp.is_some()
+                                    && pod.labels().get(pods::TRACKING_LABEL)
+                                        == Some(&pods::name_hash(&owner.name))))
                     });
                 if references.len() == 1
                     && owner.controller == Some(true)

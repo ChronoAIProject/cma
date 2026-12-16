@@ -129,6 +129,10 @@ pub(super) enum CurrentOpen {
     Adopt(String),
     /// An open is still running on this bridge; retry instead of duplicating it.
     InFlight,
+    /// A correlated current response reports no completed or pending opens.
+    Empty,
+    /// A legacy peer explicitly lacks the current-open action.
+    Legacy,
     /// Nothing provable: an older runtime, no open, several, or another binding.
     Unproven,
 }
@@ -164,18 +168,24 @@ impl Bridge {
             &(digest, uuid::Uuid::nil()),
         )?;
         // A runtime without the action keeps today's refusal; never guess.
-        let Ok(support) = self
-            .call_within(
+        let support = self
+            .call_frame_within(
                 "cma/open-completion",
                 json!({"action": "support"}),
                 Duration::from_secs(3),
             )
-            .await
-        else {
-            return Ok(CurrentOpen::Unproven);
-        };
+            .await?;
+        if support.pointer("/error/code").and_then(Value::as_i64) == Some(-32601) {
+            return Ok(CurrentOpen::Legacy);
+        }
+        let support = super::acp::rpc_result("cma/open-completion", support)?;
+        if support.get("supported") != Some(&Value::Bool(true))
+            || support.get("version").and_then(Value::as_u64) != Some(1)
+        {
+            return Err(unavailable());
+        }
         if support.get("current") != Some(&Value::Bool(true)) {
-            return Ok(CurrentOpen::Unproven);
+            return Ok(CurrentOpen::Legacy);
         }
         let challenge = uuid::Uuid::new_v4().to_string();
         let result = self
@@ -228,6 +238,7 @@ fn current_choice(
         return Ok(CurrentOpen::InFlight);
     }
     Ok(match opens.sessions.as_slice() {
+        [] => CurrentOpen::Empty,
         [only] if only.binding_digest == digest => CurrentOpen::Adopt(only.session_id.clone()),
         _ => CurrentOpen::Unproven,
     })

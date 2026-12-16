@@ -213,6 +213,7 @@ impl MongoSandboxStore {
         };
         let parent = read_sandbox(&document)?;
         if parent.owner != workspace.owner
+            || Self::create_owns_workspace(&document, workspace)
             || parent.retirement_archive_pending()
             || parent.lifecycle.checkpoint_capture.is_some()
             || (parent.defers_lifecycle_workspace(workspace)

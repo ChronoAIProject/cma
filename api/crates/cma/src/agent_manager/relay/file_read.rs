@@ -28,6 +28,46 @@ pub(super) async fn run(next: Next, request: Request, retry: bool) -> Response {
     }
 }
 
+pub(super) fn destination_changed(reason: Refusal) -> bool {
+    // Called after ingress authorization or peer verification, before file
+    // access. A failed ownership lookup is not evidence of a handoff.
+    matches!(
+        reason,
+        Refusal::OwnerMissing
+            | Refusal::OwnerMemberUnavailable
+            | Refusal::AuthorityChanged(
+                AuthorityCheck::LeaseDeadline
+                    | AuthorityCheck::LocalAuthorityUnavailable
+                    | AuthorityCheck::ResolvedAuthorityCurrent
+                    | AuthorityCheck::ResolvedOwnerToken
+            )
+    )
+}
+
+#[test]
+fn signed_read_recovers_only_a_lost_destination() {
+    for check in [
+        AuthorityCheck::LeaseDeadline,
+        AuthorityCheck::LocalAuthorityUnavailable,
+        AuthorityCheck::ResolvedAuthorityCurrent,
+        AuthorityCheck::ResolvedOwnerToken,
+    ] {
+        assert!(
+            destination_changed(Refusal::AuthorityChanged(check)),
+            "{check:?}"
+        );
+    }
+    for refusal in [
+        Refusal::PeerSignature,
+        Refusal::MembershipUnavailable,
+        Refusal::OwnerLookupUnavailable,
+        Refusal::AuthorityChanged(AuthorityCheck::LocalAcquireError),
+        Refusal::AuthorityChanged(AuthorityCheck::SignedReceiver),
+    ] {
+        assert!(!destination_changed(refusal), "{refusal:?}");
+    }
+}
+
 pub(super) fn refusal(
     diagnostic: Option<&relay_diagnostics::RelayDiagnostic>,
     reason: Refusal,

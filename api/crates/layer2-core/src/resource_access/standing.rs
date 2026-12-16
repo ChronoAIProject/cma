@@ -4,9 +4,15 @@ impl ResourceAccessService {
     pub(crate) async fn authorize_read_caller(
         &self,
         context: &CallerContext,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
     ) -> Result<(), ResourceAccessError> {
         if !context.validate_principal() {
             return Err(AccessError::NotFound.into());
+        }
+        if opening
+            .is_some_and(|proof| self.accepts_opening_standing(proof, &context.caller.subject))
+        {
+            return Ok(());
         }
         self.require_account_available(&context.caller.subject, false)
             .await

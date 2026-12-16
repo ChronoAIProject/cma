@@ -228,7 +228,42 @@ async function workspaceProof(base, token, runtime) {
   return published.receipt.workspace;
 }
 
-export async function qualifySlotControls(issue, provenance, plan, opened, credential, complete) {
+const slotOrphan = '/home/cma/ci-slot-orphan';
+const writerCounter = '/home/cma/ci-writer';
+
+function liveProcess(pid, read) {
+  let stat;
+  try { stat = read(`/proc/${pid}/stat`, 'utf8'); }
+  catch (error) { if (error.code === 'ENOENT' || error.code === 'ESRCH') return undefined; throw error; }
+  // The command can contain spaces and parentheses. Fields 3, 6 and 22
+  // carry the process state, session leader and start time in clock ticks.
+  assert.ok(stat.startsWith(`${pid} (`) && stat.includes(') '));
+  const fields = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/);
+  assert.match(fields[0], /^[A-Za-z]$/);
+  assert.match(fields[19], /^\d+$/);
+  if (['Z', 'X'].includes(fields[0])) return undefined;
+  return { pid, session: Number(fields[3]), start: fields[19] };
+}
+
+async function waitForSlotOrphan(read) {
+  const deadline = performance.now() + 5000;
+  while (performance.now() < deadline) {
+    let pid;
+    try { pid = Number(read(slotOrphan, 'utf8')); }
+    catch (error) { if (error.code !== 'ENOENT') throw error; }
+    const orphan = Number.isSafeInteger(pid) && pid > 1 ? liveProcess(pid, read) : undefined;
+    if (orphan) {
+      // The orphan is in its own session, outside any delegated slot cgroup.
+      assert.equal(orphan.session, pid);
+      assert.equal(read(`/proc/${pid}/cgroup`, 'utf8'), read('/proc/1/cgroup', 'utf8'));
+      return orphan;
+    }
+    await delay(25);
+  }
+  assert.fail('slot orphan did not start');
+}
+
+export async function qualifySlotControls(issue, provenance, plan, opened, credential, complete, read = readFileSync) {
   const authority_fence = provenance.originating_fence;
   const { resources, conversation_id } = opened;
   const { launch } = plan;
@@ -247,7 +282,12 @@ export async function qualifySlotControls(issue, provenance, plan, opened, crede
     rt_op_id: operation.prepare, credential, resources: plan.resources, conversation_id, launch,
   }, { resources, conversation_id });
   complete('slot-prepare-retains-identity');
+  const counter = () => read(writerCounter, 'utf8');
+  await waitForWriterProgress(counter);
+  const orphan = await waitForSlotOrphan(read);
   await control('stop_agent', { rt_op_id: operation.stop, slot }, { slot, live_processes: 0 });
+  assert.notEqual(liveProcess(orphan.pid, read)?.start, orphan.start, 'slot stop left its detached orphan');
+  await waitForWriterProgress(counter);
   await control('restart_agent', { rt_op_id: operation.restart, agent: {
     agent_id: slot, conversation_id, cwd: resources.worktree_path, home: resources.home, launch,
   } }, { reopened: { agent_id: slot, conversation_id } });
@@ -273,6 +313,10 @@ export const slotConversationShell = [
 async function slotProof(base, token, runtime, workspace, credential, complete) {
   const slot = 'ci-batch-agent';
   const worktree = { workspace: workspace.name, name: slot };
+  const shell = [
+    `test -e ${slotOrphan} || setsid -f /bin/sh -c 'echo "$$" > ${slotOrphan}; exec sleep 600' </dev/null >/dev/null 2>&1`,
+    slotConversationShell,
+  ].join('\n');
   const issue = async (path, request) => {
     const response = await requestHttp(base + path, request, token);
     assert.equal(response.status, 200);
@@ -282,7 +326,7 @@ async function slotProof(base, token, runtime, workspace, credential, complete) 
   const open = { authority_fence: 2, provenance: origin, request: {
     rt_op_id: operation.slotOpen, resources: { agent_id: slot, worktree,
       base: workspace.resolved_commit, files: [{ path: 'AGENTS.md', bytes: [...Buffer.from('profile')] }] },
-    launch: { program: '/bin/sh', args: ['-c', slotConversationShell] },
+    launch: { program: '/bin/sh', args: ['-c', shell] },
   } };
   const openPath = '/runtime/agents/open-complete';
   const saved = await issue(openPath, open);
@@ -399,6 +443,16 @@ export async function probe(onStage = () => {}) {
   complete('fenced-bootstrap-replay');
   const workspace = await workspaceProof(base, token, runtime);
   complete('workspace-replay-retains-files');
+  // Keep this independent writer alive across Stop, restart and purge.
+  const writer = [
+    'import os,time', 'pid=os.fork()', 'if pid: os._exit(0)', 'os.setsid()',
+    'pid=os.fork()', 'if pid: os._exit(0)', 'n=0',
+    'while True:', ' n+=1',
+    ' with open("/home/cma/ci-writer-next", "w") as f: f.write(str(n))',
+    ' os.replace("/home/cma/ci-writer-next", "/home/cma/ci-writer")',
+    ' time.sleep(0.02)',
+  ].join('\n');
+  execFileSync('/usr/bin/python3', ['-c', writer], { timeout: 5000, stdio: 'ignore' });
   const slot = await slotProof(base, token, runtime, workspace, credential, complete);
   await githubProxyProbe(credential, async (fixture) => {
     const generation = fixture.custody_generation;
@@ -416,16 +470,7 @@ export async function probe(onStage = () => {}) {
     return { t: 'credential', operation_id: fixture.operation_id, installed: true };
   });
   complete('github-api-proxy');
-  const writer = [
-    'import os,time', 'pid=os.fork()', 'if pid: os._exit(0)', 'os.setsid()',
-    'pid=os.fork()', 'if pid: os._exit(0)', 'n=0',
-    'while True:', ' n+=1',
-    ' with open("/home/cma/ci-writer-next", "w") as f: f.write(str(n))',
-    ' os.replace("/home/cma/ci-writer-next", "/home/cma/ci-writer")',
-    ' time.sleep(0.02)',
-  ].join('\n');
-  execFileSync('/usr/bin/python3', ['-c', writer], { timeout: 5000, stdio: 'ignore' });
-  const counter = () => readFileSync('/home/cma/ci-writer', 'utf8');
+  const counter = () => readFileSync(writerCounter, 'utf8');
   await waitForWriterProgress(counter);
   complete('daemon-writer-active');
   const agentHome = '/home/cma/.cma/agents/ci-agent/home';

@@ -91,9 +91,17 @@ export async function loadV2Agent(
         Number(completedFirstPage.through_cursor.split('.').at(-1))
     );
   };
+  // Metadata and the completed transcript are offered synchronously below.
+  // A later head or final history always requires its own publication proof.
+  let previewChecked =
+    onInputReady && reads.completedTranscript() ? prepared?.previewChecked : undefined;
   const publish = createProjectionPublication(
     hierarchy,
-    () => v2.authorize(signal),
+    async () => {
+      const checked = previewChecked?.(v2);
+      previewChecked = undefined;
+      if (!checked) await v2.authorize(signal);
+    },
     () => v2.journal.read(),
     signal,
     preparedHistoryComplete,

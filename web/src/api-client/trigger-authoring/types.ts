@@ -48,11 +48,18 @@ export const triggerInlineAgent = object({
   services: array(text),
 });
 export type TriggerInlineAgent = Output<typeof triggerInlineAgent>;
-export const triggerInlineTarget = object({
+const inlineTargetFields = object({
   image: optional(triggerImage),
+  machine_included: optional(boolean),
   agent: triggerInlineAgent,
   workspace: optional(triggerInlineWorkspace),
 });
+export function triggerInlineTarget(value: unknown): Output<typeof inlineTargetFields> {
+  const { machine_included, ...target } = inlineTargetFields(value);
+  if (machine_included && target.image !== undefined)
+    throw new ProtocolError('a shared desktop cannot use a pinned image');
+  return machine_included ? { ...target, machine_included } : target;
+}
 export type TriggerInlineTarget = Output<typeof triggerInlineTarget>;
 const triggerProfileReference = object({ id: text, revision: integer });
 const normalizeTriggerProfileReference = (value: unknown) => {

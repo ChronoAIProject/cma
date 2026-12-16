@@ -65,6 +65,14 @@ fn production_v2_refill_quarantines_a_changed_home_receipt_for_cleanup() {
 }
 
 #[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI"]
+fn damaged_predecessor_does_not_prevent_refill_in_its_lane() {
+    run_in_fixture_thread("wpv2-isolated-refill", || {
+        exercise_refill(Case::DamagedPredecessor)
+    });
+}
+
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI and the layer4-runtime test binary"]
 fn production_admission_refuses_an_expired_ready_proof_when_health_refuses() {
     run_in_fixture_thread("wpv2-prepared-refusal", || {
@@ -91,6 +99,7 @@ fn production_admission_refreshes_available_ready_while_another_is_leased() {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Case {
     RejectHome,
+    DamagedPredecessor,
     Refresh,
     RefreshBesideHeld,
     RefuseHealth,
@@ -156,6 +165,13 @@ async fn exercise_refill(case: Case) {
         },
     );
     let shard = [lane.shard_id()];
+    let damaged = doc! {
+        "_id":"prep-agent-damaged", "kind":"reservation", "state":"retiring",
+        "image":image, "warm_pool_v2_detached_authority":{},
+    };
+    if case == Case::DamagedPredecessor {
+        env.collection.insert_one(damaged.clone()).await.unwrap();
+    }
     let first = worker
         .reconcile_once(PreparedPassCause::Consumption, &shard, now)
         .await
@@ -201,6 +217,18 @@ async fn exercise_refill(case: Case) {
     }
     assert_eq!(first.refilled, 1);
     assert_eq!(first.aborted, 0);
+    if case == Case::DamagedPredecessor {
+        assert_eq!(env.majority_doc("prep-agent-damaged").await, damaged);
+        assert_eq!(
+            env.collection
+                .count_documents(doc! {"kind":"reservation","state":"preparing"})
+                .await
+                .unwrap(),
+            1
+        );
+        env.cleanup().await;
+        return;
+    }
     let inserted = env.only_doc().await;
     let original = payload_from_doc(&inserted);
     assert_eq!(original.state, WarmSandboxState::Preparing);
@@ -367,7 +395,7 @@ async fn exercise_refill(case: Case) {
             return;
         }
         Case::Refresh | Case::RefreshBesideHeld => {}
-        Case::RejectHome => unreachable!(),
+        Case::RejectHome | Case::DamagedPredecessor => unreachable!(),
     }
     let (reached, release) = env.am_a.proxy.arm_before_status();
     let admission = admit_existing_prepared(&store, &plan);
@@ -389,9 +417,12 @@ async fn exercise_refill(case: Case) {
     release.send(()).unwrap();
     let admitted = admission.await;
     assert_eq!(admitted.id, prepared.id);
-    assert_eq!(admitted.runtime, prepared.runtime);
-    assert_eq!(admitted.lifecycle.home, prepared.home);
     let committed = env.majority_doc(prepared.id.as_str()).await;
+    // Claim rebinds the same runtime at the committed transfer time.
+    let mut expected_runtime = prepared.runtime.clone().unwrap();
+    expected_runtime.bound_at = payload_from_doc(&committed).updated_at;
+    assert_eq!(admitted.runtime, Some(expected_runtime));
+    assert_eq!(admitted.lifecycle.home, prepared.home);
     if let Some((held, initial)) = held {
         assert_eq!(env.majority_doc(held.as_str()).await, initial);
     }
@@ -499,12 +530,15 @@ async fn consume_cleanup(
     let claim_path = format!("{PREFIX}/sandboxclaims/{claim_name}");
     let lease = database.collection::<Document>(POOL_CLAIM_LEASES);
     let lease_filter = doc! {"_id":claim_key};
-    {
+    let claim_uid = {
         let mut state = env.api.state.lock().unwrap();
-        assert!(state.rows.contains_key(&claim_path));
         assert!(state.rows.contains_key(VOLUME));
         state.enable_foreground_claim_cleanup = true;
-    }
+        state.rows[&claim_path]["metadata"]["uid"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
 
     let store = OutboxDebtStore::new(&database);
     let now = wait_for_cleanup_due(&database, debt.get_i64("next_attempt_at_ms").unwrap()).await;
@@ -516,7 +550,7 @@ async fn consume_cleanup(
         .into_iter()
         .find(|row| row.debt_key == debt.get_str("_id").unwrap())
         .unwrap();
-    let ClaimOutcome::Claimed(claim) = store
+    let ClaimOutcome::Claimed(mut claim) = store
         .claim_in(&row, "member-a", now, now + 30_000)
         .await
         .unwrap()
@@ -530,7 +564,7 @@ async fn consume_cleanup(
     let counted = lease.count_documents(lease_filter.clone()).await.unwrap();
     assert!(
         !effects
-            .execute_fixture_claim(&store, &row, &claim, now + 1)
+            .execute_fixture_claim(&store, &row, &mut claim, now + 1)
             .await
     );
     assert_eq!(
@@ -569,7 +603,7 @@ async fn consume_cleanup(
         .into_iter()
         .find(|row| row.debt_key == claim.debt_key)
         .unwrap();
-    let ClaimOutcome::Claimed(successor) = store
+    let ClaimOutcome::Claimed(mut successor) = store
         .claim_in(&retry, "member-b", retry_at, retry_at + 30_000)
         .await
         .unwrap()
@@ -579,7 +613,7 @@ async fn consume_cleanup(
     assert!(successor.revision > claim.revision);
     assert!(
         effects
-            .execute_fixture_claim(&store, &retry, &successor, retry_at + 1)
+            .execute_fixture_claim(&store, &retry, &mut successor, retry_at + 1)
             .await
     );
     assert_eq!(lease.count_documents(lease_filter).await.unwrap(), 0);
@@ -606,7 +640,7 @@ async fn consume_cleanup(
             .unwrap()
             .get_str("evidence_id")
             .unwrap(),
-        format!("k8s-claim-absent:{claim_name}")
+        format!("k8s-claim-absent:{claim_name}:uid:{claim_uid}")
     );
     let state = env.api.state.lock().unwrap();
     for path in [claim_path.as_str(), MEMBER, POD, VOLUME] {

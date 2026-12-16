@@ -9,6 +9,10 @@ export const operatorDispatch: Record<string, Dispatch> = {
   'POST /api/v1/profile-authoring/repositories/resolve': ({ client, body }) =>
     client.profileAuthoring.resolveRepository(body),
   'GET /api/v1/admin/settings': ({ client }) => client.admin.readSettings(),
+  'POST /api/v1/admin/settings/sandbox-quotas/lookup': ({ client, body }) =>
+    client.admin.readOwnerSandboxQuota((body as { owner_id: string }).owner_id),
+  'PUT /api/v1/admin/settings/sandbox-quotas': ({ client, body }) =>
+    client.admin.changeOwnerSandboxQuota(body),
   'GET /api/v1/admin/effective-config': ({ client }) =>
     client.admin.readEffectiveConfig('agent-manager'),
   'GET /api/v1/admin/settings/runtime-switches': ({ client }) => client.admin.readRuntimeSwitches(),
@@ -32,6 +36,7 @@ export const operatorDispatch: Record<string, Dispatch> = {
     client.admin.setSandboxAlwaysOn(param('id'), body),
   'POST /api/v1/admin/triggers/pause': ({ client }) => client.admin.pauseTriggers(),
   'POST /api/v1/admin/triggers/resume': ({ client }) => client.admin.resumeTriggers(),
+  'GET /api/v1/admin/sandboxes/overview': ({ client }) => client.admin.sandboxOverview(),
   'GET /api/v1/admin/sandboxes': ({ client, options }) => {
     const values = options as { always_on?: string };
     return client.admin.listSandboxes({
@@ -80,7 +85,10 @@ export const operatorDispatch: Record<string, Dispatch> = {
     client.admin.resizeWarmPool(param('id'), body),
   'POST /api/v1/admin/warm-pools/{id}/reconcile': ({ client, param, body }) =>
     client.admin.reconcileWarmPool(param('id'), body),
-  'GET /api/v1/admin/activity': ({ client, options }) => client.admin.listActivity(options),
+  'GET /api/v1/admin/activity': ({ client, options, query }) =>
+    query.get('view') === 'requests'
+      ? client.admin.listOwnerRequests(query.get('actor') ?? '', options)
+      : client.admin.listActivity(options),
   'GET /api/v1/admin/activity/actors': ({ client, query }) =>
     client.admin.searchActivityActors(query.get('q') ?? ''),
   'GET /auth/session': ({ client }) => client.auth.readSession(),

@@ -1,5 +1,6 @@
 use super::super::support::constructed;
 use super::super::{
+    restart::{confirmed_control_lease, wait_for_control_custody_loss},
     support::effects::{AgentOperationClaim, ScopedAgentControls},
     AgentWorker,
 };
@@ -99,6 +100,15 @@ impl AgentWorker {
         {
             return Err(ExecError::MismatchedProof);
         }
+        // The parent reads and runtime inspection share Stop's receiver lease.
+        let tracked = if lease.op_kind == MajorOpKind::StopAgent {
+            match self.track_control_lease(&agent, lease) {
+                Ok(claim) => claim,
+                Err(()) => return Ok(Outcome::StaleFence),
+            }
+        } else {
+            None
+        };
         let context = constructed(|| self.control_context(&agent, lease))
             .await
             .map_err(|failure| {
@@ -151,7 +161,12 @@ impl AgentWorker {
             .ok_or(ExecError::InvalidDeadline)?;
         // Stop and Delete still owe receiver finality after their initial
         // execution budget. Bound each reconciliation attempt by its custody.
-        let cutoff = lease.lease_until_ms;
+        let current = confirmed_control_lease(tracked.as_deref(), lease)?;
+        let cutoff = if tracked.is_some() && now_ms < lease.deadline_at_ms {
+            lease.deadline_at_ms
+        } else {
+            current.lease_until_ms
+        };
         let remaining_ms = u64::try_from(cutoff.saturating_sub(now_ms)).unwrap_or_default();
         if remaining_ms == 0 {
             return Ok(Outcome::AwaitingQuiescence);
@@ -185,14 +200,17 @@ impl AgentWorker {
                     },
                     provenance,
                 );
-                let reply = match tokio::time::timeout(
-                    timeout,
-                    self.dependencies
-                        .adapter
-                        .stop_agent(&context.runtime, &request),
-                )
-                .await
-                {
+                let clock = || mongodb::bson::DateTime::now().timestamp_millis();
+                let result = tokio::select! {
+                    biased;
+                    _ = wait_for_control_custody_loss(tracked.as_deref(), lease, &clock) => {
+                        return Ok(Outcome::AwaitingQuiescence);
+                    }
+                    reply = tokio::time::timeout(timeout, self.dependencies.adapter.stop_agent(&context.runtime, &request)) => reply,
+                };
+                let current = confirmed_control_lease(tracked.as_deref(), lease)?;
+                let lease = &current;
+                let reply = match result {
                     Ok(Ok(reply)) => reply,
                     Ok(Err(layer3_adapter::AdapterError::StaleFence { .. })) => {
                         return Ok(Outcome::StaleFence)
@@ -289,7 +307,9 @@ impl AgentWorker {
         if current.operation_fence() > lease.op_fence {
             return Ok(Outcome::StaleFence);
         }
-        if current.operation_lease() != Some(lease)
+        if current
+            .operation_lease()
+            .is_none_or(|live| !live.renews(lease))
             || !super::super::cleanup_retry::same_cleanup_claim(
                 agent,
                 &current,
@@ -300,6 +320,9 @@ impl AgentWorker {
             return Ok(Outcome::Superseded);
         }
         let agent = &current;
+        let Some(lease) = agent.operation_lease() else {
+            return Ok(Outcome::Superseded);
+        };
 
         let failure = super::super::support::cleanup_failure(error);
         let base_delay = if failure.is_runtime_hold() {

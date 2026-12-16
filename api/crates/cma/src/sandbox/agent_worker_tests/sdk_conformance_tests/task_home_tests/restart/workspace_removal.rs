@@ -76,8 +76,12 @@ async fn owner_stop_publication_requires_exact_live_custody() {
     let successor = renewed
         .take_over("next-member".into(), now_ms + 62_000)
         .unwrap();
-    let mut expired = lease.clone();
-    expired.deadline_at_ms = now_ms - 1;
+    // Cleanup still owes receiver finality after the execution deadline.
+    // Expiry of the current worker's lease must block that publication.
+    let mut cleanup = lease.clone();
+    cleanup.deadline_at_ms = now_ms - 1;
+    let mut expired = cleanup.clone();
+    expired.lease_until_ms = now_ms - 1;
     let takeover_fence = i64::try_from(successor.originating_fence()).unwrap();
     let agents = database.collection::<Document>("agents");
     let key = doc! {"_id": current.id.as_str()};
@@ -96,6 +100,7 @@ async fn owner_stop_publication_requires_exact_live_custody() {
     .map(|alteration| (&lease, &lease, alteration, TransitionOutcome::Superseded));
     let remaining = [
         (&expired, &expired, doc! {}, TransitionOutcome::Superseded),
+        (&cleanup, &cleanup, doc! {}, TransitionOutcome::Applied),
         (
             &successor,
             &successor,

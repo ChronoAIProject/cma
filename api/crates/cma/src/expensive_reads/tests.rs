@@ -14,15 +14,12 @@ const HISTORY: &str = "/api/v1/agents/{id}/history";
 const URL: &str = "/api/v1/agents/a/history";
 
 fn budget(slots: usize, bytes: usize) -> Arc<ReadBudget> {
-    Arc::new(ReadBudget {
-        policy: None,
-        observations: Arc::new(Semaphore::new(2)),
-        reports: Arc::new(Semaphore::new(2)),
-        retain_frames: false,
-        slots: Arc::new(Semaphore::new(slots)),
-        response_bytes: bytes,
-        timeout: Duration::from_secs(2),
-    })
+    let mut budget = ReadBudget::new(false);
+    let settings = Arc::get_mut(&mut budget).unwrap();
+    settings.slots = Arc::new(Semaphore::new(slots));
+    settings.response_bytes = bytes;
+    settings.timeout = Duration::from_secs(2);
+    budget
 }
 
 fn protected(router: Router, budget: Arc<ReadBudget>) -> Router {
@@ -43,7 +40,7 @@ async fn request(router: &Router, method: Method, url: &str) -> Response {
         .unwrap()
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn burst_refuses_before_work_and_buffers_keep_their_slots() {
     let budget = ReadBudget::new(false);
     let calls = Arc::new(AtomicUsize::new(0));
@@ -112,7 +109,7 @@ async fn burst_refuses_before_work_and_buffers_keep_their_slots() {
     assert_eq!(budget.slots.available_permits(), CONCURRENT_READS);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn actual_route_matching_covers_get_and_head_with_encoded_ids() {
     for (template, url) in [
         (HISTORY, "/api/v1/agents/%61/history"),
@@ -163,6 +160,14 @@ async fn actual_route_matching_covers_get_and_head_with_encoded_ids() {
         let budget = budget(1, 32);
         let slots = if template.ends_with("/usage") || template.ends_with("/resources") {
             &budget.observations
+        } else if template.ends_with("/transcript") || template.ends_with("/events") {
+            &budget.conversations
+        } else if template.ends_with("/tree")
+            || template.ends_with("/artifacts")
+            || template.ends_with("/{artifact_id}")
+            || (template.starts_with("/api/v1/documents") && !template.ends_with("/source"))
+        {
+            &budget.metadata
         } else {
             &budget.slots
         };
@@ -375,3 +380,105 @@ mod lanes;
 
 #[path = "descriptor_tests.rs"]
 mod descriptor;
+
+#[path = "interactive_tests.rs"]
+mod interactive;
+
+#[tokio::test(start_paused = true)]
+async fn bulk_polls_wait_for_retained_frames_with_bounded_overflow_and_cancellation() {
+    let mut budget = ReadBudget::new(true);
+    Arc::get_mut(&mut budget).unwrap().bulk_waiters = Semaphore::new(2);
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let router = protected(
+        Router::new()
+            .route(
+                "/api/v1/agents/{id}/files/content",
+                get(|| async { "file" }),
+            )
+            .route(
+                HISTORY,
+                get(move || {
+                    observed.fetch_add(1, Ordering::SeqCst);
+                    async { StatusCode::FORBIDDEN }
+                }),
+            ),
+        budget.clone(),
+    );
+    let mut frames = Vec::new();
+    for _ in 0..2 {
+        let file = request(&router, Method::GET, "/api/v1/agents/a/files/content").await;
+        frames.push(to_bytes(file.into_body(), 4).await.unwrap());
+    }
+    let poll = || Box::pin(request(&router, Method::GET, URL));
+    let before_timeout = tokio::time::Instant::now();
+    let timed_out = poll().await;
+    assert_eq!(timed_out.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(before_timeout.elapsed(), Duration::from_secs(2));
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    let mut first = poll();
+    let mut cancelled = poll();
+    assert!(
+        futures_util::poll!(&mut first).is_pending(),
+        "history read must wait for a bulk permit"
+    );
+    assert!(futures_util::poll!(&mut cancelled).is_pending());
+    let now = tokio::time::Instant::now();
+    let overflow = poll().await;
+    assert_eq!(overflow.status(), StatusCode::TOO_MANY_REQUESTS);
+    assert_eq!(overflow.headers()[header::RETRY_AFTER], "1");
+    assert_eq!(tokio::time::Instant::now(), now);
+    drop(cancelled);
+    let mut replacement = poll();
+    assert!(futures_util::poll!(&mut replacement).is_pending());
+    tokio::time::advance(Duration::from_millis(1100)).await;
+    assert_eq!(calls.load(Ordering::SeqCst), 0);
+    drop(frames.pop());
+    assert_eq!(first.await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(replacement.await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    drop(frames);
+    assert_eq!(budget.slots.available_permits(), CONCURRENT_READS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn overlapping_bulk_handlers_release_capacity_to_history_within_its_deadline() {
+    let release = Arc::new(tokio::sync::Notify::new());
+    let router = protected(
+        Router::new()
+            .route(
+                "/api/v1/agents/{id}/files/content",
+                get({
+                    let release = release.clone();
+                    move || {
+                        let release = release.clone();
+                        async move {
+                            release.notified().await;
+                            "file"
+                        }
+                    }
+                }),
+            )
+            .route(HISTORY, get(|| async { "page" })),
+        ReadBudget::new(true),
+    );
+    let file = || {
+        Box::pin(request(
+            &router,
+            Method::GET,
+            "/api/v1/agents/a/files/content",
+        ))
+    };
+    let (mut first, mut second) = (file(), file());
+    assert!(futures_util::poll!(&mut first).is_pending());
+    assert!(futures_util::poll!(&mut second).is_pending());
+    let mut history = Box::pin(request(&router, Method::GET, URL));
+    assert!(futures_util::poll!(&mut history).is_pending());
+    tokio::time::advance(Duration::from_millis(1100)).await;
+    release.notify_waiters();
+    drop(first.await);
+    drop(second.await);
+    let response = history.await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(to_bytes(response.into_body(), 4).await.unwrap(), "page");
+}

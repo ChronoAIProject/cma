@@ -224,7 +224,7 @@ async fn run_transaction(
         } else {
             opening.await
         };
-        let mut session = match opened {
+        let session = match opened {
             Ok(session) => session,
             Err(error) if positively_aborted(&error) => {
                 last_transient = Some(error);
@@ -232,6 +232,7 @@ async fn run_transaction(
             }
             Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
         };
+        let mut session = crate::store::transaction_terminal::GuardedSession::from(session);
         let guarding = permit.map(|permit| AdmittedTransaction::new(permit, &session));
         let mut commit_receipt = None;
         let transaction = with_member_permit(guarding, async {

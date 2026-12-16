@@ -9,7 +9,7 @@ fn agent_projection_is_independent_strict_and_default_off() {
         })
         .unwrap();
         assert_eq!(flags.sandbox_agent_projection, expected);
-        assert!(!flags.access_snapshot_session);
+        assert!(flags.access_snapshot_session);
         assert!(!flags.concurrent_sandbox_detail_enrichment);
         assert!(!flags.sandbox_snapshot_reads);
         assert!(!flags.sandbox_batched_reads);

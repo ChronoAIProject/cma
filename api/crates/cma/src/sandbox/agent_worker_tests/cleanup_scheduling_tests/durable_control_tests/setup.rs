@@ -142,6 +142,7 @@ impl Fixture {
             .iter()
             .position(|c| c.instance_id == selected)
             .unwrap();
+        h.registry.install_ownership(coordinators[owner].clone());
         let startup_store = Arc::new(
             store
                 .as_ref()
@@ -203,7 +204,9 @@ impl Fixture {
             let live = if i == owner {
                 h.registry.clone()
             } else {
-                Arc::new(LiveAgentRegistry::default())
+                let registry = Arc::new(LiveAgentRegistry::default());
+                registry.install_ownership(coordinator.clone());
+                registry
             };
             let registry = Arc::new(Registry {
                 cancel_authority: authority.clone(),

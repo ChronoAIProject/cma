@@ -8,7 +8,8 @@ export function registerDesktopWorkspaceTabsCase() {
     baseURL,
   }) => {
     const fixture = new LocalAgentV2();
-    fixture.boundary.agent = { ...fixture.boundary.agent, desktop: true };
+    const taskTitle = 'Review the desktop workspace';
+    fixture.boundary.agent = { ...fixture.boundary.agent, desktop: true, owner_title: taskTitle };
     try {
       await page.setViewportSize({ width: 1180, height: 900 });
       await fixture.route(page, baseURL!);
@@ -59,11 +60,12 @@ export function registerDesktopWorkspaceTabsCase() {
       await expect(sidebar).toHaveClass(/sidebar--collapsed/);
       const conversation = page.locator('.agent-surface');
       expect((await conversation.boundingBox())!.width).toBeGreaterThanOrEqual(420);
-      const heading = page.locator('.agent-toolbar__heading');
+      const heading = conversation.getByRole('heading', { name: taskTitle, level: 1 });
+      await expect(heading).toBeVisible();
       const title = heading.locator('.agent-toolbar__title');
       await expect(title).toBeVisible();
       await page.evaluate(() => document.fonts.ready);
-      expect((await heading.boundingBox())!.width).toBeGreaterThanOrEqual(94);
+      expect((await heading.boundingBox())!.width).toBeGreaterThanOrEqual(96);
       expect(
         await title.evaluate(
           (label) =>

@@ -20,6 +20,7 @@ pub(in crate::responses::v2) struct OutputQuery {
 pub(in crate::responses::v2) async fn output_page(
     State(state): State<ResponsesV2State>,
     auth: Auth,
+    opening: Opening,
     Path(id): Path<String>,
     query: Result<Query<OutputQuery>, axum::extract::rejection::QueryRejection>,
 ) -> Response {
@@ -34,6 +35,7 @@ pub(in crate::responses::v2) async fn output_page(
         &state,
         &auth,
         &AgentResponseId(id.clone()),
+        opening.as_deref(),
         None,
         ReadPolicy::Concealed,
     )

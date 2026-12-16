@@ -11,7 +11,7 @@ use layer3_adapter::wire::v4::{MutationProvenance, RuntimeIdentity, StopAgentPay
 use layer3_adapter::wire::FencedRequest;
 use layer3_adapter::{AdapterError, AgentSlot};
 
-use super::{support::AgentContext, AgentWorker};
+use super::{restart::confirmed_control_lease, support::AgentContext, AgentWorker};
 use crate::sandbox::agent_process_proof::DurableAgentControlReceipt;
 use crate::sandbox::worker::fenced_timeout::{
     Outcome, RollbackCause, RESTART_AGENT_ROLLBACK_HEADROOM_MS,
@@ -82,7 +82,7 @@ impl AgentWorker {
         existing: Option<(&AgentContext, &AgentRestartSource)>,
         needs_reservation: bool,
     ) -> Result<Outcome, SandboxStoreError> {
-        let _tracked = match self.track_restart_lease(agent, lease) {
+        let tracked = match self.track_control_lease(agent, lease) {
             Ok(tracked) => tracked,
             Err(()) => return Ok(Outcome::StaleFence),
         };
@@ -117,8 +117,9 @@ impl AgentWorker {
             return Ok(Outcome::Superseded);
         }
         if needs_reservation {
+            let current = confirmed_control_lease(tracked.as_deref(), lease)?;
             match store
-                .reserve_scoped_restart_rollback(agent, lease, None)
+                .reserve_scoped_restart_rollback(agent, &current, None)
                 .await?
             {
                 TransitionOutcome::Applied => {}
@@ -150,8 +151,9 @@ impl AgentWorker {
             .ok()
             .and_then(|elapsed| i64::try_from(elapsed.as_millis()).ok())
             .ok_or(SandboxStoreError::Conflict)?;
+        let current = confirmed_control_lease(tracked.as_deref(), lease)?;
         let remaining =
-            u64::try_from(lease.lease_until_ms.saturating_sub(now_ms)).unwrap_or_default();
+            u64::try_from(current.lease_until_ms.saturating_sub(now_ms)).unwrap_or_default();
         if remaining == 0 {
             return Ok(Outcome::AwaitingQuiescence);
         }
@@ -189,10 +191,11 @@ impl AgentWorker {
         };
         let acknowledgement = DurableAgentControlReceipt::stop(&request, reply)
             .map_err(|_| SandboxStoreError::Unavailable("agent_runtime_rejected".into()))?;
+        let current = confirmed_control_lease(tracked.as_deref(), lease)?;
         let result = store
             .finish_scoped_restart_rollback(
                 agent,
-                lease,
+                &current,
                 &acknowledgement,
                 &layer2_core::now_rfc3339(),
             )

@@ -4,7 +4,7 @@ use crate::sandbox::worker::fenced_timeout::{
 };
 use crate::telemetry::work::lifecycle::{Transaction, TransactionOutcome, TransactionPhase};
 use cma_am_mongo_primitives::guarded::{
-    check_fence, preempt_with_fence, FenceCheck, PreemptionOutcome,
+    check_fence, preempt_with_known_fence, FenceCheck, PreemptionOutcome,
 };
 use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use mongodb::bson::{self, Document};
@@ -400,19 +400,6 @@ impl MongoSandboxPhases<'_> {
                 return Ok(Confirmed::Superseded);
             }
         }
-        match check_fence(
-            collection,
-            session,
-            previous.resource_id(),
-            previous.lease.op_fence,
-        )
-        .await
-        .map_err(guard_error)?
-        {
-            FenceCheck::StaleFence => return Ok(Confirmed::StaleFence),
-            FenceCheck::Superseded => return Ok(Confirmed::Superseded),
-            FenceCheck::Current => {}
-        }
         let mut filter = self
             .filters(previous, previous.lease.phase, false)
             .map_err(ApplyError::Domain)?;
@@ -442,7 +429,20 @@ impl MongoSandboxPhases<'_> {
             .await
             .map_err(ApplyError::Driver)?
         else {
-            return Ok(Confirmed::Superseded);
+            return Ok(
+                match check_fence(
+                    collection,
+                    session,
+                    previous.resource_id(),
+                    previous.lease.op_fence,
+                )
+                .await
+                .map_err(guard_error)?
+                {
+                    FenceCheck::StaleFence => Confirmed::StaleFence,
+                    FenceCheck::Superseded | FenceCheck::Current => Confirmed::Superseded,
+                },
+            );
         };
         let mut successor = previous.clone();
         successor.lease = if member == previous.lease.owner_member {
@@ -472,10 +472,12 @@ impl MongoSandboxPhases<'_> {
                     .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?,
             )
         };
-        match preempt_with_fence(
+        // The phase filter just read this exact fence in the same snapshot.
+        match preempt_with_known_fence(
             collection,
             session,
             previous.resource_id(),
+            Some(previous.lease.op_fence),
             lease,
             doc! { "$set": {
                 "owner_epoch": owner_epoch,

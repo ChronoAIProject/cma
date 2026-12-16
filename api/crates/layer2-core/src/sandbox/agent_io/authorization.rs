@@ -118,6 +118,12 @@ pub enum CommandAuthorizationError {
     Unavailable,
 }
 
+/// Only one of these actions can be taken in a single worker attempt.
+pub enum QueuedCommandAuthorization {
+    Execute(CommandExecutionAuthorization),
+    Revive(std::sync::Arc<super::CommandRevivalAuthorization>),
+}
+
 /// Revalidate the actual retained credential/grant before a deferred effect.
 /// Implementations must verify the principal and current provider capabilities;
 /// copying an envelope's owner into a Caller is not authorization.
@@ -142,6 +148,16 @@ pub trait AgentCommandAuthorizer: Send + Sync {
         Ok(access
             .authorize_personal_command_execution(&caller, envelope)
             .await?)
+    }
+
+    async fn authorize_queued_command(
+        &self,
+        access: &ResourceAccessService,
+        command: &AdmittedAgentCommand,
+    ) -> Result<QueuedCommandAuthorization, ResourceCommandAuthorizationError> {
+        self.authorize_resource_command(access, &command.receipt.envelope)
+            .await
+            .map(QueuedCommandAuthorization::Execute)
     }
 
     async fn authorize_command_revival(

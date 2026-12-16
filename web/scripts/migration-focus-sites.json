@@ -25,8 +25,8 @@
     "metric": "focus",
     "anchor": "focusTarget ( inputRef . current , { preventScroll : true } )",
     "owner": "caller",
-    "reason": "Editing a suggestion gives focus to the editor input. A restored editable suggestion returns focus to the editor input. A new suggestion selection retains focus on the editor input.",
-    "count": 3
+    "reason": "Editing or restoring a suggestion and undoing a replacement return focus to the editor input.",
+    "count": 2
   },
   {
     "path": "agent/DeliverablePreview.tsx",
@@ -158,9 +158,9 @@
   {
     "path": "operator/Operations.tsx",
     "metric": "focus",
-    "anchor": "focusElement ( tabButtons . current . get ( selectedView . id ) )",
+    "anchor": "focusElement ( tabButtons . current . get ( selectedView . id ) ?? heading . current )",
     "owner": "caller",
-    "reason": "Operations chooses the selected view button after reconfiguration."
+    "reason": "Operations restores focus to the selected tab or the page heading when that tab is absent."
   },
   {
     "path": "preparation/PreparationView.tsx",
@@ -340,26 +340,32 @@
     "reason": "Closing Sandbox details restores focus and scrolls the row button into view."
   },
   {
-    "path": "usage/metrics/MetricsDashboard.tsx",
+    "path": "usage/metrics/MetricFilters.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( refreshButtonRef . current , { preventScroll : true } )",
+    "anchor": "focusTarget ( agentField . current , { preventScroll : true } )",
     "owner": "caller",
-    "reason": "The dashboard restores the refresh control after a completed refresh. The dashboard restores the refresh control when switching status panels.",
-    "count": 2
+    "reason": "The Agent filter group holds focus while the report updates its choices."
+  },
+  {
+    "path": "usage/metrics/MetricFilters.tsx",
+    "metric": "focus",
+    "anchor": "focusTarget ( disclosure , { preventScroll : true } )",
+    "owner": "caller",
+    "reason": "The Agent filter returns focus to its picker when the report is ready."
   },
   {
     "path": "usage/metrics/MetricsDashboard.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( signInLinkRef . current , { preventScroll : true } )",
+    "anchor": "focusTarget ( filtersRef . current , { preventScroll : true } )",
     "owner": "caller",
-    "reason": "The dashboard chooses the sign-in link when refresh detects missing authorization."
+    "reason": "Selecting a Sandbox owner returns focus to the updated report filters."
   },
   {
     "path": "usage/metrics/MetricsDashboard.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( retryButton , { preventScroll : true } )",
+    "anchor": "focusTarget ( target , { preventScroll : true } )",
     "owner": "caller",
-    "reason": "The dashboard chooses the Retry control after an unsuccessful refresh."
+    "reason": "After refresh the dashboard restores the appropriate refresh, retry or sign-in control."
   },
   {
     "path": "usage/metrics/ReportSelector.tsx",

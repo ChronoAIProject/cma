@@ -118,9 +118,9 @@ pub(super) async fn resolve(auth: &AuthState, headers: &HeaderMap) -> Result<Cus
         _ => return Err(Refusal::CookieAmbiguous.into()),
     }
     let login_id = SecretDigest::identify(AUTH_COOKIE_DOMAIN, values[0]);
-    let login = auth
+    let (login, state) = auth
         .store
-        .browser_login(&login_id)
+        .browser_session(&login_id)
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .ok_or(Refusal::LoginUnknown)?;
@@ -128,12 +128,7 @@ pub(super) async fn resolve(auth: &AuthState, headers: &HeaderMap) -> Result<Cus
         return Err(Refusal::LoginExpired.into());
     }
     require_available(auth, &login.subject).await?;
-    let mut state = auth
-        .store
-        .subject(&login.subject)
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .ok_or(Refusal::SubjectUnknown)?;
+    let mut state = state.ok_or(Refusal::SubjectUnknown)?;
     refresh::refresh_if_needed(auth, &mut state)
         .await
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?;

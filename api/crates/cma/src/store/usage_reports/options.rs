@@ -1,3 +1,4 @@
+use super::super::{directory::USERS, sandbox_usage::STATES};
 use super::*;
 use futures_util::TryStreamExt;
 use layer2_core::sandbox_metrics::{
@@ -36,7 +37,7 @@ impl ReportingStore {
             })
             .transpose()?;
         let _timer = self.time_read("filter_options")?;
-        let (collection, pipeline) = option_pipeline(&query, after, limit);
+        let (collection, pipeline) = option_pipeline(&query, after, limit, owner_context);
         // Discovery does not submit, poll, or require a report, and does not use
         // report admission. Only a bounded public projection leaves the store.
         // Driver errors can contain query text; never log them or display names.
@@ -107,39 +108,22 @@ fn option_pipeline(
     query: &OptionQuery,
     after: Option<&str>,
     limit: u16,
+    owner_context: OwnerContextAccess,
 ) -> (&'static str, Vec<Document>) {
     let mut pipeline = Vec::new();
     let collection = if query.kind == OptionKind::Runtime {
         "sandboxes"
     } else {
-        super::super::sandbox_usage::STATES
+        STATES
     };
     match query.kind {
         OptionKind::Owner => {
-            // Use the existing owner index before grouping; include retained owners
-            // without directory records as well as users with display names.
-            let mut filter = Document::new();
-            if let Some(value) = &query.selected {
-                filter.insert("owner", value);
-            } else if let Some(after) = after {
-                filter.insert("owner", doc! {"$gt":after});
-            }
-            pipeline.extend([
-                doc! {"$match":filter},
-                doc! {"$group":{"_id":"$owner"}},
-                doc! {"$lookup":{"from":"users","localField":"_id","foreignField":"_id","as":"identity"}},
-                doc! {"$project":{"name":{"$arrayElemAt":["$identity.display_name",0]},"first_seen_at":{"$arrayElemAt":["$identity.first_seen_at",0]}}},
-            ]);
+            return owner_pipeline(query, after, i64::from(limit) + 1, owner_context);
         }
         OptionKind::Sandbox => {
-            let mut filter = Document::new();
+            let mut filter = option_range("_id", query, after);
             if let Some(owner) = &query.owner {
                 filter.insert("owner", owner);
-            }
-            if let Some(value) = &query.selected {
-                filter.insert("_id", value);
-            } else if let Some(after) = after {
-                filter.insert("_id", doc! {"$gt":after});
             }
             pipeline.extend([
                 doc! {"$match":filter},
@@ -153,35 +137,97 @@ fn option_pipeline(
                 doc! {"$group":{"_id":"$version"}},
                 doc! {"$set":{"name":"$_id"}},
             ]);
-            if let Some(value) = &query.selected {
-                pipeline.push(doc! {"$match":{"_id":value}});
-            } else if let Some(after) = after {
-                pipeline.push(doc! {"$match":{"_id":{"$gt":after}}});
+            if query.selected.is_some() || after.is_some() {
+                pipeline.push(doc! {"$match":option_range("_id", query, after)});
             }
         }
     }
     if !query.search.trim().is_empty() {
-        let escaped: String = query
-            .search
-            .trim()
-            .chars()
-            .flat_map(|c| {
-                if ".+*?()|[]{}^$\\".contains(c) {
-                    vec!['\\', c]
-                } else {
-                    vec![c]
-                }
-            })
-            .collect();
-        pipeline.push(doc! {"$match":{"name":{"$regex":escaped,"$options":"i"}}});
+        pipeline.push(doc! {"$match":{"name":name_search(&query.search)}});
     }
     pipeline.extend([doc! {"$sort":{"_id":1}}, doc! {"$limit":i64::from(limit)+1}]);
     if query.kind == OptionKind::Sandbox {
         // Join owner display context only after reducing to the bounded page.
         pipeline.extend([
-            doc! {"$lookup":{"from":"users","localField":"owner","foreignField":"_id","as":"identity"}},
+            doc! {"$lookup":{"from":USERS,"localField":"owner","foreignField":"_id","as":"identity"}},
             doc! {"$project":{"name":1,"owner":1,"created_at":1,"owner_name":{"$arrayElemAt":["$identity.display_name",0]}}},
         ]);
     }
     (collection, pipeline)
+}
+
+fn option_range(field: &str, query: &OptionQuery, after: Option<&str>) -> Document {
+    let mut filter = Document::new();
+    if let Some(value) = &query.selected {
+        filter.insert(field, value);
+    } else if let Some(after) = after {
+        filter.insert(field, doc! {"$gt":after});
+    }
+    filter
+}
+
+fn name_search(search: &str) -> Document {
+    let mut escaped = String::with_capacity(search.len());
+    for c in search.trim().chars() {
+        if ".+*?()|[]{}^$\\".contains(c) {
+            escaped.push('\\');
+        }
+        escaped.push(c);
+    }
+    doc! {"$regex":escaped,"$options":"i"}
+}
+
+fn owner_pipeline(
+    query: &OptionQuery,
+    after: Option<&str>,
+    page_size: i64,
+    access: OwnerContextAccess,
+) -> (&'static str, Vec<Document>) {
+    let directory = matches!(access, OwnerContextAccess::DirectoryRead);
+    let search = !query.search.trim().is_empty();
+    let mut users = option_range("_id", query, after);
+    if search {
+        users.insert("display_name", name_search(&query.search));
+    }
+    let mut pipeline = vec![doc! {"$match":users}, doc! {"$sort":{"_id":1}}];
+    if search && !directory {
+        // A matching name alone cannot make a directory member visible.
+        pipeline.extend([
+            doc! {"$lookup":{"from":STATES,"localField":"_id","foreignField":"owner",
+            "pipeline":[{"$limit":1},{"$project":{"_id":1}}],"as":"owned"}},
+            doc! {"$match":{"owned.0":{"$exists":true}}},
+        ]);
+    }
+    pipeline.extend([
+        doc! {"$limit":page_size},
+        doc! {"$project":{"name":"$display_name","first_seen_at":1}},
+    ]);
+    // All searchable names come from the directory, even for retained owners.
+    if search {
+        return (USERS, pipeline);
+    }
+
+    let mut owners = vec![
+        doc! {"$match":option_range("owner", query, after)},
+        doc! {"$group":{"_id":"$owner"}},
+        doc! {"$sort":{"_id":1}},
+        doc! {"$limit":page_size},
+    ];
+    if !directory {
+        owners.extend([
+            doc! {"$lookup":{"from":USERS,"localField":"_id","foreignField":"_id","as":"identity"}},
+            doc! {"$project":{"name":{"$arrayElemAt":["$identity.display_name",0]},"first_seen_at":{"$arrayElemAt":["$identity.first_seen_at",0]}}},
+        ]);
+        return (STATES, owners);
+    }
+
+    // Both sources use the same exclusive ID bound. The first page of distinct
+    // IDs from each covers the merged page, including its lookahead row.
+    pipeline.extend([
+        doc! {"$unionWith":{"coll":STATES,"pipeline":owners}},
+        doc! {"$group":{"_id":"$_id","name":{"$max":"$name"},"first_seen_at":{"$max":"$first_seen_at"}}},
+        doc! {"$sort":{"_id":1}},
+        doc! {"$limit":page_size},
+    ]);
+    (USERS, pipeline)
 }

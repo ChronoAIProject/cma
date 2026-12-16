@@ -46,13 +46,15 @@ pub struct SessionEntry {
     pub models_cache: Vec<ModelInfo>,
 }
 
+type CodexStartup = tokio::task::JoinHandle<Result<Arc<CodexProc>, RpcError>>;
+
 pub struct BridgeState {
     pub client: RpcPeer,
     pub initialized: AtomicBool,
     pub client_session_failure: AtomicBool,
     pub codex: AsyncMutex<Option<Arc<CodexProc>>>,
     pub codex_factory: AsyncMutex<Option<CodexFactory>>,
-    pub eager_codex: StdMutex<Option<tokio::task::JoinHandle<Result<Arc<CodexProc>, RpcError>>>>,
+    pub eager_codex: StdMutex<Option<CodexStartup>>,
     init_state: watch::Sender<InitState>,
     pub codex_alive: AtomicBool,
     pub sessions: StdMutex<HashMap<String, SessionEntry>>,

@@ -40,11 +40,12 @@ pub(crate) async fn session_guard(
     if post && !csrf::origin_matches(request.headers(), console.public_url()) {
         return csrf::reject("origin");
     }
-    let _permit = match console.sessions().try_request() {
+    let sid = cookies::get(request.headers(), cookies::SESSION);
+    let _permit = match console.sessions().request_permit(sid).await {
         Ok(permit) => permit,
         Err(_) => return super::pages::unavailable(),
     };
-    let session = match cookies::get(request.headers(), cookies::SESSION) {
+    let session = match sid {
         Some(sid) => match console.sessions().find_session(sid).await {
             Ok(session) => session,
             Err(_) => {

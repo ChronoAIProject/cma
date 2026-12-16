@@ -55,6 +55,19 @@ impl RetainedConnectionFixture {
         ready
     }
 
+    // A restarted manager needs to recover the persisted runtime attachment
+    // without a live local route.
+    pub(super) async fn ready_without_local_route(&self, key: &str) -> Agent {
+        let ready = self.ready(key).await;
+        let target = Harness::target(&ready);
+        let harness = &self.scope.harness;
+        assert!(harness.registry.target_is_attached(&target));
+        let owner = self.scope.coordinator.local(&ready.id).await.unwrap();
+        harness.registry.detach_owner(&owner.token);
+        assert!(harness.registry.resolve(&target).is_none());
+        ready
+    }
+
     pub(super) async fn settled_fence(&self, id: &AgentId) -> u64 {
         settled_agent_fence(&self.scope, id).await
     }
@@ -212,7 +225,7 @@ async fn durable_eof_schedules_and_republishes_the_same_conversation() {
     let harness = &fixture.scope.harness;
     let ready = fixture.ready("eof-recovery").await;
     let target = Harness::target(&ready);
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert_eq!(fixture.reconcile().await.unwrap(), 0);
     let attachment = harness.registry.published_attachment(&target).unwrap();
     let lost = attachment.identity();
     let original = fixture.settled_fence(&ready.id).await;
@@ -306,7 +319,7 @@ async fn restart_reconciles_ready_working_and_waiting_approval_agents() {
     ] {
         let fixture = RetainedConnectionFixture::new().await;
         let harness = &fixture.scope.harness;
-        let mut agent = fixture.ready(status.as_str()).await;
+        let mut agent = fixture.ready_without_local_route(status.as_str()).await;
         let target = Harness::target(&agent);
         assert!(harness.registry.resolve(&target).is_none());
         let original = fixture.settled_fence(&agent.id).await;

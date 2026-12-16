@@ -16,6 +16,51 @@ async fn initial_token(observer: &MongoAgentObservation, agent: &Agent) -> Agent
         .clone()
 }
 
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn observation_reconnect_follows_native_owner_while_previous_reader_is_live() {
+    for periodic in [false, true] {
+        let (db, old, agent) = setup().await;
+        let previous = initial_token(&old, &agent).await;
+        // Adding this member changes the preferred placement for the fixture's parent.
+        let peer = register_observer(&db, "observer-peer").await;
+        let native = peer.acquire(&agent.id).await.unwrap().unwrap();
+        let successor = MongoAgentObservation::open(old.source.clone(), peer)
+            .await
+            .unwrap();
+        let tokens = std::slice::from_ref(&previous);
+        if periodic {
+            old.leases
+                .update_one(
+                    lease::filter(&previous).unwrap(),
+                    doc! {"$set": {"next_refresh_at": mongodb::bson::DateTime::from_millis(0)}},
+                )
+                .await
+                .unwrap();
+            let refreshed = old.refresh(tokens).await.unwrap();
+            assert!(refreshed[0].snapshot.is_none());
+            assert!(refreshed[0].until <= Instant::now());
+        } else {
+            assert!(old.fresh(tokens).await.unwrap()[0].is_err());
+        }
+        assert!(old.ready());
+        assert!(old
+            .peer_destination(&agent.id, &agent.created_at)
+            .await
+            .is_err());
+        next_destination(&old, &successor, &agent, &previous).await;
+        let owner = old
+            .coordinator
+            .store
+            .owner(&agent.id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(owner.token, native.token);
+        db.drop().await.unwrap();
+    }
+}
+
 async fn pin_lease(observer: &MongoAgentObservation, agent: &Agent) -> mongodb::ClientSession {
     let mut session = observer.source.client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
@@ -199,6 +244,9 @@ async fn observation_reselection_preserves_a_committed_refresh_then_fences_the_o
         .refresh(std::slice::from_ref(&token))
         .await
         .unwrap();
+    assert_eq!(old_refresh.len(), 1);
+    assert_eq!(old_refresh[0].token, token);
+    assert!(old_refresh[0].until <= Instant::now());
     assert!(old_refresh[0].snapshot.is_none());
     assert_eq!(
         observer

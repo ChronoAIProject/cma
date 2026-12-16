@@ -235,21 +235,13 @@ impl MongoNativeStartup {
         };
         let authority = store.inner.sandbox_runtime_authority(&page).await.unwrap();
         assert_eq!((inventory.len(), authority.items.len()), (9, 9));
-        let authority = authority
-            .items
-            .into_iter()
-            .map(|row| (row.id.clone(), row))
-            .collect();
         let reconciler = SandboxReconciler::new(
             store.clone(),
             adapter,
             Arc::new(harness.policy.clone()),
             "test".into(),
         );
-        assert_eq!(
-            reconciler.startup_binding_schedule(&authority, &inventory, true),
-            (8, "none")
-        );
+        assert_eq!(reconciler.binding_concurrency(authority.items.iter()), 8);
         {
             let mut api = native.api.state.lock().unwrap();
             api.calls.clear();
@@ -286,7 +278,7 @@ impl MongoNativeStartup {
     }
 
     async fn initialize_startup(&self) -> Result<(), SandboxStoreError> {
-        let init = self.reconciler.initialize_before_workers(self.now);
+        let init = self.reconciler.initialize(self.now);
         tokio::time::timeout(Duration::from_secs(10), init)
             .await
             .unwrap()
@@ -317,8 +309,10 @@ impl MongoNativeStartup {
 
     async fn start_background_sweep(&self) {
         self.control.background_sweep.store(true, Ordering::SeqCst);
-        advance_clock(30).await;
-        self.reconciler.run_due(self.now).await.unwrap();
+        // An earlier inspection can already have backed off these historical
+        // bindings. Drive a fresh binding page once every sibling is due.
+        advance_clock(300).await;
+        self.reconciler.settle_fixture_bindings().await.unwrap();
         assert!(self.is_held());
         assert!(self.control.other_settled.load(Ordering::SeqCst) >= 16);
     }
@@ -343,7 +337,7 @@ async fn startup_native_pool_drift_holds_original_binding_and_recovers_after_rep
         let original = template.clone();
         template["spec"]["podTemplate"]["spec"]["securityContext"]["fsGroupChangePolicy"] =
             json!("Always");
-        // With both failures present, the member ownership refusal remains fatal.
+        // Both failures protect the member from publication and cleanup.
         let member = api.rows.get_mut(api::MEMBER).unwrap();
         let original_member = member.clone();
         member["metadata"]["ownerReferences"][0]["uid"] = json!("different-claim");
@@ -351,7 +345,8 @@ async fn startup_native_pool_drift_holds_original_binding_and_recovers_after_rep
     };
     fixture.control.other_gate.add_permits(64);
     fixture.control.status_gate.add_permits(16);
-    assert!(fixture.initialize_startup().await.is_err());
+    fixture.reconciler.settle_fixture_bindings().await.unwrap();
+    assert!(fixture.is_held());
     fixture.control.assert_no_cleanup();
     fixture.assert_assignments(0);
     {
@@ -363,7 +358,9 @@ async fn startup_native_pool_drift_holds_original_binding_and_recovers_after_rep
     fixture.control.other_settled.store(0, Ordering::SeqCst);
     fixture.initialize_startup().await.unwrap();
     assert_eq!(fixture.control.other_settled.load(Ordering::SeqCst), 8);
-    fixture.control.assert_no_cleanup();
+    fixture
+        .control
+        .assert_retained_cleanup(&fixture.original.id);
     assert!(fixture.is_held());
     fixture.assert_original_stored().await;
     fixture.assert_assignments(0);
@@ -453,7 +450,9 @@ async fn startup_native_pool_drift_or_absence_preserves_retained_binding() {
             fixture.close().await;
             continue;
         }
-        fixture.control.assert_no_cleanup();
+        fixture
+            .control
+            .assert_retained_cleanup(&fixture.original.id);
         assert!(fixture.is_held());
 
         fixture.start_background_sweep().await;
@@ -469,7 +468,13 @@ async fn startup_native_pool_drift_or_absence_preserves_retained_binding() {
             }
         }
         advance_clock(60).await;
-        fixture.reconciler.run_due(fixture.now).await.unwrap();
+        let refusal = fixture
+            .reconciler
+            .settle_fixture_bindings()
+            .await
+            .unwrap_err();
+        assert!(matches!(refusal, SandboxStoreError::Unavailable(ref reason)
+            if reason.ends_with("native pool binding UID changed")));
         assert!(fixture.is_held());
         // Restore provider visibility of the original objects, not recreation.
         {

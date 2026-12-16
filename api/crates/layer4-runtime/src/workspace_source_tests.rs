@@ -1,5 +1,7 @@
 use super::*;
 
+#[path = "workspace_checkout_takeover_tests.rs"]
+pub(super) mod checkout_takeover;
 #[path = "workspace_prepare_recovery_snapshot_tests.rs"]
 mod snapshot_recovery;
 

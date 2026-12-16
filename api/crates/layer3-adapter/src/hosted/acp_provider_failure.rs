@@ -2,7 +2,7 @@ use super::acp::Outcome;
 
 const CONTINUATION: &str = "The failed turn will not be replayed automatically. Earlier work may have completed; review the conversation before sending a new message to continue.";
 
-pub(super) fn normalize(message: &str, bounded_json: bool) -> Outcome {
+pub(super) fn normalize(message: &str, bounded_json: bool, explicit_error: bool) -> Outcome {
     if let Some(credit) = super::acp_credit_failure::classify(message, bounded_json) {
         return credit;
     }
@@ -18,16 +18,24 @@ pub(super) fn normalize(message: &str, bounded_json: bool) -> Outcome {
             "upstream_rate_limited",
             "The upstream model service is limiting requests. Wait before sending another message.",
         ),
-        _ => ("agent_turn_failed", "The Agent run failed."),
+        _ if explicit_error && !message.trim_start().is_empty() => (
+            "provider_turn_failed",
+            "The provider reported an error while processing this Turn. The underlying cause is unknown.",
+        ),
+        _ => return unknown(),
     };
+    failed(class, summary)
+}
+
+pub(super) fn unknown() -> Outcome {
+    failed("agent_turn_failed", "The Agent run failed.")
+}
+
+fn failed(class: &str, summary: &str) -> Outcome {
     Outcome::Failed {
         capability: Some(class.into()),
         message: format!("{summary} {CONTINUATION}"),
     }
-}
-
-pub(super) fn unknown() -> Outcome {
-    normalize("", true)
 }
 
 fn status(message: &str) -> Option<u16> {

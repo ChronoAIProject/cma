@@ -25,9 +25,10 @@ pub struct ReuseFilePreviewIdentity;
 #[derive(Clone)]
 pub struct BrowserRelayProof {
     login: SecretDigest,
+    verified_at: tokio::time::Instant,
     key: cookie_authorization::VerificationKey,
     verification: Arc<VerifiedSubject>,
-    target: Option<SecretDigest>,
+    target: Option<(Method, SecretDigest)>,
 }
 
 impl BrowserRelayProof {
@@ -37,26 +38,33 @@ impl BrowserRelayProof {
     ) -> Self {
         Self {
             login,
+            verified_at: tokio::time::Instant::now(),
             key: receipt.key,
             verification: receipt.evidence,
             target: None,
         }
     }
 
-    pub(super) fn bind(mut self, uri: &Uri) -> Self {
-        self.target = Some(Self::target_digest(uri));
+    pub(super) fn bind(mut self, method: &Method, uri: &Uri) -> Self {
+        self.target = Some((method.clone(), Self::target_digest(uri)));
         self
     }
 
     pub fn matches(&self, method: &Method, uri: &Uri) -> bool {
-        *method == Method::GET && self.target.as_ref() == Some(&Self::target_digest(uri))
+        self.target.as_ref().is_some_and(|(expected, digest)| {
+            method == expected && *digest == Self::target_digest(uri)
+        })
     }
 
-    pub(super) async fn current_for_receipt(
+    pub(super) fn recent(&self) -> bool {
+        self.verified_at.elapsed() < cookie_authorization::PROVIDER_VERIFICATION_TIMEOUT
+    }
+
+    pub(super) async fn current_session(
         &self,
         auth: &AuthState,
         context: &CallerContext,
-    ) -> Result<(), StatusCode> {
+    ) -> Result<SubjectAuthState, StatusCode> {
         valid(context)?;
         let subject = &context.caller.subject;
         let (login, state) = auth
@@ -65,18 +73,31 @@ impl BrowserRelayProof {
             .await
             .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
             .ok_or(StatusCode::UNAUTHORIZED)?;
+        let state = state.ok_or(StatusCode::UNAUTHORIZED)?;
         if !live_login_matches(&login, &self.login, subject)
-            || !state.is_some_and(|current| subject_matches(&current, subject, &self.key))
+            || !subject_matches(&state, subject, &self.key)
             || !identity_lifetime::current(auth, &self.verification)
         {
             return Err(StatusCode::UNAUTHORIZED);
         }
-        valid(context)
+        valid(context)?;
+        Ok(state)
+    }
+
+    pub(super) fn authorizes(&self, context: &CallerContext) -> bool {
+        authorizes(&self.verification, context)
     }
 
     fn target_digest(uri: &Uri) -> SecretDigest {
         SecretDigest::identify("file-preview-relay-target", &uri.to_string())
     }
+}
+
+fn authorizes(proof: &VerifiedSubject, context: &CallerContext) -> bool {
+    matches!(&proof.permissions, super::permissions::PermissionEvidence::Active(permissions)
+        if proof.subject == context.caller.subject
+        && crate::permissions::capabilities_from_permissions(permissions.iter().cloned())
+            == context.caller.authorization)
 }
 
 impl RelayCaller {
@@ -144,16 +165,9 @@ impl RelayCaller {
         if let Some(proof) = browser_proof {
             let (login, state) = browser.as_ref().ok_or(StatusCode::UNAUTHORIZED)?;
             let tokens = state.tokens.as_ref().ok_or(StatusCode::UNAUTHORIZED)?;
-            let super::permissions::PermissionEvidence::Active(permissions) =
-                &proof.verification.permissions
-            else {
-                return Err(StatusCode::UNAUTHORIZED);
-            };
             if login != &proof.login
                 || cookie_authorization::VerificationKey::new(state, tokens) != proof.key
-                || proof.verification.subject != context.caller.subject
-                || crate::permissions::capabilities_from_permissions(permissions.iter().cloned())
-                    != context.caller.authorization
+                || !proof.authorizes(context)
                 || !identity_lifetime::current(&auth, &proof.verification)
             {
                 return Err(StatusCode::UNAUTHORIZED);
@@ -171,6 +185,37 @@ impl RelayCaller {
                 "File preview reused its live ingress identity verification"
             );
             return Ok(caller);
+        }
+        // Reuse only the live, local ingress receipt for this exact bearer.
+        // A peer still authenticates its own wire request independently.
+        let bearer_proof = credential
+            .filter(|token| {
+                matches!(
+                    context.credential_source,
+                    CredentialSource::Independent { .. }
+                ) && !headers.contains_key(super::nyxid_proxy::HEADER)
+                    && !headers.contains_key(super::resource_request::HEADER)
+                    && session_routes::request_cookie(headers, super::AUTH_COOKIE).is_none()
+                    && !super::agent_keys::is_agent_key(token)
+            })
+            .and_then(|token| identity_lifetime::request_bearer_evidence(&auth, token));
+        if let Some(proof) = bearer_proof {
+            let source = CredentialSource::Independent {
+                expires_at: proof.api_expires_at,
+            };
+            if context.credential_source != source
+                || super::bearer::bearer_token(headers).as_deref() != credential
+                || !authorizes(&proof, context)
+            {
+                return Err(StatusCode::UNAUTHORIZED);
+            }
+            return Ok(Self {
+                auth,
+                context: context.clone(),
+                browser: None,
+                verification: Some(proof),
+                peer: None,
+            });
         }
         let resolved = match &browser {
             Some((_, state)) => {
@@ -217,7 +262,7 @@ impl RelayCaller {
                     cookie_authorization::CustodyError::Changed => StatusCode::UNAUTHORIZED,
                     cookie_authorization::CustodyError::Store(_)
                     | cookie_authorization::CustodyError::ConsumptionChanged
-                    | cookie_authorization::CustodyError::PublicationChanged(_) => {
+                    | cookie_authorization::CustodyError::PublicationChanged => {
                         StatusCode::SERVICE_UNAVAILABLE
                     }
                 })?;

@@ -71,12 +71,42 @@ impl LaunchService {
             self.newest_prepared_trigger_agent(caller, trigger, original)
                 .await?
         };
-        match (policy.agent, choice, existing_agent) {
-            (AgentReusePolicy::ResumeExisting, None, Some(agent))
-            | (AgentReusePolicy::Ask, Some(RepeatChoice::Resume), Some(agent)) => {
-                return Ok(ResolvedLaunch::new(existing_resolution(agent), true));
+        let machine = trigger.revision.content.target.machine_included();
+        let existing_agent = match existing_agent {
+            Some(agent) if choice != Some(RepeatChoice::New) => {
+                let parent = self
+                    .contexts
+                    .owned_sandbox(&caller.subject, &agent.sandbox_id)
+                    .await
+                    .map_err(resolution_error)?
+                    .filter(|sandbox| {
+                        sandbox.owner == caller.subject
+                            && sandbox.id == agent.sandbox_id
+                            && sandbox.status != SandboxStatus::Retired
+                    })
+                    .ok_or(LaunchServiceError::NotFound)?;
+                // Reopening a conversation keeps its original pins across edits, but a
+                // Machine and a Standard conversation cannot substitute for one another.
+                (parent.trigger_machine_image().is_some() == machine).then(|| {
+                    let services = parent
+                        .profile
+                        .content
+                        .connection_services_for_grants(&parent.credential.effective_reaches());
+                    (agent, services)
+                })
             }
-            (AgentReusePolicy::Ask, None, Some(agent)) => {
+            _ => None,
+        };
+        match (policy.agent, choice, existing_agent) {
+            (AgentReusePolicy::ResumeExisting, None, Some((agent, services)))
+            | (AgentReusePolicy::Ask, Some(RepeatChoice::Resume), Some((agent, services))) => {
+                return Ok(ResolvedLaunch {
+                    resolution: existing_resolution(agent),
+                    existing_agent: true,
+                    existing_services: Some(services),
+                });
+            }
+            (AgentReusePolicy::Ask, None, Some((agent, _))) => {
                 return Err(LaunchServiceError::RepeatChoiceRequired {
                     existing: existing_choice(&agent),
                 });
@@ -107,6 +137,9 @@ impl LaunchService {
             return Ok(ResolvedLaunch::pending());
         };
         validate_sandbox(&sandbox, caller, profiles)?;
+        if sandbox.trigger_machine_image().is_some() != machine {
+            return Ok(ResolvedLaunch::pending());
+        }
         let mut resolution = LaunchResolution {
             sandbox: ResolvedResource::Reused(sandbox.id.clone()),
             workspace: ResolvedResource::Pending,

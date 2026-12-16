@@ -8,6 +8,50 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn observed_claim_reads_the_agent_and_lane_together_before_ordered_selection() {
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use mongodb::options::ClientOptions;
+    let (client, name) = database("claim_reads").await;
+    let (store, agent, parent) = fixture(&name, &client).await;
+    let command = record(
+        store
+            .reserve_command(live_request(&agent, &parent, "claim"))
+            .await
+            .unwrap(),
+    );
+    let operations = Arc::new(Mutex::new(Vec::new()));
+    let observed = operations.clone();
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            let op = event.command_name;
+            if matches!(event.command.get_bool("autocommit"), Ok(false))
+                && matches!(op.as_str(), "find" | "aggregate")
+            {
+                if let Ok(coll @ ("agents" | "agent_command_orders" | "agent_commands")) =
+                    event.command.get_str(&op)
+                {
+                    observed.lock().unwrap().push(coll.to_owned());
+                }
+            }
+        }
+    }));
+    let monitored = Client::with_options(options).unwrap();
+    let store = MongoSandboxStore::open(&monitored, &name).await.unwrap();
+    operations.lock().unwrap().clear();
+    let selected = observe(&store, &agent, "worker", &command).await.unwrap();
+    assert_eq!(selected.receipt, command.receipt);
+    assert_eq!(
+        operations.lock().unwrap().as_slice(),
+        ["agent_command_orders", "agent_commands"]
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn sandbox_maintenance_refuses_command_claims_and_renewal() {
     let (client, name) = database("held_command_claim").await;
     let (store, agent, parent) = fixture(&name, &client).await;

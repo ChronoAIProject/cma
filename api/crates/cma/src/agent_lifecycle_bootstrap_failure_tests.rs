@@ -3,6 +3,36 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable local replica set"]
+async fn bootstrap_replay_during_fenced_rollback_waits_for_the_original_allocation() {
+    let f = Fixture::new().await;
+    let task = start(f.service.clone(), f.owner.caller.clone(), work(&f.record));
+    let (record, agent, workspace) = f.published().await;
+    cancel(task).await;
+    let mut parent = f.store.get_sandbox(&f.sandbox.id).await.unwrap().unwrap();
+    let revision = parent.revision;
+    parent.lifecycle.op_lease.as_mut().unwrap().phase =
+        layer2_core::sandbox::lifecycle::OpExecPhase::FencingRollback;
+    parent.revision += 1;
+    f.store.save_sandbox(revision, parent).await.unwrap();
+    let replay = f
+        .restart()
+        .await
+        .provision(&f.owner.caller, work(&record))
+        .await;
+    assert!(matches!(
+        replay,
+        Err(AgentLifecycleProvisioningError::Unavailable)
+    ));
+    assert_eq!(f.store.get_agent(&agent.id).await.unwrap(), Some(agent));
+    assert_eq!(
+        f.store.get_workspace(&workspace.id).await.unwrap(),
+        Some(workspace)
+    );
+    f.db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable local replica set"]
 async fn failed_bootstrap_parent_finishes_queued_creation_without_admitting_an_agent() {
     for status in [
         SandboxStatus::Failed,

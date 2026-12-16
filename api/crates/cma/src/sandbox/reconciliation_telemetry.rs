@@ -6,7 +6,6 @@ use tokio::time::Instant;
 pub(super) enum Phase {
     Inventory,
     Authority,
-    Bindings,
     OrphanInventory,
     OrphanAuthority,
     Runtimes,
@@ -25,7 +24,6 @@ impl Phase {
         match self {
             Self::Inventory => "runtime_inventory",
             Self::Authority => "authority",
-            Self::Bindings => "bindings",
             Self::OrphanInventory => "orphan_inventory",
             Self::OrphanAuthority => "orphan_authority",
             Self::Runtimes => "runtime_cleanup",
@@ -156,7 +154,6 @@ impl Drop for Attempt<'_> {
         for phase in [
             Phase::Inventory,
             Phase::Authority,
-            Phase::Bindings,
             Phase::OrphanInventory,
             Phase::OrphanAuthority,
             Phase::Runtimes,

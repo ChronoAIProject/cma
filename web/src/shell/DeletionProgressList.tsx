@@ -88,7 +88,9 @@ function DeletionProgressRow({
           ? 'Automatic cleanup stopped after repeated failures. Copy the support reference when contacting support.'
           : delayed
             ? 'The expected deletion time has passed. Check status for the latest cleanup progress.'
-            : 'Check status for cleanup progress.'}
+            : sandbox.status !== 'retiring'
+              ? 'Completion is unverified. Check the status of this request.'
+              : 'Check status for cleanup progress.'}
       </p>
       <div className="deletion-progress__actions">
         <Button
@@ -125,21 +127,26 @@ export function DeletionProgressList({
   readonly onViewStatus: (id: string) => void;
 }) {
   if (sandboxes.length === 0) return null;
+  const checking = sandboxes.filter(
+    (sandbox) =>
+      sandbox.unknown ||
+      sandbox.status !== 'retiring' ||
+      sandboxRetirementFailed(sandbox) ||
+      sandboxRetirementWaitExceeded(sandbox),
+  ).length;
+  const deleting = sandboxes.length - checking;
   return (
     <details className="deletion-progress" data-navigation-footer={footer || undefined}>
       <summary>
-        {sandboxes.some(
-          (sandbox) =>
-            sandbox.unknown ||
-            sandboxRetirementFailed(sandbox) ||
-            sandboxRetirementWaitExceeded(sandbox),
-        )
-          ? sandboxes.length === 1
-            ? '1 deletion needs checking'
-            : `${sandboxes.length} deletions need checking`
-          : sandboxes.length === 1
-            ? 'Cleaning up 1 sandbox'
-            : `Cleaning up ${sandboxes.length} sandboxes`}
+        {checking && deleting
+          ? `${deleting} deleting · ${checking} to check`
+          : checking
+            ? checking === 1
+              ? '1 deletion needs checking'
+              : `${checking} deletions need checking`
+            : deleting === 1
+              ? 'Cleaning up 1 sandbox'
+              : `Cleaning up ${deleting} sandboxes`}
       </summary>
       <ul className="deletion-progress__list" aria-label="Sandbox deletion progress">
         {sandboxes.map((sandbox) => (

@@ -37,7 +37,7 @@ impl HomeRetirementAuthority for StoredHomeAuthority {
     async fn release_dispatched(
         &self,
         debt: &DebtCandidate,
-        target: &crate::store::outbox_debts::DispatchedHome,
+        target: &HomeReleaseTarget,
         storage: &dyn layer3_adapter::HomeVolumeStore,
         current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<layer3_adapter::HomeFinalityReceipt, HomeReleaseFailure> {

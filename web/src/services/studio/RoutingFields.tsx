@@ -186,6 +186,8 @@ function ActivityKindFields({
             Unsupported activity kind: {item || '(empty)'}
           </span>
           <Button
+            variant="danger"
+            size="sm"
             aria-label={`Remove Rule ${rule} unsupported activity kind ${index + 1}`}
             onClick={() => change(value.filter((_, position) => position !== index))}
           >
@@ -325,15 +327,24 @@ export function RoutingFields({
                 validation={{ error: errors?.targets, itemErrors: errors?.targetItems ?? [] }}
               />
               <div className="service-actions">
-                <Button disabled={!index} onClick={() => list.moveUp(index)}>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={!index}
+                  onClick={() => list.moveUp(index)}
+                >
                   Move rule {index + 1} up
                 </Button>
-                <Button onClick={() => list.remove(index)}>Remove rule {index + 1}</Button>
+                <Button variant="danger" size="sm" onClick={() => list.remove(index)}>
+                  Remove rule {index + 1}
+                </Button>
               </div>
             </Section>
           );
         })}
         <Button
+          variant="outline"
+          size="sm"
           ref={addButton}
           disabled={rules.length >= maxRoutingRules}
           onClick={() => list.add({ id: nextRuleId(rules), when: {}, targets: ['default'] })}

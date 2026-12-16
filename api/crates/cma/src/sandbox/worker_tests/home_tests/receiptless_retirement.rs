@@ -212,10 +212,14 @@ async fn retire_over_prepare(reply: Reply) {
         .homes
         .lose_response
         .store(reply != Reply::Delivered, Ordering::SeqCst);
-    let mut create = Box::pin(fixture.create(&fixture.claim));
+    // The pending Home POST and credential reservation share one Create future.
+    // Keep polling it so the reservation can release its Mongo transaction.
+    let fixture = Arc::new(fixture);
+    let original = fixture.clone();
+    let mut create = tokio::spawn(async move { original.create(&original.claim).await });
     tokio::select! {
         _ = fixture.homes.entered.notified() => {},
-        result = &mut create => panic!("Create ended before its scoped Home dispatch: {:?}", result.err()),
+        result = &mut create => panic!("Create ended before its scoped Home dispatch: {:?}", result.unwrap().err()),
     }
     let mut legacy = None;
     if reply == Reply::DuplicateInFlight {
@@ -308,11 +312,12 @@ async fn retire_over_prepare(reply: Reply) {
     if reply == Reply::Delivered {
         fixture.homes.resume.notify_one();
         assert!(
-            create.await.is_err(),
+            create.await.unwrap().is_err(),
             "the fenced Create must lose publication"
         );
     } else {
-        drop(create);
+        create.abort();
+        assert!(matches!(create.await, Err(error) if error.is_cancelled()));
         fixture.homes.resume.notify_one();
     }
     provider.completed.notified().await;

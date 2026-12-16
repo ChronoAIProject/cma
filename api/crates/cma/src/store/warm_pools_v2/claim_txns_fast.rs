@@ -74,22 +74,6 @@ impl GuardClaimParams<'_> {
 }
 
 impl MongoWarmPoolV2Store {
-    fn pool_txn_lock(&self, pool_id: &str) -> std::sync::Arc<tokio::sync::Mutex<()>> {
-        let mut guard = self
-            .pool_txn_locks
-            .lock()
-            .unwrap_or_else(|err| err.into_inner());
-        if let Some(lock) = guard.get(pool_id) {
-            return std::sync::Arc::clone(lock);
-        }
-        if guard.len() > 256 {
-            guard.retain(|_, lock| std::sync::Arc::strong_count(lock) > 1);
-        }
-        let lock = std::sync::Arc::new(tokio::sync::Mutex::new(()));
-        guard.insert(pool_id.to_owned(), std::sync::Arc::clone(&lock));
-        lock
-    }
-
     /// Speculative 2-RTT Txn-1 for Op 1B fresh active claims.
     pub(super) async fn try_fast_select_pool_and_guard_claim(
         &self,
@@ -202,7 +186,6 @@ impl MongoWarmPoolV2Store {
         };
         let mut first_models = Some(first);
         let debt_key_ref = &debt_key;
-        let _pool_guard = self.pool_txn_lock(params.pool_id).lock_owned().await;
 
         self.run_snapshot_tx_fast(folded_work_fence, |tx, _| {
             let models = match first_models.take() {
@@ -325,7 +308,6 @@ impl MongoWarmPoolV2Store {
         let (first, folded_work_fence) = build()?;
         let mut first_models = Some(first);
         let pool_id = authority.pool_id.as_str();
-        let _pool_guard = self.pool_txn_lock(pool_id).lock_owned().await;
 
         self.run_snapshot_tx_fast(folded_work_fence, |tx, _| {
             let models = match first_models.take() {

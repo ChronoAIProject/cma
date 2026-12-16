@@ -47,6 +47,18 @@ test(
     await activity.getByRole('button', { name: 'Apply filters' }).focus();
     await page.keyboard.press('Tab');
     await expect(refresh).toBeFocused();
+    const bounds = () =>
+      activity.getByRole('button', { name: /^Refresh(ing)? records/ }).evaluate((button) => {
+        const { x, y, width, height } = button.getBoundingClientRect();
+        return [x, y, width, height];
+      });
+    const anchor = await bounds();
+    const expectStableRefresh = async () => {
+      const current = await bounds();
+      for (const [index, value] of current.entries()) {
+        expect(Math.abs(value - anchor[index]!)).toBeLessThanOrEqual(1);
+      }
+    };
     await page.keyboard.press('Enter');
     const tableStatus = activity
       .getByRole('region', { name: 'Activity', exact: true })
@@ -58,6 +70,7 @@ test(
     await expect(pending).toBeInViewport();
     await expect(pending).toBeDisabled();
     await expect(pending).toHaveAttribute('aria-busy', 'true');
+    await expectStableRefresh();
     await page.keyboard.press('Enter');
     await page.keyboard.press('Space');
     interrupted.release();
@@ -70,6 +83,7 @@ test(
     await expect(refresh).toBeInViewport();
     await expect(refresh).toBeEnabled();
     await expect(refresh).not.toHaveAttribute('aria-busy', 'true');
+    await expectStableRefresh();
 
     await page.keyboard.press('Enter');
     await expect(pending).toBeDisabled();
@@ -79,6 +93,7 @@ test(
     await expect(alert).toHaveCount(0);
     await expect(refresh).toBeFocused();
     await expect(refresh).toBeInViewport();
+    await expectStableRefresh();
     await page.keyboard.press('Tab');
     await expect(activity.getByRole('button', { name: 'Next page' })).toBeFocused();
     expect(reads).toBe(3);

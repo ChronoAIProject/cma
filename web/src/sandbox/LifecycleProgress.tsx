@@ -1,6 +1,9 @@
 import styles from './LifecycleProgress.module.css';
 import { Presence } from '../ui/Presence';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactElement } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import { Button } from '../ui/Button';
+import { Modal } from '../ui/Modal';
 import type { SandboxDetail } from '../api/types';
 import type { CmaWebClient } from '../api/client';
 import { useCmaClient } from '../api/context';
@@ -15,6 +18,7 @@ import {
   lifecycleStageCopy,
   sandboxProgressCopy as copy,
 } from '../vocabulary/sandboxProgress';
+import summary from './LaunchSummary.module.css';
 
 export function elapsedDuration(startedAt: string, now: number): string | undefined {
   const start = Date.parse(startedAt);
@@ -31,6 +35,7 @@ export function LifecycleProgress({
   observedAt,
   agentNames,
   stale = false,
+  compact = false,
   client: suppliedClient,
   summaryRef,
   browseHistory = false,
@@ -39,6 +44,7 @@ export function LifecycleProgress({
   readonly observedAt?: string;
   readonly agentNames?: ReadonlyMap<string, string>;
   readonly stale?: boolean;
+  readonly compact?: boolean;
   readonly client?: CmaWebClient;
   readonly summaryRef?: (element: HTMLElement | null) => void;
   readonly browseHistory?: boolean;
@@ -53,6 +59,7 @@ export function LifecycleProgress({
   const startedAt = result?.startedAt;
   const hasClock = operation !== undefined && startedAt !== undefined;
   const [now, setNow] = useState(Date.now);
+  const [detailsOpen, setDetailsOpen] = useState(false);
   useEffect(() => {
     if (!hasClock) return;
     const tick = () => {
@@ -66,6 +73,46 @@ export function LifecycleProgress({
       document.removeEventListener('visibilitychange', tick);
     };
   }, [hasClock]);
+  const elapsed = hasClock ? elapsedDuration(startedAt, now) : undefined;
+  const present = (details: ReactElement) => {
+    if (!compact) return details;
+    return (
+      <>
+        <div className={summary.launchSummary}>
+          <span aria-live="polite">{environmentActivityLabel(sandbox)}</span>
+          {elapsed === undefined ? null : (
+            <span>
+              {copy.elapsed}: {elapsed}
+            </span>
+          )}
+          <Button
+            placement={summary.detailsPlacement}
+            size="sm"
+            variant="outline"
+            aria-haspopup="dialog"
+            onClick={() => setDetailsOpen(true)}
+          >
+            {copy.activity}
+          </Button>
+        </div>
+        {parked ? <p>{copy.parked}</p> : null}
+        {stale && !detailsOpen ? (
+          <AsyncStatus as="p" live="polite">
+            {copy.disconnected}
+          </AsyncStatus>
+        ) : null}
+        {/* Keep the same activity observation when the visitor opens or closes the dialog. */}
+        <Modal
+          keepMounted
+          open={detailsOpen}
+          onClose={() => setDetailsOpen(false)}
+          title="Sandbox progress"
+        >
+          {details}
+        </Modal>
+      </>
+    );
+  };
   const hasOperation = operation !== undefined || parked;
   const activity = (
     <SandboxActivity
@@ -80,7 +127,7 @@ export function LifecycleProgress({
   if (!hasOperation) {
     const hasProviderPersistence = sandboxCheckpointCaptureHeld(sandbox);
     if (sandbox.status === 'active' && !hasProviderPersistence) return null;
-    return (
+    return present(
       <section className={styles['lifecycle-progress']} aria-label="Sandbox progress">
         <p
           id={summaryRef ? 'progress' : undefined}
@@ -92,12 +139,11 @@ export function LifecycleProgress({
         </p>
         {hasProviderPersistence ? <p>{copy.savedHome}</p> : null}
         {activity}
-      </section>
+      </section>,
     );
   }
   const stage = operation === undefined ? undefined : lifecycleStageCopy[operation.phase];
-  const elapsed = hasClock ? elapsedDuration(startedAt, now) : undefined;
-  return (
+  return present(
     <section className={styles['lifecycle-progress']} aria-label="Sandbox progress">
       <p
         className={[styles['lifecycle-progress__stage'], 'lifecycle-progress__stage'].join(' ')}
@@ -140,6 +186,6 @@ export function LifecycleProgress({
           </ol>
         ) : null}
       </details>
-    </section>
+    </section>,
   );
 }

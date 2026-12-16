@@ -6,6 +6,24 @@ import type { TriggerSavePlan } from '../state/triggerCreateRecovery';
 import type { WizardProgress, WizardResult } from './PublisherCommandScope';
 import { appendSource, hasSourceDraft } from './sourceDraft';
 
+export class DesktopSelectionMismatch extends Error {
+  constructor(readonly publication: boolean) {
+    super(
+      publication
+        ? 'The published revision did not confirm the shared desktop setting. Check the revision before sharing.'
+        : 'The saved draft did not confirm the shared desktop setting. Your selection is still here.',
+    );
+  }
+}
+
+function checkDesktop(expected: TriggerContent, saved: TriggerContent, publication = false) {
+  if (
+    (expected.target.inline?.machine_included === true) !==
+    (saved.target.inline?.machine_included === true)
+  )
+    throw new DesktopSelectionMismatch(publication);
+}
+
 export function prepareTriggerDraftSave(
   client: TriggerPublisherClient,
   document: TriggerDocument | undefined,
@@ -27,11 +45,15 @@ export function prepareTriggerDraftSave(
     );
   };
   let saved: TriggerDocument | undefined;
-  return async (options: CommandOptions) => {
-    if (saved !== undefined) return saved;
-    const next = await save(options);
-    options.signal?.throwIfAborted();
-    saved = next;
+  return async (options: CommandOptions, progress?: (saved: TriggerDocument) => void) => {
+    if (saved === undefined) {
+      const next = await save(options);
+      options.signal?.throwIfAborted();
+      saved = next;
+    }
+    // Keep the actual draft identity even when an older service ignored the requested desktop.
+    if (saved !== document) progress?.(saved);
+    checkDesktop(body, saved.draft);
     return saved;
   };
 }
@@ -49,12 +71,14 @@ export function prepareWizardSave(
   return async (options, report) => {
     const savedDraft =
       resume?.document ??
-      (await saveDraft({
-        ...options,
-        idempotencyKey: `${options.idempotencyKey}:draft`,
-      }));
+      (await saveDraft(
+        { ...options, idempotencyKey: `${options.idempotencyKey}:draft` },
+        (document) => {
+          if (savedSource === undefined) report({ document });
+        },
+      ));
     options.signal?.throwIfAborted();
-    if (savedDraft !== document && savedSource === undefined) report({ document: savedDraft });
+    if (resume) checkDesktop(content, savedDraft.draft);
     // A failed publish can be retried after the source has already been registered.
     if (pendingSource !== undefined && savedSource === undefined) {
       const next = await appendSource(client, savedDraft, pendingSource, options);
@@ -75,6 +99,7 @@ export function prepareWizardSave(
       { draft_version: saved.draft_version },
       { ...options, idempotencyKey: `${options.idempotencyKey}:publish` },
     );
+    checkDesktop(saved.draft, revision.content, true);
     return {
       document: {
         ...saved,

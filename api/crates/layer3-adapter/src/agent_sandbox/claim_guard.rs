@@ -7,6 +7,7 @@ use std::{future::Future, time::Duration};
 use tokio::time::Instant;
 
 mod scheduling;
+pub(super) use scheduling::classes as scheduling_classes;
 
 pub(super) const BUDGET: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(100);
@@ -85,7 +86,9 @@ pub(super) fn sample(member: &DynamicObject, pod: &Pod) -> Result<Sample> {
         .ok_or_else(|| super::rejected("guarded Pod has no UID"))?;
     if let Some(condition) = unschedulable_condition(member, pod) {
         if let Some(message) = condition.message.as_deref() {
-            scheduling::report(message);
+            for class in scheduling_classes(message) {
+                tracing::warn!(parent: None, scheduler_class = class, "Native Claim placement deferred");
+            }
         }
         return Err(AdapterError::NativeClaimNotReady(
             NativeClaimGuardReason::Unschedulable,
@@ -141,11 +144,20 @@ pub(super) fn sample(member: &DynamicObject, pod: &Pod) -> Result<Sample> {
     })
 }
 
-fn unschedulable_condition<'a>(member: &DynamicObject, pod: &'a Pod) -> Option<&'a PodCondition> {
+pub(super) fn unschedulable_condition<'a>(
+    member: &DynamicObject,
+    pod: &'a Pod,
+) -> Option<&'a PodCondition> {
+    if member.metadata.deletion_timestamp.is_some() {
+        return None;
+    }
+    pending_schedule(pod).filter(|condition| condition.reason.as_deref() == Some("Unschedulable"))
+}
+
+pub(super) fn pending_schedule(pod: &Pod) -> Option<&PodCondition> {
     // A bound or terminating Pod can retain an earlier scheduler condition.
     // Use the condition only while this exact Pod is still awaiting placement.
-    if member.metadata.deletion_timestamp.is_some()
-        || pod.metadata.deletion_timestamp.is_some()
+    if pod.metadata.deletion_timestamp.is_some()
         || !pod
             .spec
             .as_ref()
@@ -157,11 +169,11 @@ fn unschedulable_condition<'a>(member: &DynamicObject, pod: &'a Pod) -> Option<&
     if status.phase.as_deref() != Some("Pending") {
         return None;
     }
-    status.conditions.as_ref()?.iter().find(|condition| {
-        condition.type_ == "PodScheduled"
-            && condition.status == "False"
-            && condition.reason.as_deref() == Some("Unschedulable")
-    })
+    status
+        .conditions
+        .as_ref()?
+        .iter()
+        .find(|condition| condition.type_ == "PodScheduled" && condition.status == "False")
 }
 
 pub(super) async fn wait_home<F, Fut>(observe: F) -> Result<PodBinding>

@@ -74,7 +74,10 @@ for (const width of [1440, 390]) {
       await page.goto(`/sandboxes/${boundary.sandbox.id}`);
       await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeDisabled();
       await page.getByRole('tab', { name: 'Machine', exact: true }).click();
-      await expect(page.getByRole('button', { name: 'New workspace', exact: true })).toBeDisabled();
+      await page.getByRole('button', { name: 'More actions', exact: true }).click();
+      await expect(page.getByRole('menuitem', { name: /^New workspace/ })).toBeDisabled();
+      await expect(page.getByRole('menuitem', { name: /^New agent/ })).toBeDisabled();
+      await page.keyboard.press('Escape');
       await expect(
         page.getByRole('button', { name: 'New agent in project', exact: true }),
       ).toBeDisabled();
@@ -114,7 +117,10 @@ for (const width of [1440, 390]) {
     await expect(page.getByText('Earlier answer', { exact: true })).toBeVisible();
     noEffects(boundary);
     await page.goto(`/sandboxes/${boundary.sandbox.id}?tab=workspaces`);
-    await expect(page.getByRole('button', { name: 'New workspace', exact: true })).toBeEnabled();
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await expect(page.getByRole('menuitem', { name: /^New workspace/ })).toBeEnabled();
+    await expect(page.getByRole('menuitem', { name: /^New agent/ })).toBeEnabled();
+    await page.keyboard.press('Escape');
     await expect(
       page.getByRole('button', { name: 'New agent in project', exact: true }),
     ).toBeEnabled();

@@ -1,7 +1,7 @@
 use super::super::sandbox_mongo::MongoSandboxStore;
 use super::super::{resource_access, sandbox_events, sandboxes};
 use super::atomic_pause_revive::{conflict, corrupt, guarded_error, numeric_matches};
-use super::{records, ApplyError, Change};
+use super::{preparation, records, ApplyError, Change};
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::sandbox_mongo::signed;
 use crate::store::sandbox_transactions::ApplyError as RetainedApplyError;
@@ -21,6 +21,7 @@ use mongodb::{
 pub(super) async fn apply(
     store: &MongoSandboxStore,
     change: &Change<'_>,
+    attempt: Option<&str>,
     session: &mut ClientSession,
 ) -> Result<SandboxControlRecord, ApplyError> {
     let mut scope = TransactionScope::start(session).await?;
@@ -30,7 +31,7 @@ pub(super) async fn apply(
         }
         Change::Reject(record, _) | Change::Apply(record, _) => *record,
     };
-    require_queued(store, record, &mut scope).await?;
+    require_queued(store, record, attempt, &mut scope).await?;
     let at = layer2_core::now_rfc3339();
     let next = match change {
         Change::Reject(_, reason) => record.rejected(*reason, &at)?,
@@ -48,7 +49,7 @@ pub(super) async fn apply(
     let replaced = store
         .sandbox_controls
         .replace_one(
-            doc! { "_id": record.envelope.command_id.as_str(), "revision": 1_i64, "queued": true },
+            preparation::held(&record.envelope.command_id, attempt),
             records::document(&next)?,
         )
         .session(session)
@@ -61,7 +62,7 @@ pub(super) async fn apply(
 
 async fn stage_control(
     store: &MongoSandboxStore,
-    scope: TransactionScope<'_>,
+    mut scope: TransactionScope<'_>,
     record: &SandboxControlRecord,
     proof: &SandboxControlAuthorization,
     current: &Sandbox,
@@ -101,19 +102,37 @@ async fn stage_control(
             };
             (outcome.sandbox.revision, disposition)
         }
-        SandboxControl::Retire => {
-            // A fresh retirement needs the numbered retirement seal and its child effects.
-            // Preserve the existing refusal of an unfenced retirement.
-            if !matches!(
+        SandboxControl::Retire
+            if matches!(
                 current.status,
                 SandboxStatus::Retiring | SandboxStatus::Retired
-            ) {
-                return Err(SandboxControlError::Conflict.into());
-            }
+            ) =>
+        {
             (
                 current.revision,
                 SandboxControlDisposition::AlreadySatisfied,
             )
+        }
+        SandboxControl::Retire => {
+            let request = crate::sandbox::native_retire::RetireRequest {
+                sandbox_id: &current.id,
+                owner: &current.owner,
+                op_id: record.envelope.command_id.as_str(),
+                member: store
+                    .agent_manager_instance()
+                    .ok_or(SandboxControlError::Unavailable)?,
+                now_ms: bson::DateTime::parse_rfc3339_str(at)
+                    .map_err(|_| SandboxControlError::Corrupt)?
+                    .timestamp_millis(),
+            };
+            let (_, retiring) = Box::pin(
+                crate::store::sandbox_transactions::atomic_retire::seal_in_transaction_with_sandbox(
+                    store, &mut scope, &request, true,
+                ),
+            )
+            .await
+            .map_err(lifecycle_error)?;
+            (retiring.revision, SandboxControlDisposition::Scheduled)
         }
     };
     let mut next = record.clone();
@@ -203,6 +222,7 @@ async fn reserve(
 async fn require_queued(
     store: &MongoSandboxStore,
     expected: &SandboxControlRecord,
+    attempt: Option<&str>,
     scope: &mut TransactionScope<'_>,
 ) -> Result<(), ApplyError> {
     expected.validate()?;
@@ -212,7 +232,7 @@ async fn require_queued(
     let actual = scope
         .find_one(
             &store.sandbox_controls,
-            doc! { "_id": expected.envelope.command_id.as_str() },
+            preparation::held(&expected.envelope.command_id, attempt),
         )
         .await?
         .ok_or(SandboxControlError::Conflict)?;

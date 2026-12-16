@@ -54,6 +54,7 @@ pub struct Authority {
     pub(super) cleanup: tokio::sync::Mutex<CleanupState>,
     pub(super) renewal: std::sync::Mutex<Option<Arc<super::lease_operation::LeaseWrite>>>,
     validity: watch::Sender<Validity>,
+    member_deadline: Option<Arc<std::sync::Mutex<Instant>>>,
     active_work: watch::Sender<usize>,
     pub(super) store: Option<Arc<dyn OwnershipStore>>,
     pub(super) receivers: std::sync::Mutex<std::collections::BTreeMap<String, RegisteredReceiver>>,
@@ -82,6 +83,7 @@ impl Authority {
             cleanup: tokio::sync::Mutex::new(CleanupState::default()),
             renewal: std::sync::Mutex::new(None),
             validity,
+            member_deadline: None,
             active_work: watch::channel(0).0,
             store: None,
             receivers: Default::default(),
@@ -97,7 +99,13 @@ impl Authority {
         deadline: Instant,
         store: Arc<dyn OwnershipStore>,
     ) -> Arc<Self> {
-        Self::with_store_policy(token, deadline, store, super::MaintenancePolicy::Legacy)
+        Self::with_store_policy(
+            token,
+            deadline,
+            store,
+            super::MaintenancePolicy::Legacy,
+            None,
+        )
     }
 
     pub(super) fn with_store_policy(
@@ -105,31 +113,14 @@ impl Authority {
         deadline: Instant,
         store: Arc<dyn OwnershipStore>,
         policy: super::MaintenancePolicy,
+        member_deadline: Option<Arc<std::sync::Mutex<Instant>>>,
     ) -> Arc<Self> {
-        let validity = watch::channel(Validity::Live {
-            until: deadline,
-            heartbeat_mark: None,
-        })
-        .0;
-        Arc::new(Self {
-            retry_evidence: Default::default(),
-            token,
-            placement_target: Default::default(),
-            policy,
-            sandbox_sha256: Default::default(),
-            retiring: AtomicBool::new(false),
-            receiver_failure: Default::default(),
-            receiver_failure_recording: Default::default(),
-            cleanup: tokio::sync::Mutex::new(CleanupState::default()),
-            renewal: std::sync::Mutex::new(None),
-            validity,
-            active_work: watch::channel(0).0,
-            store: Some(store),
-            receivers: Default::default(),
-            confirmed_receivers: Default::default(),
-            #[cfg(feature = "qualification-hooks")]
-            qualification_revoke: Default::default(),
-        })
+        let mut authority = Self::new(token, deadline);
+        let inner = Arc::get_mut(&mut authority).unwrap();
+        inner.policy = policy;
+        inner.store = Some(store);
+        inner.member_deadline = member_deadline;
+        authority
     }
 
     pub(super) fn unpublished(
@@ -137,7 +128,7 @@ impl Authority {
         store: Arc<dyn OwnershipStore>,
         policy: super::MaintenancePolicy,
     ) -> Arc<Self> {
-        let mut authority = Self::with_store_policy(token, Instant::now(), store, policy);
+        let mut authority = Self::with_store_policy(token, Instant::now(), store, policy, None);
         let inner = Arc::get_mut(&mut authority).unwrap();
         inner.validity.send_replace(Validity::Unpublished);
         inner.cleanup.get_mut().local_quiescent = true;
@@ -177,6 +168,19 @@ impl Authority {
     /// The current local custody cutoff for bounding an already-admitted effect.
     pub fn established_deadline(&self) -> Option<Instant> {
         self.observe_validity().deadline()
+    }
+
+    /// Keep one heartbeat interval for publishing and delivering a new prompt.
+    /// This never extends ownership or shortens a receiver's existing lease.
+    pub fn can_start_prompt(&self) -> bool {
+        let Some(owner) = self.established_deadline() else {
+            return false;
+        };
+        let until = self
+            .member_deadline
+            .as_ref()
+            .map_or(owner, |member| owner.min(*member.lock().unwrap()));
+        until > Instant::now() + std::time::Duration::from_millis(super::HEARTBEAT_INTERVAL_MS)
     }
 
     pub fn renew_until(&self, next: Instant) -> Result<(), OwnershipError> {
@@ -339,6 +343,27 @@ mod tests {
             },
             Instant::now() + Duration::from_secs(30),
         )
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn new_prompts_need_both_leases_without_revoking_existing_work() {
+        let mut owner = authority();
+        let now = Instant::now();
+        let window = Duration::from_millis(super::super::HEARTBEAT_INTERVAL_MS);
+        let member = Arc::new(std::sync::Mutex::new(now + window));
+        Arc::get_mut(&mut owner).unwrap().member_deadline = Some(member.clone());
+        assert!(!owner.can_start_prompt());
+        assert!(owner.is_current());
+
+        *member.lock().unwrap() = now + Duration::from_secs(60);
+        assert!(owner.can_start_prompt());
+        tokio::time::advance(Duration::from_secs(30) - window).await;
+        assert!(!owner.can_start_prompt());
+        assert!(owner.is_current());
+        owner.renew_until(now + Duration::from_secs(60)).unwrap();
+        assert!(owner.can_start_prompt());
+        owner.revoke();
+        assert!(!owner.can_start_prompt());
     }
 
     #[tokio::test(start_paused = true)]

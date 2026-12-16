@@ -12,6 +12,7 @@ pub(super) struct Server {
     pub stall: Arc<std::sync::atomic::AtomicBool>,
     pub open_barrier: Arc<tokio::sync::Mutex<Option<OpenBarrier>>>,
     pub drop_submit_head: Arc<std::sync::atomic::AtomicBool>,
+    pub introspections: Arc<std::sync::atomic::AtomicUsize>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 pub(super) struct OpenBarrier {
@@ -93,7 +94,8 @@ async fn start_servers(
     idle_start: Option<PollBarrier>,
     dispatch: Option<tracing::Dispatch>,
 ) -> Vec<Server> {
-    let (auth, identity_server) = identity().await;
+    let introspections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (auth, identity_server) = identity(introspections.clone()).await;
     let source = Arc::new(
         f.store
             .clone()
@@ -159,6 +161,7 @@ async fn start_servers(
             &updates,
             ring::hmac::Key::new(ring::hmac::HMAC_SHA256, b"synthetic-observation-fixture"),
             capacity,
+            None,
         )
         .unwrap();
         updates.install_live_source(relay.live_source());
@@ -279,6 +282,7 @@ async fn start_servers(
             stall,
             open_barrier,
             drop_submit_head,
+            introspections: introspections.clone(),
             tasks: vec![server, heartbeat],
         });
     }
@@ -390,7 +394,9 @@ pub(super) async fn agents(f: &mut Fixture, many: bool, distinct: bool) -> Vec<A
     agents
 }
 
-async fn identity() -> (Arc<crate::auth::AuthState>, tokio::task::JoinHandle<()>) {
+async fn identity(
+    introspections: Arc<std::sync::atomic::AtomicUsize>,
+) -> (Arc<crate::auth::AuthState>, tokio::task::JoinHandle<()>) {
     use axum::{
         extract::Form,
         http::HeaderMap,
@@ -413,9 +419,12 @@ async fn identity() -> (Arc<crate::auth::AuthState>, tokio::task::JoinHandle<()>
                 axum::http::StatusCode::NOT_FOUND.into_response()
             }
         }))
-        .route("/introspect", post(|Form(form): Form<std::collections::HashMap<String, String>>| async move {
+        .route("/introspect", post(move |Form(form): Form<std::collections::HashMap<String, String>>| {
+            introspections.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            async move {
             let subject = form.get("token").and_then(|token| token.strip_prefix("observer:"));
             Json(json!({"sub": subject, "active": subject.is_some(), "permissions": ["cma:sandbox:use"]}))
+            }
         }));
     let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
     let auth = crate::auth::AuthState::in_memory(

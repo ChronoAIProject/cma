@@ -1,22 +1,26 @@
+#[path = "sandbox_control_deadline_tests/settlement_tests.rs"]
+mod settlement_tests;
+
 use super::*;
+use crate::dependency_test_support::on_test_stack;
 use layer2_core::sandbox::{SandboxLifecycleResult, SandboxLifecycleResultState};
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn queued_pause_deadline_survives_application_and_store_restart() {
-    check_queued_deadline(SandboxControl::Pause).await;
+fn queued_pause_deadline_survives_application_and_store_restart() {
+    on_test_stack(|| check_queued_deadline(SandboxControl::Pause));
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn queued_revive_deadline_survives_application_and_store_restart() {
-    check_queued_deadline(SandboxControl::Revive).await;
+fn queued_revive_deadline_survives_application_and_store_restart() {
+    on_test_stack(|| check_queued_deadline(SandboxControl::Revive));
 }
 
-#[tokio::test]
+#[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
-async fn queued_retirement_deadline_survives_application_and_store_restart() {
-    check_queued_deadline(SandboxControl::Retire).await;
+fn queued_retirement_deadline_survives_application_and_store_restart() {
+    on_test_stack(|| check_queued_deadline(SandboxControl::Retire));
 }
 
 async fn check_queued_deadline(command: SandboxControl) {
@@ -32,23 +36,9 @@ async fn check_queued_deadline(command: SandboxControl) {
                 .await
         }
         _ => {
-            let (parent, agents) = crate::store::sandbox_mongo_integration_tests::sandbox_lifecycle_tests::active_pause_fixture(&store, "deadline").await;
-            if command == SandboxControl::Pause {
-                let mut workspace =
-                    ready_workspace(&parent, agents[0].workspace_id.as_str(), "project");
-                for agent in agents {
-                    let mut admission =
-                        agent_admission(&workspace, &agent.creation_key, agent.id.as_str());
-                    admission.agent_id = agent.id;
-                    admission.worktree_id = agent.worktree_id;
-                    let mut tree = admission.materialize(&workspace).unwrap().worktree;
-                    tree.status = WorktreeStatus::Ready;
-                    store.create_worktree(tree).await.unwrap();
-                    workspace.next_worktree_number += 1;
-                }
-                store.create_workspace(workspace).await.unwrap();
-            }
-            parent
+            retained::active_home_with_worktrees(&store, "deadline")
+                .await
+                .0
         }
     };
     let owner = context("owner");
@@ -165,6 +155,17 @@ async fn check_queued_deadline(command: SandboxControl) {
     assert_eq!(result.operation_id, before.operation_id);
     assert_eq!(result.started_at, before.started_at);
     assert_eq!(result.result_due_at, before.result_due_at);
+    let listed = public
+        .inventory_command_results(&owner.caller, &[&root, &parent])
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed.get(&root.id), Some(&result));
+    assert!(public
+        .inventory_command_results(&context("other").caller, &[&root])
+        .await
+        .unwrap()
+        .is_empty());
     assert_eq!(
         result.state,
         SandboxLifecycleResultState::RecoverablePending
@@ -312,7 +313,7 @@ async fn queued_owner_control_blocks_inactivity_until_its_receipt_is_settled() {
         SandboxInactivityPauseRequest, SandboxMaintenanceOutcome, SandboxMaintenanceStore,
     };
     let (client, name) = database("sandbox_controls_inactivity").await;
-    let f = Fixture::new(&client, &name).await;
+    let (f, _) = Fixture::retained(&client, &name).await;
     let request = SandboxInactivityPauseRequest {
         sandbox_id: f.parent.id.clone(),
         requested_at: layer2_core::now_rfc3339(),

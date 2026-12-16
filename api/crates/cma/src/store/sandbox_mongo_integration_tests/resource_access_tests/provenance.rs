@@ -30,15 +30,9 @@ async fn observed_fixture(prefix: &str) -> (Client, String, MongoSandboxStore, A
 fn assert_snapshot_commands(trace: &Trace, fallback: bool, extra_batches: usize) {
     let commands = trace.lock().unwrap().clone();
     let mut expected = if fallback {
-        // The large-record fallback now batches ancestry in the same snapshot.
-        vec![
-            "aggregate",
-            "aggregate",
-            "find",
-            "find",
-            "find",
-            "abortTransaction",
-        ]
+        // The second aggregate includes ancestry and shares. Only creation
+        // provenance and the first log record still require separate reads.
+        vec!["aggregate", "aggregate", "find", "find", "abortTransaction"]
     } else {
         vec!["aggregate", "abortTransaction"]
     };

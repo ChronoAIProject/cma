@@ -109,10 +109,52 @@ pub(super) fn failure(auth: &AuthState, evidence: &VerifiedSubject) -> Option<Ve
 }
 
 tokio::task_local! { static CURRENT: RefCell<Vec<Arc<VerifiedSubject>>>; }
+tokio::task_local! { static COMMAND_STORE: Arc<dyn super::identity_flight::IdentityStore>; }
+
+/// Restrict credential reuse to the provider checks inside this one attempt.
+/// The ordinary receipt scope checks expiry and revocation again on return.
+pub(super) async fn command_scope<T, E>(
+    auth: &AuthState,
+    future: impl Future<Output = Result<T, E>>,
+    expired: impl Fn() -> E,
+) -> Result<T, E> {
+    COMMAND_STORE
+        .scope(
+            auth.identity_store.clone(),
+            scope(auth, async { future.await.map(Some) }, &expired),
+        )
+        .await?
+        .ok_or_else(expired)
+}
+
+pub(super) fn command_subject(auth: &AuthState, credential: &str) -> Option<Arc<VerifiedSubject>> {
+    if !COMMAND_STORE
+        .try_with(|store| Arc::ptr_eq(store, &auth.identity_store))
+        .ok()?
+    {
+        return None;
+    }
+    let key = auth.identity_store.key(credential);
+    CURRENT
+        .try_with(|receipts| {
+            receipts
+                .borrow()
+                .iter()
+                .find(|subject| {
+                    subject
+                        .verification
+                        .as_ref()
+                        .is_some_and(|proof| proof.matches_key(&key))
+                        && current(auth, subject)
+                })
+                .cloned()
+        })
+        .ok()
+        .flatten()
+}
 
 pub(super) fn retain(evidence: &Arc<VerifiedSubject>) {
-    // Only an already-admitted request owns this receipt. It is never entered
-    // into a lookup table for a future request to discover or borrow.
+    // Check the same receipt again after the request's remaining authorization IO.
     let _ = CURRENT.try_with(|receipts| receipts.borrow_mut().push(evidence.clone()));
 }
 
@@ -153,12 +195,6 @@ type DeferredStandingOutcome = Result<
     layer2_core::account_deletion::AccountDeletionError,
 >;
 
-struct DeferredStandingParts {
-    source: Arc<dyn layer2_core::account_deletion::AccountStanding>,
-    subject: layer2_core::SubjectId,
-    task: tokio::task::JoinHandle<DeferredStandingOutcome>,
-}
-
 pub(super) struct DeferredStandingTask {
     source: Arc<dyn layer2_core::account_deletion::AccountStanding>,
     subject: layer2_core::SubjectId,
@@ -178,24 +214,30 @@ impl DeferredStandingTask {
         }
     }
 
-    pub(super) async fn into_audit_failure_response(mut self) -> axum::response::Response {
-        let Some(handle) = self.task.take() else {
-            return super::account_standing::unavailable();
-        };
-        match handle.await {
-            Ok(Ok(Some(_))) => super::middleware::store_failure(),
-            Ok(Ok(None)) => super::account_standing::deletion_problem(),
-            Ok(Err(_)) | Err(_) => super::account_standing::unavailable(),
+    pub(super) fn on_submission(
+        source: Arc<dyn layer2_core::account_deletion::AccountStanding>,
+        subject: layer2_core::SubjectId,
+    ) -> Self {
+        Self {
+            source,
+            subject,
+            task: None,
         }
     }
 
-    fn into_parts(mut self) -> Option<DeferredStandingParts> {
-        let task = self.task.take()?;
-        Some(DeferredStandingParts {
-            source: self.source.clone(),
-            subject: self.subject.clone(),
-            task,
-        })
+    pub(super) async fn into_audit_failure_response(mut self) -> axum::response::Response {
+        use layer2_core::account_deletion::{AccountDeletionError, OpeningAccountStanding};
+        let result = match self.task.take() {
+            Some(handle) => handle
+                .await
+                .unwrap_or(Err(AccountDeletionError::Unavailable)),
+            None => OpeningAccountStanding::check(&self.source, &self.subject).await,
+        };
+        match result {
+            Ok(Some(_)) => super::middleware::store_failure(),
+            Ok(None) => super::account_standing::deletion_problem(),
+            Err(_) => super::account_standing::unavailable(),
+        }
     }
 }
 
@@ -310,17 +352,26 @@ impl PostAuthDeferred {
 /// middleware and dropped when the single request finishes; never cached across requests.
 pub(super) struct RequestEvidence {
     auth: std::sync::Weak<AuthState>,
+    browser: Option<super::relay::BrowserRelayProof>,
     bearer: Option<(TokenHash, Arc<VerifiedSubject>)>,
+    retained: Option<Arc<VerifiedSubject>>,
     api_bearer_custody: Option<Arc<PrefetchedApiBearerCustody>>,
     opening_standing: Arc<OnceLock<layer2_core::account_deletion::OpeningAccountStanding>>,
     deferred_standing: Option<DeferredStandingTask>,
 }
 
 impl RequestEvidence {
+    fn owner(&self, auth: &AuthState) -> Option<Arc<AuthState>> {
+        self.auth
+            .upgrade()
+            .filter(|owner| std::ptr::eq(Arc::as_ptr(owner), auth))
+    }
+
     pub(super) fn capture(
         auth: &Arc<AuthState>,
         resolved: &super::RequestAuth,
         receipts: &[Arc<VerifiedSubject>],
+        browser: Option<super::relay::BrowserRelayProof>,
         opening_standing: Option<layer2_core::account_deletion::OpeningAccountStanding>,
         deferred: PostAuthDeferred,
     ) -> Option<Self> {
@@ -345,9 +396,23 @@ impl RequestEvidence {
             }
             _ => None,
         };
+        // A cookie receipt must never authorize independent bearer operations.
+        let retained = match (resolved.credential_source, receipts) {
+            (layer2_core::resource_access::CredentialSource::Retained, [receipt])
+                if resolved.delegated_credential.is_some() =>
+            {
+                Some(receipt.clone())
+            }
+            _ => None,
+        };
         let api_bearer_custody = deferred.api_bearer_custody.filter(|_| bearer.is_some());
         let deferred_standing = deferred.standing;
-        if bearer.is_none() && opening_standing.is_none() && deferred_standing.is_none() {
+        if browser.is_none()
+            && bearer.is_none()
+            && retained.is_none()
+            && opening_standing.is_none()
+            && deferred_standing.is_none()
+        {
             return None;
         }
         let opening_lock = Arc::new(OnceLock::new());
@@ -356,7 +421,9 @@ impl RequestEvidence {
         }
         Some(Self {
             auth: Arc::downgrade(auth),
+            browser,
             bearer,
+            retained,
             api_bearer_custody,
             opening_standing: opening_lock,
             deferred_standing,
@@ -372,18 +439,14 @@ pub(super) async fn run_with_request_evidence(
 ) -> axum::response::Response {
     match evidence {
         Some(mut evidence) => {
-            if let Some(parts) = evidence
-                .deferred_standing
-                .take()
-                .and_then(DeferredStandingTask::into_parts)
-            {
+            if let Some(mut parts) = evidence.deferred_standing.take() {
                 let published = evidence.opening_standing.clone();
                 let (response, standing) = Box::pin(
                     layer2_core::resource_access::ResourceAccessService::scope_deferred_opening_standing(
-                        parts.source,
-                        parts.subject,
+                        parts.source.clone(),
+                        parts.subject.clone(),
                         published,
-                        parts.task,
+                        parts.task.take(),
                         REQUEST_EVIDENCE.scope(evidence, future),
                     ),
                 )
@@ -400,6 +463,13 @@ pub(super) async fn run_with_request_evidence(
     }
 }
 
+pub(super) fn request_browser_command(auth: &AuthState) -> Option<super::relay::BrowserRelayProof> {
+    REQUEST_EVIDENCE
+        .try_with(|entry| entry.owner(auth).and(entry.browser.clone()))
+        .ok()
+        .flatten()
+}
+
 pub(super) fn request_bearer_evidence(
     auth: &AuthState,
     credential: &str,
@@ -407,15 +477,33 @@ pub(super) fn request_bearer_evidence(
     let key = auth.identity_store.key(credential);
     REQUEST_EVIDENCE
         .try_with(|entry| {
-            let owner = entry.auth.upgrade()?;
-            if !std::ptr::eq(Arc::as_ptr(&owner), auth) {
-                return None;
-            }
+            entry.owner(auth)?;
             let (stored_key, evidence) = entry.bearer.as_ref()?;
             (*stored_key == key && current(auth, evidence)).then(|| evidence.clone())
         })
         .ok()
         .flatten()
+}
+
+pub(super) fn organization_choices_evidence(
+    auth: &AuthState,
+    credential: &str,
+) -> Option<Arc<VerifiedSubject>> {
+    let retained = REQUEST_EVIDENCE
+        .try_with(|entry| {
+            entry.owner(auth)?;
+            entry.retained.clone()
+        })
+        .ok()
+        .flatten();
+    match retained {
+        Some(evidence) => {
+            let key = auth.identity_store.key(credential);
+            let proof = evidence.verification.as_ref()?;
+            (proof.matches_key(&key) && current(auth, &evidence)).then_some(evidence)
+        }
+        None => request_bearer_evidence(auth, credential),
+    }
 }
 
 pub(super) async fn request_api_bearer_custody(
@@ -424,10 +512,7 @@ pub(super) async fn request_api_bearer_custody(
 ) -> Option<super::persistence::ApiBearerCustody> {
     let (evidence, prefetched) = REQUEST_EVIDENCE
         .try_with(|entry| {
-            let owner = entry.auth.upgrade()?;
-            if !std::ptr::eq(Arc::as_ptr(&owner), auth) {
-                return None;
-            }
+            entry.owner(auth)?;
             let (_, evidence) = entry.bearer.as_ref()?;
             if !current(auth, evidence) {
                 return None;
@@ -452,10 +537,7 @@ pub(super) fn request_direct_api_bearer(
     let key = auth.identity_store.key(credential);
     REQUEST_EVIDENCE
         .try_with(|entry| {
-            let owner = entry.auth.upgrade()?;
-            if !std::ptr::eq(Arc::as_ptr(&owner), auth) {
-                return None;
-            }
+            let owner = entry.owner(auth)?;
             let (stored_key, evidence) = entry.bearer.as_ref()?;
             if *stored_key != key || !current(auth, evidence) {
                 return None;
@@ -477,10 +559,7 @@ pub(super) fn request_opening_standing_covers(
 ) -> bool {
     REQUEST_EVIDENCE
         .try_with(|entry| {
-            let Some(owner) = entry.auth.upgrade() else {
-                return false;
-            };
-            std::ptr::eq(Arc::as_ptr(&owner), auth)
+            entry.owner(auth).is_some()
                 && entry
                     .opening_standing
                     .get()

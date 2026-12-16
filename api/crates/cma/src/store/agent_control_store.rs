@@ -217,7 +217,7 @@ impl MongoSandboxStore {
         now: std::time::SystemTime,
     ) -> Result<Option<StagedAgentControl>, StageControlError> {
         use super::agent_control_lineage::{
-            fence_control_claim_lineage, load_control_snapshot, LineageError,
+            control_snapshot_from_row, fence_control_claim_lineage, LineageError,
         };
         use super::agent_control_transaction::undispatched::workspace_permits_stop;
         use super::agent_control_transaction::CONTROL_UNCLAIMED;
@@ -239,7 +239,7 @@ impl MongoSandboxStore {
             .session(&mut *tx)
             .await
             .map_err(stage_driver)?;
-        let Some(row): Option<Document> = cursor
+        let Some(mut row): Option<Document> = cursor
             .stream(&mut *tx)
             .try_next()
             .await
@@ -260,6 +260,7 @@ impl MongoSandboxStore {
             .get_datetime("control_claim_time")
             .map_err(|_| bad())?
             .timestamp_millis();
+        row.remove("control_claim_time");
         let status_name = row.get_str("status").map_err(|_| bad())?;
         let status: AgentStatus =
             mongodb::bson::deserialize_from_bson(status_name.into()).map_err(|_| bad())?;
@@ -290,18 +291,25 @@ impl MongoSandboxStore {
         let Some(lease) = successor else {
             return Ok(None);
         };
-        let mut snapshot =
-            load_control_snapshot(self, &AgentControlTarget::from(&current), tx, false)
-                .await
-                .map_err(|error| match error {
-                    LineageError::Driver(error) => stage_driver(error),
-                    LineageError::Domain(_) => {
-                        StageControlError::Store(SandboxStoreError::Conflict)
-                    }
-                    LineageError::ReceiptCorrupt(detail) => {
-                        StageControlError::Store(SandboxStoreError::Corrupt(detail))
-                    }
-                })?;
+        let mut snapshot = control_snapshot_from_row(
+            self,
+            &AgentControlTarget::from(&current),
+            tx,
+            false,
+            row,
+            current,
+        )
+        .await
+        .map_err(|error| match error {
+            LineageError::Driver(error) => stage_driver(error),
+            LineageError::Domain(_) => StageControlError::Store(SandboxStoreError::Conflict),
+            LineageError::ReceiptCorrupt(detail) => {
+                StageControlError::Store(SandboxStoreError::Corrupt(detail))
+            }
+        })?;
+        let row = &snapshot.row;
+        let current = &snapshot.agent;
+        let status_name = row.get_str("status").map_err(|_| bad())?;
         if lease.op_kind == layer2_core::sandbox::lifecycle::MajorOpKind::StopAgent
             && (snapshot.sandbox.status == layer2_core::sandbox::SandboxStatus::Reviving
                 || !workspace_permits_stop(&snapshot, true))
@@ -320,7 +328,7 @@ impl MongoSandboxStore {
             };
             let proof = match agent_inspection_park::for_claim(
                 self,
-                &row,
+                row,
                 &snapshot.agent,
                 &snapshot.sandbox,
                 &lease,

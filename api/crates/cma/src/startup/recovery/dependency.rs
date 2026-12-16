@@ -169,10 +169,6 @@ impl Dependency {
         *self.0.fatal.borrow()
     }
 
-    pub(super) fn lost_since(&self) -> Option<Instant> {
-        self.0.observation.lock().unwrap().lost
-    }
-
     pub(super) fn startup_failed_temporarily(&self) -> bool {
         let state = self.0.observation.lock().unwrap();
         state.startup_io_failure && !*self.0.fatal.borrow()
@@ -190,7 +186,7 @@ impl Dependency {
 
     #[cfg(test)]
     pub(crate) fn lost_since_for_test(&self) -> Option<Instant> {
-        self.lost_since()
+        self.0.observation.lock().unwrap().lost
     }
 
     #[cfg(test)]
