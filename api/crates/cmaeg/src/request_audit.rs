@@ -10,6 +10,7 @@ use std::{sync::Arc, time::Duration};
 use tokio::sync::{Mutex, Semaphore};
 
 const DEADLINE: Duration = Duration::from_secs(2);
+const CONCURRENT_WRITES: usize = 64;
 
 tokio::task_local! {
     static ATTEMPT: Attempt;
@@ -19,6 +20,7 @@ pub(crate) struct Writer {
     endpoint: String,
     client: reqwest::Client,
     auth: crate::service_auth::ServiceAuth,
+    admissions: Semaphore,
     slots: Semaphore,
 }
 
@@ -53,23 +55,48 @@ impl Writer {
             .retry(reqwest::retry::never())
             .timeout(DEADLINE)
             .build()?;
-        Ok(Some(Arc::new(Self {
-            endpoint: format!(
+        Ok(Some(Arc::new(Self::new(
+            format!(
                 "{}{PATH}",
                 config.management.cma_base_url.trim_end_matches('/')
             ),
             client,
-            auth: auth.clone(),
-            slots: Semaphore::new(64),
-        })))
+            auth.clone(),
+        ))))
+    }
+
+    fn new(
+        endpoint: String,
+        client: reqwest::Client,
+        auth: crate::service_auth::ServiceAuth,
+    ) -> Self {
+        Self {
+            endpoint,
+            client,
+            auth,
+            // Each admitted request writes one event at a time. Allow a second
+            // batch to overlap handlers while bounding outstanding audit records.
+            admissions: Semaphore::new(2 * CONCURRENT_WRITES),
+            slots: Semaphore::new(CONCURRENT_WRITES),
+        }
     }
 
     async fn write(&self, event: Event) -> bool {
-        tokio::time::timeout(DEADLINE, async {
+        let until = tokio::time::Instant::now() + DEADLINE;
+        tokio::time::timeout_at(until, async {
+            let Ok(_slot) = self.slots.acquire().await else {
+                return false;
+            };
+            if tokio::time::Instant::now() >= until {
+                return false;
+            }
             let Ok(bearer) = self.auth.bearer().await else {
                 return false;
             };
             for _ in 0..2 {
+                if tokio::time::Instant::now() >= until {
+                    return false;
+                }
                 match self
                     .client
                     .post(&self.endpoint)
@@ -154,7 +181,7 @@ pub(crate) async fn audit(
     if !eligible(request.method(), request.uri().path()) {
         return next.run(request).await;
     }
-    let Ok(_slot) = writer.slots.try_acquire() else {
+    let Ok(_admission) = writer.admissions.try_acquire() else {
         return unavailable();
     };
     let id = uuid::Uuid::new_v4().hyphenated().to_string();
@@ -297,6 +324,7 @@ mod tests {
                 "fixture",
             )),
             slots: Semaphore::new(1),
+            admissions: Semaphore::new(1),
         });
         let auth = Auth(
             CreatorAuthenticator::new(&origin).unwrap().with_service(
@@ -379,3 +407,7 @@ mod tests {
         server.abort();
     }
 }
+
+#[cfg(test)]
+#[path = "request_audit_concurrency_tests.rs"]
+mod concurrency_tests;
