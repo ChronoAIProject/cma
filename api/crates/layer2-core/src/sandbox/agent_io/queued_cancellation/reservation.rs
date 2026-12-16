@@ -52,15 +52,18 @@ impl QueuedCancellationReservation {
         parent: &Sandbox,
     ) -> Result<(), CommandLedgerError> {
         self.validate_current_identity(agent, parent)?;
-        if !self.current_observation_matches(agent, parent) {
+        if !self.current_parent_matches(parent) {
             return Err(CommandLedgerError::Conflict);
         }
         Ok(())
     }
 
     pub fn current_observation_matches(&self, agent: &Agent, parent: &Sandbox) -> bool {
-        self.observed_agent_revision == agent.revision
-            && self.command.parent == SandboxMutationGuard::capture(parent)
+        self.observed_agent_revision == agent.revision && self.current_parent_matches(parent)
+    }
+
+    pub fn current_parent_matches(&self, parent: &Sandbox) -> bool {
+        self.command.parent == SandboxMutationGuard::capture(parent)
     }
 
     pub fn validate_current_identity(

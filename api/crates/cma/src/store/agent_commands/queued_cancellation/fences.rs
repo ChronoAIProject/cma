@@ -17,7 +17,9 @@ pub(in crate::store::agent_commands) async fn current(
     request: &QueuedCancellationReservation,
     session: &mut ClientSession,
 ) -> Result<(Agent, Sandbox), ApplyError> {
-    current_with_observation(store, request, session)
+    // Streaming can advance the Agent between authorization and this attempt.
+    // The resource write below still fences the revision read in this transaction.
+    current_matching(store, request, session, None)
         .await?
         .ok_or_else(|| CommandLedgerError::Conflict.into())
 }
@@ -26,6 +28,21 @@ pub(in crate::store::agent_commands) async fn current_with_observation(
     store: &MongoSandboxStore,
     request: &QueuedCancellationReservation,
     session: &mut ClientSession,
+) -> Result<Option<(Agent, Sandbox)>, ApplyError> {
+    current_matching(
+        store,
+        request,
+        session,
+        Some(request.observed_agent_revision),
+    )
+    .await
+}
+
+async fn current_matching(
+    store: &MongoSandboxStore,
+    request: &QueuedCancellationReservation,
+    session: &mut ClientSession,
+    expected_agent_revision: Option<u64>,
 ) -> Result<Option<(Agent, Sandbox)>, ApplyError> {
     store
         .bindings
@@ -52,7 +69,9 @@ pub(in crate::store::agent_commands) async fn current_with_observation(
         .map_err(|_| CommandLedgerError::Corrupt)?
         .ok_or(CommandLedgerError::NotFound)?;
     request.validate_current_identity(&agent, &parent)?;
-    if !request.current_observation_matches(&agent, &parent) {
+    if !request.current_parent_matches(&parent)
+        || expected_agent_revision.is_some_and(|revision| agent.revision != revision)
+    {
         return Ok(None);
     }
     let policy = store

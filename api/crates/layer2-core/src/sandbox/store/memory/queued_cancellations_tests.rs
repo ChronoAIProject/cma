@@ -45,6 +45,17 @@ fn applied(value: QueuedCancellationOutcome) -> AdmittedQueuedCancellation {
     }
 }
 
+#[tokio::test]
+async fn queued_cancellation_accepts_a_newer_agent_revision() {
+    let (store, mut agent, request, _) = queued().await;
+    agent.revision += 32;
+    store.lock().agents.insert(agent.id.clone(), agent.clone());
+
+    let result = applied(store.cancel_queued_response(request).await.unwrap());
+    assert_eq!(result.response.status, AgentResponseStatus::Cancelled);
+    assert_eq!(store.get_agent(&agent.id).await.unwrap(), Some(agent));
+}
+
 pub(super) fn claim_request(agent: &Agent, holder: &str) -> CommandClaimRequest {
     let now = std::time::SystemTime::now();
     CommandClaimRequest {
