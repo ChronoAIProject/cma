@@ -25,6 +25,7 @@ import {
 } from '../ui/icons';
 import './AgentHeader.css';
 import headerStyles from './AgentHeader.module.css';
+import frame from '../preparation/PreparationFrame.module.css';
 import timeline from './TurnLayout.module.css';
 import { OPEN_RUNTIME_UPDATE, OPEN_SANDBOX_TO_RESUME } from '../shell/treeActions';
 import { taskWords } from '../shell/taskStatus';
@@ -33,6 +34,7 @@ import { statusLabel } from '../vocabulary/status';
 /** The conversation's compact, always-visible toolbar. Panels never own the stream. */
 export function AgentHeader({
   title,
+  taskFrame = false,
   status,
   parentSandbox,
   environmentHref,
@@ -61,6 +63,7 @@ export function AgentHeader({
   onReviewEnvironment,
 }: {
   readonly title: string;
+  readonly taskFrame?: boolean;
   readonly status: AgentStatus;
   readonly parentSandbox?: SandboxStatusObservation;
   readonly environmentHref?: string;
@@ -176,8 +179,17 @@ export function AgentHeader({
   const taskItemIds = new Set(taskItems.map(({ id }) => id));
   const suppliedItems = menu.filter(({ id }) => !taskItemIds.has(id));
   return (
-    <header className="agent-toolbar" data-agent-toolbar="">
-      <div className="agent-toolbar__identity">
+    <header
+      className={
+        taskFrame ? `agent-toolbar ${frame.taskHeader} ${frame.activeHeader}` : 'agent-toolbar'
+      }
+      data-agent-toolbar=""
+    >
+      <div
+        className={
+          taskFrame ? `agent-toolbar__identity ${frame.identity}` : 'agent-toolbar__identity'
+        }
+      >
         {sidebar?.collapsed ? (
           <Button
             size="sm"
@@ -187,7 +199,7 @@ export function AgentHeader({
             onClick={sidebar.toggle}
           />
         ) : null}
-        <AgentMascot visual={visual} size={32} decorative />
+        <AgentMascot visual={visual} size={taskFrame ? 48 : 32} decorative />
         <h1 ref={headingRef} tabIndex={-1} className="agent-toolbar__heading" aria-label={title}>
           <span className={headerStyles.titlePlacement}>
             <span className="agent-toolbar__title" title={title}>

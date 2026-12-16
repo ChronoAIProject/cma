@@ -240,6 +240,7 @@ export function ConsoleContent({
         user={user}
         lifecycleClient={client}
         openingSetupOperation={taskPreparation.operation}
+        openingComposerHeight={taskPreparation.composerHeight}
         setupDisclosure={taskPreparation.disclosure}
         draft={draft}
         agentId={route.agentId}
@@ -491,9 +492,10 @@ export function ConsoleContent({
               managesTitle={consoleManagesTitle(route)}
               withdrawnTitle={access.taskUnavailable ? taskUnavailableTitle : undefined}
               fallback={openingPreparationFallback(
-                taskPreparation.operation,
+                taskPreparation.fallback,
                 { client, viewerId: user.id, authEpoch, visible },
                 taskPreparation.disclosure,
+                taskPreparation.composerHeight,
               )}
             >
               {content}

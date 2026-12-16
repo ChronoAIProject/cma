@@ -42,6 +42,7 @@ export default defineConfig({
     'agent-v2-queued-edit.check.ts',
     'agent-v2-composer.check.ts',
     'agent-composer-autogrow.check.ts',
+    'agent-composer-stop-layout.check.ts',
     'agent-concrete-models.check.ts',
     'agent-v2-attachment-copy.check.ts',
     'agent-v2-attachment-names.check.ts',
