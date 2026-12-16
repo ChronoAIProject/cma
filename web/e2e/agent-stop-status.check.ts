@@ -505,3 +505,120 @@ for (const [width, height] of [
     });
   }
 }
+
+for (const [width, height] of [
+  [195, 422],
+  [320, 568],
+  [390, 844],
+] as const) {
+  for (const panelTurn of ['current', 'earlier'] as const) {
+    for (const notice of ['approval', 'failure', 'failed Stop'] as const) {
+      test(`LOCAL ${notice} keeps Command 2 under the pointer in ${panelTurn} Activity at ${width}px`, async ({
+        page,
+        baseURL,
+      }) => {
+        const fixture = new LocalAgentV2();
+        fixture.streamKeepAliveMs = 250;
+        const current = { ...later, turn_sequence: panelTurn === 'current' ? 1 : 7 };
+        const first = panelTurn === 'current' ? current : binding;
+        fixture.append({ type: 'turn_started', turn_sequence: first.turn_sequence }, first);
+        for (const step of [1, 2]) {
+          fixture.append({
+            type: 'tool_started',
+            call_id: `step-${step}`,
+            title: `Review sample ${step}`,
+            kind: 'execute',
+            status: 'running',
+          });
+          fixture.append({
+            type: 'tool_updated',
+            call_id: `step-${step}`,
+            title: null,
+            status: 'completed',
+            output: { text: `Output from command ${step}`, truncated: false },
+          });
+        }
+        if (panelTurn === 'earlier') {
+          fixture.append({ type: 'turn_completed', turn_sequence: first.turn_sequence });
+          fixture.append({ type: 'turn_started', turn_sequence: current.turn_sequence }, current);
+        }
+
+        let release!: () => void;
+        const held = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let submitted = false;
+        try {
+          await page.setViewportSize({ width, height });
+          await fixture.route(page, baseURL!);
+          const posts =
+            notice === 'failed Stop'
+              ? await routeFollowupStop(
+                  page,
+                  fixture,
+                  async () => {
+                    submitted = true;
+                    await held;
+                    return false;
+                  },
+                  { target: current, deliveryFails: true },
+                )
+              : [];
+          await page.goto(agentUrl);
+          await expect.poll(() => fixture.streams.size).toBe(1);
+          if (notice === 'failed Stop') {
+            await stopButton(page).click();
+            await expect.poll(() => submitted).toBe(true);
+          }
+          const entry = page.getByRole('button', { name: 'View activity', exact: true }).first();
+          await entry.press('Enter');
+          const dialog = page.getByRole('dialog', { name: 'Activity' });
+          const row = dialog.getByRole('button', { name: /^Command 2\b/ });
+          await expect(row).toBeInViewport({ ratio: 1 });
+          const before = (await row.boundingBox())!;
+          const x = before.x + before.width / 2;
+          const y = before.y + before.height / 2;
+          await page.mouse.move(x, y);
+
+          let message: string;
+          if (notice === 'approval') {
+            fixture.append({
+              type: 'approval_requested',
+              approval_id: 'sample',
+              action: 'Publish the sample?',
+              detail: 'Share it with reviewers.',
+            });
+            message = 'Approval needed';
+          } else if (notice === 'failure') {
+            fixture.append({
+              type: 'turn_failed',
+              turn_sequence: current.turn_sequence,
+              failure: { class: 'agent_turn_timeout', detail: 'Synthetic timeout' },
+            });
+            message = 'Agent run failed';
+          } else {
+            release();
+            message =
+              panelTurn === 'current'
+                ? 'The Stop request could not be delivered.'
+                : 'Current turn: Stop failed';
+          }
+          await expect(dialog.getByRole('alert')).toHaveText(message);
+          expect(await row.boundingBox()).toEqual(before);
+          expect(
+            await row.evaluate(
+              (button, point) => button.contains(document.elementFromPoint(...point)),
+              [x, y] as const,
+            ),
+          ).toBe(true);
+          await page.mouse.click(x, y);
+          await expect(dialog.getByLabel('Recorded output')).toHaveText('Output from command 2');
+          expect(posts).toHaveLength(notice === 'failed Stop' ? 1 : 0);
+        } finally {
+          release();
+          await fixture.close(page);
+        }
+      });
+    }
+  }
+}

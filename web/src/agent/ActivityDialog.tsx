@@ -1,4 +1,11 @@
-import { useCallback, useContext, useEffect, useLayoutEffect, useState } from 'react';
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
@@ -11,6 +18,14 @@ import { recordedTurnActivity, THINKING_NO_PROGRESS_THRESHOLD_MS } from './Think
 import { ActivityToolRows } from './ToolCallRows';
 import { stopNeedsAttention, stopStatusText, type StopDisplay } from './transport/stopPresentation';
 import styles from './Thinking.module.css';
+
+const stackNoticeQuery = '(width < 320px)';
+const stackNoticeMatches = () => window.matchMedia(stackNoticeQuery).matches;
+const subscribeStackNotice = (notify: () => void) => {
+  const query = window.matchMedia(stackNoticeQuery);
+  query.addEventListener('change', notify);
+  return () => query.removeEventListener('change', notify);
+};
 
 export function ActivityDialog({
   tools,
@@ -41,7 +56,7 @@ export function ActivityDialog({
 }) {
   const computer = useContext(ComputerContext);
   const [time, setTime] = useState(Date.now);
-  const [stackNotice] = useState(() => window.innerWidth < 320);
+  const stackNotice = useSyncExternalStore(subscribeStackNotice, stackNoticeMatches, () => false);
   const updatesElapsed = activeRunId !== undefined && externalTime === undefined;
   useEffect(() => {
     if (!updatesElapsed) return;
@@ -90,7 +105,7 @@ export function ActivityDialog({
     : undefined;
   const hasDetails =
     tools.length > 0 || reasoning.length > 0 || showElapsed || !!lastProgress || !!stopDelivered;
-  const reviewInHeader = review !== undefined && hasDetails && !stackNotice;
+  const noticeInHeader = !!(review || stopMessage) && hasDetails && !stackNotice;
   const noticeLabel =
     !review && !stopMessage && (!hasDetails || stackNotice)
       ? !hasDetails
@@ -119,7 +134,7 @@ export function ActivityDialog({
     >
       <header
         className={styles.dialogHeader}
-        data-review-in-header={reviewInHeader || undefined}
+        data-notice-in-header={noticeInHeader || undefined}
         data-stack-notice={stackNotice || undefined}
       >
         <h2>Activity</h2>
@@ -138,7 +153,7 @@ export function ActivityDialog({
         >
           <AsyncStatus as="p" live="assertive" aria-atomic="true">
             {review && <span key={review.key}>{review.message}</span>}
-            {stopMessage && <span>{stopMessage}</span>}
+            {!review && stopMessage && <span>{stopMessage}</span>}
           </AsyncStatus>
           {noticeLabel && <p className={styles.waiting}>{noticeLabel}</p>}
           {review && (
@@ -191,6 +206,11 @@ export function ActivityDialog({
             {item.content}
           </p>
         ))}
+        {review && stopMessage && (
+          <AsyncStatus as="p" live="assertive">
+            {stopMessage}
+          </AsyncStatus>
+        )}
       </div>
     </Modal>
   );

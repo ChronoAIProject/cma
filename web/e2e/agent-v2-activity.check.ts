@@ -264,7 +264,7 @@ for (const outcome of ['approval', 'failure'] as const) {
   });
 }
 
-test('LOCAL narrow Activity leaves room for an approval beside Review', async ({
+test('LOCAL Activity keeps focus and command details when resized across 320px', async ({
   page,
   baseURL,
 }) => {
@@ -307,6 +307,30 @@ test('LOCAL narrow Activity leaves room for an approval beside Review', async ({
     expect(reviewBox!.height).toBe(44);
     expect(await close.boundingBox()).toEqual(before.close);
     expect(await row.boundingBox()).toEqual(before.row);
+
+    await row.press('Enter');
+    await expect(row).toBeFocused();
+    await expect(row).toHaveAttribute('aria-expanded', 'true');
+    const openedDialog = await dialog.elementHandle();
+    for (const [width, height, headerHeight] of [
+      [390, 844, 61],
+      [195, 422, 121],
+    ] as const) {
+      await page.setViewportSize({ width, height });
+      await expect
+        .poll(() =>
+          dialog.evaluate((panel) => {
+            const body = panel.querySelector('.modal__body')!;
+            return body.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+          }),
+        )
+        .toBe(headerHeight);
+      expect(await dialog.evaluate((panel, opened) => panel === opened, openedDialog)).toBe(true);
+      await expect(alert).toBeInViewport({ ratio: 1 });
+      await expect(review).toBeInViewport({ ratio: 1 });
+      await expect(row).toBeFocused();
+      await expect(row).toHaveAttribute('aria-expanded', 'true');
+    }
   } finally {
     await fixture.close(page);
   }

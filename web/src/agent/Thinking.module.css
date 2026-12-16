@@ -172,11 +172,11 @@
   min-block-size: 44px;
 }
 
-.dialogHeader[data-review-in-header] > h2 {
+.dialogHeader[data-notice-in-header] > h2 {
   visibility: hidden;
 }
 
-.dialogHeader[data-review-in-header] > .dialogNotice {
+.dialogHeader[data-notice-in-header] > .dialogNotice {
   grid-area: 1 / 1;
   padding: 0 8px 0 16px;
 }
