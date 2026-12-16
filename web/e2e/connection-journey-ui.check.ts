@@ -134,9 +134,9 @@ for (const changed of ['owner', 'intent', 'service'] as const) {
       );
       await page.getByRole('button', { name: 'Connect all', exact: true }).click();
       await rejected;
-      await expect(page.getByRole('alert')).toHaveText(
-        'Account changed. Reopen this connection step to continue.',
-      );
+      await expect(
+        page.getByRole('region', { name: 'Required connections' }).getByRole('alert'),
+      ).toHaveText('Account changed. Reopen this connection step to continue.');
       expect(fixture.starts).toBe(0);
       expect([...fixture.links.values()]).toEqual(['pending']);
       await fixture.h.attachJourneyProof(info);
