@@ -77,6 +77,7 @@ export function readOptions<T>(
   runtime: ReadRuntime,
   descriptor: ReadDescriptor<T>,
   recheck: () => ApiError | undefined,
+  selectRead: () => ReadDescriptor<T>['read'] = () => descriptor.read,
 ) {
   const queryClient = runtime.queryClient;
   const queryKey = scheduledReadKey(descriptor.identity);
@@ -135,9 +136,10 @@ export function readOptions<T>(
     queryFn: async ({ signal }: { signal: AbortSignal }): Promise<Sample<T>> => {
       const lifetime = authority.signal ? AbortSignal.any([signal, authority.signal]) : signal;
       const previous = state()?.data;
+      const read = selectRead();
       const result = await raceWithAbortSignal(lifetime, () => {
         if (!permitted()) throw new DOMException('Read unavailable', 'AbortError');
-        return descriptor.read(
+        return read(
           lifetime,
           (value) => {
             if (!lifetime.aborted && admitted()) {
