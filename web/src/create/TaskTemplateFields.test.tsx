@@ -335,7 +335,6 @@ describe.each([
     name: 'Research a topic',
     values: [['Topic', researchTopic]],
     fields: { topic: researchTopic },
-    corrected: `Research the following topic:\n\n${researchTopic}\n\nSummarize the key findings, with links to sources.`,
     legacy: `Research ${researchTopic} and summarize the key findings, with links to sources.`,
   },
   {
@@ -346,14 +345,13 @@ describe.each([
       ['What should the code do?', codeBehavior],
     ],
     fields: { language: 'JavaScript', behavior: codeBehavior },
-    corrected: `Write a JavaScript script for the following task:\n\n${codeBehavior}`,
     legacy: `Write a JavaScript script that ${codeBehavior}.`,
   },
 ] as const)(
   '$name before template support settles',
-  ({ id, name, values, fields, corrected, legacy }) => {
+  ({ id, name, values, fields, legacy }) => {
     it.each([true, false])(
-      'previews and submits the same text when v2 support is %s',
+      'keeps the saved v1 preview and request when v2 support resolves to %s',
       async (supportsV2) => {
         let finishDiscovery!: (supported: boolean) => void;
         const { create } = setup({
@@ -367,25 +365,21 @@ describe.each([
         for (const [label, value] of values) fill(label, value);
         const preview = screen.getByRole('region', { name: 'Task preview · read-only' });
         const start = screen.getByRole('button', { name: 'Start task' });
-        expect(preview.textContent).toBe(corrected);
-        expect(start).toBeDisabled();
-        fireEvent.submit(start.closest('form')!);
-        expect(create).not.toHaveBeenCalled();
+        expect(preview.textContent).toBe(legacy);
+        expect(start).toBeEnabled();
+        const savedDraft = JSON.parse(sessionStorage.getItem(taskDraftStorageKey('owner'))!);
 
         await act(async () => finishDiscovery(supportsV2));
-        const expected = supportsV2 ? corrected : legacy;
-        expect(preview.textContent).toBe(expected);
+        expect(preview.textContent).toBe(legacy);
         expect(start).toBeEnabled();
-        expect(
-          JSON.parse(sessionStorage.getItem(taskDraftStorageKey('owner'))!).template.version,
-        ).toBe(1);
         fireEvent.click(start);
         await waitFor(() => expect(create).toHaveBeenCalledOnce());
-        const template = { id, version: supportsV2 ? 2 : 1, fields };
-        expect(create.mock.calls[0]![0]).toMatchObject({ initial_message: expected, template });
-        expect(JSON.parse(sessionStorage.getItem(taskDraftStorageKey('owner'))!).template).toEqual(
-          template,
-        );
+        expect(create.mock.calls[0]![0]).toMatchObject({
+          initial_message: legacy,
+          template: { id, version: 1, fields },
+        });
+        expect(create.mock.calls[0]![1].idempotencyKey).toBe(savedDraft.revision);
+        expect(JSON.parse(sessionStorage.getItem(taskDraftStorageKey('owner'))!)).toEqual(savedDraft);
       },
     );
   },
