@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 mod drain;
 mod openapi;
+mod preflight;
 use drain::{finish_drain, teardown};
 use openapi::OpenApi;
 
@@ -147,15 +148,15 @@ pub(super) async fn serve(
     // Peers can route to the member as soon as registration commits, before
     // this process publishes its public router. Verify the transport first.
     let initialized = finish_startup(gate, Some(&admission), async {
-        let remaining = tokio::select! {
-            biased;
-            () = gate.stopped() => return Ok(Duration::ZERO),
-            () = dependency_failed(probe, &dependency) => return Err(
-                "Agent Manager MongoDB topology or billing authority is incompatible".into()
-            ),
-            result = verify_provider(&dependency, composition.initialize_provider(&mut shutdown)) => {
-                result.inspect_err(|_| gate.close_for(DrainCause::StartupStalled))?
-            }
+        let Some(remaining) = preflight::before_activation(
+            gate,
+            &dependency,
+            &probe.topology,
+            composition.initialize_provider(&mut shutdown),
+        )
+        .await?
+        else {
+            return Ok(Duration::ZERO);
         };
         let activation_started = Clock::now();
         during_startup(Some(&dependency), activate(manager.as_ref())).await?;
@@ -191,7 +192,7 @@ pub(super) async fn serve(
         tokio::select! {
             biased;
             () = gate.stopped() => (),
-            () = dependency_failed(probe, &dependency) => (),
+            () = dependency_failed(&probe.topology, &dependency) => (),
             () = manager_failed(manager.as_deref()) => (),
             result = wait_for_readiness(&service, &dependency, remaining) => {
                 if let Err(error) = result {
@@ -353,9 +354,9 @@ async fn during_startup<T>(dependency: Option<&Dependency>, work: impl Future<Ou
     }
 }
 
-async fn dependency_failed(probe: &StartupProbe, dependency: &Dependency) {
+async fn dependency_failed(topology: &Dependency, dependency: &Dependency) {
     tokio::select! {
-        () = probe.topology.failed() => (),
+        () = topology.failed() => (),
         () = dependency.failed() => (),
     }
 }
@@ -367,7 +368,7 @@ async fn generation_failed(
     workers: &crate::worker_supervision::Workers,
 ) {
     tokio::select! {
-        () = dependency_failed(probe, dependency) => (),
+        () = dependency_failed(&probe.topology, dependency) => (),
         () = manager_failed(manager) => (),
         () = wait_for_worker_failure(workers) => (),
     }
@@ -441,20 +442,6 @@ async fn manager_failed(manager: Option<&AgentManager>) {
     } else {
         std::future::pending().await
     }
-}
-
-async fn verify_provider(
-    dependency: &Dependency,
-    verify_provider: impl Future<Output = Result<(), String>>,
-) -> Result<Duration, String> {
-    // Keep the original shared preflight budget. Registration has its own
-    // deadline and must settle independently of these read-only checks.
-    let started = Clock::now();
-    timeout(PREREQUISITE_LIMIT, verify_provider)
-        .await
-        .map_err(|_| PREREQUISITE_TIMEOUT)?
-        .inspect_err(|_| dependency.incompatible())?;
-    Ok(PREREQUISITE_LIMIT.saturating_sub(started.elapsed()))
 }
 
 async fn wait_for_readiness(
