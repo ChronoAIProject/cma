@@ -85,6 +85,76 @@ function settledTool(status: string, withReply = true) {
   );
 }
 
+it('shows Working after access is granted until the turn produces fresh activity', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(clockAt(10_000)));
+  const approval = {
+    approval_id: 'ea_fixture',
+    provider: 'nyxid',
+    turn_sequence: 1,
+  } as const;
+  const requested = record(
+    {
+      ...settledTool('completed', false),
+      responseBinding: { responseId: 'resp_fixture', commandId: 'cmd_fixture', turnSequence: 1 },
+      externalApprovalProjection: { supported: true, canReview: false },
+    },
+    4,
+    4000,
+    {
+      ...approval,
+      type: 'external_approval_requested',
+      revision: 1,
+      waiting_since: clockAt(4000),
+      deadline_at: clockAt(60_000),
+      approve_url: null,
+    },
+  );
+  const granted = record(requested, 5, 5000, {
+    ...approval,
+    type: 'external_approval_resolved',
+    revision: 2,
+    resolution: 'approved',
+  });
+  const view = render(<ActiveThinking conversation={granted} />);
+  expect(activityLabel()).toHaveTextContent(/^Working$/);
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+  expect(fact('Current phase')).toHaveTextContent(/^Working$/);
+
+  const late = delta(granted, 4, 'text_delta', 'Earlier reply', clockAt(6000));
+  view.rerender(<ActiveThinking conversation={late} />);
+  expect(activityLabel()).toHaveTextContent(/^Working$/);
+  const resumed = delta(late, 5, 'text_delta', ' New reply', clockAt(7000));
+  view.rerender(<ActiveThinking conversation={resumed} />);
+  expect(activityLabel()).toHaveTextContent('Responding');
+
+  const running = record(resumed, 6, 8000, {
+    type: 'tool_started',
+    call_id: 'next-tool',
+    title: 'Read another file',
+    kind: 'read',
+    status: 'running',
+  });
+  view.rerender(<ActiveThinking conversation={running} />);
+  expect(activityLabel()).toHaveTextContent('Running a tool');
+  const settled = record(running, 7, 9000, {
+    type: 'tool_updated',
+    call_id: 'next-tool',
+    title: null,
+    status: 'completed',
+  });
+  view.rerender(<ActiveThinking conversation={settled} />);
+  expect(activityLabel()).toHaveTextContent(waiting);
+
+  const recorded = record(settled, 8, 9500, {
+    type: 'message',
+    role: 'assistant',
+    content: 'Recorded reply',
+  });
+  view.rerender(<ActiveThinking conversation={recorded} />);
+  expect(activityLabel()).toHaveTextContent(/^Working$/);
+});
+
 it.each([
   ['completed', true],
   ['failed', true],

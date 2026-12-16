@@ -19,7 +19,20 @@ export function hasVisibleTurnProgress(state: ConversationState): boolean {
   );
 }
 
-/** Only visible work changes restart the local observation window, never reconnects. */
+function latestGrantedApproval(state: ConversationState) {
+  let sequence = 0;
+  for (const approval of state.approvals) {
+    if (
+      approval.source === 'external' &&
+      approval.runId === state.activeRunId &&
+      approval.decision === 'approved'
+    )
+      sequence = Math.max(sequence, approval.resolvedSequence ?? 0);
+  }
+  return sequence;
+}
+
+/** Visible work and granted approvals restart the local observation window. */
 export function thinkingProgressKey(state: ConversationState): string {
   const runId = state.activeRunId;
   const visibleText = (items: readonly { runId?: string; content: string }[]) =>
@@ -28,6 +41,7 @@ export function thinkingProgressKey(state: ConversationState): string {
       .map((item) => item.content.trim())
       .filter(Boolean);
   return JSON.stringify([
+    latestGrantedApproval(state),
     visibleText(state.messages.filter((item) => item.role === 'assistant')),
     visibleText(state.reasoning),
     state.toolCalls
@@ -38,6 +52,7 @@ export function thinkingProgressKey(state: ConversationState): string {
 }
 
 export type TurnPhase =
+  | 'Working'
   | 'Running a tool'
   | 'Responding'
   | 'Reasoning'
@@ -71,6 +86,7 @@ export function recordedTurnActivity(
 ): RecordedTurnActivity {
   const runId = state.activeRunId;
   if (runId === undefined) return { phase: 'Waiting for a response' };
+  const grant = latestGrantedApproval(state);
   const messages = state.messages.filter(
     (item) => item.runId === runId && item.role === 'assistant' && item.content.trim() !== '',
   );
@@ -89,15 +105,15 @@ export function recordedTurnActivity(
     return Number.isFinite(time) && time >= start && time <= now ? value : undefined;
   };
   const settlements = tools
-    .filter((tool) => !isPendingTool(tool))
+    .filter((tool) => !isPendingTool(tool) && (grant === 0 || (tool.sequence ?? 0) > grant))
     .map((tool) => ({
       sequence: tool.sequence,
       at: validTime(tool.finishedAt) ?? validTime(tool.settledAt),
     }));
-  const followsSettlements = (progress: LiveStreamProgress | undefined, at?: string) =>
+  const followsSettlements = (sequence: number | undefined, at?: string) =>
     settlements.every((settlement) => {
-      if (progress?.afterSequence !== undefined && settlement.sequence !== undefined)
-        return progress.afterSequence >= settlement.sequence;
+      if (sequence !== undefined && settlement.sequence !== undefined)
+        return sequence >= settlement.sequence;
       return (
         at !== undefined &&
         settlement.at !== undefined &&
@@ -108,7 +124,7 @@ export function recordedTurnActivity(
     validTime(item.liveProgress === undefined ? item.progressAt : item.liveProgress.observedAt);
   const recordedStreamTime = (item: { liveProgress?: LiveStreamProgress; progressAt?: string }) => {
     const at = streamTime(item);
-    return followsSettlements(item.liveProgress, at) ? at : undefined;
+    return followsSettlements(item.liveProgress?.afterSequence, at) ? at : undefined;
   };
   const lastAt = latestTime([
     ...messages.map((item) =>
@@ -132,6 +148,11 @@ export function recordedTurnActivity(
       lastAt,
     };
 
+  const recordedReply = messages.some(
+    (item) =>
+      item.status === 'complete' &&
+      followsSettlements(item.sequence, validTime(item.progressAt) ?? validTime(item.at)),
+  );
   const streams = [
     ...messages
       .filter((item) => item.status === 'streaming' && !(liveGap && item.liveOnly))
@@ -143,7 +164,11 @@ export function recordedTurnActivity(
           .map((item) => ({ item, phase: 'Reasoning' as const }))),
   ]
     .map(({ item, phase }) => ({ phase, progress: item.liveProgress, at: streamTime(item) }))
-    .filter(({ progress, at }) => followsSettlements(progress, at))
+    .filter(
+      ({ progress, at }) =>
+        (grant === 0 || (progress?.afterSequence ?? 0) >= grant) &&
+        followsSettlements(progress?.afterSequence, at),
+    )
     .sort((left, right) => {
       const rightAnchor = right.progress?.afterSequence;
       const leftAnchor = left.progress?.afterSequence;
@@ -159,15 +184,19 @@ export function recordedTurnActivity(
     } else {
       const expiresAt = Date.parse(latest.at) + THINKING_NO_PROGRESS_THRESHOLD_MS;
       if (now < expiresAt) return { phase: latest.phase, since: latest.at, lastAt };
-      return {
-        phase: 'Waiting for more activity',
-        since: new Date(expiresAt).toISOString(),
-        lastAt,
-      };
+      if (settlements.length > 0 && !recordedReply)
+        return {
+          phase: 'Waiting for more activity',
+          since: new Date(expiresAt).toISOString(),
+          lastAt,
+        };
     }
   }
-  if (!hasVisibleTurnProgress(state))
+  if (settlements.length === 0) {
+    if (grant > 0 || hasVisibleTurnProgress(state)) return { phase: 'Working', lastAt };
     return { phase: 'Waiting for a response', since: validTime(state.activeRunStartedAt), lastAt };
+  }
+  if (recordedReply) return { phase: 'Working', lastAt };
   const since =
     latest === undefined && settlements.every(({ at }) => at !== undefined)
       ? (latestTime(settlements.map(({ at }) => at)) ?? lastAt)

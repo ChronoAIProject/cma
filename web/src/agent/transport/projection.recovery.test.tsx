@@ -188,7 +188,7 @@ it('keeps the activity row on recorded tool state while a live gap notice is sho
   expect(state.messages[0]).toMatchObject({ liveOnly: true, status: 'streaming' });
   // Gap mode drops later live text, so the frozen live-only reply is no phase.
   expect(turnStatus(state)).toBe('activity');
-  expect(recordedTurnActivity(state).phase).toBe('Waiting for more activity');
+  expect(recordedTurnActivity(state).phase).toBe('Working');
 
   state = event(state, 2, {
     type: 'tool_started',

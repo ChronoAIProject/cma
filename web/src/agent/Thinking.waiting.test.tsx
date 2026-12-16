@@ -83,8 +83,8 @@ it.each(['reply', 'reasoning', 'tool', 'plan'] as const)(
     const phase = {
       reasoning: 'Thinking',
       tool: 'Running a tool',
-      reply: 'Waiting for more activity',
-      plan: 'Waiting for more activity',
+      reply: 'Working',
+      plan: 'Working',
     }[kind];
     expect(screen.getByRole('status')).toHaveTextContent(phase);
   },

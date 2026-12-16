@@ -51,13 +51,7 @@ it.each([
     undefined,
     undefined,
   ],
-  [
-    'fresh active observation',
-    'paused',
-    parentObservation('active'),
-    'Ready',
-    'Waiting for more activity',
-  ],
+  ['fresh active observation', 'paused', parentObservation('active'), 'Ready', 'Working'],
   ['fresh paused observation', 'active', parentObservation('paused'), 'Paused', undefined],
   [
     'active detail with no observation',

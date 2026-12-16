@@ -66,10 +66,10 @@ it.each([
 });
 
 it.each([
-  [{ reasoning: [{ ...reasoning, status: 'complete' }] }, 'Waiting for more activity'],
+  [{ reasoning: [{ ...reasoning, status: 'complete' }] }, 'Working'],
   [
     { plans: [{ id: 'plan', runId: '7', entries: [{ title: 'Inspect', status: 'in_progress' }] }] },
-    'Waiting for more activity',
+    'Working',
   ],
   [
     {

@@ -83,7 +83,7 @@ for (const theme of ['light', 'dark']) {
       });
       await expect(wait).toHaveCount(0);
       await expect(review).toHaveCount(0);
-      await expect(progress.getByRole('status')).toHaveText('Waiting for more activity');
+      await expect(progress.getByRole('status')).toHaveText('Working');
       fixture.append({ ...request, revision: 3 });
       await expect(wait).toHaveCount(0);
       fixture.append({ ...request, approval_id: 'ea_browser_second' });

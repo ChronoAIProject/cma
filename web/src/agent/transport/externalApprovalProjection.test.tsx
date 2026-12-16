@@ -65,7 +65,7 @@ it('settles approval without ending the still-active turn', () => {
   render(<MessageStream conversation={state} onApproval={vi.fn()} />);
   expect(screen.queryByRole('link', { name: 'Review and approve' })).toBeNull();
   const progress = screen.getByRole('region', { name: 'What the agent is working through' });
-  expect(within(progress).getByRole('status')).toHaveTextContent(/^Waiting for more activity$/);
+  expect(within(progress).getByRole('status')).toHaveTextContent(/^Working$/);
 });
 
 it('terminal history wins over later receipts and gaps and preserves partial output', () => {
