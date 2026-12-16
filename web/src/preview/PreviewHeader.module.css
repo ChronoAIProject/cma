@@ -36,6 +36,18 @@
   white-space: nowrap;
 }
 
+.source {
+  display: grid;
+}
+
+.source > span {
+  grid-area: 1 / 1;
+}
+
+.source > [aria-hidden='true'] {
+  visibility: hidden;
+}
+
 .badge {
   padding: 1px 7px;
   border: 1px solid var(--dsw-alias-border-l1);
@@ -53,6 +65,12 @@
 .actions > button {
   flex: none;
   color: var(--dsw-alias-label-secondary);
+}
+
+@media (max-width: 860px) {
+  .header[data-download='true'] .actions > button:focus-visible {
+    outline-offset: -2px;
+  }
 }
 
 @media (max-width: 40rem) {

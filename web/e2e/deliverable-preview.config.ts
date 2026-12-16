@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 export default defineConfig({
   testDir: '.',
-  testMatch: 'deliverable-preview.check.ts',
+  testMatch: ['deliverable-preview.check.ts', 'markdown-deliverable-preview.check.ts'],
   workers: 1,
   retries: 0,
   forbidOnly: true,

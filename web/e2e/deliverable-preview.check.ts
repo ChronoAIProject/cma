@@ -407,6 +407,15 @@ for (const width of [1440, 390]) {
           animations: 'disabled',
         });
 
+      const focusRing = await close.evaluate((button) => {
+        const bounds = button.getBoundingClientRect();
+        const style = window.getComputedStyle(button);
+        const outset =
+          Number.parseFloat(style.outlineWidth) + Number.parseFloat(style.outlineOffset);
+        return { style: style.outlineStyle, top: bounds.top - outset };
+      });
+      expect(focusRing.style).toBe('solid');
+      expect(focusRing.top).toBeGreaterThanOrEqual(0);
       await expect(title).toHaveAttribute('title', name);
       const header = preview.locator('header').filter({
         has: page.getByRole('heading', { name, exact: true }),

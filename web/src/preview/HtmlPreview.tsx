@@ -43,6 +43,7 @@ export function HtmlPreviewHeader({
     readonly run: () => void;
     readonly disabled: boolean;
     readonly busy: boolean;
+    readonly retry: boolean;
   };
 }) {
   const extension = /\.[a-z\d]{1,10}$/i.exec(name)?.[0] ?? '';
@@ -59,19 +60,27 @@ export function HtmlPreviewHeader({
           name
         )}
       </h2>
-      {sourceLabel ? (
-        <span className={download ? headerStyles.source : headerStyles.badge}>{sourceLabel}</span>
-      ) : null}
+      {sourceLabel &&
+        (download ? (
+          <span className={headerStyles.source} aria-live="polite">
+            <span aria-hidden={download.retry || undefined}>{sourceLabel}</span>
+            {download.retry ? <span>Download failed</span> : null}
+          </span>
+        ) : (
+          <span className={headerStyles.badge}>{sourceLabel}</span>
+        ))}
       <div className={headerStyles.actions}>
         {download ? (
           <Button
             size="responsive"
             icon={<IconDownloadOutline16 />}
-            aria-label={`Download ${name}`}
-            title="Download"
-            disabled={download.disabled || download.busy}
+            aria-label={download.retry ? 'Retry download' : `Download ${name}`}
+            title={download.retry ? 'Retry download' : 'Download'}
+            disabled={download.disabled}
+            aria-disabled={download.busy || undefined}
             aria-busy={download.busy || undefined}
-            onClick={download.run}
+            data-visible-pending={(download.retry && download.busy) || undefined}
+            onClick={download.busy ? undefined : download.run}
           />
         ) : null}
         <Button
