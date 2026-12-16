@@ -1,8 +1,15 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
-import { memo, type ReactNode } from 'react';
+import { memo, useId, type ReactNode } from 'react';
 import type { ApprovalDecision } from './controller';
-import { IconRightUpOutline16, IconThinkOutline16, IconWarningOutline16 } from '../ui/icons';
+import {
+  IconChevronRightOutline14,
+  IconRightUpOutline16,
+  IconThinkOutline16,
+  IconWarningOutline16,
+} from '../ui/icons';
+import { Disclosure, DisclosurePanel, DisclosureTrigger } from '../ui/Disclosure';
+import { Link } from '../ui/Link';
 import { MessageContent } from './MessageContent';
 import { SignInCard } from './SignInCard';
 import { ToolCallRow } from './ToolCallRows';
@@ -22,11 +29,12 @@ import type { TaskAcceptance } from '@cma/client';
 import { taskAcceptanceLabel, taskAcceptanceReason } from './taskAcceptance';
 import type { ExternalApprovalReviewPolicy } from './externalApproval';
 import { useModelCreditsManagementUrl } from '../auth/context';
-import { failureMessage, turnFailureCategory } from './failureMessage';
+import { runFailureHeading, turnFailureCategory, type FailureMessage } from './failureMessage';
 import { safeHttpUrl } from './mediaSources';
 import { isIncompleteReplyNotice } from './liveRecovery';
 import styles from './TurnLayout.module.css';
 import footerStyles from './MessageFooter.module.css';
+import cardStyles from './RunFailureCard.module.css';
 
 export type ReplyFooterMode = 'hidden' | 'copy' | 'final';
 
@@ -210,7 +218,13 @@ function StreamEntryView({
           {notice.title}
         </AsyncStatus>
       );
-    return <RecoveryDetails notice={notice} action={recoveryAction} />;
+    return notice.technicalDetails === undefined ? (
+      <RecoveryDetails notice={notice} action={recoveryAction} />
+    ) : (
+      <RunFailureCard details={notice.technicalDetails} guidance={notice.detail}>
+        {recoveryAction}
+      </RunFailureCard>
+    );
   }
   return (
     <ApprovalCard
@@ -226,38 +240,85 @@ function StreamEntryView({
 }
 
 function RecoveryDetails({ notice, action }: { notice: RecoveryNotice; action?: ReactNode }) {
-  const creditsUrl = useModelCreditsManagementUrl();
-  const creditRefusal = notice.technicalDetails?.category === 'insufficient_credits';
-  const recovery = creditRefusal
-    ? { ...notice, ...failureMessage('insufficient_credits', creditsUrl) }
-    : notice;
-  const url = creditRefusal ? creditsManagementPage(recovery.url) : safeHttpUrl(recovery.url);
+  const url = safeHttpUrl(notice.url);
   return (
     <AsyncStatus live="polite" className="message-stream__recovery">
       <IconWarningOutline16 aria-hidden="true" />
       <div>
-        <strong>{recovery.title}</strong>
-        <p>{recovery.detail}</p>
-        {recovery.nextStep === undefined ? null : <p>{recovery.nextStep}</p>}
+        <strong>{notice.title}</strong>
+        <p>{notice.detail}</p>
+        {notice.nextStep === undefined ? null : <p>{notice.nextStep}</p>}
         {action}
-        {recovery.technicalDetails === undefined ? null : (
-          <details className="agent-event">
-            <summary>Technical details</summary>
-            <p>Category: {turnFailureCategory.label(recovery.technicalDetails.category)}</p>
-            {recovery.technicalDetails.httpStatus === undefined ? null : (
-              <p>HTTP status: {recovery.technicalDetails.httpStatus}</p>
-            )}
-          </details>
-        )}
-        {recovery.code === undefined ? null : <code>{recovery.code}</code>}
+        {notice.code === undefined ? null : <code>{notice.code}</code>}
         {url === undefined ? null : (
           <a href={url} target="_blank" rel="noreferrer noopener">
-            {creditRefusal ? 'Check credits in NyxID (opens in a new tab)' : 'Continue sign in'}{' '}
-            <IconRightUpOutline16 />
+            Continue sign in <IconRightUpOutline16 />
           </a>
         )}
       </div>
     </AsyncStatus>
+  );
+}
+
+function RunFailureCard({
+  details,
+  guidance,
+  children,
+}: {
+  readonly details: NonNullable<FailureMessage['technicalDetails']>;
+  readonly guidance: string;
+  readonly children?: ReactNode;
+}) {
+  const titleId = useId();
+  const creditsUrl = useModelCreditsManagementUrl();
+  const creditsLabel = 'Check credits in NyxID';
+  const url =
+    details.category === 'insufficient_credits' ? creditsManagementPage(creditsUrl) : undefined;
+  return (
+    <article className={cardStyles.card} aria-labelledby={titleId}>
+      <span aria-hidden="true" className={cardStyles.icon}>
+        <IconWarningOutline16 />
+      </span>
+      <div className={cardStyles.copy}>
+        <h2 className={cardStyles.title} id={titleId}>
+          {runFailureHeading(details.category)}
+        </h2>
+        <p className={cardStyles.guidance}>{guidance}</p>
+        <div aria-live="off">
+          {url === undefined ? null : (
+            <Link
+              className={cardStyles.credits}
+              href={url}
+              target="_blank"
+              rel="noreferrer noopener"
+              aria-label={`${creditsLabel} (opens in a new tab)`}
+            >
+              <span className={cardStyles.creditsLabel}>{creditsLabel}</span>
+              <span className={cardStyles.actionIcon} aria-hidden="true">
+                <IconRightUpOutline16 size={13} />
+              </span>
+            </Link>
+          )}
+          {children}
+          <Disclosure className={cardStyles.details}>
+            <DisclosureTrigger slot="trigger" className={cardStyles.trigger}>
+              <span className={cardStyles.actionIcon} aria-hidden="true">
+                <IconChevronRightOutline14 />
+              </span>
+              Details
+            </DisclosureTrigger>
+            <DisclosurePanel>
+              <dl className={cardStyles.values}>
+                <div className={cardStyles.entry}>
+                  <dt>Category</dt>
+                  <dd>{turnFailureCategory.label(details.category)}</dd>
+                </div>
+              </dl>
+            </DisclosurePanel>
+          </Disclosure>
+        </div>
+      </div>
+    </article>
   );
 }
 

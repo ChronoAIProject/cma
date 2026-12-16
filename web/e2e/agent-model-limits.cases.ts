@@ -58,7 +58,7 @@ for (const layout of limitFocusLayouts) {
         turn_sequence: 1,
         failure: { class: 'insufficient_credits', detail: 'Synthetic provider detail' },
       });
-      await expect(page.getByText(/model billing account has insufficient credits/)).toBeVisible();
+      await expect(page.getByRole('heading', { name: 'Out of model credits' })).toBeVisible();
       await expect(page.getByText(draft, { exact: true })).toBeVisible();
       await expect(page.getByText('Synthetic provider detail', { exact: true })).toHaveCount(0);
       await expect(feedback).toHaveCount(0);

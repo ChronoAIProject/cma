@@ -153,7 +153,7 @@ it('retains a newer terminal observed while the preparation snapshot was pending
   expect(refreshed.conversation.cursor).toBe(10);
   expect(refreshed.conversation.activeRunId).toBeUndefined();
   expect(refreshed.conversation.turnOutcomes?.['3']).toBe('failed');
-  expect(screen.getByText('The approval wait timed out. This turn has ended.')).toBeVisible();
+  expect(screen.getByText('Send a new message if you still need the action.')).toBeVisible();
   expect(screen.getByText('Synthetic retained partial output.')).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Review and approve' })).toBeNull();
 });
