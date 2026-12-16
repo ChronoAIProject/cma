@@ -10,6 +10,7 @@ import { useReadVisible as useUsageVisible } from '../data/readScope';
 import { MetricsNotice } from './metrics/MetricsNotice';
 import { IconChevronDownOutline14 } from '../ui/icons';
 import { resourceLabelKey, useSelectedResourceLabel } from './metrics/selectedResourceLabel';
+import styles from './metrics/MetricFilters.module.css';
 
 interface AgentPickerProps {
   readonly client: UsageClient;
@@ -84,7 +85,7 @@ function AgentChoices({
       : (selected.name ?? 'Loading Agent…');
   return (
     <div className="usage-metric-selector">
-      <div className="usage-selector-header">
+      <div className={styles.header}>
         <span className="usage-filter-label">Agent</span>
         {value && (
           <Button variant="outline" size="sm" onClick={() => onChange('')}>

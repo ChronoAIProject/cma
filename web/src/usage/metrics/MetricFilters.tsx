@@ -129,7 +129,7 @@ function PersonalFilters({
       }}
     >
       <div className="usage-filter-field">
-        <label className="usage-filter-label" htmlFor={searchId}>
+        <label className={`usage-filter-label ${styles.header}`} htmlFor={searchId}>
           Sandbox name or ID
         </label>
         <span className="sr-only" id={searchHintId}>
@@ -151,7 +151,7 @@ function PersonalFilters({
         />
       </div>
       <label className="usage-filter-field">
-        <span>Time range</span>
+        <span className={styles.header}>Time range</span>
         <Picker
           placement="usage-filter-control"
           label="Usage time range"
