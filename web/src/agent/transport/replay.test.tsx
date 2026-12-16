@@ -398,7 +398,13 @@ it('holds partial reply text across a decoded reconnect until recorded output ar
       messages: [prefix],
       reasoning: [expect.objectContaining({ content: 'thought' })],
       toolCalls: [expect.objectContaining({ id: 'read', status: 'running' })],
-      recovery: [],
+      recovery: [
+        expect.objectContaining({
+          runId: '1',
+          title: 'Live reply may be incomplete. Waiting for recorded output.',
+          clearsOn: 'recorded-turn',
+        }),
+      ],
     },
   });
   await act(async () => {

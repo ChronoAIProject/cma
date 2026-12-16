@@ -113,7 +113,6 @@ for (const theme of ['light', 'dark'] as const) {
       const warning = slot.getByText(waiting, { exact: true });
       fixture.live('reasoning_summary_delta', 'Checking the result.');
       fixture.gap(1, 'reconnected');
-      fixture.live('text_delta', 'The sample is ready.');
       fixture.append({
         type: 'tool_updated',
         call_id: 'review',
@@ -137,8 +136,9 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(page.getByText('Duration unavailable', { exact: true })).toHaveCount(0);
       await page.screenshot({ path: info.outputPath('02-command-completed.png') });
 
-      fixture.gap(1, 'lagged');
+      fixture.live('text_delta', 'The sample is ready.');
       await expect(warning).toBeVisible();
+      await expect(page.getByText('The sample is ready.', { exact: true })).toHaveCount(0);
       await page.screenshot({ path: info.outputPath('03-proven-gap.png') });
       fixture.append({ type: 'message', role: 'assistant', content: 'The sample is ready.' });
       fixture.append({ type: 'turn_completed', turn_sequence: 1 });
