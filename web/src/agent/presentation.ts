@@ -3,11 +3,10 @@ import { UNTITLED_TASK } from '../vocabulary/taskTitle';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import { useEffect, useMemo, useState } from 'react';
 import type { AgentDetail, AgentStatus, AgentSummary } from '../api/types';
-import { observedActivity } from './activityStatus';
+import { projectActivity } from './activityStatus';
 import { currentAgentStatus } from './status';
 import { mergeRuntimeMetadata } from './runtimeMetadata';
 import type { AgentV2Session } from './transport/client';
-import { isPendingTool } from './toolStatus';
 
 export function usePresentedAgent(
   state: AgentResourceState,
@@ -144,14 +143,7 @@ export function presentAgent(
   liveAvailable = true,
 ): AgentResourceState {
   if (state.status !== 'ready') return state;
-  const activityStatus = observedActivity(state, summary, liveAvailable);
-  const cutoff = liveAvailable ? state.activityRecheckCursor : state.conversation.cursor;
-  const toolCalls =
-    state.v2 !== undefined && cutoff !== undefined
-      ? state.conversation.toolCalls.filter(
-          (tool) => (tool.sequence ?? 0) > cutoff || !isPendingTool(tool),
-        )
-      : state.conversation.toolCalls;
+  const { status: activityStatus, toolCalls } = projectActivity(state, summary, liveAvailable);
   const ownerTitle = state.conversation.ownerTitle ?? state.detail.ownerTitle;
   const title = state.conversation.title ?? state.detail.title;
   const saved = state.detail.runtimeMetadata;

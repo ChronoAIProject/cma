@@ -1,7 +1,7 @@
 import { expect, it } from 'vitest';
 import type { TaskAcceptance } from '@cma/client';
 import type { AgentStatus, SandboxStatus, SandboxSummary } from '../api/types';
-import { observedActivity } from '../agent/activityStatus';
+import { projectActivity } from '../agent/activityStatus';
 import { currentAgentStatus } from '../agent/status';
 import { observedTaskStatus, type TaskStatus } from '../shell/taskStatus';
 import { AGENT_DETAIL } from '../test/agent';
@@ -106,7 +106,7 @@ it('uses the current observations when a newer turn follows an earlier accepted 
   const status = currentAgentStatus(detail, conversation, row);
   const current = {
     agent: detail,
-    status: observedActivity({ detail, conversation, workspace }),
+    status: projectActivity({ detail, conversation, workspace }).status,
     turnId: '8',
   };
   const task = observedTaskStatus(row, undefined, current);

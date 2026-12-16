@@ -6,6 +6,8 @@ const cases = [
   'held history',
   'history completes',
   'tab return',
+  'tab return with live text',
+  'running tool updates',
   'history unavailable',
   'turn ends',
   'stream disconnected',
@@ -119,6 +121,19 @@ for (const scenario of cases) {
       const running = activityPanel.getByText(`execute - ${command} - running - ongoing`, {
         exact: true,
       });
+      const openActivity = async () => {
+        await expect(activity).toBeVisible();
+        if ((await activity.getAttribute('aria-expanded')) !== 'true') await activity.click();
+        await expect(activity).toHaveAttribute('aria-expanded', 'true');
+      };
+      const observeText = async () => {
+        fixture.live('text_delta', 'Fresh reply text');
+        await expect(main.getByText('Fresh reply text', { exact: true })).toBeVisible();
+        await expect(header.getByText('Working', { exact: true })).toBeVisible();
+        await expect(task).toHaveAccessibleName(/Working/);
+        await openActivity();
+        await expect(running).toHaveCount(0);
+      };
       await expect.poll(() => continuationReads).toBe(1);
       await expect.poll(() => fixture.streams.size).toBe(1);
       await expect(main.getByText(request, { exact: true })).toBeVisible();
@@ -134,7 +149,7 @@ for (const scenario of cases) {
       });
       await expect(activity).toHaveAttribute('aria-expanded', 'false');
       await expect(main.getByText(command, { exact: true })).toHaveCount(0);
-      await activity.click();
+      await openActivity();
       await expect(running).toHaveCount(1);
       await expect(running).toBeVisible();
 
@@ -144,17 +159,22 @@ for (const scenario of cases) {
         await expect(running).toHaveCount(1);
         await expect(running).toBeVisible();
       }
-      if (scenario === 'tab return') {
+      if (
+        scenario === 'tab return' ||
+        scenario === 'tab return with live text' ||
+        scenario === 'running tool updates'
+      ) {
         latestHead = cursor(fixture.items.length);
         await emulateHidden(page, true);
         await expect.poll(() => fixture.streams.size).toBe(0);
         holdStream = true;
-        fixture.append({
-          type: 'tool_updated',
-          call_id: 'live-command',
-          title: null,
-          status: 'completed',
-        });
+        if (scenario === 'tab return')
+          fixture.append({
+            type: 'tool_updated',
+            call_id: 'live-command',
+            title: null,
+            status: 'completed',
+          });
         transcriptThrough = fixture.items.length;
         await emulateHidden(page, false);
         await expect.poll(() => observedHead).toBe(latestHead);
@@ -165,17 +185,32 @@ for (const scenario of cases) {
         await expect(activity).toHaveCount(0);
         stream.release();
         await expect.poll(() => fixture.streams.size).toBe(1);
-        fixture.append({
-          type: 'tool_started',
-          call_id: 'next-command',
-          title: 'Read the result',
-          kind: 'execute',
-          status: 'running',
-        });
-        await expect(header.getByText('Working', { exact: true })).toBeVisible();
-        await activity.click();
-        await expect(activityPanel.getByText(/Read the result - running/)).toBeVisible();
-        await expect(running).toHaveCount(0);
+        if (scenario === 'tab return') {
+          fixture.append({
+            type: 'tool_started',
+            call_id: 'next-command',
+            title: 'Read the result',
+            kind: 'execute',
+            status: 'running',
+          });
+          await expect(header.getByText('Working', { exact: true })).toBeVisible();
+          await openActivity();
+          await expect(activityPanel.getByText(/Read the result - running/)).toBeVisible();
+          await expect(running).toHaveCount(0);
+        }
+        if (scenario === 'tab return with live text') await observeText();
+        if (scenario === 'running tool updates') {
+          fixture.append({
+            type: 'tool_updated',
+            call_id: 'live-command',
+            title: null,
+            status: 'running',
+          });
+          await expect(header.getByText('Working', { exact: true })).toBeVisible();
+          await expect(task).toHaveAccessibleName(/Working/);
+          await openActivity();
+          await expect(running).toBeVisible();
+        }
       }
       if (scenario === 'stream disconnected') {
         holdStream = true;
@@ -186,6 +221,9 @@ for (const scenario of cases) {
         await expect(activity).toHaveCount(0);
         await expect(header.getByText('Loading activity', { exact: true })).toBeVisible();
         await expect(task).toHaveAccessibleName(/Loading activity/);
+        stream.release();
+        await expect.poll(() => fixture.streams.size).toBe(1);
+        await observeText();
       }
       if (scenario === 'history unavailable') {
         history.release();

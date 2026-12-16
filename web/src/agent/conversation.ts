@@ -99,15 +99,15 @@ function foldDurableEvent(state: ConversationState, event: AgentEvent): Conversa
       const current = next.toolCalls.find((tool) => tool.id === id);
       if (id === undefined || current === undefined) return next;
       const output = object(kind.output);
+      const status = text(kind.status);
       return updateTool(
         next,
         {
           ...current,
           title: text(kind.title) ?? current.title,
-          status: text(kind.status) ?? current.status,
-          finishedAt: ['completed', 'failed', 'cancelled', 'error'].includes(
-            text(kind.status) ?? '',
-          )
+          status: status ?? current.status,
+          statusSequence: status === undefined ? current.statusSequence : event.seq,
+          finishedAt: ['completed', 'failed', 'cancelled', 'error'].includes(status ?? '')
             ? (current.finishedAt ?? event.appendedAt)
             : current.finishedAt,
           output:

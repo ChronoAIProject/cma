@@ -104,7 +104,7 @@ export function useOpenAgent({
       current.v2 !== undefined &&
       (current.historyLoading || current.historyUnavailable)
     )
-      setState({ ...current, activityRecheckCursor: current.conversation.cursor });
+      setState({ ...current, activityRecheck: { through: current.conversation.cursor } });
   }, [agentId, setState, stateRef, streamError, suspended]);
 
   useEffect(() => {
@@ -236,8 +236,11 @@ export function useOpenAgent({
                       resuming ? previous?.conversation : undefined,
                     );
               liveCursorRef.current = conversation.cursor;
-              const recheck = complete ? undefined : previous?.activityRecheckCursor;
-              const transcriptFloor = snapshot.agentCursor === undefined ? snapshot.cursor - 1 : 0;
+              const recheck = complete ? undefined : previous?.activityRecheck;
+              const transcriptThrough = Math.max(
+                recheck?.transcriptThrough ?? 0,
+                snapshot.agentCursor === undefined ? snapshot.cursor : 0,
+              );
               return {
                 status: 'ready',
                 ...(preserveMetadata ? retainCurrentMetadata(ready, current) : ready),
@@ -245,7 +248,7 @@ export function useOpenAgent({
                 ...(recheck === undefined
                   ? {}
                   : {
-                      activityRecheckCursor: Math.max(recheck, transcriptFloor),
+                      activityRecheck: { ...recheck, transcriptThrough },
                     }),
               };
             });

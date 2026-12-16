@@ -14,7 +14,7 @@ import type { AgentV2Session } from './transport/client';
 import type { V2AgentEventItem } from '@cma/client';
 import { takeOpeningReads } from './transport/openingReads';
 import { readAgentProjections } from './transport/projections';
-import type { ActivityStatus } from './activityStatus';
+import type { ActivityRecheck, ActivityStatus } from './activityStatus';
 
 export interface ReadyAgent {
   readonly activityStatus?: ActivityStatus;
@@ -26,7 +26,7 @@ export interface ReadyAgent {
   readonly sandboxEvents?: readonly SandboxEvent[];
   readonly historyLoading?: boolean;
   readonly historyUnavailable?: boolean;
-  readonly activityRecheckCursor?: number;
+  readonly activityRecheck?: ActivityRecheck;
   readonly workspaceUnavailable?: boolean;
   readonly historyRetryAt?: number;
   /** A complete transcript provides the durable baseline for background live replay. */

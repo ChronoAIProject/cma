@@ -2,7 +2,7 @@ import { expect, it } from 'vitest';
 import { AGENT_DETAIL } from '../test/agent';
 import { navigationFixture, workspaceFixture } from '../test/hierarchy';
 import { conversationFromTranscript, foldAgentEvent } from './conversation';
-import { observedActivity } from './activityStatus';
+import { projectActivity } from './activityStatus';
 import type { ReadyAgent } from './loadAgent';
 import { observedTaskStatus } from '../shell/taskStatus';
 
@@ -24,9 +24,9 @@ function running(): ReadyAgent {
 
 it('waits for evidence when older history is incomplete and no live head was verified', () => {
   const state = running();
-  expect(observedActivity({ ...state, historyLoading: true })).toBe('loading');
-  expect(observedActivity({ ...state, historyUnavailable: true })).toBe('unknown');
-  expect(observedActivity(state)).toBe('working');
+  expect(projectActivity({ ...state, historyLoading: true }).status).toBe('loading');
+  expect(projectActivity({ ...state, historyUnavailable: true }).status).toBe('unknown');
+  expect(projectActivity(state).status).toBe('working');
 });
 
 it.each([
@@ -42,7 +42,7 @@ it.each([
       appendedAt: at,
       kind: { type, turn_sequence: 1, failure: { class: 'runtime', detail: 'Synthetic failure' } },
     });
-    expect(observedActivity({ ...state, conversation })).toBe(expected);
+    expect(projectActivity({ ...state, conversation }).status).toBe(expected);
     expect(state.detail.status).toBe('ready');
     const newer = foldAgentEvent(conversation, {
       seq: 3,
@@ -54,22 +54,26 @@ it.each([
       appendedAt: at,
       kind: { type, turn_sequence: 1 },
     });
-    expect(observedActivity({ ...state, conversation: late })).toBe('working');
+    expect(projectActivity({ ...state, conversation: late }).status).toBe('working');
   },
 );
 
 it('does not override equally recent or newer resource evidence, lifecycle barriers or another Agent', () => {
   const state = running();
   const summary = state.workspace.agents[0]!;
-  expect(observedActivity(state, { ...summary, updatedAt: at })).toBeUndefined();
-  expect(observedActivity(state, { ...summary, status: 'stopped', updatedAt: at })).toBeUndefined();
-  expect(observedActivity(state, { ...summary, id: 'other-agent', updatedAt: at })).toBe('working');
+  expect(projectActivity(state, { ...summary, updatedAt: at }).status).toBeUndefined();
   expect(
-    observedActivity({
+    projectActivity(state, { ...summary, status: 'stopped', updatedAt: at }).status,
+  ).toBeUndefined();
+  expect(projectActivity(state, { ...summary, id: 'other-agent', updatedAt: at }).status).toBe(
+    'working',
+  );
+  expect(
+    projectActivity({
       ...state,
       detail: { ...state.detail, status: 'stopped' },
       historyLoading: true,
-    }),
+    }).status,
   ).toBeUndefined();
   const task = { agent: state.detail, status: 'loading' as const };
   const sandbox = navigationFixture()[0]!.sandbox;

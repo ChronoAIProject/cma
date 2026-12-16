@@ -28,6 +28,7 @@ import { useFirstReplyStop } from './transport/firstReplyStop';
 import { completedInterruptTarget, confirmOrdinaryInput } from './transport/interruption';
 import { useQueuedInputs } from './transport/queuedInputsStatus';
 import { usePresentedAgent, usePresentedRetainedInputs } from './presentation';
+import { confirmLiveActivity } from './activityStatus';
 import { useAgentSummary } from './useAgentSummary';
 import { usePageFocused } from '../data/pageFocus';
 import { useReadRuntime } from '../data/readScheduler';
@@ -293,7 +294,11 @@ export function useAgentController(
                 onMachineResume(current.detail);
               noteTerminalProjection(current.conversation, conversation, frame, controller.signal);
               liveCursor.current = conversation.cursor;
-              setState({ ...current, conversation });
+              setState({
+                ...current,
+                conversation,
+                activityRecheck: confirmLiveActivity(current.activityRecheck, conversation, frame),
+              });
             },
             setStreamError,
             observeApprovalProjection(v2, agentId, controller.signal, stateRef, setState),
