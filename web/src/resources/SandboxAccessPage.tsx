@@ -142,7 +142,10 @@ export function SandboxAccessPage({
           onNavigate={onNavigate}
           actions={
             needsSignIn ? (
-              <Button onClick={() => void signIn(routePath({ kind: 'sandbox', sandboxId: id }))}>
+              <Button
+                variant="primary"
+                onClick={() => void signIn(routePath({ kind: 'sandbox', sandboxId: id }))}
+              >
                 Sign in
               </Button>
             ) : (
