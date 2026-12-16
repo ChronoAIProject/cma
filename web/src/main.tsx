@@ -1,4 +1,5 @@
 import { StrictMode, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { createReadRuntime, bindAuthRuntime } from './data/readRuntime';
 import { ReadRuntimeProvider } from './data/QueryIdentityProvider';
@@ -49,7 +50,7 @@ if (prepareHistoryDocument()) {
     );
 
   // Mount once so the same account observer can run while the application loads.
-  render(null);
+  flushSync(() => render(null));
   void import('./application')
     .then(({ createApplication }) => render(createApplication(identityProvider)))
     .catch((error) => {

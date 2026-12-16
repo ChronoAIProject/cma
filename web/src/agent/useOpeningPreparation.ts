@@ -1,5 +1,5 @@
 import { useTransientRead } from '../data/transientRead';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import type { CmaWebClient } from '../api/client';
 import type { AgentOpeningPreparation } from './transport/preparation';
 import type { AgentLoadLineage } from './loadAgent';
@@ -34,7 +34,7 @@ export function useOpeningPreparation(
     [client, owner, agentId, epoch, lineageAgentId, workspaceId, sandboxId],
   );
   const handedOff = useRef<typeof scope>(undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!transport || !agentId || refused || handedOff.current === scope) return;
     // A remounted route must not bypass the controller's retained server floor.
     // Its existing retry owner starts the normal load once that deadline expires.
@@ -48,7 +48,7 @@ export function useOpeningPreparation(
   }, [client, transport, agentId, owner, refused, scope]);
   // Register before the controller's load effect so only a classified personal
   // view consumes this selection. authorizeLoad still makes a fresh request.
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!authorized || refused || !agentId || !active.current) return;
     active.current.handoff();
     handedOff.current = scope;
