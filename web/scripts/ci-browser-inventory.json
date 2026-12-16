@@ -169,7 +169,8 @@
       "LOCAL first text Send waits for its action check and the server receipt",
       "LOCAL opening readiness waits for aria-disabled Send",
       "LOCAL opening readiness waits for disabled fieldset",
-      "LOCAL opening readiness waits for hidden answer"
+      "LOCAL opening readiness waits for hidden answer",
+      "LOCAL opening readiness waits for history still loading"
     ]
   },
   {

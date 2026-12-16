@@ -14,19 +14,25 @@ const firstTextSendEnabled = process.env.CMA_OPEN_FIRST_TEXT_SEND === '1';
 const openingBudgetMs = 1000;
 const savedOpeningDraft = 'Saved opening measurement draft';
 
-for (const blocker of ['hidden answer', 'aria-disabled Send', 'disabled fieldset'] as const) {
+for (const blocker of [
+  'hidden answer',
+  'aria-disabled Send',
+  'disabled fieldset',
+  'history still loading',
+] as const) {
   test(`LOCAL opening readiness waits for ${blocker}`, async ({ page }) => {
     const answer = `<p ${blocker === 'hidden answer' ? 'hidden data-opening-blocker' : ''}>
       Previous recorded answer</p>`;
     const editor = `<textarea aria-label="Message">${savedOpeningDraft}</textarea>`;
     const send = '<button aria-label="Send message">Send</button>';
-    await observeAgentOpening(page, savedOpeningDraft);
+    const historyReady = blocker !== 'history still loading';
+    await observeAgentOpening(page, { draft: savedOpeningDraft, start: 'agent-link' });
     await page.route('**/opening-readiness-fixture', (route) =>
       route.fulfill({
         contentType: 'text/html',
         body: `<!doctype html>
           <a href="/agents/agt_contract">Open Agent</a>
-          <main class="agent-surface" hidden>
+          <main class="agent-surface" data-history-ready="${historyReady}" hidden>
             <article data-message-key="answer">
               <span>Assistant</span>
               <div class="agent-content">${answer}</div>
@@ -40,15 +46,16 @@ for (const blocker of ['hidden answer', 'aria-disabled Send', 'disabled fieldset
     await page.getByRole('link', { name: 'Open Agent' }).evaluate((link, delay) => {
       if (!(link instanceof HTMLAnchorElement)) throw new Error('Missing Agent opener link');
       const surface = document.querySelector<HTMLElement>('.agent-surface');
-      const blocked = surface?.querySelector('[data-opening-blocker]');
-      if (!surface || !blocked) throw new Error('Incomplete readiness fixture');
+      if (!surface) throw new Error('Incomplete readiness fixture');
+      const blocked = surface.querySelector('[data-opening-blocker]');
       link.addEventListener('click', (event) => event.preventDefault(), { once: true });
       link.click();
       surface.hidden = false;
       setTimeout(() => {
-        blocked.removeAttribute('hidden');
-        blocked.removeAttribute('aria-disabled');
-        blocked.removeAttribute('disabled');
+        blocked?.removeAttribute('hidden');
+        blocked?.removeAttribute('aria-disabled');
+        blocked?.removeAttribute('disabled');
+        surface.dataset.historyReady = 'true';
       }, delay);
     }, openingBudgetMs + 200);
     await page.waitForFunction(
@@ -71,9 +78,7 @@ for (const mode of [
 ] as const) {
   test(`LOCAL Agent opening ${mode}`, async ({ page, baseURL, browserName }, info) => {
     const fixture = new LocalAgentV2();
-    const measureRenderedReadiness =
-      (browserName === 'firefox' && mode === 'list') ||
-      (browserName === 'webkit' && (mode === 'list' || mode === 'hover' || mode === 'retained'));
+    const measureRenderedReadiness = !mode.startsWith('slow-');
     let openingCheckFinished = false;
     const observed = new PerformanceObserver(page);
     const recordBinding = await bindOpeningBuild(page);
@@ -98,7 +103,12 @@ for (const mode of [
           { owner: fixture.owner, text: savedOpeningDraft },
         );
       }
-      await observeAgentOpening(page, measureRenderedReadiness ? savedOpeningDraft : undefined);
+      await observeAgentOpening(
+        page,
+        measureRenderedReadiness
+          ? { draft: savedOpeningDraft, start: mode === 'cold' ? 'navigation' : 'agent-link' }
+          : undefined,
+      );
       fixture.append({ type: 'message', role: 'assistant', content: 'Previous recorded answer' });
       await fixture.route(page, baseURL!);
       await page.route('**/api/v2/ui/task-experience', (route) =>
@@ -157,6 +167,10 @@ for (const mode of [
           await page.goto('/agents/agt_contract', { waitUntil: 'domcontentloaded' });
           await expect(page.getByText('Previous recorded answer', { exact: true })).toBeVisible();
           await expect(page.locator('.agent-surface__history-notice')).toHaveCount(0);
+          await expect(page.locator('.agent-surface')).toHaveAttribute(
+            'data-history-ready',
+            'true',
+          );
           await page.getByRole('link', { name: 'CMA home', exact: true }).click();
         } else await page.goto('/', { waitUntil: 'domcontentloaded' });
         const link = page.locator('.agent-navigation a[href="/agents/agt_contract"]');
@@ -209,6 +223,7 @@ for (const mode of [
         { timeout: 5000 },
       );
       await expect(page.locator('.agent-surface__history-notice')).toHaveCount(0);
+      await expect(page.locator('.agent-surface')).toHaveAttribute('data-history-ready', 'true');
       await page.evaluate(
         () =>
           new Promise<void>((resolve) =>
@@ -229,7 +244,9 @@ for (const mode of [
             enabled: !!editor && !editor.disabled && !!send && !send.disabled,
             draft: editor?.value,
             content: surface?.textContent?.includes('Previous recorded answer'),
-            historyComplete: surface?.querySelector('.agent-surface__history-notice') === null,
+            historyComplete:
+              surface?.getAttribute('data-history-ready') === 'true' &&
+              surface.querySelector('.agent-surface__history-notice') === null,
           };
         }),
       ).toEqual({
@@ -285,10 +302,6 @@ for (const mode of [
           elapsed,
           `${browserName} ${mode} rendered readiness took ${elapsed.toFixed(2)} ms (budget ${openingBudgetMs} ms)`,
         ).toBeLessThanOrEqual(openingBudgetMs);
-      } else if (!mode.startsWith('slow-')) {
-        expect(observed.marks.openingComplete! - observed.marks.openStart!).toBeLessThanOrEqual(
-          openingBudgetMs,
-        );
       }
     } finally {
       try {

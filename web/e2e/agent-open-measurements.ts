@@ -3,9 +3,12 @@ import type { Page } from '@playwright/test';
 export const renderedReadinessMark = 'cma:agent-open:renderedReady';
 
 /** DOM publication plus a rendering opportunity, independent of assertion polling. */
-export async function observeAgentOpening(page: Page, savedDraft?: string) {
+export async function observeAgentOpening(
+  page: Page,
+  readiness?: { readonly draft: string; readonly start: 'navigation' | 'agent-link' },
+) {
   await page.addInitScript(
-    ({ savedDraft, renderedReadinessMark }) => {
+    ({ readiness, renderedReadinessMark }) => {
       const prefix = 'cma:agent-open:';
       let scheduled = false;
       const mark = (name: string) => {
@@ -40,20 +43,23 @@ export async function observeAgentOpening(page: Page, savedDraft?: string) {
             if (surface.textContent?.includes('Previous recorded answer')) {
               mark('content');
               const notice = surface.querySelector('.agent-surface__history-notice');
+              const historyReady = surface.getAttribute('data-history-ready') === 'true';
               // Keep animation-inclusive completion comparable with the production
               // predicate while exposing when actual history publication finished.
-              if (!notice || notice.getAttribute('data-presence') === 'exiting')
+              if (historyReady && (!notice || notice.getAttribute('data-presence') === 'exiting'))
                 mark('historyPublished');
-              if (!notice) mark('historyComplete');
+              if (historyReady && !notice) mark('historyComplete');
               if (
-                savedDraft !== undefined &&
-                performance.getEntriesByName(prefix + 'start', 'mark').length > 0 &&
+                readiness !== undefined &&
+                (readiness.start === 'navigation' ||
+                  performance.getEntriesByName(prefix + 'start', 'mark').length > 0) &&
+                historyReady &&
                 !notice &&
                 send &&
                 enabled(send) &&
                 enabled(editor) &&
                 !editor.readOnly &&
-                editor.value === savedDraft &&
+                editor.value === readiness.draft &&
                 visible(editor) &&
                 visible(send) &&
                 Array.from(
@@ -95,7 +101,7 @@ export async function observeAgentOpening(page: Page, savedDraft?: string) {
         true,
       );
     },
-    { savedDraft, renderedReadinessMark },
+    { readiness, renderedReadinessMark },
   );
 }
 
