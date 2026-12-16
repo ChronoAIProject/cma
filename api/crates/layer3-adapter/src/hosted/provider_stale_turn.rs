@@ -9,12 +9,9 @@ use crate::wire::v4::StaleTurnStopRequest;
 const SEAL_DEADLINE: Duration = Duration::from_secs(3);
 
 impl ProviderHostedControlTransport {
-    /// The caller supplies the immutable digest only after qualifying the shipped image.
+    /// The caller supplies only digests of independently qualified runtime images.
     pub fn with_qualified_stale_turn_image(mut self, digest: String) -> crate::Result<Self> {
-        if !digest
-            .strip_prefix("sha256:")
-            .is_some_and(super::super::reply::valid_sha256)
-        {
+        if !crate::stale_turn::valid_image_digests(&digest) {
             return Err(AdapterError::Rejected(
                 "invalid qualified stale-turn image digest".into(),
             ));
@@ -78,11 +75,7 @@ impl ProviderHostedControlTransport {
                 .receiver_incarnation(handle, binding)
                 .await
                 .map_err(|_| StaleTurnHold::Unconfirmed)?;
-            let observed_digest = running
-                .image_id
-                .rsplit_once('@')
-                .map_or(running.image_id.as_str(), |(_, digest)| digest);
-            if observed_digest != image_digest {
+            if !crate::stale_turn::image_is_qualified(image_digest, &running.image_id) {
                 return Err(StaleTurnHold::Unsupported);
             }
             let url = endpoint

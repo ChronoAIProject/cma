@@ -8,6 +8,22 @@ use crate::{
 pub const SEAL_VERSION: u32 = 1;
 pub const MAX_SEAL_BYTES: usize = 4_096;
 
+/// Keep a single released digest valid when adding qualified runtime variants.
+pub fn valid_image_digests(images: &str) -> bool {
+    images.split(',').all(|digest| {
+        digest
+            .strip_prefix("sha256:")
+            .is_some_and(crate::runtime_ledger_maintenance::valid_sha256)
+    })
+}
+
+pub(crate) fn image_is_qualified(images: &str, observed: &str) -> bool {
+    let digest = observed
+        .rsplit_once('@')
+        .map_or(observed, |(_, value)| value);
+    images.split(',').any(|image| image == digest)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct StaleTurnTarget {
@@ -167,6 +183,34 @@ fn hex(value: &str, len: usize) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stale_turn_qualification_only_accepts_exact_released_image_digests() {
+        let a = format!("sha256:{}", "a".repeat(64));
+        let b = format!("sha256:{}", "b".repeat(64));
+        let pair = format!("{a},{b}");
+        assert!(valid_image_digests(&a));
+        assert!(valid_image_digests(&pair));
+        assert!(image_is_qualified(&a, &a));
+        assert!(image_is_qualified(&pair, &a));
+        assert!(image_is_qualified(&pair, &format!("fixture/runtime@{b}")));
+        assert!(!image_is_qualified(&a, &b));
+        assert!(!image_is_qualified(
+            &pair,
+            &format!("sha256:{}", "c".repeat(64))
+        ));
+        assert!(!image_is_qualified(&pair, &b[..63]));
+        for invalid in [
+            "",
+            "latest",
+            "*",
+            &format!("{a},"),
+            &format!("{a}, {b}"),
+            &format!("{a},*"),
+        ] {
+            assert!(!valid_image_digests(invalid));
+        }
+    }
 
     #[test]
     fn stale_turn_seal_binds_prompt_writer_and_durable_payload() {
