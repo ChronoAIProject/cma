@@ -41,7 +41,7 @@ jobs:
       - name: Build the approved application
         run: |
           test "$(git rev-parse HEAD)" = "$REVIEW_SHA"
-          CHRONO_BUILD_SHA="$REVIEW_SHA" CHRONO_BUILD="git-${REVIEW_SHA:0:12}" npm run build
+          CHRONO_BUILD_SHA="$REVIEW_SHA" CHRONO_BUILD="git-${REVIEW_SHA:0:12}" npm run build -- --minify=false
       - name: Record the conversation journey
         run: |
           cp ../../harness/web/e2e/conversation-capture.{check,config}.ts e2e/

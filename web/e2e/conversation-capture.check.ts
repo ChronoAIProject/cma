@@ -38,6 +38,7 @@ test('starts, approves and stops a conversation, then reloads and copies', async
   }
   async function frame(name: string, hold = 1000) {
     frames[name] = Math.round(performance.now() - startedAt);
+    await page.evaluate((phase) => { document.documentElement.dataset.capturePhase = phase; }, name);
     await page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' });
     await delay(hold);
   }
@@ -77,13 +78,13 @@ test('starts, approves and stops a conversation, then reloads and copies', async
       return route.fulfill({ status: 204 });
     });
     await page.addInitScript(() => {
-      const observe = (message: string) => {
+      const observe = (message: string, stack?: string) => {
         const key = 'conversation-capture-errors';
         const prior = JSON.parse(sessionStorage.getItem(key) ?? '[]') as string[];
-        sessionStorage.setItem(key, JSON.stringify([...prior, message]));
+        sessionStorage.setItem(key, JSON.stringify([...prior, { message, stack, phase: document.documentElement.dataset.capturePhase }]));
       };
-      window.addEventListener('error', (event) => observe(event.message));
-      window.addEventListener('unhandledrejection', (event) => observe(String(event.reason)));
+      window.addEventListener('error', (event) => observe(event.message, event.error?.stack));
+      window.addEventListener('unhandledrejection', (event) => observe(String(event.reason), event.reason?.stack));
     });
     await page.route(/\/api\/v1\/(sandboxes|agents)(\?.*)?$/, (route) => {
       if (route.request().method() === 'GET' && creations.length === 0) {
