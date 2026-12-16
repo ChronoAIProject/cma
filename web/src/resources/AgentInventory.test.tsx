@@ -66,6 +66,7 @@ it('retries both Shared Agent queries from the inventory error and leaves other 
   const sidebar = within(screen.getByRole('region', { name: 'Shared navigation' }));
   const organization = within(screen.getByRole('region', { name: 'Organization navigation' }));
   await inventory.findByRole('alert');
+  expect(inventory.queryByRole('button', { name: 'Refresh' })).toBeNull();
   await sidebar.findByRole('alert');
   await organization.findByRole('alert');
 
@@ -75,9 +76,9 @@ it('retries both Shared Agent queries from the inventory error and leaves other 
   inventory.getByRole('button', { name: 'Try again' }).focus();
   await user.keyboard('{Enter}');
   await inventory.findByRole('link', { name: row.title });
-  expect(inventory.getByRole('button', { name: 'Refresh' })).toHaveFocus();
-  await user.tab();
   expect(inventory.getByRole('button', { name: 'Scope' })).toHaveFocus();
+  await user.tab();
+  expect(inventory.getByRole('button', { name: 'Creation origin' })).toHaveFocus();
   await sidebar.findByRole('treeitem', { name: new RegExp(row.title) });
   expect(inventory.queryByRole('alert')).not.toBeInTheDocument();
   expect(sidebar.queryByRole('alert')).not.toBeInTheDocument();
@@ -98,6 +99,7 @@ it('offers Personal on an empty shared scope without paging or export', async ()
   const page = screen.getByRole('region', { name: 'Shared tasks' });
   expect(within(page).queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
   expect(await within(page).findByText('No shared tasks')).toBeVisible();
+  expect(within(page).queryByRole('button', { name: 'Refresh' })).toBeNull();
   expect(within(page).queryByRole('navigation', { name: 'Task pages' })).toBeNull();
   expect(within(page).queryByRole('button', { name: 'Export this page' })).toBeNull();
   await userEvent.click(within(page).getByRole('link', { name: 'Back to Personal' }));

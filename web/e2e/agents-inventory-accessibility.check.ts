@@ -69,6 +69,7 @@ for (const width of [390, 1600]) {
       const loading = inventory.getByRole('status', { name: 'Loading tasks' });
       const alert = inventory.getByRole('alert');
       const retry = inventory.getByRole('button', { name: 'Try again' });
+      const scope = inventory.getByRole('button', { name: 'Scope' });
       const initialReads = readCount();
       const resultBounds = await result.boundingBox();
       const firstFailure = holdRead('error');
@@ -80,6 +81,8 @@ for (const width of [390, 1600]) {
       expect(await result.boundingBox()).toEqual(resultBounds);
       firstFailure();
       await expect(alert).toBeVisible();
+      await expect(refresh).toHaveCount(0);
+      await expectVisibleFocus(retry);
 
       const alertBounds = await alert.boundingBox();
       const secondFailure = holdRead('error');
@@ -88,13 +91,13 @@ for (const width of [390, 1600]) {
       await expect(loading).toBeVisible();
       await expect(retry).toBeDisabled();
       expect(await alert.boundingBox()).toEqual(alertBounds);
-      await expectVisibleFocus(refresh);
+      await expectVisibleFocus(scope);
       secondFailure();
       await expect(alert).toBeVisible();
       await expect(loading).toHaveCount(0);
       await expect(retry).toBeEnabled();
-      await expectVisibleFocus(refresh);
-      for (const name of ['Scope', 'Creation origin', 'Task status', 'Channel activity']) {
+      await expectVisibleFocus(scope);
+      for (const name of ['Creation origin', 'Task status', 'Channel activity']) {
         await page.keyboard.press('Tab');
         await expect(inventory.getByRole('button', { name, exact: true })).toBeFocused();
       }
@@ -106,10 +109,8 @@ for (const width of [390, 1600]) {
       await expect(loading).toBeVisible();
       recover();
       await expect(result).toBeVisible();
-      await expectVisibleFocus(refresh);
-      await page.keyboard.press('Tab');
-      const scope = inventory.getByRole('button', { name: 'Scope' });
       await expectVisibleFocus(scope);
+      await expect(refresh).toBeVisible();
 
       const anotherFailure = holdRead('error');
       await refresh.press('Enter');
@@ -119,12 +120,14 @@ for (const width of [390, 1600]) {
       const recoverAfterTab = holdRead('success');
       await retry.press('Enter');
       await expect(loading).toBeVisible();
-      await page.keyboard.press('Tab');
       await expectVisibleFocus(scope);
+      await page.keyboard.press('Tab');
+      const creation = inventory.getByRole('button', { name: 'Creation origin' });
+      await expectVisibleFocus(creation);
       recoverAfterTab();
       await expect(result).toBeVisible();
       await expect(loading).toHaveCount(0);
-      await expectVisibleFocus(scope);
+      await expectVisibleFocus(creation);
       expect(readCount()).toBe(initialReads + 5);
       expect(boundary.unexpected).toEqual([]);
     });

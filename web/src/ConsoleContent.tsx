@@ -344,7 +344,7 @@ export function ConsoleContent({
       <AppFrame
         previewScope={`${user.id}:${selectedAgent}:${accessUncertain}`}
         onPreviewOpen={() => setPanel(undefined)}
-        phoneTitle="Agent Manager"
+        phoneTitle={route.kind === 'inventory' ? null : 'Agent Manager'}
         homeMasthead={isHome}
         homeAction={newAgent}
         mainContent={{ id: 'agent-manager-main', path: selectedAgent && routePath(route) }}
