@@ -7,3 +7,12 @@
 .controls:not(:has(.usagePlacement)) .actions {
   margin-inline-start: auto;
 }
+
+@container agent-conversation (max-width: 25rem) {
+  .draftStopControls {
+    height: auto;
+    min-height: 44px;
+    flex-wrap: wrap;
+    justify-content: end;
+  }
+}
