@@ -188,3 +188,117 @@ it.each([false, true])(
     );
   },
 );
+
+it('places the accepted command before its first turn entry, then replaces it with the recorded input', () => {
+  const { project } = createStreamTimeline();
+  const state: ConversationState = {
+    ...history(),
+    activeRunId: '5',
+    responseBinding: { commandId: 'cmd_new', responseId: 'resp_new', turnSequence: 5 },
+    toolCalls: [{ id: 'work', runId: '5', title: 'Read notes', status: 'completed', order: 2 }],
+    messages: [
+      history().messages[0]!,
+      {
+        id: 'live',
+        role: 'assistant',
+        runId: '5',
+        content: 'Draft reply',
+        status: 'streaming',
+        liveOnly: true,
+        order: 3,
+      },
+    ],
+    plans: [{ id: 'plan', runId: '5', order: 4, entries: [{ title: 'Read', status: 'pending' }] }],
+    approvals: [{ id: 'approval', runId: '5', reason: 'Read', order: 5 }],
+  };
+  const accepted = {
+    id: 'local',
+    content: 'Read the notes',
+    state: 'accepted' as const,
+    receipt: { commandId: 'cmd_new', responseId: 'resp_new' },
+  };
+  expect(project(state, false, [accepted]).items.map(({ kind }) => kind)).toEqual([
+    'message',
+    'optimistic',
+    'tool',
+    'message',
+    'plan',
+    'approval',
+  ]);
+
+  const recorded = {
+    ...state,
+    messages: [
+      ...state.messages,
+      {
+        id: 'event:6',
+        role: 'user' as const,
+        runId: '5',
+        status: 'complete' as const,
+        content: accepted.content,
+        ...accepted.receipt,
+        order: 6,
+      },
+    ],
+  };
+  const projected = project(recorded, false, []).items;
+  expect(projected.map(({ kind }) => kind)).toEqual([
+    'message',
+    'message',
+    'tool',
+    'message',
+    'plan',
+    'approval',
+  ]);
+  expect(projected[1]).toMatchObject({ item: { id: 'event:6' } });
+});
+
+it('keeps an earlier opener ahead of a later turn even when the earlier history has no rows', () => {
+  const { project } = createStreamTimeline();
+  const early = { commandId: 'cmd_1', responseId: 'resp_1', turnSequence: 1 };
+  const late = { commandId: 'cmd_3', responseId: 'resp_3', turnSequence: 3 };
+  const openers = [late, early].map(({ turnSequence, ...receipt }) => ({
+    id: `local:${turnSequence}`,
+    content: `Question ${turnSequence}`,
+    state: 'accepted' as const,
+    receipt,
+  }));
+  const state: ConversationState = {
+    ...history(),
+    toolCalls: [],
+    messages: [
+      {
+        id: 'next-reply',
+        role: 'assistant',
+        runId: '3',
+        status: 'complete',
+        content: 'Second reply',
+        order: 1,
+      },
+    ],
+    pendingResponseBindings: new Map([
+      [early.commandId, early],
+      [late.commandId, late],
+    ]),
+  };
+  const rowIds = (projection: ReturnType<typeof project>) =>
+    projection.items.map((row) => (row.kind === 'tools' ? row.id : row.item.id));
+  expect(rowIds(project(state, false, openers))).toEqual(['local:1', 'local:3', 'next-reply']);
+
+  const recorded: ConversationState = {
+    ...state,
+    messages: [
+      ...state.messages,
+      ...openers.map((opener, index) => ({
+        ...opener.receipt,
+        id: `event:${index + 4}`,
+        runId: index === 0 ? '3' : '1',
+        role: 'user' as const,
+        status: 'complete' as const,
+        content: opener.content,
+        order: index + 2,
+      })),
+    ],
+  };
+  expect(rowIds(project(recorded))).toEqual(['event:5', 'event:4', 'next-reply']);
+});

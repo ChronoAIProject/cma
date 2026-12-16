@@ -1,4 +1,4 @@
-import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { useCmaClient, useProfileViewsClient } from '../api/context';
 import type { SandboxStatus } from '../api/types';
@@ -13,15 +13,10 @@ import { AccessRequestDialog } from './AccessRequestDialog';
 import type { AccessApprovalResume } from './accessApprovalEnvironment';
 import { AccessOutcome, AccessReviewEntry } from './AccessRequestPresentation';
 import { useObservedAccessRequest } from './accessPresentation';
-import { approvedConnectionTarget, type AccessConversationSequence } from './accessRequests';
-import type { AccessNotice, ObservedAccessNotification } from './externalEventMessage';
+import { approvedConnectionTarget, type AgentAccessRequest } from './accessRequests';
+import type { ObservedAccessNotification } from './externalEventMessage';
 import { useAccessRequests } from './useAccessRequests';
 import { useServiceConnections } from './scopeConnections';
-
-interface AccessResult {
-  readonly sequence: AccessConversationSequence | undefined;
-  readonly content: ReactNode;
-}
 
 async function readAgentReach(
   client: CmaWebClient,
@@ -41,7 +36,9 @@ export type ApprovalSubmission = 'saving' | 'unconfirmed';
 export const AccessConversation = createContext<
   | {
       readonly progress?: string;
-      readonly outcome?: AccessResult;
+      readonly request?: AgentAccessRequest;
+      readonly scope: string;
+      readonly submittingApproval: boolean;
       readonly controls: ReactNode;
     }
   | undefined
@@ -50,18 +47,6 @@ export const AccessConversation = createContext<
 export const AccessNotifications = createContext<
   ReadonlyMap<string, ObservedAccessNotification> | undefined
 >(undefined);
-export const DisplayedAccessNotices = createContext<ReadonlyMap<string, AccessNotice> | undefined>(
-  undefined,
-);
-
-function AccessSuccess({ requestId }: { readonly requestId: string }) {
-  const displayed = useContext(DisplayedAccessNotices);
-  for (const notice of displayed?.values() ?? []) {
-    if (notice.requestId === requestId) return null;
-  }
-  return <AccessOutcome status="succeeded" />;
-}
-
 export function AgentAccessRequests({
   agentId,
   owner,
@@ -227,18 +212,6 @@ export function AgentAccessRequests({
     };
   };
 
-  const result =
-    !active && (outcome?.status === 'succeeded' || outcome?.status === 'denied')
-      ? {
-          sequence: outcome.conversation_sequence,
-          content:
-            outcome.status === 'succeeded' ? (
-              <AccessSuccess key={outcome.id} requestId={outcome.id} />
-            ) : (
-              <AccessOutcome key={outcome.id} status="denied" />
-            ),
-        }
-      : undefined;
   const controls = (
     <>
       {error ? <Alert tone="warning">Service access could not be loaded.</Alert> : null}
@@ -281,13 +254,25 @@ export function AgentAccessRequests({
   );
   return children !== undefined ? (
     <AccessNotifications value={enabled ? notifications : undefined}>
-      <AccessConversation value={enabled ? { progress, outcome: result, controls } : undefined}>
+      <AccessConversation
+        value={
+          enabled
+            ? {
+                progress,
+                request: outcome,
+                scope,
+                submittingApproval: approval !== undefined,
+                controls,
+              }
+            : undefined
+        }
+      >
         {children}
       </AccessConversation>
     </AccessNotifications>
   ) : enabled ? (
     <>
-      {result?.content}
+      {!active && outcome?.status === 'denied' ? <AccessOutcome status="denied" /> : null}
       {controls}
     </>
   ) : null;

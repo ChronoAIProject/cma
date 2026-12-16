@@ -135,10 +135,13 @@ test('LOCAL confirmed Stop keeps the same turn active until durable cancellation
     const interrupted = page.getByRole('status').filter({ hasText: /^Response interrupted/ });
     await expect(interrupted).toHaveCount(0);
     const answer = page.getByRole('article', { name: 'Chrono Agent' });
+    const incomplete = answer.getByRole('status').filter({ hasText: /^Reply incomplete$/ });
+    await expect(incomplete).toHaveCount(0);
     await expect(answer.getByRole('group', { name: 'Message actions' })).toHaveCount(0);
 
     fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
     await expect(progress).toHaveCount(0);
+    await expect(incomplete).toBeVisible();
     await expect(interrupted).toHaveCount(0);
     await expect(answer.getByRole('button', { name: 'Copy content' })).toBeEnabled();
     await expect(answer.getByRole('button', { name: /^(Helpful|Needs improvement)$/ })).toHaveCount(
