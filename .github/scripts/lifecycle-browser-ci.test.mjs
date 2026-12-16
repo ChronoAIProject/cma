@@ -21,7 +21,7 @@ const suites = [
   {
     name: "Local resource lifecycle contracts",
     id: "resource_lifecycle",
-    timeoutMinutes: 12,
+    timeoutMinutes: 8,
     config: "resource-lifecycle",
     evidence: "CMA_LIFECYCLE_EVIDENCE_DIR",
     directory: "cma-resource-lifecycle",
