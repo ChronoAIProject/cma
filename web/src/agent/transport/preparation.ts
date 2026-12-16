@@ -1,7 +1,7 @@
 import { raceWithAbortSignal } from '@cma/client';
 import type { ReadOptions } from '../../api/client';
 import type { AgentV2Session } from './client';
-import type { CurrentUser } from './identityGate';
+import { createIdentityHandoff, type CurrentUser } from './identityGate';
 
 export interface AgentTransportPreparation {
   /** Transfer this exact preparation to the first navigation load. */
@@ -17,6 +17,7 @@ export interface AgentOpeningPreparation extends AgentTransportPreparation {
   readonly authorizeRead: (signal: AbortSignal) => Promise<{
     readonly owner: string;
     readonly assertCurrent: () => void;
+    readonly registerPreview?: () => ((session: AgentV2Session) => boolean) | undefined;
     readonly selectedEvents?: Promise<AgentV2Session['events'] | undefined>;
   }>;
 }
@@ -28,7 +29,7 @@ interface PreparedTransport {
   readonly result: Promise<AgentV2Session | undefined>;
   readonly identity: Promise<AgentV2Session>;
   readonly leases: Set<object>;
-  readonly finalCheck: { started: boolean; openingRead: boolean };
+  readonly finalCheck: { started: boolean; openingRead: boolean; preview?: () => boolean };
   admission?: 'selecting' | 'joined';
   transferred: boolean;
 }
@@ -85,6 +86,10 @@ export function createTransportPreparation(
         return {
           owner: session.owner,
           assertCurrent,
+          registerPreview() {
+            if (value.finalCheck.started) return;
+            return (selected) => selected === session && value.finalCheck.preview?.() === true;
+          },
           selectedEvents,
         };
       },
@@ -187,6 +192,7 @@ export function createTransportPreparation(
         // A route registered while eligibility is pending is already covered
         // by the subsequent account check. Never adopt an in-flight proof.
         const checkedAfterLoad = pendingOpeningCheck && value.finalCheck.started;
+        if (checkedAfterLoad && session) value.finalCheck.preview = createIdentityHandoff();
         if (!simultaneousRead && !checkedAfterLoad) session?.discardEntryHandoff();
         return session ?? (await open(agent, read));
       } finally {

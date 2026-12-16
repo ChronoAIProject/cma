@@ -2,6 +2,7 @@ import { raceWithAbortSignal } from '@cma/client';
 import type { CmaWebClient } from '../../api/client';
 import type { AgentLoadLineage } from '../loadAgent';
 import type { AgentOpeningPreparation } from './preparation';
+import type { AgentV2Session } from './client';
 import { readAgentProjections, type AgentProjectionReads } from './projections';
 import { prepareOpeningReplay } from './openingReplay';
 
@@ -9,6 +10,7 @@ export interface AuthorizedOpeningReads {
   readonly owner: string;
   readonly assertCurrent: () => void;
   readonly reads: AgentProjectionReads;
+  readonly previewChecked?: (session: AgentV2Session) => boolean;
   readonly replay?: ReturnType<typeof prepareOpeningReplay>;
 }
 
@@ -80,13 +82,23 @@ export function prepareOpeningReads(
     request.signal.throwIfAborted();
     admission.assertCurrent();
     counts.started += 1;
+    const reads = readAgentProjections(client, agent, request.signal, lineage);
+    let previewChecked: AuthorizedOpeningReads['previewChecked'];
+    // Only completed data can register for the future post-eligibility proof.
+    void Promise.all([reads.hierarchy, reads.transcript]).then(
+      () => {
+        previewChecked = admission.registerPreview?.();
+      },
+      () => undefined,
+    );
     return {
       owner: admission.owner,
       assertCurrent: () => {
         request.signal.throwIfAborted();
         admission.assertCurrent();
       },
-      reads: readAgentProjections(client, agent, request.signal, lineage),
+      reads,
+      previewChecked: (session: AgentV2Session) => previewChecked?.(session) === true,
       replay:
         admission.selectedEvents === undefined
           ? undefined
