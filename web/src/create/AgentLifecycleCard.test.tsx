@@ -286,7 +286,9 @@ it('keeps contextual Agent creation in the selected workspace and recovers only 
     );
   const first = draw();
   expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
-  expect(screen.getByText('Creating in Workspace wsp_1')).toBeInTheDocument();
+  expect(screen.getByText('In this Workspace')).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'New task in this Workspace' })).toBeVisible();
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('wsp_1');
   expect(screen.queryByRole('group', { name: 'Runtime image' })).not.toBeInTheDocument();
   const user = userEvent.setup();
   await user.type(screen.getByLabelText('Your task'), 'Inspect the workspace');
@@ -416,6 +418,9 @@ it('retains the contextual Sandbox and keeps its recovery separate from global c
     );
   const first = draw();
   const user = userEvent.setup();
+  expect(screen.getByText('In this Sandbox')).toBeInTheDocument();
+  expect(screen.getByRole('region', { name: 'New task in this Sandbox' })).toBeVisible();
+  expect(screen.getByRole('dialog')).not.toHaveTextContent('sbx_1');
   expect(screen.queryByLabelText('Agent location')).not.toBeInTheDocument();
   await user.type(screen.getByLabelText('Your task'), 'Inspect the Sandbox');
   await user.click(screen.getByRole('button', { name: 'Start task' }));

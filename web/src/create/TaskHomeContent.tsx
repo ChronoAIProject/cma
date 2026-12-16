@@ -23,7 +23,7 @@ import { RunTargetMenu } from './RunTargetMenu';
 import { useRepositoryControls } from './RepositoryChip';
 import { RepositoryPreparationHelp } from './RepositoryPreparationHelp';
 import { TaskTemplates } from './TaskTemplates';
-import { selectTaskHomePresentation } from './taskHomePresentation';
+import { selectTaskHomePresentation, taskContextPresentation } from './taskHomePresentation';
 import { useCrewReplyPreviews } from './useCrewReplyPreviews';
 import { AgentLifecycleCard } from './AgentLifecycleCard';
 import { useTaskDraft, useTaskHomePrefill } from './taskDraft';
@@ -48,6 +48,7 @@ export function TaskHomeContent({
   workspaceId,
   workspaceLabel,
   sandboxId,
+  sandboxLabel,
   canCreateSandbox,
   onCreated,
   home,
@@ -58,7 +59,8 @@ export function TaskHomeContent({
 }: TaskHomeWithCapacity & { readonly checks: TaskHomeChecks }) {
   const funding = useContext(SandboxFundingContext);
   const { policy, support } = checks;
-  const contextual = Boolean(workspaceId || sandboxId);
+  const context = taskContextPresentation({ workspaceId, workspaceLabel, sandboxId, sandboxLabel });
+  const contextual = context !== undefined;
   const titleModeSupported = useTaskTitleModeSupport(client);
   const [checkingCapacity, setCheckingCapacity] = useState(false);
   const mounted = useRef(true);
@@ -118,9 +120,6 @@ export function TaskHomeContent({
     onRemoveFocus: () =>
       (input.current ?? form.current?.querySelector<HTMLElement>('[data-task-preview]'))?.focus(),
   });
-  const contextLabel = workspaceId
-    ? `Workspace ${workspaceLabel?.trim() || workspaceId}`
-    : `Sandbox ${sandboxId}`;
   const capacityUnavailable =
     !contextual && (!capacity.value || Boolean(capacity.error) || capacity.value.available === 0);
   const canCreate = Boolean(viewerId && (workspaceId || sandboxId || canCreateSandbox));
@@ -212,7 +211,7 @@ export function TaskHomeContent({
       titleId={titleId}
       home={home}
       contextual={contextual}
-      contextLabel={contextLabel}
+      contextLabel={context?.label}
       template={draft.template}
       submitted={Boolean(intent)}
       onNavigate={home?.onNavigate ?? onCreated}
@@ -240,7 +239,7 @@ export function TaskHomeContent({
           onCreated={(receipt) => onCreated({ kind: 'agent', agentId: receipt.id })}
         />
       ) : null}
-      {contextual ? <p className="task-home__context">Creating in {contextLabel}</p> : null}
+      {context ? <p className="task-home__context">{context.subtitle}</p> : null}
       {templateDraft.feedback}
       {!intent ? (
         <form

@@ -412,7 +412,8 @@ export function SandboxPage({
               size="responsive"
               items={sandboxHeaderMenu(sandbox, permissions, actionContext, sharingAllowed)}
               onSelect={(id) => {
-                if (id === 'new_agent') onAction({ kind: 'new_agent', sandboxId });
+                if (id === 'new_agent')
+                  onAction({ kind: 'new_agent', sandboxId, sandboxLabel: sandbox.name });
                 else if (id === 'new_workspace') onAction({ kind: 'new_workspace', sandboxId });
                 else if (id === 'delete_sandbox') onAction({ kind: 'delete_sandbox', sandboxId });
                 else if (id === 'sharing') setSharingFor(sharingClient);
