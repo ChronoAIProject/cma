@@ -110,3 +110,37 @@ it('takes one renderer Escape per layer and restores each opener', async () => {
   expect(screen.queryByRole('button', { name: 'Expand preview' })).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Preview report' })).toHaveFocus();
 });
+
+it('restores focus to the expand button while the preview content is rechecked', async () => {
+  const source = '<p>Report</p>';
+  const preview = (content: string | undefined) => (
+    <HtmlPreview
+      name={name}
+      source={content}
+      busy={false}
+      onDownload={vi.fn()}
+      onClose={vi.fn()}
+    />
+  );
+  const { rerender } = render(preview(source));
+  fireEvent.click(await screen.findByRole('button', { name: 'Expand preview' }));
+  const dialog = await screen.findByRole('dialog', { name });
+  await within(dialog).findByRole('tab', { name: 'Preview' });
+
+  act(() => {
+    tellRendererResult('escape');
+    rerender(preview(undefined));
+  });
+
+  const expand = await screen.findByRole('button', { name: 'Expand preview' });
+  await waitFor(() => expect(expand).toHaveFocus());
+  expect(expand).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(expand);
+  expect(screen.queryByRole('dialog', { name })).toBeNull();
+
+  rerender(preview(source));
+  expect(expand).toHaveFocus();
+  expect(expand).not.toHaveAttribute('aria-disabled');
+  fireEvent.click(expand);
+  expect(await screen.findByRole('dialog', { name })).toBeVisible();
+});
