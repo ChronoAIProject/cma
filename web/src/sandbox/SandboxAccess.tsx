@@ -120,15 +120,17 @@ export function SandboxToolAccess({
   owner,
   active,
   sandboxRevision,
+  observedServices,
   openToolPickerRef,
 }: {
   readonly detail: AgentDetail;
+  readonly observedServices?: readonly string[];
   readonly owner: string;
   readonly active: boolean;
   readonly sandboxRevision: number;
   readonly openToolPickerRef?: Ref<() => void>;
 }) {
-  const update = useScopeSettings({ detail, owner, active });
+  const update = useScopeSettings({ detail, owner, active, observedServices });
   const [open, setOpen] = useState(Boolean(update.intent || update.error));
   const [connecting, setConnecting] = useState(false);
   const [showGitHub, setShowGitHub] = useState(false);
@@ -448,6 +450,7 @@ export function SandboxAccess({
           owner={owner}
           active={active}
           sandboxRevision={sandbox.revision}
+          observedServices={sandbox.nyxidServices}
           openToolPickerRef={openToolPickerRef}
         />
       ) : (
