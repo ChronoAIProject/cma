@@ -14,6 +14,7 @@ import { statusLabel } from '../vocabulary/status';
 export function OwnerAgentHeader({
   detail,
   readOnly,
+  rechecking = false,
   busy = false,
   requestPending = false,
   historyIncomplete = false,
@@ -32,8 +33,8 @@ export function OwnerAgentHeader({
   const client = useCmaClient();
   const source = detail.workspace.source;
   const repository =
-    !readOnly &&
-    !header.accessUncertain &&
+    (!readOnly || rechecking) &&
+    (!header.accessUncertain || rechecking) &&
     source &&
     source.type !== 'empty' &&
     URL.canParse(source.url)
@@ -70,12 +71,16 @@ export function OwnerAgentHeader({
       <AgentHeader
         {...header}
         ownerLayout={detail.firstMessage?.purpose === 'task' ? 'task' : 'agent'}
-        parentSandbox={readOnly ? undefined : header.parentSandbox}
+        parentSandbox={readOnly && !rechecking ? undefined : header.parentSandbox}
+        rechecking={rechecking}
+        accessUncertain={header.accessUncertain && !rechecking}
         repository={repository}
         branch={repository ? detail.worktree.branch : undefined}
         readOnly={readOnly && !header.accessUncertain}
         onActionsOpenChange={setMenuOpen}
-        onShare={readOnly || !client.resourceViews ? undefined : () => setDialog('share')}
+        onShare={
+          (readOnly && !rechecking) || !client.resourceViews ? undefined : () => setDialog('share')
+        }
         menu={[
           {
             id: 'rename-agent',
@@ -131,7 +136,7 @@ export function OwnerAgentHeader({
           else header.onMenuSelect?.(id);
         }}
       />
-      {readOnly ? null : (
+      {readOnly || rechecking ? null : (
         <>
           {dialog === 'rename' || dialog === 'prompt' ? (
             <AgentPreferencesDialog
@@ -169,7 +174,7 @@ export function OwnerAgentHeader({
           ownerId={header.viewerId}
           agentId={detail.id}
           open={dialog === 'share'}
-          paused={readOnly}
+          paused={readOnly || rechecking}
           onClose={() => setDialog(undefined)}
         />
       ) : null}

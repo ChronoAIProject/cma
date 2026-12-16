@@ -38,6 +38,7 @@ interface SessionSettingsProps {
   readonly active: boolean;
   readonly runtimeReady: boolean;
   readonly applyBlockedBy?: SettingsApplyBlock;
+  readonly rechecking?: boolean;
   readonly authorizeUpdate?: (signal: AbortSignal) => Promise<void>;
 }
 
@@ -81,9 +82,10 @@ function SessionSettingsForm({
   runtimeReady,
   applyBlockedBy,
   authorizeUpdate,
+  rechecking = false,
   usage,
 }: SessionSettingsProps) {
-  const busy = applyBlockedBy !== undefined;
+  const busy = rechecking || applyBlockedBy !== undefined;
   const client = useCmaClient();
   const readDetail = useAgentDetailRequest(agentId, viewerId);
   const { ready, subject } = useQuerySession();
@@ -269,10 +271,10 @@ function SessionSettingsForm({
     return (
       <>
         <span className="agent-settings__loading">Settings unavailable</span>
-        <ComposerUsage usage={usage} />
+        <ComposerUsage usage={usage} disabled={rechecking} />
       </>
     );
-  const locked = editor.locked;
+  const locked = rechecking || editor.locked;
   const alert =
     error ??
     (sendIssue === 'expired' && savingChoice
@@ -324,7 +326,7 @@ function SessionSettingsForm({
           icon={<IconRefreshOutline14 />}
           aria-label="Refresh current settings"
           title="Refresh current settings"
-          disabled={editor.busy || editor.waiting}
+          disabled={rechecking || editor.busy || editor.waiting}
           onClick={editor.refresh}
         />
       ) : null}
@@ -363,7 +365,7 @@ function SessionSettingsForm({
         <Button
           size="sm"
           placement="agent-settings__apply"
-          disabled={editor.busy || editor.waiting}
+          disabled={rechecking || editor.busy || editor.waiting}
           onClick={editor.refresh}
         >
           Retry settings
@@ -376,7 +378,7 @@ function SessionSettingsForm({
       {draft && saved ? (
         <>
           <ModelEffortPicker
-            open={modelOpen}
+            open={modelOpen && !rechecking}
             onOpenChange={setModelOpen}
             value={!sendUsesChoice && !modelOpen ? saved : draft}
             saved={saved}
@@ -384,7 +386,7 @@ function SessionSettingsForm({
             modelsLoading={modelsLoading}
             modelsError={modelsError}
             onRetryModels={retryModels}
-            disabled={locked && !pending}
+            disabled={rechecking || (locked && !pending)}
             onChange={({ model, reasoning_effort }) => {
               setManual(false);
               setSendIssue(undefined);
@@ -403,7 +405,7 @@ function SessionSettingsForm({
           Loading Agent settings…
         </AsyncStatus>
       )}
-      <ComposerUsage usage={usage} />
+      <ComposerUsage usage={usage} disabled={rechecking} />
       {statusSlot ? createPortal(feedback, statusSlot) : feedback}
     </>
   );

@@ -38,10 +38,12 @@ export function sandboxRecoveryFailed(sandbox: SandboxDetail): boolean {
 export function SandboxRecoveryNotice({
   sandbox,
   stale = false,
+  actionsDisabled = false,
   onDetails,
 }: {
   readonly sandbox: SandboxDetail;
   readonly stale?: boolean;
+  readonly actionsDisabled?: boolean;
   readonly onDetails?: () => void;
 }) {
   const completion = useRecoveryCompletion(sandbox, stale);
@@ -127,7 +129,7 @@ export function SandboxRecoveryNotice({
             </div>
             {onDetails === undefined || completion.completed ? null : (
               <div className={recoveryStyles['sandbox-recovery__actions']}>
-                <Button variant="outline" size="sm" onClick={onDetails}>
+                <Button variant="outline" size="sm" disabled={actionsDisabled} onClick={onDetails}>
                   Sandbox details
                 </Button>
               </div>
@@ -138,6 +140,7 @@ export function SandboxRecoveryNotice({
                 size="sm"
                 icon={<IconCloseOutline16 />}
                 aria-label="Dismiss recovery status"
+                disabled={actionsDisabled}
                 onClick={completion.dismiss}
               />
             ) : null}
