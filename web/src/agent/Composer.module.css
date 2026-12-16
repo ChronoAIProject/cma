@@ -2,3 +2,8 @@
   color: var(--dsw-alias-label-secondary);
   font: var(--dsw-font-xs-13);
 }
+
+.controls .usagePlacement,
+.controls:not(:has(.usagePlacement)) .actions {
+  margin-inline-start: auto;
+}

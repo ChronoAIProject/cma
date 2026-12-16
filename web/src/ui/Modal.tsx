@@ -31,6 +31,7 @@ interface ModalProps {
   readonly headless?: boolean;
   /** Additional surface class; card sizing and placement remain shared. */
   readonly placement?: string;
+  readonly bodyPlacement?: string;
   /** Preserve an editor's draft while its closed dialog is hidden and inert. */
   readonly keepMounted?: boolean;
   /** Recover focus when changing content removes the current control. */
@@ -54,6 +55,7 @@ export function Modal({
   dismissible = true,
   headless = false,
   placement,
+  bodyPlacement,
   keepMounted = false,
   recoverFocusOnContentChange = false,
   focusHeadingOnOpen = false,
@@ -126,7 +128,11 @@ export function Modal({
                   />
                 </div>
                 {description ? <p className="modal__description">{description}</p> : null}
-                {children === undefined ? null : <div className="modal__body">{children}</div>}
+                {children === undefined ? null : (
+                  <div className={bodyPlacement ? `modal__body ${bodyPlacement}` : 'modal__body'}>
+                    {children}
+                  </div>
+                )}
               </div>
               {footer === undefined ? null : <div className="modal__footer">{footer}</div>}
             </>

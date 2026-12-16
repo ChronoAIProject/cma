@@ -174,10 +174,6 @@ a.agent-toolbar__pill:hover {
       flex: 1;
       padding: 0;
     }
-    /* The live row already shows the running phase and clock. */
-    .agent-surface:has(.active-thinking) .agent-toolbar__status > span[data-tone='active'] {
-      display: none;
-    }
   }
 }
 

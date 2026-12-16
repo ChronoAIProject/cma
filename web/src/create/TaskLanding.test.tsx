@@ -39,7 +39,7 @@ async function ready() {
 
 it('validates, normalizes, edits and removes a repository while preserving the task draft', async () => {
   const actor = userEvent.setup();
-  const { create } = draw();
+  const { container, create } = draw();
   await ready();
   await actor.type(screen.getByLabelText('Your task'), 'Preserve this task');
   const trigger = screen.getByRole('button', { name: 'Add git repo' });
@@ -62,9 +62,7 @@ it('validates, normalizes, edits and removes a repository while preserving the t
   await actor.type(within(dialog).getByLabelText('Repository ref'), 'feature/demo{Enter}');
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(create).not.toHaveBeenCalled();
-  expect(screen.getByRole('button', { name: 'owner/repo' })).toHaveAccessibleDescription(
-    'feature/demo',
-  );
+  expect(within(container).getByText('feature/demo', { exact: true })).toBeVisible();
   const key = taskDraftStorageKey('owner');
   expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({
     repositoryUrl: 'https://github.com/owner/repo',

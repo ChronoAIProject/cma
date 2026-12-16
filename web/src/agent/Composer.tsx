@@ -19,6 +19,7 @@ import { useComposerCommands } from './ComposerCommands';
 import { commandRefusal } from './slashCommands';
 import { SteeringModePicker } from './SteeringMode';
 import './Composer.css';
+import styles from './Composer.module.css';
 import timeline from './TurnLayout.module.css';
 import { ResponseStop, useResponseStop } from './ResponseStop';
 import { ComposerSuggestionEditor } from './ComposerSuggestionEditor';
@@ -370,7 +371,10 @@ export function Composer(props: ComposerProps) {
               }
             }}
           />
-          <div className="agent-composer__controls" data-steering={showPicker ? '' : undefined}>
+          <div
+            className={`agent-composer__controls ${styles.controls}`}
+            data-steering={showPicker ? '' : undefined}
+          >
             {uploadAttachment === undefined ? null : (
               <span className="agent-composer__attach">
                 <ComposerAttachmentPicker
@@ -384,7 +388,7 @@ export function Composer(props: ComposerProps) {
             {showPicker ? (
               <SteeringModePicker value={steering} onChange={onSteeringModeChange} />
             ) : null}
-            <div className="agent-composer__actions">
+            <div className={`agent-composer__actions ${styles.actions}`}>
               {action.draftOnly ? (
                 <span className={styles.draftStatus} id={draftStatusId}>
                   Draft only

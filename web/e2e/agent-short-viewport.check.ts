@@ -1,3 +1,4 @@
+import type { AgentTranscript, EffectiveAccess } from '@cma/client';
 import { expect, test, type Locator } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 
@@ -113,3 +114,83 @@ for (const width of [390, 1600]) {
     });
   }
 }
+
+test('shows the shared Agent working status once in a compact conversation', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  const agent = fixture.boundary.agent;
+  const title = 'Shared project review';
+  const started = new Date().toISOString();
+  const turn = { type: 'turn_started', turn_sequence: 1 };
+  const prompt = 'Inspect the shared project.';
+  fixture.boundary.events.push(
+    { seq: 1, appended_at: started, kind: turn },
+    { seq: 2, appended_at: started, kind: { type: 'owner_message', content: prompt } },
+  );
+  fixture.append(turn, null, started);
+  fixture.append({ type: 'message', role: 'user', content: prompt }, null, started);
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await fixture.route(page, baseURL!);
+    await page.route('**/api/v1/sandboxes', (route) => route.fulfill({ json: { items: [] } }));
+    await page.route(`**/api/v1/agents/${agent.id}`, (route) =>
+      route.fulfill({ json: { ...agent, title, status: 'working', access: 'shared' } }),
+    );
+    await page.route(`**/api/v1/agents/${agent.id}/transcript`, (route) =>
+      route.fulfill({
+        json: {
+          agent_id: agent.id,
+          through_seq: 2,
+          turns: [
+            {
+              turn_sequence: 1,
+              started_at: started,
+              owner_message: prompt,
+              agent_messages: [],
+              messages: [{ sequence: 2, role: 'user', content: prompt, appended_at: started }],
+              outcome: { type: 'active' },
+            },
+          ],
+        } satisfies AgentTranscript,
+      }),
+    );
+    await page.route(`**/api/v1/resource-access/agent/${agent.id}`, (route) =>
+      route.fulfill({
+        json: {
+          capabilities: ['view_details', 'view_history'],
+          owner: { kind: 'person', is_current_person: false },
+          revalidate_at: null,
+          policy_revision: 1,
+          shared_by: {
+            subject: 'another-owner',
+            display_name: 'Research collaborator',
+            avatar_url: null,
+          },
+        } satisfies EffectiveAccess,
+      }),
+    );
+
+    await page.goto(`/agents/${agent.id}`);
+    await expect(page.getByRole('heading', { name: title })).toBeVisible();
+    await expect(page.getByText(/View-only access/)).toBeVisible();
+    const working = page
+      .getByRole('main')
+      .getByText('Working', { exact: true })
+      .filter({ visible: true });
+    await expect(working).toHaveCount(2);
+
+    await page.setViewportSize({ width: 250, height: 420 });
+    await expect(working).toHaveCount(1);
+    await expect(page.getByRole('button', { name: 'View activity' })).toBeVisible();
+    await expect(page.locator('[data-active-conversation]')).toHaveCount(0);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(working).toHaveCount(2);
+    expect(fixture.writes).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});

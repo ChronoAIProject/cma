@@ -2,6 +2,7 @@ import pageStyles from './SandboxPage.module.css';
 import { useState, type ReactNode } from 'react';
 import type { SandboxDetail, SandboxProfileSettings } from '../api/types';
 import { Alert } from '../ui/Alert';
+import styles from './SandboxBand.module.css';
 import { Button } from '../ui/Button';
 import { codexProviderName } from '../profiles/modelProvider';
 import { Resources } from '../agent/Resources';
@@ -158,6 +159,7 @@ export function SandboxMachine({
         </dl>
         {settingsLoaded && settings === undefined ? (
           <Alert
+            placement={styles.alertPlacement}
             tone="warning"
             live={false}
             actions={

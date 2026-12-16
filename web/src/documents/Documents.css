@@ -181,13 +181,6 @@
   font: inherit;
   font-size: 13px;
 }
-.document-sharing-dialog {
-  gap: 12px;
-}
-.document-sharing-dialog .modal__body {
-  margin-top: 8px;
-  padding-block: 4px 8px;
-}
 .document-sharing {
   flex: none;
   display: grid;
@@ -307,7 +300,6 @@
   box-shadow: var(--dsw-shadow-lv1);
   color: var(--dsw-alias-label-primary);
 }
-.document-page__actions .button--outline[aria-expanded='true'],
 .document-editor__outline-toggle[aria-expanded='true'] {
   background: var(--dsw-alias-interactive-bg-active);
   border-color: var(--dsw-alias-brand-primary);
