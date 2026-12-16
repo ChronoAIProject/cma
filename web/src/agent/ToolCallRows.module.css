@@ -210,16 +210,16 @@
 @container agent-conversation (max-width: 16rem) {
   .liveRow .line > .detailsPlacement {
     display: grid;
-    grid-template-columns: 16px max-content minmax(0, 1fr);
+    grid-template-columns: max-content minmax(0, 1fr);
     grid-template-areas:
-      'icon literal literal'
-      '. duration outcome';
-    row-gap: 0;
+      'literal literal'
+      'duration outcome';
+    gap: 0 var(--space-1);
     padding-inline: var(--space-2);
   }
 
   .liveRow .icon {
-    grid-area: icon;
+    display: none;
   }
 
   .liveRow .literal {
