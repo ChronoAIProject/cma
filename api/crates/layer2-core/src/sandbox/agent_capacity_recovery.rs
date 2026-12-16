@@ -7,7 +7,7 @@
 use serde::{Deserialize, Serialize};
 
 use super::lifecycle::{MajorOpKind, OpExecPhase};
-use super::store::AGENT_LOG_CAPACITY_FAILURE;
+use super::store::{AgentMessageCheckpoint, AGENT_LOG_CAPACITY_FAILURE};
 use super::{
     Agent, AgentLogEntry, AgentStatus, RuntimeBinding, Sandbox, SandboxStatus, Workspace,
     WorkspaceStatus, Worktree, WorktreeStatus,
@@ -123,6 +123,29 @@ impl CapacityRecoveryContext<'_> {
         original_failure: &AgentLogEntry,
         at: &str,
     ) -> Result<CapacityRecoveryPlan, CapacityRecoveryDisposition> {
+        self.plan_with_evidence(original_failure, None, at)
+    }
+
+    /// A conversation settlement keeps the final status row as the request
+    /// anchor. The preceding typed failure and the private receipt prove why
+    /// this precise turn closed. Read the start and appended rows from the
+    /// same captured prefix as the anchor.
+    pub fn plan_conversation(
+        &self,
+        anchor: &AgentLogEntry,
+        checkpoint: &AgentMessageCheckpoint,
+        entries: &[AgentLogEntry],
+        at: &str,
+    ) -> Result<CapacityRecoveryPlan, CapacityRecoveryDisposition> {
+        self.plan_with_evidence(anchor, Some((checkpoint, entries)), at)
+    }
+
+    fn plan_with_evidence(
+        &self,
+        original_failure: &AgentLogEntry,
+        conversation: Option<(&AgentMessageCheckpoint, &[AgentLogEntry])>,
+        at: &str,
+    ) -> Result<CapacityRecoveryPlan, CapacityRecoveryDisposition> {
         use CapacityRecoveryDisposition as D;
         let disposition = self.classify(at);
         if disposition != D::EvidenceRequired {
@@ -132,8 +155,15 @@ impl CapacityRecoveryContext<'_> {
         if original_failure.agent_id != agent.id
             || original_failure.seq != agent.conversation.last_seq
             || original_failure.seq < 2
-            || original_failure.kind.capacity_recovery_failure().as_deref()
-                != agent.failure.as_ref()
+            || match conversation {
+                Some((checkpoint, entries)) => {
+                    !self.matches_conversation_failure(original_failure, checkpoint, entries)
+                }
+                None => {
+                    original_failure.kind.capacity_recovery_failure().as_deref()
+                        != agent.failure.as_ref()
+                }
+            }
             || seconds_from_rfc3339(&original_failure.appended_at).is_none_or(|stamp| {
                 Some(stamp) < seconds_from_rfc3339(&agent.created_at)
                     || Some(stamp) > seconds_from_rfc3339(&agent.updated_at)
@@ -155,6 +185,68 @@ impl CapacityRecoveryContext<'_> {
             home_identity: home_identity(self.sandbox).ok_or(D::HomeIdentityRequired)?,
             admitted_at: at.into(),
         })
+    }
+
+    fn matches_conversation_failure(
+        &self,
+        anchor: &AgentLogEntry,
+        checkpoint: &AgentMessageCheckpoint,
+        entries: &[AgentLogEntry],
+    ) -> bool {
+        use super::AgentLogKind;
+        let Some((start, appended)) = entries.split_first() else {
+            return false;
+        };
+        let [prefix @ .., failed, status] = appended else {
+            return false;
+        };
+        let AgentLogKind::TurnFailed {
+            turn_sequence,
+            failure,
+        } = &failed.kind
+        else {
+            return false;
+        };
+        let agent = self.agent;
+        checkpoint.validate().is_ok()
+            && checkpoint.matches(agent)
+            && checkpoint.active_turn.is_none()
+            && checkpoint.assembly == super::AgentMessageAssembly::default()
+            && checkpoint.outcome.turn_closed
+            && checkpoint.outcome.appended == appended
+            && status == anchor
+            && matches!(
+                status.kind,
+                AgentLogKind::StatusChanged {
+                    from: AgentStatus::Working | AgentStatus::WaitingApproval,
+                    to: AgentStatus::Failed,
+                }
+            )
+            && failure.class == AGENT_LOG_CAPACITY_FAILURE
+            && Some(failure) == agent.failure.as_ref()
+            && start.agent_id == agent.id
+            && start.seq == *turn_sequence
+            && start.seq > 0
+            && start.seq < appended[0].seq
+            && matches!(start.kind, AgentLogKind::TurnStarted { turn_sequence, .. }
+                if turn_sequence == start.seq)
+            && seconds_from_rfc3339(&start.appended_at).is_some_and(|stamp| {
+                Some(stamp) >= seconds_from_rfc3339(&agent.created_at)
+                    && Some(stamp) <= seconds_from_rfc3339(&anchor.appended_at)
+            })
+            && anchor.appended_at == agent.updated_at
+            && appended
+                .iter()
+                .all(|row| row.agent_id == agent.id && row.appended_at == anchor.appended_at)
+            && prefix.iter().all(|row| {
+                matches!(
+                    row.kind,
+                    AgentLogKind::Usage { .. }
+                        | AgentLogKind::UsageUpdated { .. }
+                        | AgentLogKind::AgentMessage { .. }
+                        | AgentLogKind::FirstMessageChanged { .. }
+                )
+            })
     }
 
     pub fn classify(&self, now: &str) -> CapacityRecoveryDisposition {

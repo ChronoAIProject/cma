@@ -209,6 +209,7 @@ impl RecoveryService {
                 request,
                 admission: &prepared.admission,
                 bootstrap: prepared.bootstrap.as_ref(),
+                checkpoint_digest: prepared.checkpoint_digest,
                 now: &now,
             },
             self.features,
