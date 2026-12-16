@@ -132,11 +132,15 @@ export function ProfileFields({
                   maxLength={maxSkillVersionBytes}
                   validationMessage={skillVersionError(skill.version)}
                 />
-                <Button onClick={() => skills.remove(index)}>Remove skill {index + 1}</Button>
+                <Button variant="danger" size="sm" onClick={() => skills.remove(index)}>
+                  Remove skill {index + 1}
+                </Button>
               </Section>
             );
           })}
           <Button
+            variant="outline"
+            size="sm"
             disabled={skills.items.length >= 32}
             onClick={() => skills.add({ source: 'ornn', id: '' })}
           >
@@ -174,6 +178,8 @@ export function ProfileFields({
                   <TextField {...field(`${path}/auth/slug`, `${label} service`)} required />
                 )}
                 <Button
+                  variant="danger"
+                  size="sm"
                   onClick={() => {
                     if (servers.items.length === 1) recoverFocus(addServer.current);
                     servers.remove(index);
@@ -185,6 +191,8 @@ export function ProfileFields({
             );
           })}
           <Button
+            variant="outline"
+            size="sm"
             ref={addServer}
             disabled={servers.items.length >= 8}
             onClick={() => servers.add({ url: '', auth: { type: 'none' } })}
@@ -196,12 +204,14 @@ export function ProfileFields({
           {environment.value != null ? (
             <>
               <ProfileEnvironment {...environment} />
-              <Button onClick={() => environment.onChange(undefined)}>
+              <Button variant="danger" size="sm" onClick={() => environment.onChange(undefined)}>
                 Remove environment override
               </Button>
             </>
           ) : (
-            <Button onClick={() => environment.onChange({})}>Add environment settings</Button>
+            <Button variant="outline" size="sm" onClick={() => environment.onChange({})}>
+              Add environment settings
+            </Button>
           )}
         </Section>
       </AdvancedFields>

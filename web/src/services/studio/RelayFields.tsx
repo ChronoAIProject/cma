@@ -49,6 +49,8 @@ export function LarkConnectionSelector({
   return (
     <>
       <Button
+        variant="outline"
+        size="sm"
         aria-disabled={loading || undefined}
         onClick={loading ? undefined : started ? retry : () => start(true)}
       >

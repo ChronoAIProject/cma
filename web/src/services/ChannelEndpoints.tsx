@@ -82,6 +82,7 @@ function EndpointRow({
       </div>
       <div className="gateway-endpoint__copy">
         <Button
+          variant="outline"
           size="sm"
           icon={<IconCopyOutline16 />}
           aria-label={`Copy ${name}`}

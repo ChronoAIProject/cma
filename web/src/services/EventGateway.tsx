@@ -306,7 +306,7 @@ function EventGatewayBody({
         </Tree>
       </div>
       {channels.value?.next_cursor ? (
-        <Button disabled={channels.busy} onClick={channels.more}>
+        <Button variant="outline" size="sm" disabled={channels.busy} onClick={channels.more}>
           Load more channels
         </Button>
       ) : null}
@@ -364,7 +364,11 @@ function EventGatewayBody({
               onDone={finishCreate}
             />
           )}
-          {recovered?.record && <Button onClick={cancelCreate}>Cancel</Button>}
+          {recovered?.record && (
+            <Button variant="outline" onClick={cancelCreate}>
+              Cancel
+            </Button>
+          )}
         </section>
       ) : null}
       {workspaces.map((channel) => (

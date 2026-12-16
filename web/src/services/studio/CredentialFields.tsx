@@ -126,10 +126,16 @@ export function CredentialsFields({
                 secret
                 hint="Standard base64, including required padding, up to 4,096 characters."
               />
-              <Button onClick={() => hmacRows.remove(index)}>Remove credential {index + 1}</Button>
+              <Button variant="danger" size="sm" onClick={() => hmacRows.remove(index)}>
+                Remove credential {index + 1}
+              </Button>
             </Section>
           ))}
-          <Button onClick={() => hmacRows.add({ key_id: '', secret: '' })}>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => hmacRows.add({ key_id: '', secret: '' })}
+          >
             Add HMAC credential
           </Button>
         </>

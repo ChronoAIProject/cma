@@ -3,6 +3,7 @@ import { isServiceDenial } from '../data/services/adapter';
 import { useChannelAddress } from '../data/services/channels/detail';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
+import { IconRefreshOutline16 } from '../ui/icons';
 import { PageHeader, PageHeaderChip, type Crumb } from '../ui/PageHeader';
 import { AddressedChannel } from './AddressedChannel';
 import { ChannelLifecycleStatus } from './ChannelLifecycleStatus';
@@ -73,6 +74,17 @@ export function ChannelDetail({
             {channel.provider.slug} · {channel.provider.level} · Version {channel.version}
           </PageHeaderChip>
         }
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            icon={<IconRefreshOutline16 />}
+            aria-disabled={refreshing}
+            onClick={refresh}
+          >
+            Refresh channel status
+          </Button>
+        }
       />
       <ChannelLifecycleStatus
         state={channelEvidenceState(evidence)}
@@ -80,9 +92,6 @@ export function ChannelDetail({
         refreshing={checkingStatus}
         stale={readIsStale}
       />
-      <Button aria-disabled={refreshing} onClick={refresh}>
-        Refresh channel status
-      </Button>
       {!checkingStatus && needsRecovery ? (
         <ExistingChannel channel={channel} onOpen={open} />
       ) : null}
