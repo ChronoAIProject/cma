@@ -143,12 +143,48 @@ fn tiers_are_generic_http_work_classes() {
 }
 
 #[test]
+fn only_trigger_navigation_posts_use_the_public_read_tier() {
+    for path in [
+        "/api/v1/triggers/public/pub_example/entry-intent",
+        "/api/v1/triggers/public/{public_id}/entry-intent",
+        "/api/v1/triggers/public/pub_example/open/plc_example",
+        "/api/v1/triggers/public/{public_id}/open/{placement_id}",
+    ] {
+        assert_eq!(
+            request_tier(&request(Method::POST, path), true, true),
+            RequestTier::Default,
+            "{path}"
+        );
+    }
+    for path in [
+        "/api/v1/triggers/public/pub_example",
+        "/api/v1/triggers/public/pub_example/badge.svg",
+        "/api/v1/triggers/public/pub_example/open/entry-intent",
+        "/api/v1/triggers/public/pub_example/button/plc_example",
+        "/api/v1/triggers/public/pub_example/open/plc_example/extra",
+        "/api/v1/triggers/public/pub_example/launches",
+        "/api/v1/triggers/public//entry-intent",
+        "/api/v1/triggers/public/pub_example/entry-intent/",
+        "/api/v1/triggers/public/pub_example/entry-intent/extra",
+    ] {
+        assert_eq!(
+            request_tier(&request(Method::POST, path), true, true),
+            RequestTier::Create,
+            "{path}"
+        );
+    }
+}
+
+#[test]
 fn public_discovery_and_auth_keep_network_scoped_budgets() {
     for path in [
         "/openapi.json",
         "/api/v1/conformance",
         "/api/v1/triggers/public/pub_example",
         "/api/v1/triggers/public/pub_example/badge.svg",
+        "/api/v1/triggers/public/pub_example/button/plc_example",
+        "/api/v1/triggers/public/pub_example/entry-intent",
+        "/api/v1/triggers/public/pub_example/open/plc_example",
         "/.well-known/agent-card.json",
         "/auth/login",
     ] {
@@ -158,6 +194,7 @@ fn public_discovery_and_auth_keep_network_scoped_budgets() {
         "/api/v1/resources",
         "/api/v1/triggers/public/pub_example/launches",
         "/api/v1/triggers/public/pub_example/badge.svg/extra",
+        "/api/v1/triggers/public/pub_example/entry-intent/extra",
     ] {
         assert!(!uses_client_operation_key(path), "{path}");
     }

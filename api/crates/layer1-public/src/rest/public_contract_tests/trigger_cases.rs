@@ -14,6 +14,12 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         return Some(scenario);
     }
     match name {
+        "trigger_button_review" => Some(Scenario {
+            router: super::super::trigger_assets_test_support::Fixture::published().router(),
+            subject: None,
+            authorization: Authorization::new([]),
+            symbols: BTreeMap::new(),
+        }),
         "trigger_owner" => {
             let app = TestApp::new().await;
             Some(Scenario {

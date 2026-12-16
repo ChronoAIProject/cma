@@ -200,6 +200,7 @@ pub use sandbox_commands::sandbox_commands_router;
 mod sandbox_capacity;
 mod sandboxes;
 mod service_connections;
+mod trigger_button;
 mod trigger_entry;
 mod trigger_openapi_shapes;
 mod trigger_placements;
@@ -422,7 +423,11 @@ pub fn trigger_assets_router(state: TriggerAssetsState) -> Router {
     Router::new()
         .route(
             "/api/v1/triggers/public/{public_id}/open/{placement_id}",
-            get(trigger_entry::open),
+            get(trigger_entry::open).post(trigger_button::open),
+        )
+        .route(
+            "/api/v1/triggers/public/{public_id}/button/{placement_id}",
+            get(trigger_button::read),
         )
         .route(
             "/api/v1/triggers/public/{public_id}/entry-intent",
