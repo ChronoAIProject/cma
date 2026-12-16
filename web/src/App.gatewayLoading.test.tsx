@@ -4,7 +4,7 @@ import { App } from './App';
 import { CmaClientProvider } from './api/context';
 import { AuthContextProvider } from './auth/context';
 import type { AuthProvider, AuthState } from './auth/types';
-import { gatewayPortalModule } from './services/GatewayPortalRoute';
+import { gatewayPortalModule } from './services/gatewayPortalModule';
 import { agentClient } from './test/agent';
 import './test/connectedAccounts';
 

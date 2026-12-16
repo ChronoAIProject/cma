@@ -1,34 +1,13 @@
 import { useEffect, useState, type ComponentProps } from 'react';
 import { useAccessGate } from '../auth/useAccessGate';
 import { RouteContentBoundary } from '../routing/RouteBoundary';
-import { RouteModuleLoadError } from '../routing/lazyRoute';
+import type { RouteModuleLoadError } from '../routing/lazyRoute';
 import { routePath } from '../routing/routes';
 import { ShellLoading } from '../ui/Skeleton';
 import { ServiceBody } from './ServiceBody';
+import { gatewayPortalModule, loadGatewayPortal } from './gatewayPortalModule';
 
 type Portal = typeof import('./EventGatewayPortal').EventGatewayPortal;
-type PortalLoad = { readonly Portal: Portal } | { readonly error: RouteModuleLoadError };
-
-let portalLoad: Promise<PortalLoad> | undefined;
-let preparedPortal: PortalLoad | undefined;
-function loadPortal(): Promise<PortalLoad> {
-  return (portalLoad ??= import('./EventGatewayPortal')
-    .then(
-      ({ EventGatewayPortal }) => ({ Portal: EventGatewayPortal }),
-      (cause: unknown) => ({ error: new RouteModuleLoadError(cause) }),
-    )
-    .then((loaded) => {
-      preparedPortal = loaded;
-      return loaded;
-    }));
-}
-
-export const gatewayPortalModule = {
-  preload: () => {
-    void loadPortal();
-  },
-  isLoaded: () => preparedPortal !== undefined && 'Portal' in preparedPortal,
-};
 
 export function GatewayPortalRoute({
   ownerGeneration,
@@ -38,10 +17,10 @@ export function GatewayPortalRoute({
 }) {
   const checkingIdentity = useAccessGate().state === 'checking';
   // Navigation intent may have resolved the code before this route mounts.
-  const [module, setModule] = useState<PortalLoad | undefined>(() => preparedPortal);
+  const [module, setModule] = useState(gatewayPortalModule.getModule);
   useEffect(() => {
     let current = true;
-    void loadPortal().then((loaded) => {
+    void loadGatewayPortal().then((loaded) => {
       if (current) setModule(loaded);
     });
     return () => {

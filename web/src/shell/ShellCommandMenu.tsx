@@ -1,7 +1,7 @@
 import { startTransition, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { isBotRoute, type AppRoute } from '../routing/routes';
-import { Operations } from '../ConsolePages';
-import { gatewayPortalModule } from '../services/GatewayPortalRoute';
+import { GatewayPortalRoute, Operations, OperationsRoute } from '../ConsolePages';
+import { gatewayPortalModule } from '../services/gatewayPortalModule';
 import { lazyRoute } from '../routing/lazyRoute';
 import { RouteContentBoundary, RouteLoading } from '../routing/RouteBoundary';
 import { setAppearance } from '../theme/appearance';
@@ -15,14 +15,22 @@ const CommandMenu = lazyRoute(() =>
 );
 
 const operationsCommandModule = {
-  preload: Operations.preload,
+  preload() {
+    OperationsRoute.preload();
+    Operations.preload();
+  },
   // OperationsRoute renders the resolved module directly.
-  isLoaded: () => Operations.getModule() !== undefined,
+  isLoaded: () => OperationsRoute.getModule() !== undefined && Operations.getModule() !== undefined,
+};
+
+const gatewayCommandModule = {
+  preload: GatewayPortalRoute.preload,
+  isLoaded: () => GatewayPortalRoute.getModule() !== undefined && gatewayPortalModule.isLoaded(),
 };
 
 function commandRouteModule(route: AppRoute) {
   if (route.kind === 'operations') return operationsCommandModule;
-  if (route.kind === 'event_gateway' || isBotRoute(route)) return gatewayPortalModule;
+  if (route.kind === 'event_gateway' || isBotRoute(route)) return gatewayCommandModule;
 }
 
 /**
@@ -55,7 +63,7 @@ export function ShellCommandMenu({
   useEffect(() => {
     // Opening global navigation is intent to cross services. Prepare the shared
     // Gateway shell alongside the menu; no route data is read until navigation.
-    if (open && enabled) gatewayPortalModule.preload();
+    if (open && enabled) gatewayCommandModule.preload();
   }, [open, enabled]);
   const navigate = useCallback(
     (route: AppRoute) => {
