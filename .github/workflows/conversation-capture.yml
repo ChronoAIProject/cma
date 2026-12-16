@@ -11,13 +11,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        browser: [firefox]
+        browser: [chromium, firefox, webkit]
     defaults:
       run:
         shell: bash
         working-directory: source/web
     env:
-      REVIEW_SHA: be6aca4a47d222730818342ed971bb0cbf13f2d1
+      REVIEW_SHA: ce79ff0539ca06b878ec220e32601b18f74f5d37
       CMA_E2E_BROWSERS: ${{ matrix.browser }}
       CMA_AGENT_V2_OUTPUT_DIR: /tmp/conversation-capture
       PLAYWRIGHT_NO_COPY_PROMPT: "1"
@@ -28,7 +28,7 @@ jobs:
           path: harness
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: be6aca4a47d222730818342ed971bb0cbf13f2d1
+          ref: ce79ff0539ca06b878ec220e32601b18f74f5d37
           persist-credentials: false
           path: source
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
@@ -41,7 +41,7 @@ jobs:
       - name: Build the approved application
         run: |
           test "$(git rev-parse HEAD)" = "$REVIEW_SHA"
-          CHRONO_BUILD_SHA="$REVIEW_SHA" CHRONO_BUILD="git-${REVIEW_SHA:0:12}" npm run build -- --minify=false
+          CHRONO_BUILD_SHA="$REVIEW_SHA" CHRONO_BUILD="git-${REVIEW_SHA:0:12}" npm run build
       - name: Record the conversation journey
         run: |
           cp ../../harness/web/e2e/conversation-capture.{check,config}.ts e2e/
@@ -54,3 +54,36 @@ jobs:
           path: /tmp/conversation-capture
           if-no-files-found: error
           retention-days: 7
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+        working-directory: source/web
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: ce79ff0539ca06b878ec220e32601b18f74f5d37
+          fetch-depth: 2
+          persist-credentials: false
+          path: source
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24.15.0"
+          package-manager-cache: false
+      - run: npm ci
+      - name: Reproduce the error with the previous scheduler
+        run: |
+          git show HEAD^:web/src/data/readScheduler.ts > src/data/readScheduler.ts
+          if npm test -- --maxWorkers=2 src/data/readScheduler.test.ts -t 'reentrant visibility' > /tmp/regression-before.log 2>&1; then
+            cat /tmp/regression-before.log
+            exit 1
+          fi
+          cat /tmp/regression-before.log
+          grep -F "A function wrapped in useEffectEvent can't be called during rendering" /tmp/regression-before.log
+      - name: Run the scheduler and composer regressions with the repair
+        if: always()
+        run: |
+          git restore src/data/readScheduler.ts
+          npm test -- --maxWorkers=2 src/data/readScheduler src/agent/Composer.stop.test.tsx src/agent/Composer.availability.test.tsx

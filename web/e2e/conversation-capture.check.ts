@@ -25,6 +25,7 @@ test('starts, approves and stops a conversation, then reloads and copies', async
   const answer = partialReply.getByText(partial, { exact: true });
   const composer = page.getByRole('textbox', { name: 'Message', exact: true });
   const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+  const stopping = page.getByRole('button', { name: 'Stopping response', exact: true });
   const header = page.locator('[data-agent-toolbar]');
   const video = page.video();
   const pageErrors: string[] = [];
@@ -38,7 +39,9 @@ test('starts, approves and stops a conversation, then reloads and copies', async
   }
   async function frame(name: string, hold = 1000) {
     frames[name] = Math.round(performance.now() - startedAt);
-    await page.evaluate((phase) => { document.documentElement.dataset.capturePhase = phase; }, name);
+    await page.evaluate((phase) => {
+      document.documentElement.dataset.capturePhase = phase;
+    }, name);
     await page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' });
     await delay(hold);
   }
@@ -81,10 +84,18 @@ test('starts, approves and stops a conversation, then reloads and copies', async
       const observe = (message: string, stack?: string) => {
         const key = 'conversation-capture-errors';
         const prior = JSON.parse(sessionStorage.getItem(key) ?? '[]') as string[];
-        sessionStorage.setItem(key, JSON.stringify([...prior, { message, stack, phase: document.documentElement.dataset.capturePhase }]));
+        sessionStorage.setItem(
+          key,
+          JSON.stringify([
+            ...prior,
+            { message, stack, phase: document.documentElement.dataset.capturePhase },
+          ]),
+        );
       };
       window.addEventListener('error', (event) => observe(event.message, event.error?.stack));
-      window.addEventListener('unhandledrejection', (event) => observe(String(event.reason), event.reason?.stack));
+      window.addEventListener('unhandledrejection', (event) =>
+        observe(String(event.reason), event.reason?.stack),
+      );
     });
     await page.route(/\/api\/v1\/(sandboxes|agents)(\?.*)?$/, (route) => {
       if (route.request().method() === 'GET' && creations.length === 0) {
@@ -205,6 +216,22 @@ test('starts, approves and stops a conversation, then reloads and copies', async
       await stop.click();
       await expect(progress.getByRole('status')).toHaveText('Stopping…');
       await frame('06-stopping');
+      await expect(stopping).toBeDisabled();
+      await expect(page.getByText('Draft only', { exact: true })).toBeVisible();
+      await expect
+        .poll(() =>
+          stopping.evaluate((button) => {
+            const composer = button.closest('.agent-composer__box')!.getBoundingClientRect();
+            const rect = button.getBoundingClientRect();
+            return (
+              rect.left >= Math.max(0, composer.left) &&
+              rect.right <= Math.min(window.innerWidth, composer.right) &&
+              rect.top >= Math.max(0, composer.top) &&
+              rect.bottom <= Math.min(window.innerHeight, composer.bottom)
+            );
+          }),
+        )
+        .toBe(true);
       await expect
         .poll(() => fixture.writes)
         .toEqual([
@@ -256,6 +283,11 @@ test('starts, approves and stops a conversation, then reloads and copies', async
       expect(fixture.boundary.errors).toEqual([]);
       expect(fixture.boundary.unexpected).toEqual([]);
       expect(fixture.boundary.writes).toEqual([]);
+      expect(pageErrors).toEqual([]);
+      const errors = await page.evaluate(() =>
+        sessionStorage.getItem('conversation-capture-errors'),
+      );
+      expect(errors ?? '').not.toMatch(/useEffectEvent|React error #440/);
     });
   } catch (cause) {
     await page.screenshot({ path: info.outputPath('failure.png'), animations: 'disabled' });
