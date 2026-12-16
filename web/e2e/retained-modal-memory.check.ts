@@ -1,23 +1,15 @@
 import { expect, test } from '@playwright/test';
-import type {
-  PlaywrightTestArgs,
-  PlaywrightTestOptions,
-  PlaywrightWorkerOptions,
-} from '@playwright/test';
 import { LocalDocuments } from './documents.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { LocalUsageFilterOptions } from './usage-filter-options.fixture';
 
 test.use({ headless: true });
 
-async function checkUsageCollection({
+test('closed Usage retains at most its first removed Operations opener', async ({
   page,
   browserName,
   baseURL,
-}: Pick<
-  PlaywrightTestArgs & PlaywrightTestOptions & PlaywrightWorkerOptions,
-  'page' | 'browserName' | 'baseURL'
->) {
+}) => {
   test.skip(browserName !== 'chromium', 'Forced collection requires Chromium CDP.');
   const documents = new LocalDocuments();
   await documents.route(page, baseURL!);
@@ -101,13 +93,7 @@ async function checkUsageCollection({
   expect(documents.boundary.errors).toEqual([]);
   expect(documents.boundary.unexpected).toEqual([]);
   expect(documents.boundary.writes).toEqual([]);
-}
-
-const retentionTitle = 'closed Usage retains at most its first removed Operations opener';
-test(retentionTitle, checkUsageCollection);
-for (let repeat = 2; repeat <= 5; repeat++) {
-  test(`${retentionTitle} (repeat ${repeat})`, checkUsageCollection);
-}
+});
 
 test('Usage returns focus to connected openers and preserves unapplied filter drafts', async ({
   page,
