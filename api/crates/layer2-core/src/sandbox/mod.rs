@@ -277,8 +277,8 @@ pub use workspace_prepare_recovery::{
 mod worktree;
 pub use admin::{
     AgentAdminSummary, OperatorError, SandboxAdminQuery, SandboxAdminStore, SandboxAdminSummary,
-    SandboxAdminView, SandboxOperatorService, SandboxRetirement, SandboxRetirementResult,
-    StoredSandboxRetirement, WorkspaceAdminSummary,
+    SandboxAdminView, SandboxOperatorService, SandboxOverview, SandboxRetirement,
+    SandboxRetirementResult, StoredSandboxRetirement, WorkspaceAdminSummary,
 };
 pub use agent::{Agent, AgentOrigin, AgentStopReason, ConversationState};
 pub use agent_context::{

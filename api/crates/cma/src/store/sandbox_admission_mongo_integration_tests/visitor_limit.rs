@@ -1,3 +1,4 @@
+use super::owner_replicas::routed_store;
 use super::*;
 use layer2_core::{sandbox::store::SandboxLimitClass, PlatformSettingsStore};
 
@@ -11,8 +12,8 @@ fn visitor_admission(id: &str, launch: &str, limit: u16) -> SandboxAdmission {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn visitor_limit_admits_two_and_refuses_third_across_replicas() {
     let (client, database) = database("visitor_limit").await;
-    let left = MongoSandboxStore::open(&client, &database).await.unwrap();
-    let right = MongoSandboxStore::open(&client, &database).await.unwrap();
+    let left = routed_store(&client, &database).await;
+    let right = routed_store(&client, &database).await;
     let settings = crate::store::MongoPlatformSettingsStore::open(&client, &database)
         .await
         .unwrap();

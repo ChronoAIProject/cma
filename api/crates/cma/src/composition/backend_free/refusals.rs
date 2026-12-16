@@ -44,6 +44,8 @@ pub(super) fn router(stores: Arc<MongoAccountStores>, desktop_origins: Vec<Strin
             path.as_str(),
             "/api/v1/admin/settings"
                 | "/api/v1/admin/settings/reset"
+                | "/api/v1/admin/settings/sandbox-quotas"
+                | "/api/v1/admin/settings/sandbox-quotas/lookup"
                 | "/api/v1/conformance"
                 | "/auth/signup-options"
         ) {

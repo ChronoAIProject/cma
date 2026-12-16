@@ -35,6 +35,16 @@ pub trait ActivityStore: Send + Sync {
             "activity outcome updates are unavailable".into(),
         ))
     }
+    /// Persist an available elapsed time in the same write as the disposition.
+    async fn finish_timed_attempt(
+        &self,
+        id: &ActivityId,
+        outcome: &ActivityOutcome,
+        status: u16,
+        _duration: Duration,
+    ) -> Result<(), StoreError> {
+        self.finish_attempt(id, outcome, status).await
+    }
     /// Adapters may batch this operation; retries must preserve record IDs.
     async fn append_many(&self, records: &[ActivityRecord]) -> Result<(), StoreError> {
         for record in records {
@@ -84,6 +94,18 @@ impl ActivityService {
         status: u16,
     ) -> Result<(), StoreError> {
         self.store.finish_attempt(id, outcome, status).await
+    }
+
+    pub async fn finish_timed_attempt(
+        &self,
+        id: &ActivityId,
+        outcome: &ActivityOutcome,
+        status: u16,
+        duration: Duration,
+    ) -> Result<(), StoreError> {
+        self.store
+            .finish_timed_attempt(id, outcome, status, duration)
+            .await
     }
 
     pub async fn list_summaries(

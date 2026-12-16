@@ -23,6 +23,7 @@ use crate::rest::{problem_document, problem_response};
 
 mod body;
 mod projection;
+pub(crate) mod sandbox_quotas;
 
 use body::SettingsJson;
 pub(crate) use body::{
@@ -145,6 +146,14 @@ pub(super) fn routes<S: Clone + Send + Sync + 'static>(
             get(read).put(replace).patch(patch),
         )
         .route("/api/v1/admin/settings/reset", post(reset))
+        .route(
+            "/api/v1/admin/settings/sandbox-quotas/lookup",
+            post(sandbox_quotas::lookup_sandbox_quota),
+        )
+        .route(
+            "/api/v1/admin/settings/sandbox-quotas",
+            axum::routing::put(sandbox_quotas::change_sandbox_quota),
+        )
         .with_state(SettingsState { service, users })
 }
 

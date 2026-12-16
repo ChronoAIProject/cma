@@ -334,7 +334,7 @@ async fn admit(store: &InMemorySandboxStore, sandbox: Sandbox) {
         .unwrap();
 }
 
-fn fresh_launch_sandbox(suffix: &str, launch_id: &str) -> Sandbox {
+pub(super) fn fresh_launch_sandbox(suffix: &str, launch_id: &str) -> Sandbox {
     let mut value = sandbox();
     value.id = SandboxId(format!("sbx_launch_store_{suffix}"));
     value.name = format!("launch-store-{suffix}");

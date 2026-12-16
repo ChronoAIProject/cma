@@ -45,9 +45,26 @@ pub(super) async fn open(client: &Client, name: &str) -> Arc<MongoSandboxStore> 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn uncontested_durable_pause_commits_receipt_lease_and_parked_agents_then_revives() {
+    pause_and_revive(None).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn sandbox_quotas_zero_still_allows_parked_agents_to_pause_and_revive() {
+    pause_and_revive(Some(0)).await;
+}
+
+async fn pause_and_revive(owner_limit: Option<u16>) {
+    use layer2_core::platform_service::SandboxQuotaStore;
     let (client, name) = database("control_retained").await;
     let store = open(&client, &name).await;
     let (parent, agents) = active_pause_fixture(&store, "durable").await;
+    if let Some(limit) = owner_limit {
+        store
+            .change_quota(&parent.owner, 0, Some(limit))
+            .await
+            .unwrap();
+    }
     let owner = context(parent.owner.as_str());
     let (service, worker) = controls(&store);
     let pause = SandboxControlSubmission {

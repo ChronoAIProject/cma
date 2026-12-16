@@ -2,6 +2,7 @@ mod aggregate_projections;
 mod binding_fence;
 mod initial_snapshot;
 mod ownership;
+mod pressure_recovery;
 mod projection_lifecycle;
 mod projection_scale;
 mod publication_fence;

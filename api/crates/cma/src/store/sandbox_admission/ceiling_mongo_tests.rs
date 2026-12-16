@@ -1,4 +1,5 @@
 //! Operator ceilings share the retained-home transaction fence.
+use super::owner_replicas::routed_store;
 use super::*;
 use crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION;
 use layer2_core::admission::{AdmissionCeilings, ExistingReserve};
@@ -38,7 +39,7 @@ pub(super) async fn configure(store: &MongoSandboxStore, ceilings: AdmissionCeil
 async fn fifty_one_hundred_and_two_hundred_owners_cannot_overshoot_the_last_home() {
     for n in [50, 100, 200] {
         let (client, name) = database("home_boundary").await;
-        let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let store = routed_store(&client, &name).await;
         store.admit_sandbox(fresh(n)).await.unwrap();
         configure(
             &store,
@@ -48,7 +49,7 @@ async fn fifty_one_hundred_and_two_hundred_owners_cannot_overshoot_the_last_home
             },
         )
         .await;
-        let other = MongoSandboxStore::open(&client, &name).await.unwrap();
+        let other = routed_store(&client, &name).await;
         let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(n));
         let results = futures_util::future::join_all((0..n).map(|index| {
             let store = if index % 2 == 0 {
@@ -85,9 +86,43 @@ async fn fifty_one_hundred_and_two_hundred_owners_cannot_overshoot_the_last_home
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn missing_placement_does_not_consume_the_last_home() {
+    let (client, name) = database("missing_placement").await;
+    let owner = routed_store(&client, &name).await;
+    configure(
+        &owner,
+        AdmissionCeilings {
+            retained_homes: Some(1),
+            ..Default::default()
+        },
+    )
+    .await;
+    let unplaced = MongoSandboxStore::open(&client, &name).await.unwrap();
+    assert_eq!(
+        unplaced.admit_sandbox(fresh(0)).await.unwrap_err(),
+        SandboxStoreError::Unavailable("Sandbox create placement is unavailable".into())
+    );
+    assert_eq!(owner.sandboxes.count_documents(doc! {}).await.unwrap(), 0);
+    assert_eq!(
+        owner.sandbox_events.count_documents(doc! {}).await.unwrap(),
+        0
+    );
+    assert!(matches!(
+        owner.admit_sandbox(fresh(1)).await.unwrap(),
+        SandboxAdmissionResult::Created(_)
+    ));
+    assert_eq!(
+        owner.admit_sandbox(fresh(2)).await.unwrap_err(),
+        SandboxStoreError::GlobalCapacityReached
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn public_home_refusal_preserves_existing_reserve_and_lowering_keeps_rows() {
     let (client, name) = database("home_reserve").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let store = routed_store(&client, &name).await;
     configure(
         &store,
         AdmissionCeilings {
@@ -135,9 +170,8 @@ async fn public_home_refusal_preserves_existing_reserve_and_lowering_keeps_rows(
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn deployment_home_cap_wins_and_admitted_launch_keeps_its_original_rule() {
     let (client, name) = database("home_hard_cap").await;
-    let store = MongoSandboxStore::open(&client, &name)
+    let store = routed_store(&client, &name)
         .await
-        .unwrap()
         .with_global_sandbox_limit(1);
     configure(
         &store,
@@ -192,7 +226,7 @@ async fn deployment_home_cap_wins_and_admitted_launch_keeps_its_original_rule() 
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn unreadable_ceilings_close_only_fresh_home_admission() {
     let (client, name) = database("home_unreadable").await;
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let store = routed_store(&client, &name).await;
     crate::store::MongoRegistrationCapacityStore::open(&client, &name, true)
         .await
         .unwrap();
@@ -230,6 +264,7 @@ async fn unreadable_ceilings_close_only_fresh_home_admission() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn unset_home_ceiling_still_fences_settings_without_counting_global_capacity() {
+    use crate::store::sandboxes::capacity::{charged_owner_slots, owner_physical_slots};
     use mongodb::event::{command::CommandEvent, EventHandler};
     use mongodb::options::ClientOptions;
     let trace = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
@@ -247,7 +282,7 @@ async fn unset_home_ceiling_still_fences_settings_without_counting_global_capaci
     }));
     let client = Client::with_options(options).unwrap();
     let name = format!("cma_home_zero_commands_{}", uuid::Uuid::new_v4().simple());
-    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let store = routed_store(&client, &name).await;
     trace.lock().unwrap().clear();
     store.admit_sandbox(fresh(0)).await.unwrap();
     let missing = trace.lock().unwrap().clone();
@@ -267,23 +302,54 @@ async fn unset_home_ceiling_still_fences_settings_without_counting_global_capaci
             .unwrap(),
         0
     );
-    assert!(!unset
-        .iter()
-        .any(|(_, command)| command.get_str("find").ok() == Some("sandbox_admissions")));
+    for (index, commands) in [&missing, &unset].into_iter().enumerate() {
+        let owner = fresh(index).sandbox.owner;
+        let owner_id = doc! { "_id": owner.as_str() };
+        // The quota is projected from the owner fence. Release acknowledgement
+        // still verifies that same owner's ledger once inside the transaction.
+        let fences: Vec<_> = commands
+            .iter()
+            .filter(|(_, c)| c.get_str("findAndModify").ok() == Some("sandbox_admissions"))
+            .map(|(_, c)| c)
+            .collect();
+        assert_eq!(fences.len(), 1);
+        assert_eq!(fences[0].get_document("query").unwrap(), &owner_id);
+        assert_eq!(
+            fences[0].get_document("fields").unwrap(),
+            &doc! { "owner_quota": 1 }
+        );
+        let ledger_reads: Vec<_> = commands
+            .iter()
+            .filter(|(_, c)| c.get_str("find").ok() == Some("sandbox_admissions"))
+            .map(|(_, c)| c.get_document("filter").unwrap())
+            .collect();
+        assert_eq!(ledger_reads, [&owner_id]);
+
+        let counts: Vec<_> = commands
+            .iter()
+            .filter(|(_, c)| c.get_str("aggregate").ok() == Some("sandboxes"))
+            .map(|(_, c)| {
+                c.get_array("pipeline").unwrap()[0]
+                    .as_document()
+                    .unwrap()
+                    .get_document("$match")
+                    .unwrap()
+            })
+            .collect();
+        assert_eq!(
+            counts,
+            [
+                &charged_owner_slots(owner.as_str()),
+                &owner_physical_slots(owner.as_str()),
+            ]
+        );
+    }
     assert_eq!(
         unset
             .iter()
             .filter(|(_, command)| command.get_str("find").ok() == Some("platform_settings"))
             .count(),
         1
-    );
-    assert_eq!(
-        unset
-            .iter()
-            .filter(|(_, command)| command.get_str("aggregate").ok() == Some("sandboxes"))
-            .count(),
-        1,
-        "only the inherited per-owner count runs"
     );
     assert_eq!(
         unset

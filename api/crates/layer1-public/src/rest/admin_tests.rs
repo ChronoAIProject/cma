@@ -69,6 +69,15 @@ impl ActivityStore for MemoryActivity {
                     .as_ref()
                     .is_none_or(|actor| record.actor.as_ref() == Some(actor))
                     && query.action.is_none_or(|action| record.action == action)
+                    && (!query.requests_only
+                        || (record
+                            .detail
+                            .get(layer2_core::DetailKey::RequestMethod)
+                            .is_some()
+                            && record
+                                .detail
+                                .get(layer2_core::DetailKey::RequestRoute)
+                                .is_some()))
                     && !(query.exclude_successful_reads
                         && matches!(
                             record.action,
@@ -196,11 +205,14 @@ pub(crate) fn fixture_with_configure(
 ) -> Fixture {
     let activity = Arc::new(MemoryActivity::default());
     let activity_service = ActivityService::new(activity.clone());
-    let settings = Arc::new(PlatformSettingsService::new(
-        Arc::new(MemorySettings::default()),
-        Arc::clone(&activity_service),
-    ));
     let sandboxes = Arc::new(InMemorySandboxStore::default());
+    let settings = Arc::new(
+        PlatformSettingsService::new(
+            Arc::new(MemorySettings::default()),
+            Arc::clone(&activity_service),
+        )
+        .with_sandbox_quotas(sandboxes.clone()),
+    );
     let profiles = Arc::new(InMemoryProfileStore::default());
     let retirement = Arc::new(StoredSandboxRetirement::new(sandboxes.clone()));
     let operators = Arc::new(
@@ -418,5 +430,7 @@ mod route_contract_1;
 mod route_contract_2;
 #[path = "admin/runtime_migration_tests.rs"]
 mod runtime_migration_tests;
+#[path = "admin/sandbox_quotas_tests.rs"]
+mod sandbox_quotas_tests;
 #[path = "admin/settings_limits_tests.rs"]
 mod settings_limits_tests;

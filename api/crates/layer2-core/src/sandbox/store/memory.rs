@@ -46,6 +46,8 @@ mod queued_cancellations_tests;
 mod queued_inputs;
 #[cfg(test)]
 mod queued_inputs_tests;
+#[cfg(test)]
+mod sandbox_quotas_tests;
 mod suggestions;
 use events::{append_sandbox_event, bounded_events};
 mod custom_runtime;

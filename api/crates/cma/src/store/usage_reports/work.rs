@@ -227,6 +227,36 @@ impl ReportingStore {
         )
         .await
     }
+    /// Make one interrupted first generation reclaimable using the ordinary
+    /// takeover path. Its reservation, partial rows and view pointer stay fenced.
+    pub(crate) async fn defer_for_pressure(&self, lease: &ReportLease) -> Result<bool> {
+        if lease.generation != 1 {
+            return Ok(false);
+        }
+        let mut filter = lease.fence();
+        // Leave room for the next generation within the observation window.
+        filter.insert("created_at", doc! {"$gte": now().saturating_sub(30) as i64});
+        filter.insert("logical_expires_at", doc! {"$gt": (now() + 70) as i64});
+        let result = self
+            .collection(JOBS)
+            .find_one_and_update(
+                filter,
+                vec![doc! {"$set":{
+                    "lease_holder":"",
+                    "lease_until":{"$add":[server_seconds(),5_i64]},
+                }}],
+            )
+            .projection(doc! {"_id":1})
+            .max_time(DB_DEADLINE)
+            .await
+            .map_err(unavailable)?;
+        if result.is_none() {
+            return Ok(false);
+        }
+        self.release(&lease.slot, &lease.holder).await?;
+        Ok(true)
+    }
+
     pub(crate) async fn finish_report(
         &self,
         lease: &ReportLease,

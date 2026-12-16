@@ -202,14 +202,20 @@ impl ActivityStore for MongoActivityStore {
         outcome: &ActivityOutcome,
         status: u16,
     ) -> Result<(), StoreError> {
-        let outcome = mongodb::bson::serialize_to_bson(outcome)
-            .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        self.update_attempt(open_attempt(id), disposition(outcome, status, None)?)
+            .await
+    }
+
+    async fn finish_timed_attempt(
+        &self,
+        id: &ActivityId,
+        outcome: &ActivityOutcome,
+        status: u16,
+        duration: Duration,
+    ) -> Result<(), StoreError> {
         self.update_attempt(
             open_attempt(id),
-            doc! {
-                "record.outcome": outcome,
-                "record.detail.http_status": status.to_string(),
-            },
+            disposition(outcome, status, Some(duration))?,
         )
         .await
     }
@@ -240,7 +246,8 @@ impl ActivityStore for MongoActivityStore {
         &self,
         query: &ActivityQuery,
     ) -> Result<Page<ActivitySummary>, StoreError> {
-        self.read_page(query, Some(summary_projection())).await
+        self.read_page(query, Some(summary_projection(query.requests_only)))
+            .await
     }
 }
 
@@ -251,12 +258,37 @@ fn open_attempt(id: &ActivityId) -> Document {
     "record.outcome.code": ACTIVITY_OUTCOME_UNCONFIRMED}
 }
 
-fn summary_projection() -> Document {
-    doc! {"_id":1,"document_schema_version":1,"recorded_at":1,
+fn disposition(
+    outcome: &ActivityOutcome,
+    status: u16,
+    duration: Option<Duration>,
+) -> Result<Document, StoreError> {
+    let outcome = mongodb::bson::serialize_to_bson(outcome)
+        .map_err(|error| StoreError::Malformed(error.to_string()))?;
+    let mut update = doc! {
+        "record.outcome": outcome,
+        "record.detail.http_status": status.to_string(),
+    };
+    if let Some(duration) = duration {
+        update.insert(
+            "record.detail.duration_ms",
+            duration.as_millis().to_string(),
+        );
+    }
+    Ok(update)
+}
+
+fn summary_projection(requests_only: bool) -> Document {
+    let mut projection = doc! {"_id":1,"document_schema_version":1,"recorded_at":1,
     "record.id":1,"record.at":1,"record.actor":1,"record.action":1,
-    "record.target":1,"record.outcome":1,"record.detail.activity_channel":1,
-    "record.detail.request_id":1,"record.detail.request_method":1,"record.detail.request_route":1,
-    "record.detail.credential_kind":1,"record.detail.actor_scope":1,"record.detail.http_status":1}
+    "record.outcome":1,"record.detail.activity_channel":1,
+    "record.detail.request_method":1,"record.detail.request_route":1,
+    "record.detail.http_status":1,"record.detail.duration_ms":1};
+    if !requests_only {
+        projection.extend(doc! {"record.target":1,"record.detail.request_id":1,
+        "record.detail.credential_kind":1,"record.detail.actor_scope":1});
+    }
+    projection
 }
 
 impl MongoActivityStore {
@@ -310,6 +342,12 @@ impl MongoActivityStore {
         let mut clauses = Vec::<Document>::new();
         if let Some(actor) = &query.actor {
             clauses.push(doc! { "record.actor": actor.as_str() });
+        }
+        if query.requests_only {
+            clauses.push(doc! {
+                "record.detail.request_method": {"$in": ["GET","HEAD","POST","PUT","PATCH","DELETE"]},
+                "record.detail.request_route": {"$type": "string"},
+            });
         }
         if let Some(action) = query.action {
             clauses.push(doc! { "record.action": action_bson(action)? });

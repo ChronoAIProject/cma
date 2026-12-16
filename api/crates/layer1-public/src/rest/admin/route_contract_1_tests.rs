@@ -11,6 +11,7 @@ async fn owner_names_follow_authorized_cross_owner_reads_and_never_grant_control
         .unwrap();
     for path in [
         "/api/v1/admin/sandboxes",
+        "/api/v1/admin/sandboxes/overview",
         "/api/v1/admin/sandboxes/sbx_names",
         "/api/v1/admin/activity",
     ] {
@@ -431,6 +432,22 @@ async fn sandbox_routes_filter_read_events_and_retire_idempotently() {
     assert_eq!(listed["items"][0]["id"], "sbx_wanted");
     assert_eq!(listed["items"][0]["agent_count"], 0);
 
+    let overview = send(
+        &fixture.app,
+        Method::GET,
+        "/api/v1/admin/sandboxes/overview",
+        None,
+        [Capability::ReadAllSandboxes],
+    )
+    .await;
+    assert_eq!(overview.status(), StatusCode::OK);
+    let counts = response_json(overview).await;
+    assert_eq!(counts["running"], 2);
+    assert_eq!(counts["paused"], 0);
+    assert_eq!(counts["retiring"], 0);
+    assert!(counts["observed_at"].is_string());
+    assert!(counts.get("items").is_none());
+
     let detail = send(
         &fixture.app,
         Method::GET,
@@ -482,5 +499,7 @@ async fn sandbox_routes_filter_read_events_and_retire_idempotently() {
         .await
         .unwrap();
     assert_eq!(events.len(), 2);
-    assert_eq!(fixture.activity.records.lock().unwrap().len(), 5);
+    let records = fixture.activity.records.lock().unwrap();
+    assert_eq!(records.len(), 6);
+    assert_eq!(records[1].action, layer2_core::ActivityAction::Read);
 }

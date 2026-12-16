@@ -57,7 +57,16 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
                     && !sandbox.retirement_released_owner_slot()
             })
             .count();
-        if live >= usize::from(admission.live_limit) {
+        let live_limit = match admission.limit_class {
+            SandboxLimitClass::Owner => state
+                .sandbox_quotas
+                .get(&admission.sandbox.owner)
+                .copied()
+                .unwrap_or_default()
+                .effective_limit(admission.live_limit, None),
+            SandboxLimitClass::Visitor => admission.live_limit,
+        };
+        if live >= usize::from(live_limit) {
             let mut usage = crate::sandbox::SandboxQuotaUsage::default();
             for sandbox in state.sandboxes.values().filter(|sandbox| {
                 sandbox.owner == admission.sandbox.owner && sandbox.retired_at.is_none()
@@ -72,7 +81,7 @@ impl SandboxAdmissionStore for InMemorySandboxStore {
                 }
             }
             return Err(SandboxStoreError::LimitReached {
-                limit: admission.live_limit,
+                limit: live_limit,
                 live: u16::try_from(live).unwrap_or(u16::MAX),
                 usage,
             });
