@@ -84,12 +84,22 @@ function samePosition(previous: Entry, next: Entry) {
     previous.kind === next.kind &&
     previous.item.id === next.item.id &&
     previous.item.order === next.item.order &&
+    previous.item.runId === next.item.runId &&
     (previous.kind !== 'message' ||
       next.kind !== 'message' ||
       (previous.item.role === next.item.role &&
-        previous.item.runId === next.item.runId &&
         previous.item.liveOnly === next.item.liveOnly &&
         isOpeningInput(previous.item) === isOpeningInput(next.item)))
+  );
+}
+
+function sameOptimisticPresentation(previous: OptimisticMessage, next: OptimisticMessage) {
+  return (
+    previous.id === next.id &&
+    previous.content === next.content &&
+    previous.at === next.at &&
+    previous.state === next.state &&
+    previous.queued === next.queued
   );
 }
 
@@ -105,20 +115,18 @@ function placeOpeningInputs(
     if (entry.kind === 'message' && isOpeningInput(entry.item))
       openings.set(entry.item.runId, entry);
   if (openings.size === 0) return ordered;
-  const recordedOpenings = new Set(openings.values());
+  const moved = new Set(openings.values());
+  const pending = [...openings].map(([runId, entry]) => ({ turn: Number(runId), entry }));
+  pending.sort((left, right) => left.turn - right.turn);
   const result: TimelineEntry[] = [];
+  let next = 0;
   for (const entry of ordered) {
-    const runId = entry.item.runId;
-    if (runId !== undefined) {
-      const opening = openings.get(runId);
-      if (opening) {
-        result.push(opening);
-        openings.delete(runId);
-      }
-    }
-    if (!recordedOpenings.has(entry)) result.push(entry);
+    const turn = Number(entry.item.runId);
+    while (next < pending.length && pending[next]!.turn <= turn)
+      result.push(pending[next++]!.entry);
+    if (!moved.has(entry)) result.push(entry);
   }
-  result.push(...openings.values());
+  for (; next < pending.length; next++) result.push(pending[next]!.entry);
   return result;
 }
 
@@ -141,6 +149,7 @@ function layout(entries: readonly Entry[], bound: readonly OptimisticEntry[]) {
   items.forEach((item, index) => {
     if (item.kind === 'tools')
       for (const tool of item.items) positions.set(`tool:${tool.id}`, index);
+    else if (item.kind === 'optimistic') positions.set(messageStreamKey(item), index);
     else positions.set(`${item.kind}:${item.item.id}`, index);
   });
   return { items, positions, finalReply, continued, tail: emptyTail };
@@ -164,12 +173,21 @@ export function createStreamTimeline() {
   ) => {
     const before = previous?.conversation;
     const { bound, tail } = bindOptimisticInputs(conversation, optimistic);
-    const boundChanged =
+    const boundMoved =
       previous?.bound.length !== bound.length ||
       bound.some((entry, index) => {
         const prior = previous?.bound[index];
-        return prior?.item !== entry.item || prior?.runId !== entry.runId;
+        return (
+          !prior ||
+          prior.runId !== entry.runId ||
+          messageStreamKey(prior) !== messageStreamKey(entry)
+        );
       });
+    const updatedBound = boundMoved
+      ? []
+      : bound.filter(
+          (entry, index) => !sameOptimisticPresentation(previous!.bound[index]!.item, entry.item),
+        );
     if (before?.agentIncarnation !== conversation.agentIncarnation) liveCommands.clear();
     const activeRunId = conversation.activeRunId;
     for (const tool of conversation.toolCalls) {
@@ -197,7 +215,8 @@ export function createStreamTimeline() {
       before.recovery === conversation.recovery &&
       before.activeRunId === conversation.activeRunId &&
       previous?.showLiveCommands === showLiveCommands &&
-      !boundChanged
+      !boundMoved &&
+      updatedBound.length === 0
     )
       return tail.length === 0 ? previous!.projection : { ...previous!.projection, tail };
     const entries: Entry[] = [
@@ -230,7 +249,7 @@ export function createStreamTimeline() {
     let projection: ReturnType<typeof layout>;
     if (
       previous === undefined ||
-      boundChanged ||
+      boundMoved ||
       previous.entries.length !== entries.length ||
       entries.some((item, index) => !samePosition(previous!.entries[index]!, item))
     ) {
@@ -252,6 +271,12 @@ export function createStreamTimeline() {
           };
         } else items[position] = item;
       });
+      for (const item of updatedBound) {
+        const position = projection.positions.get(messageStreamKey(item));
+        if (position === undefined) continue;
+        items ??= [...projection.items];
+        items[position] = item;
+      }
       if (items !== undefined) projection = { ...projection, items };
     }
     previous = { conversation, showLiveCommands, entries, bound, projection };

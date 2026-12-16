@@ -352,3 +352,49 @@ it('bridges retained command text while its active user frame is delayed', () =>
     expect.objectContaining({ content: row('b').input, queued: false }),
   ]);
 });
+
+it('does not sort a thousand history rows during ten live updates with a restored opener', () => {
+  const { project } = createStreamTimeline();
+  const previous = Array.from({ length: 1000 }, (_, index) => ({
+    id: `history:${index}`,
+    role: 'assistant' as const,
+    status: 'complete' as const,
+    content: 'Recorded answer',
+    order: index,
+  }));
+  const reply = {
+    id: 'reply',
+    runId: '1',
+    role: 'assistant' as const,
+    status: 'streaming' as const,
+    content: 'First fragment',
+    order: 1000,
+  };
+  const queueState = queue(['b']);
+  const started = { ...active('b'), messages: [...previous, reply] };
+  const baseline = project(started, false, queuePresentation(started, [], queueState).messages);
+  const sort = vi.spyOn(Array.prototype, 'sort');
+  let projected = baseline;
+  try {
+    for (let index = 0; index < 10; index++) {
+      const state = {
+        ...started,
+        messages: [...previous, { ...reply, content: `Piece ${index}` }],
+      };
+      const control =
+        index === 9
+          ? { ...queueState, items: [{ ...row('b'), input: 'Updated accepted text' }] }
+          : queueState;
+      projected = project(state, false, queuePresentation(state, [], control).messages);
+    }
+    expect(sort).not.toHaveBeenCalled();
+  } finally {
+    sort.mockRestore();
+  }
+  expect(projected.items[0]).toBe(baseline.items[0]);
+  expect(projected.items[1000]).toMatchObject({
+    kind: 'optimistic',
+    item: { content: 'Updated accepted text' },
+  });
+  expect(projected.items[1001]).toMatchObject({ item: { content: 'Piece 9' } });
+});

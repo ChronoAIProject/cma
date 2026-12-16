@@ -25,6 +25,7 @@ export default defineConfig({
   testMatch: [
     'agent-v2.check.ts',
     'reply-order.check.ts',
+    'reply-order-history.check.ts',
     'agent-admission-recovery.check.ts',
     'agent-detail-recovery.check.ts',
     'agent-draft-binding.check.ts',
