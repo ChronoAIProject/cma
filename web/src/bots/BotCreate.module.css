@@ -6,7 +6,7 @@
 }
 
 .systemPrompt > textarea {
-  max-height: calc(520px - var(--textarea-panel-inset) - 2px);
+  max-height: calc(520px - var(--textarea-panel-inset, var(--space-2)) - 2px);
 }
 
 @media (forced-colors: active) {

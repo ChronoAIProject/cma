@@ -86,8 +86,8 @@
   overflow-x: auto;
   --tab-inset: max(24px, calc((100% - 1184px) / 2));
   align-self: flex-start;
-  max-width: calc(100% - 2 * var(--tab-inset));
-  margin-inline: var(--tab-inset);
+  max-width: calc(100% - 2 * var(--tab-inset, max(24px, calc((100% - 1184px) / 2))));
+  margin-inline: var(--tab-inset, max(24px, calc((100% - 1184px) / 2)));
   padding: 4px;
   border: 1px solid var(--dsw-alias-border-l2);
 }
