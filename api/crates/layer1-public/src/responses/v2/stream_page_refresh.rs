@@ -80,8 +80,7 @@ impl Open {
             let origin = self.state.agent_page_origin.clone();
             let reading = current.command.clone();
             let next = self.next;
-            let key =
-                indexed_read_key(&reading, Some(next), self.authorization.is_personal_owner())?;
+            let key = indexed_read_key(&reading, Some(next), &self.authorization)?;
             let observation = self
                 .state
                 .reads

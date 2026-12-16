@@ -1,5 +1,5 @@
 //! Response-specific reads retain the stream's nonrenewing release authority.
-use super::*;
+use super::{visibility::ResponseLogView, *};
 use crate::sandbox::{
     agent_io::CommandOutputBinding,
     store::{AgentResponseCapture, AgentResponseLogWindow},
@@ -225,12 +225,17 @@ impl AgentReadService {
                     .agent
                     .ok_or_else(|| corrupt("authorized response has no Agent"))?;
                 let result = async {
-                    let personal = authorization.resource().2;
+                    let personal = authorization.is_personal_owner();
+                    let view = if binding.is_some() {
+                        authorization.bound_response_view()
+                    } else {
+                        ResponseLogView::from_personal(personal)
+                    };
                     if let Some(result) = self
                         .read_output_observation(
                             &agent,
                             Some(turn),
-                            personal,
+                            view,
                             capture,
                             binding,
                             operation,
@@ -244,7 +249,7 @@ impl AgentReadService {
                             .read_bound_response_window(
                                 agent,
                                 binding,
-                                personal,
+                                view,
                                 capture.allows_advance(),
                             )
                             .await?;
@@ -279,7 +284,7 @@ impl AgentReadService {
         &self,
         mut agent: Agent,
         binding: &CommandOutputBinding,
-        personal: bool,
+        view: ResponseLogView,
         allow_advance: bool,
     ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
         if let Some(store) = &self.response_logs {
@@ -291,7 +296,7 @@ impl AgentReadService {
                 agent = captured;
             }
             if let Some(window) = capture.source {
-                return project_window(&agent, Some(binding.turn_sequence), window, personal);
+                return project_window(&agent, Some(binding.turn_sequence), window, view);
             }
         }
         // The entire fallback prefix must come from one capture. A paged
@@ -301,7 +306,7 @@ impl AgentReadService {
             .agent_bound_log_prefix(&agent, binding)
             .await
             .map_err(log_store_error)?;
-        Self::project_complete_snapshot(agent, entries, personal)
+        Self::project_complete_snapshot(agent, entries, view)
     }
 
     async fn read_response_window(
@@ -325,7 +330,12 @@ impl AgentReadService {
             .as_ref()
             .and_then(|flight| flight.get::<AgentResponseLogWindow>(b"window"))
         {
-            let mut snapshot = project_window(agent, turn_sequence, (*window).clone(), personal)?;
+            let mut snapshot = project_window(
+                agent,
+                turn_sequence,
+                (*window).clone(),
+                ResponseLogView::from_personal(personal),
+            )?;
             snapshot.source_generation = flight.as_ref().map(|flight| flight.identity());
             return Ok(Some(snapshot));
         }
@@ -366,9 +376,20 @@ impl AgentReadService {
             };
         };
         if let Some(captured) = capture.advanced.as_ref() {
-            return project_window(captured, turn_sequence, window, personal).map(Some);
+            return project_window(
+                captured,
+                turn_sequence,
+                window,
+                ResponseLogView::from_personal(personal),
+            )
+            .map(Some);
         }
-        let mut snapshot = project_window(agent, turn_sequence, window.clone(), personal)?;
+        let mut snapshot = project_window(
+            agent,
+            turn_sequence,
+            window.clone(),
+            ResponseLogView::from_personal(personal),
+        )?;
         snapshot.source_generation = flight.as_ref().map(|flight| flight.identity());
         if let Some(flight) = &flight {
             flight.remember_window(window.clone());
@@ -382,7 +403,7 @@ fn project_window(
     agent: &Agent,
     turn: Option<u64>,
     window: AgentResponseLogWindow,
-    personal: bool,
+    view: ResponseLogView,
 ) -> Result<AgentEventStreamSnapshot, AgentReadError> {
     if window.through != agent.conversation.last_seq || window.turn_sequence != turn {
         return Err(corrupt("response source does not match its captured head"));
@@ -433,7 +454,7 @@ fn project_window(
         history: window
             .entries
             .into_iter()
-            .map(|entry| AgentVisibleLogEntry::from_entry(entry, personal))
+            .map(|entry| AgentVisibleLogEntry::from_response_entry(entry, view))
             .collect(),
     })
 }

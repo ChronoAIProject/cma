@@ -1,6 +1,78 @@
 import { test, expect } from '@playwright/test';
-import { LocalAgentV2 } from './agent-v2.fixture';
+import { binding, LocalAgentV2 } from './agent-v2.fixture';
 import { commandStatus } from './agent-v2-command.fixture';
+
+function dispatchQueuedMessage(fixture: LocalAgentV2, message: string) {
+  fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+  const turnSequence = fixture.items.length + 1;
+  const dispatched = { ...binding, turn_sequence: turnSequence };
+  fixture.append({ type: 'turn_started', turn_sequence: turnSequence }, dispatched);
+  fixture.append({ type: 'message', role: 'user', content: message });
+}
+
+test('LOCAL queued dispatch waits for a Chinese composition and preserves the clipboard', async ({
+  page,
+  baseURL,
+  browserName,
+}) => {
+  test.skip(browserName !== 'chromium', 'Chromium composition uses the DevTools input protocol');
+  const fixture = new LocalAgentV2();
+  const original = 'Review the handoff notes.';
+  fixture.queued.enabled = true;
+  fixture.queued.admit(original);
+  fixture.append(
+    { type: 'turn_started', turn_sequence: 1 },
+    { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
+  );
+  try {
+    await page.setViewportSize({ width: 390, height: 440 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await fixture.route(page, baseURL!);
+    await page.goto('/agents/agt_contract');
+    await page.evaluate(() => navigator.clipboard.writeText('Keep the clipboard'));
+    await page.getByRole('button', { name: 'Edit queued message content' }).press('Enter');
+    const field = page.getByRole('textbox', { name: 'Queued message', exact: true });
+    await field.fill('');
+    const keyboard = await page.context().newCDPSession(page);
+    await keyboard.send('Input.imeSetComposition', {
+      text: 'zhong',
+      selectionStart: 5,
+      selectionEnd: 5,
+    });
+    await expect(field).toHaveValue('zhong');
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    dispatchQueuedMessage(fixture, original);
+    const row = page.getByRole('article', { name: 'Retained message draft 1' });
+    await expect(row).toBeVisible();
+    await expect(field).toBeFocused();
+    await keyboard.send('Input.insertText', { text: '中' });
+
+    const card = row.getByRole('region', { name: 'Retained message draft', exact: true });
+    await expect(card).toBeFocused();
+    await expect(card.getByRole('region', { name: 'Retained draft' })).toHaveText('中');
+    await page.keyboard.press('Space');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('Keep the clipboard');
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = async () => {
+        throw new DOMException('Clipboard permission denied', 'NotAllowedError');
+      };
+    });
+    await page.keyboard.press('Tab');
+    const copy = card.getByRole('button', { name: 'Copy draft' });
+    await expect(copy).toBeFocused();
+    await page.keyboard.press('Space');
+    const status = card.getByRole('status');
+    await expect(status).toHaveText('Copy failed');
+    await expect(status).toBeInViewport({ ratio: 1 });
+    await expect(card.getByRole('button', { name: 'Dismiss' })).toBeInViewport({ ratio: 1 });
+    await expect(card.getByRole('region', { name: 'Retained draft' })).toHaveText('中');
+    expect(fixture.writes).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
 
 for (const theme of ['light', 'dark']) {
   test(`LOCAL ${theme}: preserve a conflicting queued edit through reload and original-key recovery`, async ({
@@ -121,6 +193,101 @@ for (const theme of ['light', 'dark']) {
       await fixture.close(page);
     }
   });
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const viewport of [
+    { width: 1440, height: 900 },
+    { width: 390, height: 844 },
+    { width: 390, height: 440 },
+    { width: 195, height: 422 },
+  ]) {
+    test(`LOCAL ${theme}: retained queued draft keeps its status and actions visible at ${viewport.width}×${viewport.height}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const fixture = new LocalAgentV2();
+      const original = 'Review the handoff notes.';
+      const revised = Array(20).fill('Include the next steps in the summary.').join('\n');
+      fixture.queued.enabled = true;
+      fixture.queued.admit(original);
+      fixture.append(
+        { type: 'turn_started', turn_sequence: 1 },
+        { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
+      );
+      try {
+        await page.setViewportSize(viewport);
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.addInitScript(
+          ({ appearance, compact }) => {
+            localStorage.setItem('cma:appearance', appearance);
+            if (compact) localStorage.setItem('cma:system-text-size', 'large');
+          },
+          { appearance: theme, compact: viewport.height <= 440 },
+        );
+        await fixture.route(page, baseURL!);
+        await page.goto('/agents/agt_contract');
+        await page.getByRole('button', { name: 'Edit queued message content' }).press('Enter');
+        await page.getByRole('textbox', { name: 'Queued message', exact: true }).fill(revised);
+        await expect.poll(() => fixture.streams.size).toBe(1);
+        dispatchQueuedMessage(fixture, original);
+
+        const card = page.getByRole('article', { name: 'Retained message draft 1' });
+        const cardFocus = card.getByRole('region', { name: 'Retained message draft', exact: true });
+        const text = card.getByRole('region', { name: 'Retained draft', exact: true });
+        const status = card.getByText('Draft retained', { exact: true });
+        const copy = card.getByRole('button', { name: 'Copy draft', exact: true });
+        const dismiss = card.getByRole('button', { name: 'Dismiss', exact: true });
+        await expect(card).toBeVisible();
+        await expect(text).toHaveText(revised);
+        await expect(card.getByRole('textbox')).toHaveCount(0);
+        await expect(cardFocus).toBeFocused();
+        await page.screenshot({
+          path: info.outputPath(`retained-${theme}-${viewport.width}x${viewport.height}.png`),
+        });
+
+        await expect(card.getByRole('button')).toHaveCount(2);
+        await expect(card.getByRole('button', { name: 'Attach files' })).toHaveCount(0);
+        await expect(status).toBeInViewport({ ratio: 1 });
+        await expect(copy).toBeInViewport({ ratio: 1 });
+        await expect(dismiss).toBeInViewport({ ratio: 1 });
+        expect(await text.evaluate((field) => field.scrollHeight > field.clientHeight)).toBe(true);
+        await text.evaluate((field) => {
+          field.scrollTop = field.scrollHeight;
+        });
+        await expect(copy).toBeInViewport({ ratio: 1 });
+        await expect(dismiss).toBeInViewport({ ratio: 1 });
+        for (const [key, stop] of [
+          ['Tab', copy],
+          ['Tab', dismiss],
+          ['Tab', text],
+          ['Shift+Tab', dismiss],
+          ['Shift+Tab', copy],
+          ['Shift+Tab', cardFocus],
+        ] as const) {
+          await page.keyboard.press(key);
+          await expect(stop).toBeFocused();
+          await expect(stop).toBeInViewport({ ratio: 1 });
+          await expect(status).toBeInViewport({ ratio: 1 });
+          await expect(copy).toBeInViewport({ ratio: 1 });
+          await expect(dismiss).toBeInViewport({ ratio: 1 });
+        }
+        await text.press('Escape');
+        await expect(card).toBeVisible();
+        await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+        await copy.click();
+        await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(revised);
+        await expect(card).toBeVisible();
+        await dismiss.click();
+        await expect(card).toHaveCount(0);
+        await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toBeFocused();
+        expect(fixture.writes).toEqual([]);
+        expect(fixture.errors).toEqual([]);
+      } finally {
+        await fixture.close(page);
+      }
+    });
+  }
 }
 
 for (const theme of ['light', 'dark'] as const) {

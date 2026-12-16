@@ -28,7 +28,7 @@ pub(in crate::responses::v2) async fn read(
         .metadata()
         .index
         .as_ref()
-        .map(|i| projection::event_count(&i.totals))
+        .map(|i| projection::event_count(&i.totals, source.includes_tool_output()))
         .transpose()?
         .unwrap_or(0);
     let terminal_sequence = opening_count + output_count;

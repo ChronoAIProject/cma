@@ -58,13 +58,17 @@ impl OutputCapture {
 
 pub struct AgentOutputObservation<'a> {
     reader: Box<dyn AgentOutputReader + 'a>,
-    personal: bool,
+    view: ResponseLogView,
 }
 
 impl AgentOutputObservation<'_> {
     pub fn metadata(&self) -> &AgentOutputMetadata {
         self.reader.metadata()
     }
+    pub fn includes_tool_output(&self) -> bool {
+        self.view.includes_tools()
+    }
+
     pub async fn open_message(&mut self) -> Result<String, AgentReadError> {
         let index = self
             .metadata()
@@ -139,6 +143,38 @@ impl AgentOutputObservation<'_> {
         &mut self,
         sequences: &[u64],
     ) -> Result<Vec<AgentVisibleLogEntry>, AgentReadError> {
+        Ok(self
+            .original_points(sequences)
+            .await?
+            .into_iter()
+            .map(|row| AgentVisibleLogEntry::from_response_entry(row, self.view))
+            .collect())
+    }
+
+    pub async fn tool_points(
+        &mut self,
+        tool: &AgentToolOutputState,
+    ) -> Result<Vec<AgentVisibleLogEntry>, AgentReadError> {
+        let mut sequences = vec![tool.start_sequence];
+        sequences.extend(
+            [tool.output_sequence, tool.terminal_sequence]
+                .into_iter()
+                .flatten(),
+        );
+        sequences.sort_unstable();
+        sequences.dedup();
+        let rows = self.original_points(&sequences).await?;
+        validation::tool_points(tool, &rows)?;
+        Ok(rows
+            .into_iter()
+            .map(|row| AgentVisibleLogEntry::from_response_entry(row, self.view))
+            .collect())
+    }
+
+    async fn original_points(
+        &mut self,
+        sequences: &[u64],
+    ) -> Result<Vec<AgentLogEntry>, AgentReadError> {
         if sequences.is_empty()
             || sequences.len() > OUTPUT_PAGE_POINTS
             || sequences.windows(2).any(|pair| pair[0] >= pair[1])
@@ -164,10 +200,7 @@ impl AgentOutputObservation<'_> {
         for row in &rows {
             validation::point(self.metadata(), row)?;
         }
-        Ok(rows
-            .into_iter()
-            .map(|row| AgentVisibleLogEntry::from_entry(row, self.personal))
-            .collect())
+        Ok(rows)
     }
     pub async fn source_page(
         &mut self,
@@ -201,7 +234,7 @@ impl AgentOutputObservation<'_> {
         }
         Ok(rows
             .into_iter()
-            .map(|row| AgentVisibleLogEntry::from_entry(row, self.personal))
+            .map(|row| AgentVisibleLogEntry::from_response_entry(row, self.view))
             .collect())
     }
 }
@@ -241,7 +274,7 @@ impl AgentReadService {
             validation::metadata(reader.metadata(), &original.agent, Some(turn))?;
             let mut observation = AgentOutputObservation {
                 reader,
-                personal: true,
+                view: ResponseLogView::Personal,
             };
             operation(&mut observation).await.map(Some)
         })
@@ -319,7 +352,11 @@ impl AgentReadService {
                 self.read_output_observation(
                     &agent,
                     turn,
-                    authorization.resource().2,
+                    if binding.is_some() {
+                        authorization.bound_response_view()
+                    } else {
+                        ResponseLogView::from_personal(authorization.is_personal_owner())
+                    },
                     OutputCapture::Exact(None),
                     binding,
                     operation,
@@ -337,7 +374,7 @@ impl AgentReadService {
         &self,
         agent: &Agent,
         turn: Option<u64>,
-        personal: bool,
+        view: ResponseLogView,
         mode: OutputCapture,
         binding: Option<&CommandOutputBinding>,
         operation: F,
@@ -375,7 +412,7 @@ impl AgentReadService {
             let commit = capture.advanced.is_none().then(|| capture.source.commit());
             let mut observation = AgentOutputObservation {
                 reader: Box::new(capture.source),
-                personal,
+                view,
             };
             let result = operation(&mut observation).await?;
             if let Some(commit) = commit {
@@ -394,7 +431,7 @@ impl AgentReadService {
         validation::metadata(capture.source.metadata(), captured, turn)?;
         let mut observation = AgentOutputObservation {
             reader: capture.source,
-            personal,
+            view,
         };
         operation(&mut observation).await.map(Some)
     }

@@ -1,6 +1,7 @@
 .body,
 .column,
-.footer {
+.footer,
+.inlineFooter {
   display: contents;
 }
 
@@ -141,7 +142,7 @@
 }
 
 .frame .emptyDraft,
-.frame .draft {
+.draft {
   min-block-size: 122px;
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 18px;
@@ -153,35 +154,50 @@
   display: block;
 }
 
-.frame .draft {
+.draft {
+  display: grid;
+  min-inline-size: 0;
   grid-template-columns: minmax(0, 1fr) auto;
   gap: var(--space-1) var(--space-2);
 }
 
-.frame .draft textarea {
+.draft textarea {
   --textarea-min-height: 72px;
 
   grid-column: 1 / -1;
+  inline-size: 100%;
   padding: 12px var(--space-4) 6px;
   border: 0;
+  border-radius: var(--radius-lg);
+  color: var(--dsw-alias-label-primary);
   background: transparent;
+  font: inherit;
   font-size: 15px;
   line-height: 24px;
 }
 
-.frame .draft > p,
+.draft > p,
 .actions {
   min-block-size: 44px;
   align-content: center;
 }
 
-.frame .draft > p {
+.draft > p {
+  margin: 0;
   padding-inline-start: var(--space-4);
+  color: var(--dsw-alias-label-secondary);
   font-size: var(--text-note);
 }
 
 .actions {
+  display: flex;
+  align-items: center;
   padding-inline-end: var(--space-2);
+}
+
+.inlineFooter .actions {
+  align-items: end;
+  padding-block-end: var(--space-2);
 }
 
 .draftError {
@@ -199,7 +215,7 @@
 }
 
 @container agent-conversation (max-width: 19rem) {
-  .frame .draft > p,
+  .draft > p,
   .actions {
     min-block-size: 88px;
   }
