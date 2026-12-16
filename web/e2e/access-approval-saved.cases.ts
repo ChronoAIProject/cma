@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { LocalStartup, routeAccessRequestCatalog } from './agent-startup-fixtures';
+import { LocalStartup, localTime, routeAccessRequestCatalog } from './agent-startup-fixtures';
 
 for (const width of [1440, 390]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -25,9 +25,11 @@ for (const width of [1440, 390]) {
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await boundary.route(page, baseURL!);
       await routeAccessRequestCatalog(page);
-      let status: 'pending' | 'applying' | 'succeeded' | 'failed' = 'pending';
+      let status: 'pending' | 'connecting' | 'applying' | 'succeeded' | 'failed' = 'pending';
       let approvals = 0;
       let resumes = 0;
+      let connectionReady = false;
+      const connection = { target: { type: 'agent_access_request', id: 'access-browser' } };
       let enableResume = () => {};
       const resumeReleased = new Promise<void>((resolve) => {
         enableResume = resolve;
@@ -38,6 +40,7 @@ for (const width of [1440, 390]) {
         status,
         services: ['api-github'],
         reason: 'Synthetic request explanation.',
+        ...(status === 'connecting' ? { connection } : {}),
         ...(status === 'failed' ? { error: 'access_update_cannot_continue' } : {}),
       });
       await page.route('**/api/agent-manager/v1/agents/agt_contract/access-requests', (route) =>
@@ -46,8 +49,30 @@ for (const width of [1440, 390]) {
       await page.route('**/access-requests/access-browser/approve', (route) => {
         approvals++;
         expect(route.request().postDataJSON().services).toEqual([...originalReach, 'api-github']);
-        status = 'applying';
+        status = 'connecting';
         return route.fulfill({ json: request() });
+      });
+      await page.route('**/auth/connections/check', (route) => {
+        const requestCheck = route.request().postDataJSON().target.type === connection.target.type;
+        const ready = !requestCheck || connectionReady;
+        return route.fulfill({
+          json: {
+            owner: 'local-owner',
+            ready,
+            checked_at: localTime,
+            services: ready
+              ? []
+              : [
+                  {
+                    service: 'api-github',
+                    display_name: 'GitHub',
+                    kind: 'nyxid',
+                    state: 'inactive',
+                    connection_mode: 'hosted',
+                  },
+                ],
+          },
+        });
       });
       await page.route('**/api/v1/sandboxes/sbx_route/revive', async (route) => {
         resumes++;
@@ -76,6 +101,16 @@ for (const width of [1440, 390]) {
       const approve = page.getByRole('button', { name: 'Approve', exact: true });
       await expect(approve).toBeEnabled();
       await approve.click();
+      const wizard = page.getByRole('dialog', { name: 'Connect Agent services' });
+      await expect(wizard.getByText('Connection needed')).toBeVisible();
+      await wizard.getByRole('button', { name: 'Cancel', exact: true }).click();
+      const connect = page.getByRole('button', { name: 'Connect services', exact: true });
+      await expect(connect).toBeVisible();
+      await capture('reopen-connection');
+      await connect.click();
+      await expect(wizard.getByText('Connection needed')).toBeVisible();
+      await expect(approve).toHaveCount(0);
+      connectionReady = true;
       const paused = page.getByRole('dialog', { name: 'Approval saved' });
       await expect(paused.getByRole('heading')).toBeFocused();
       await expect(paused.getByText('Resume the Sandbox to apply access.')).toBeVisible();

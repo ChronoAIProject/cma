@@ -91,9 +91,11 @@ export function AccessOutcome({ status }: { readonly status: 'succeeded' | 'deni
 
 export function AccessReviewEntry({
   buttonRef,
+  kind,
   onOpen,
 }: {
   readonly buttonRef: RefObject<HTMLButtonElement | null>;
+  readonly kind: 'approval' | 'connection';
   readonly onOpen: () => void;
 }) {
   const attach = useCallback(
@@ -118,12 +120,14 @@ export function AccessReviewEntry({
     <Alert
       tone="info"
       actions={
-        <Button ref={attach} size="sm" onClick={onOpen}>
-          Review access request
+        <Button ref={attach} size={kind === 'connection' ? 'responsive' : 'sm'} onClick={onOpen}>
+          {kind === 'connection' ? 'Connect services' : 'Review access request'}
         </Button>
       }
     >
-      Your Agent requested additional service access.
+      {kind === 'connection'
+        ? 'Connect services to apply the saved access.'
+        : 'Your Agent requested additional service access.'}
     </Alert>
   );
 }

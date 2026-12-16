@@ -278,6 +278,54 @@ it('does not treat successful OAuth verification as runtime access completion', 
   await act(() => vi.advanceTimersByTimeAsync(2000));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
 });
+
+const approvedConnection = {
+  ...request,
+  status: 'connecting',
+  connection: { target: { type: 'agent_access_request', id: request.id } },
+} satisfies AgentAccessRequest;
+
+function requireConnectionAfterApproval() {
+  return vi.mocked(connectionClient.check).mockImplementation(async (target) => ({
+    owner: 'owner',
+    ready: target.type !== 'agent_access_request',
+    checked_at: '2026-10-15T00:00:00Z',
+    services: [],
+  }));
+}
+
+it('checks the specific request after approval even when the scope preflight was ready', async () => {
+  const check = requireConnectionAfterApproval();
+  const decide = vi.spyOn(accessRequests, 'decide').mockImplementation(async () => {
+    vi.mocked(accessRequests.list).mockResolvedValue([approvedConnection]);
+    return approvedConnection;
+  });
+  show();
+  const approve = await screen.findByRole('button', { name: 'Approve' });
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.click(approve);
+  expect(await screen.findByRole('dialog', { name: 'Connect Agent services' })).toBeVisible();
+  expect(check).toHaveBeenCalledWith(
+    approvedConnection.connection.target,
+    undefined,
+    expect.any(AbortSignal),
+  );
+  expect(decide).toHaveBeenCalledOnce();
+});
+
+it('reopens only the required connection after the approved wizard is cancelled', async () => {
+  requireConnectionAfterApproval();
+  vi.mocked(accessRequests.list).mockResolvedValue([approvedConnection]);
+  const decide = vi.spyOn(accessRequests, 'decide');
+  show();
+  const wizard = await screen.findByRole('dialog', { name: 'Connect Agent services' });
+  await userEvent.click(within(wizard).getByRole('button', { name: 'Cancel' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Connect services' }));
+  expect(await screen.findByRole('dialog', { name: 'Connect Agent services' })).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Approve' })).not.toBeInTheDocument();
+  expect(decide).not.toHaveBeenCalled();
+});
+
 it('leaves a dismissed request pending and permits reopening without approval', async () => {
   const decide = vi.spyOn(accessRequests, 'decide');
   const user = userEvent.setup();

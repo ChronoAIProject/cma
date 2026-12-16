@@ -13,9 +13,10 @@ import { AccessRequestDialog } from './AccessRequestDialog';
 import type { AccessApprovalResume } from './accessApprovalEnvironment';
 import { AccessOutcome, AccessReviewEntry } from './AccessRequestPresentation';
 import { useObservedAccessRequest } from './accessPresentation';
-import type { AccessConversationSequence } from './accessRequests';
+import { approvedConnectionTarget, type AccessConversationSequence } from './accessRequests';
 import type { AccessNotice, ObservedAccessNotification } from './externalEventMessage';
 import { useAccessRequests } from './useAccessRequests';
+import { useServiceConnections } from './scopeConnections';
 
 interface AccessResult {
   readonly sequence: AccessConversationSequence | undefined;
@@ -128,6 +129,11 @@ export function AgentAccessRequests({
     (outcome?.status === 'failed' && !dismissedFailures.includes(outcome.id) ? outcome : undefined);
   const open =
     request !== undefined && (request.status === 'failed' || !dismissed.includes(request.id));
+  const closedConnection = useServiceConnections(
+    open ? undefined : approvedConnectionTarget(request),
+    owner,
+    enabled && error === undefined,
+  );
   const client = useCmaClient();
   const authority = useResourceAuthority();
   const requestId = open && request.status === 'pending' ? request.id : undefined;
@@ -207,8 +213,9 @@ export function AgentAccessRequests({
   const controls = (
     <>
       {error ? <Alert tone="warning">Service access could not be loaded.</Alert> : null}
-      {request?.status === 'pending' && !open ? (
+      {request && !open && (request.status === 'pending' || closedConnection.needsConnection) ? (
         <AccessReviewEntry
+          kind={closedConnection.needsConnection ? 'connection' : 'approval'}
           buttonRef={reviewButton}
           onOpen={() => setDismissed((ids) => ids.filter((id) => id !== request.id))}
         />

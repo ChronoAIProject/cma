@@ -12,6 +12,7 @@ import { Modal } from '../ui/Modal';
 import { REQUIRED_AGENT_SCOPES } from './requiredScopes';
 import {
   AgentAccessError,
+  approvedConnectionTarget,
   validAccessServices,
   type AgentAccessRequest,
   type GithubConnectionApproval,
@@ -151,7 +152,8 @@ export function AccessRequestDialog({
     approval ? services.filter((service) => service !== 'api-github') : services,
     open && request.status === 'pending' && !intent && scopeAllowsApproval,
   );
-  const connectionTarget = applying ? request.connection?.target : undefined;
+  const connectionTarget = approvedConnectionTarget(request);
+  if (connected && (!open || !connectionTarget)) setConnected(false);
   const canApprove =
     scopeAllowsApproval &&
     !awaitingCurrentBinding &&
@@ -257,7 +259,6 @@ export function AccessRequestDialog({
         setApprovedScope(submittedScope.current);
         submittedScope.current = undefined;
       }
-      if (selected.action === 'approve' && preflight.ready) setConnected(true);
       onUpdate(value);
       onRefresh();
     } catch (cause) {
