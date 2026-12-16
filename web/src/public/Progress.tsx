@@ -4,6 +4,7 @@ import { Presence } from '../ui/Presence';
 import { useEffect, useState } from 'react';
 import type { Launch, TriggerPreview } from '@cma/client';
 import { Alert } from '../ui/Alert';
+import styles from './Progress.module.css';
 import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 import { SkeletonRows } from '../ui/Skeleton';
@@ -128,6 +129,7 @@ export function Progress({
         {progress.error === undefined ? null : (
           <div className="public-alert">
             <Alert
+              placement={styles.alertPlacement}
               tone="warning"
               actions={
                 <Button variant="outline" size="sm" onClick={progress.refresh}>
@@ -152,6 +154,7 @@ export function Progress({
         {record.failure === undefined ? null : (
           <div className="public-alert">
             <Alert
+              placement={styles.alertPlacement}
               tone="error"
               actions={
                 <>

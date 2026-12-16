@@ -1,12 +1,17 @@
+import pageStyles from './SandboxPage.module.css';
 import { useState, type ReactNode } from 'react';
 import type { SandboxDetail, SandboxProfileSettings } from '../api/types';
 import { Alert } from '../ui/Alert';
+import styles from './SandboxBand.module.css';
 import { Button } from '../ui/Button';
 import { codexProviderName } from '../profiles/modelProvider';
 import { Resources } from '../agent/Resources';
-import { REQUIRED_AGENT_SCOPES } from '../agent/requiredScopes';
-import { SandboxRuntimeFacts } from './SandboxRuntimeFacts';
-import { SandboxServiceReach } from './SandboxAccess';
+import {
+  environmentName,
+  environmentSandboxRelease,
+  missingWorkspaceDetails,
+} from './environmentDisplay';
+import { Section } from '../ui/Section';
 import { environmentActivityLabel, sandboxProgressCopy } from '../vocabulary/sandboxProgress';
 import { sandboxCurrentOperationResult } from './parkedRuntimeUpdate';
 import type { SandboxContents } from '../resources/retainedOwnerViews';
@@ -41,51 +46,24 @@ export function SandboxMachine({
   const [alwaysOnBusy, setAlwaysOnBusy] = useState(false);
   const [alwaysOnError, setAlwaysOnError] = useState<string>();
   const resourceAgent = contents?.agents.find((agent) => agent.status !== 'deleted');
+  const workspaceHasAgent = contents?.workspaces.some(({ agents }) =>
+    agents.some(({ status }) => status !== 'deleted'),
+  );
+  const awaitingAgent =
+    !resourceAgent &&
+    !contents?.failed &&
+    (contents === undefined ||
+      workspaceHasAgent ||
+      missingWorkspaceDetails(sandbox, contents.workspaces).length > 0);
   const workspaces = sandbox.workspaces.filter((workspace) => workspace.status !== 'removed');
   const operation = sandbox.lifecycle?.operation;
   const startedAt = sandboxCurrentOperationResult(sandbox.lifecycle)?.startedAt;
   return (
-    <>
+    <div className={pageStyles.detailStack}>
       {directories}
-      {onAlwaysOnChange === undefined ? null : (
-        <section className="sandbox-page__band">
-          <h2>Sandbox controls</h2>
-          <div className="sandbox-page__toolbar">
-            <h3>Always on</h3>
-            {sandbox.alwaysOn === true ? (
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={alwaysOnBusy || busy || stale}
-                onClick={() => {
-                  setAlwaysOnBusy(true);
-                  setAlwaysOnError(undefined);
-                  void onAlwaysOnChange(false)
-                    .catch((error: unknown) => {
-                      setAlwaysOnError(
-                        error instanceof Error ? error.message : 'Could not turn off Always on.',
-                      );
-                    })
-                    .finally(() => setAlwaysOnBusy(false));
-                }}
-              >
-                Turn off Always on
-              </Button>
-            ) : null}
-          </div>
-          <p className="sandbox-page__hint">
-            {sandbox.alwaysOn === true
-              ? 'An administrator approved Always on, so automatic pause skips this Sandbox.'
-              : 'Always on is off. Only an administrator can approve an exception.'}
-          </p>
-          {alwaysOnError === undefined ? null : <p role="alert">{alwaysOnError}</p>}
-        </section>
-      )}
-      <section className="sandbox-page__band">
-        <h2>Machine resources</h2>
+      <Section title="Resources & runtime">
         {visible ? (
           <Resources
-            layout="tiles"
             agentId={resourceAgent?.id}
             sandboxId={sandbox.id}
             availability={
@@ -101,47 +79,37 @@ export function SandboxMachine({
                 : sandbox.status === 'paused'
                   ? {
                       state: 'paused',
-                      notice: 'Sandbox paused. Live resources resume when it is active.',
+                      notice: 'Resume the Sandbox to see current usage.',
                     }
-                  : {
-                      state: 'unavailable',
-                      notice:
-                        sandbox.status === 'retired'
-                          ? 'This environment is no longer running. Live resource usage is no longer available.'
-                          : sandbox.status === 'retiring'
-                            ? 'Live resource usage is unavailable while this environment is retiring.'
-                            : resourceAgent === undefined
-                              ? 'Resources are available when this Sandbox has an Agent.'
-                              : 'Live resources will be available when the Sandbox is active.',
-                    }
+                  : sandbox.status === 'active' && awaitingAgent
+                    ? { state: 'checking', notice: 'Getting usage data…' }
+                    : {
+                        state: 'unavailable',
+                        notice:
+                          sandbox.status === 'retired'
+                            ? 'This environment is no longer running. Live resource usage is no longer available.'
+                            : sandbox.status === 'retiring'
+                              ? 'Live usage is unavailable while this environment is being deleted.'
+                              : resourceAgent === undefined
+                                ? contents?.failed
+                                  ? 'Workspace details could not be loaded.'
+                                  : 'Resources are available when this Sandbox has an Agent.'
+                                : sandbox.status === 'active' && !sandbox.runtimeVersion
+                                  ? ''
+                                  : 'Current usage will be available when the Sandbox is running.',
+                      }
             }
-            extraReading={
-              <div className="resources__row">
-                <span className="resources__figure">
-                  Runtime ·{' '}
-                  {(sandbox.runtimeUpdate === undefined
-                    ? sandbox.runtimeVersion
-                    : sandbox.runtimeUpdate.currentVersion) ?? 'Not reported'}
-                </span>
-              </div>
-            }
+            release={environmentSandboxRelease(sandbox)}
           />
         ) : null}
-        {runtime ?? (
-          <SandboxRuntimeFacts
-            sandboxId={sandbox.id}
-            runtimeVersion={sandbox.runtimeVersion}
-            update={sandbox.runtimeUpdate}
-            copyable
-          />
-        )}
-      </section>
-      <section className="sandbox-page__band">
-        <h2>Machine details</h2>
+      </Section>
+      {runtime}
+      <details className={pageStyles['sandbox-runtime-details']}>
+        <summary>Machine details</summary>
         <dl>
           <div>
             <dt>Owner</dt>
-            <dd>{sandbox.ownerName?.trim() || 'Name unavailable'}</dd>
+            <dd>{environmentName(sandbox.ownerName, sandbox.owner ?? '', 'Name unavailable')}</dd>
           </div>
           <div>
             <dt>Model access</dt>
@@ -149,7 +117,7 @@ export function SandboxMachine({
               {settings === undefined
                 ? settingsLoaded
                   ? 'Unavailable'
-                  : 'Loading'
+                  : '—'
                 : codexProviderName(settings.modelAccess)}
             </dd>
           </div>
@@ -191,6 +159,7 @@ export function SandboxMachine({
         </dl>
         {settingsLoaded && settings === undefined ? (
           <Alert
+            placement={styles.alertPlacement}
             tone="warning"
             live={false}
             actions={
@@ -202,18 +171,34 @@ export function SandboxMachine({
             Agent access settings could not be loaded.
           </Alert>
         ) : null}
-      </section>
-      <section className="sandbox-page__band">
-        <h2>Agent key</h2>
-        <p>Managed by NyxID</p>
-        <p>Required services</p>
-        <ul>
-          {REQUIRED_AGENT_SCOPES.map((service) => (
-            <li key={service}>{service}</li>
-          ))}
-        </ul>
-        <SandboxServiceReach sandbox={sandbox} contents={contents} settings={settings} />
-      </section>
-    </>
+        {onAlwaysOnChange === undefined ? null : (
+          <div>
+            <h3>Always on</h3>
+            <p>
+              {sandbox.alwaysOn === true
+                ? 'An administrator approved Always on, so automatic pause skips this Sandbox.'
+                : 'Always on is off. Only an administrator can approve an exception.'}
+            </p>
+            {sandbox.alwaysOn === true ? (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={alwaysOnBusy || busy || stale}
+                onClick={() => {
+                  setAlwaysOnBusy(true);
+                  setAlwaysOnError(undefined);
+                  void onAlwaysOnChange(false)
+                    .catch(() => setAlwaysOnError('Could not turn off Always on.'))
+                    .finally(() => setAlwaysOnBusy(false));
+                }}
+              >
+                Turn off Always on
+              </Button>
+            ) : null}
+            {alwaysOnError === undefined ? null : <p role="alert">{alwaysOnError}</p>}
+          </div>
+        )}
+      </details>
+    </div>
   );
 }

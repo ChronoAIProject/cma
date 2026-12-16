@@ -7,13 +7,6 @@
     "reason": "The shell selects the Agent Manager main region when switching service."
   },
   {
-    "path": "App.tsx",
-    "metric": "focus",
-    "anchor": "focusTarget ( document . querySelector < HTMLTextAreaElement > ( '.task-home textarea' ) )",
-    "owner": "navigation",
-    "reason": "The New Task shortcut selects the task composer."
-  },
-  {
     "path": "agent/AgentDetailFailure.tsx",
     "metric": "focus",
     "anchor": "focusTarget ( heading . current , { preventScroll : true } )",

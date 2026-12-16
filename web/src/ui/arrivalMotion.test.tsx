@@ -76,6 +76,9 @@ it('fades a held portal on re-entry and cancels an interrupted fade without remo
   const { rerender, unmount } = render(draw(true));
   const field = screen.getByRole('textbox');
   fireEvent.change(field, { target: { value: 'Draft image' } });
+  expect(motion.records).toHaveLength(0);
+  rerender(draw(false));
+  rerender(draw(true));
   expect(motion.records).toHaveLength(1);
   rerender(draw(false));
   expect(field).not.toBeVisible();

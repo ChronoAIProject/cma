@@ -2,7 +2,7 @@ import { AgentAccessPending } from './agent/AgentAccessPending';
 import { ComputerContext } from './agent/environment/context';
 import { AgentSurface, Documents, SharedAgent } from './ConsolePages';
 import { BotManagement } from './BotManagement';
-import { useCallback, useContext, useMemo, useState } from 'react';
+import { useContext, useMemo, useState } from 'react';
 import { useCmaClient, useOperatorClient, usePublisherClient } from './api/context';
 import { canOpenOperations } from './operator/capabilities';
 import { AgentViewPositions } from './agent/viewPosition';
@@ -36,8 +36,7 @@ import {
   useConsoleFeedback,
   useConsoleTitle,
 } from './ConsoleViews';
-import { ConsoleLanding } from './ConsoleLanding';
-import { managerAccess } from './auth/accessPolicy';
+import { ConsoleLanding, useHomeAgentEntry } from './ConsoleLanding';
 import { useTaskPreparationHandoff } from './preparation/TaskPreparationHandoff';
 import { openingPreparationFallback } from './preparation/OpeningPreparation';
 import './Console.css';
@@ -54,6 +53,7 @@ import type { useDeletionNoticeReconciliation } from './useDeletionNoticeReconci
 import { DocsPage } from './services/DocsPage';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { OperationsRoute } from './operator/OperationsRoute';
+
 export function ConsoleContent({
   settlements,
   selectedRetired: observedRetired,
@@ -136,9 +136,17 @@ export function ConsoleContent({
   );
   const historyIncomplete = ready?.historyLoading || Boolean(ready?.historyUnavailable);
   useConsoleDraftAccess(user.id, access, agent.state, draft.recoveryBlocked);
-  const creationScope = { epoch: authEpoch, navigationScope, scopeAccess, accessUncertain };
-  const creationAccess = managerAccess(user, creationScope, onCreate !== undefined);
-  const { canStartNewAgent, canCreateInScope, newAgentUnavailable, permissions } = creationAccess;
+  const isHome = route.kind === 'home' || route.kind === 'agent_manager';
+  const { newAgent, permissions, ...landingCreation } = useHomeAgentEntry({
+    client,
+    user,
+    authEpoch,
+    navigationScope,
+    scopeAccess,
+    accessUncertain,
+    isHome,
+    onCreate: onCreate && (() => onCreate({ kind: 'new_agent' })),
+  });
   const actions = useResourceActions(
     client,
     (target) => {
@@ -167,7 +175,6 @@ export function ConsoleContent({
   );
   const canOpenTriggers = !user.visitor && user.capabilities.includes('publish_triggers');
   const [commandsOpen, setCommandsOpen] = useState(false);
-  const newAgent = useCallback(() => onCreate?.({ kind: 'new_agent' }), [onCreate]);
   const hasAgentPanel = !agent.retained && Boolean(personalAgentId ?? access.sharedPanel);
   useConsoleTitle(route, (personalAgentId ?? shared) !== undefined);
   const taskPreparation = useTaskPreparationHandoff(
@@ -310,7 +317,7 @@ export function ConsoleContent({
         client={client}
         user={user}
         route={route}
-        canCreate={canCreateInScope}
+        {...landingCreation}
         home={{
           ...environments.home,
           authEpoch,
@@ -333,7 +340,8 @@ export function ConsoleContent({
         previewScope={`${user.id}:${selectedAgent}:${accessUncertain}`}
         onPreviewOpen={() => setPanel(undefined)}
         phoneTitle="Agent Manager"
-        homeMasthead={route.kind === 'home' || route.kind === 'agent_manager'}
+        homeMasthead={isHome}
+        homeAction={newAgent}
         mainContent={{ id: 'agent-manager-main', path: selectedAgent && routePath(route) }}
         taskLayout
         workspaceDetails
@@ -385,21 +393,9 @@ export function ConsoleContent({
               onSidebarNavigate();
               (onServiceNavigate ?? onNavigate)(next);
             }}
-            newAgent={
-              canStartNewAgent
-                ? {
-                    active:
-                      canCreateInScope && (route.kind === 'home' || route.kind === 'agent_manager'),
-                    onCreate: () => {
-                      onSidebarNavigate();
-                      newAgent();
-                    },
-                    unavailableReason: newAgentUnavailable,
-                    inlineGuidance: creationAccess.newAgentInlineGuidance,
-                    checking: creationAccess.checkingCreationAccess,
-                  }
-                : undefined
-            }
+            newAgent={newAgent && { ...newAgent, active: isHome && landingCreation.canCreate }}
+            reserveTwoLineRefusal={!isHome}
+            onNewAgentNavigate={onSidebarNavigate}
             onSearch={user.visitor ? undefined : () => setCommandsOpen(true)}
             links={consoleLinks(route, {
               triggers: canOpenTriggers,
@@ -475,7 +471,9 @@ export function ConsoleContent({
               navigation={navigation}
               onNavigate={onNavigate}
               onOpenEnvironments={() => environments.ref.current?.openEnvironments()}
-              onNewAgent={canCreateInScope ? newAgent : undefined}
+              onNewAgent={
+                newAgent?.unavailableReason || newAgent?.checking ? undefined : newAgent?.onCreate
+              }
               canOpenTriggers={canOpenTriggers}
               canOpenOperations={canOpenOperations(user.capabilities)}
             />

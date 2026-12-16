@@ -130,34 +130,36 @@ test('LOCAL Personal Usage shows all lifecycle states and revalidates across clo
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Your usage' });
 
-  await expect(tableRow(dialog, 'Healthy Sandbox')).toContainText('Live');
-  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Updating runtime');
+  await expect(tableRow(dialog, 'Healthy Sandbox')).toContainText('Running');
+  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Updating environment');
 
   const parkedRow = tableRow(dialog, 'Parked Rotation Sandbox');
-  await expect(parkedRow).toContainText('Runtime update needs attention');
-  await expect(parkedRow).not.toContainText('Updating runtime');
+  await expect(parkedRow).toContainText('Update needs attention');
+  await expect(parkedRow).not.toContainText('Updating environment');
 
   const parkedReviveRow = tableRow(dialog, 'Parked Revive Sandbox');
-  await expect(parkedReviveRow).toContainText('Runtime update needs attention');
+  await expect(parkedReviveRow).toContainText('Update needs attention');
   await expect(parkedReviveRow).not.toContainText('Resuming');
 
   await expect(tableRow(dialog, 'Failed Sandbox')).toContainText('Needs attention');
 
   const unavailableRow = tableRow(dialog, 'Unavailable Status Sandbox');
   await expect(unavailableRow).toContainText('Status unavailable');
-  await expect(unavailableRow).not.toContainText('Updating runtime');
+  await expect(unavailableRow).not.toContainText('Updating environment');
 
   await dialog.getByRole('button', { name: 'Unavailable Status Sandbox', exact: true }).click();
   const detail = dialog.getByRole('region', { name: 'Sandbox usage details' });
   await expect(detail).toContainText('Status unavailable');
-  await expect(detail).toContainText('Current lifecycle status could not be verified.');
+  await expect(detail).toContainText(
+    'We couldn’t confirm the environment’s status. Refresh to check again.',
+  );
 
   await dialog.getByRole('button', { name: 'Parked Rotation Sandbox', exact: true }).click();
-  await expect(detail).toContainText('Runtime update needs attention');
-  await expect(detail).not.toContainText('Updating runtime');
-  await expect(detail).toContainText('A runtime update did not finish and needs attention.');
+  await expect(detail).toContainText('Update needs attention');
+  await expect(detail).not.toContainText('Updating environment');
+  await expect(detail).toContainText('The update stopped. Review the update before retrying.');
 
-  // Close and reopen within the cache window after a retry starts: must revalidate to Updating runtime.
+  // Close and reopen within the cache window after a retry starts: must revalidate to Updating environment.
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   metrics.presentationRows = metrics.presentationRows.map((row) =>
@@ -173,10 +175,10 @@ test('LOCAL Personal Usage shows all lifecycle states and revalidates across clo
   await page.getByRole('button', { name: /Account menu for/ }).click();
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
   await expect(dialog).toBeVisible();
-  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).toContainText('Updating runtime');
-  await expect(detail).toContainText('Updating runtime');
+  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).toContainText('Updating environment');
+  await expect(detail).toContainText('Updating environment');
 
-  // Close and reopen again after recovery completes: must revalidate to Live and never restore Updating runtime.
+  // Close and reopen again after recovery completes: must revalidate to Running and never restore Updating environment.
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   metrics.presentationRows = metrics.presentationRows.map((row) =>
@@ -190,11 +192,13 @@ test('LOCAL Personal Usage shows all lifecycle states and revalidates across clo
   await page.getByRole('button', { name: /Account menu for/ }).click();
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
   await expect(dialog).toBeVisible();
-  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).toContainText('Live');
-  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).not.toContainText('Updating runtime');
-  await expect(detail).toContainText('Live');
+  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).toContainText('Running');
+  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).not.toContainText(
+    'Updating environment',
+  );
+  await expect(detail).toContainText('Running');
 
-  // Refresh while an active transition is displayed: show Status stale while refreshing, then updated state.
+  // Refresh while an active transition is displayed: show Last known status while refreshing, then updated state.
   holdNextCreate = true;
   metrics.presentationRows = metrics.presentationRows.map((row) =>
     row.sandbox_id === 'sbx-updating'
@@ -205,12 +209,12 @@ test('LOCAL Personal Usage shows all lifecycle states and revalidates across clo
       : row,
   );
   await dialog.getByRole('button', { name: 'Refresh usage', exact: true }).click();
-  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Status stale');
-  await expect(tableRow(dialog, 'Updating Sandbox')).not.toContainText('Updating runtime');
+  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Last known status');
+  await expect(tableRow(dialog, 'Updating Sandbox')).not.toContainText('Updating environment');
   holdNextCreate = false;
   releaseCreate?.();
-  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Live');
-  await expect(tableRow(dialog, 'Updating Sandbox')).not.toContainText('Updating runtime');
+  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Running');
+  await expect(tableRow(dialog, 'Updating Sandbox')).not.toContainText('Updating environment');
 
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);

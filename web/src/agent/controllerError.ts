@@ -198,5 +198,5 @@ export function ownerAgentIssue(
     gateError,
   ]);
   const historyRetry = !state.historyLoading && issue === historyIssue ? historyIssue : undefined;
-  return { issue, recoveryNotice, historyRetry, historyIssue };
+  return { issue, recoveryNotice, historyIssue, historyRetry };
 }

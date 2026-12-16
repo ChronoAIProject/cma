@@ -23,8 +23,7 @@
 }
 
 .document-page__heading,
-.document-page__controls,
-.document-page__actions {
+.document-page__controls {
   display: flex;
   align-items: center;
   min-width: 0;
@@ -35,10 +34,6 @@
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
-}
-
-.document-page__actions {
-  flex-wrap: wrap;
 }
 
 .document-page__subtitle {

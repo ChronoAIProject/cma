@@ -1,3 +1,4 @@
+import pageStyles from './SandboxPage.module.css';
 import { useEffect, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { useResourceQuery } from '../data/resourceQuery';
@@ -55,7 +56,7 @@ export function SandboxActivityHistory({
 
   return (
     <details
-      className="sandbox-runtime-details"
+      className={pageStyles['sandbox-runtime-details']}
       onToggle={(event) => setOpen(event.currentTarget.open)}
     >
       <summary>Browse full activity history</summary>
@@ -70,7 +71,7 @@ export function SandboxActivityHistory({
               history
             />
           ) : null}
-          <div className="sandbox-page__pagination">
+          <div className={pageStyles.historyPagination}>
             <Button
               variant="outline"
               size="sm"

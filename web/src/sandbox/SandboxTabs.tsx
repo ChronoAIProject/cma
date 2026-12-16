@@ -1,13 +1,12 @@
-import { useState, type ReactNode, type Ref } from 'react';
+import styles from './SandboxTabs.module.css';
+import { useState, type ReactNode } from 'react';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import type { SandboxTab } from './sandboxTabRoute';
-import './SandboxTabs.css';
 
 export interface SandboxTabPanel {
   readonly id: SandboxTab;
   readonly label: string;
   readonly content: ReactNode;
-  readonly buttonRef?: Ref<HTMLButtonElement>;
   /**
    * Render only after the tab is first selected.
    *
@@ -41,16 +40,16 @@ export function SandboxTabs({
   // A selection can also arrive from outside, such as View progress.
   if (!visited.has(selected)) setVisited(new Set([...visited, selected]));
   return (
-    <Tabs className="sandbox-tabs" selected={selected} onSelect={onSelect}>
-      <TabList className="sandbox-tabs__list" label={label}>
+    <Tabs className={styles['sandbox-tabs']} selected={selected} onSelect={onSelect}>
+      <TabList className={styles['sandbox-tabs__list'] ?? ''} label={label}>
         {tabs.map((tab) => (
-          <Tab key={tab.id} id={tab.id} ref={tab.buttonRef} reveal>
+          <Tab key={tab.id} id={tab.id} reveal>
             {tab.label}
           </Tab>
         ))}
       </TabList>
       {tabs.map((tab) => (
-        <TabPanel key={tab.id} id={tab.id} className="sandbox-tabs__panel" keepMounted>
+        <TabPanel key={tab.id} id={tab.id} className={styles['sandbox-tabs__panel']} keepMounted>
           {tab.lazy === true && !visited.has(tab.id) ? null : tab.content}
         </TabPanel>
       ))}

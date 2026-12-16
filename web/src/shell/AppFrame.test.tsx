@@ -325,10 +325,11 @@ describe('the page frame', () => {
     render(
       <AppFrame
         detailsOpen={false}
-        phoneTitle="Agent Manager"
+        homeMasthead
+        homeAction={{ onCreate: vi.fn() }}
         sidebar={({ collapsed, onToggle }) => (
           <>
-            <p>{collapsed ? 'sidebar rail' : 'sidebar panel'}</p>
+            <button type="button">New agent</button>
             <button type="button" onClick={onToggle}>
               {collapsed ? 'Show navigation' : 'Hide navigation'}
             </button>
@@ -339,26 +340,27 @@ describe('the page frame', () => {
     );
     measure(390);
 
-    // No rail: the collapsed sidebar takes no width and leaves the tab order.
     expect(tracks().startsWith('0px')).toBe(true);
     expect(document.querySelector('.frame__sidebar')).toHaveAttribute('hidden');
-    expect(screen.getByText('Agent Manager')).toBeInTheDocument();
+    expect(screen.getByLabelText('New agent')).toBeVisible();
     expect(screen.getAllByRole('button', { name: 'Show navigation' })).toHaveLength(1);
     act(() => {
       screen.getByRole('button', { name: 'Show navigation' }).click();
     });
 
-    expect(screen.getByText('sidebar panel')).toBeInTheDocument();
+    const drawer = screen.getByRole('dialog', { name: 'Navigation' });
+    expect(screen.queryByLabelText('New agent')).not.toBeInTheDocument();
+    expect(drawer).toContainElement(screen.getByRole('button', { name: 'New agent' }));
     expect(document.querySelector('.frame')).toHaveAttribute('data-sidebar-overlay');
     expect(document.querySelector('.frame__center')).toHaveAttribute('inert');
     expect(screen.getAllByRole('button', { name: 'Hide navigation' })).toHaveLength(1);
 
-    // The scrim closes it, as does Escape.
     act(() => {
       (document.querySelector('.frame__scrim') as HTMLElement).click();
     });
     expect(document.querySelector('.frame')).not.toHaveAttribute('data-sidebar-overlay');
     expect(document.querySelector('.frame__center')).not.toHaveAttribute('inert');
+    expect(screen.getByLabelText('New agent')).toBeVisible();
     act(() => {
       screen.getByRole('button', { name: 'Show navigation' }).click();
     });
@@ -367,6 +369,7 @@ describe('the page frame', () => {
     });
     expect(document.querySelector('.frame')).not.toHaveAttribute('data-sidebar-overlay');
     expect(document.querySelector('.frame__scrim')).toBeNull();
+    expect(screen.getByLabelText('New agent')).toBeVisible();
   });
 
   it('keeps the rail and no top bar between the phone and the auto-collapse widths', () => {

@@ -6,11 +6,13 @@ export function Section({
   children,
   description,
   actions,
+  headingLevel: Heading = 'h2',
 }: {
   readonly title: ReactNode;
   readonly children: ReactNode;
   readonly description?: ReactNode;
   readonly actions?: ReactNode;
+  readonly headingLevel?: 'h2' | 'h3' | 'h4';
 }) {
   const heading = useId();
 
@@ -18,9 +20,9 @@ export function Section({
     <section className={styles.sectionRegion} aria-labelledby={heading}>
       <header className={styles.sectionHeader}>
         <div className={styles.sectionHeading}>
-          <h2 id={heading} className={styles.sectionTitle}>
+          <Heading id={heading} className={styles.sectionTitle}>
             {title}
-          </h2>
+          </Heading>
           {description && <div className={styles.sectionDescription}>{description}</div>}
         </div>
         {actions && <div className={styles.sectionActions}>{actions}</div>}

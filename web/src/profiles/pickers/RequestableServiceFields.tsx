@@ -68,14 +68,16 @@ export function RequestableServiceFields({
         </AsyncStatus>
         {entries
           .filter((row) => !isInformational(row))
-          .map(({ entry, selected }) => {
+          .map(({ entry, selected, pendingRemoval }) => {
             const name = entry.name;
-            const status = granted.includes(entry.id)
-              ? 'Already granted'
-              : selected
-                ? 'Selected for review · Connection required'
-                : 'Connection required';
-            const action = selected ? 'Remove' : 'Select';
+            const status = pendingRemoval
+              ? 'Pending removal'
+              : granted.includes(entry.id)
+                ? 'Already granted'
+                : selected
+                  ? 'Selected for review · Connection required'
+                  : 'Connection required';
+            const action = pendingRemoval ? 'Undo removal' : selected ? 'Remove' : 'Select';
             return (
               <div key={entry.id} className={styles.serviceRow}>
                 <div>
@@ -85,7 +87,7 @@ export function RequestableServiceFields({
                 <PressButton
                   variant="outline"
                   placement={styles.action}
-                  aria-label={`${action} ${name}`}
+                  aria-label={pendingRemoval ? `Undo removal of ${name}` : `${action} ${name}`}
                   isDisabled={disabled || unavailable}
                   onPress={(event) => onSelectionChange(entry.id, !selected, event.target)}
                 >

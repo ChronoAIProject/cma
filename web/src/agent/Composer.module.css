@@ -1,0 +1,4 @@
+.controls .usagePlacement,
+.controls:not(:has(.usagePlacement)) .actions {
+  margin-inline-start: auto;
+}

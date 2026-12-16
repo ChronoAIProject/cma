@@ -230,6 +230,7 @@ for (const { combined, uncertain, sharedDesktop } of [
         context_used: 0,
       },
       [`${siblingPath}/events`]: { items: [] },
+      [`${siblingPath}/skills`]: { items: [], pending: false, can_install: true },
     };
     await boundary.route(page, baseURL!);
     await page.route(
@@ -467,9 +468,12 @@ for (const { combined, uncertain, sharedDesktop } of [
         workspaces: [expect.objectContaining({ id: boundary.workspace.id, status: 'ready' })],
       });
       await page.getByRole('tab', { name: 'Machine', exact: true }).click();
-      const workspaceLink = page
-        .locator('.sandbox-page')
-        .locator(`a[href="/workspaces/${boundary.workspace.id}"]`);
+      const machine = page.getByRole('tabpanel', { name: 'Machine', exact: true });
+      const workspaceLink = machine
+        .getByRole('region', { name: 'Workspace list', exact: true })
+        .getByRole('link')
+        .and(page.locator(`a[href="/workspaces/${boundary.workspace.id}"]`));
+      await expect(workspaceLink).toBeVisible();
       const [preservedWorkspace] = await Promise.all([
         boundary.waitForReadBody(
           page,
