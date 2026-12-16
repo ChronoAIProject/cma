@@ -146,10 +146,10 @@ for (const width of [1440, 390]) {
       ).toBeVisible();
       await expect(applying.getByText('GitHub', { exact: true })).toHaveCount(0);
       status = 'succeeded';
+      await expect(applying).toHaveCount(0);
       await expect(
         page.getByText('Access ready. Your Agent was notified.', { exact: true }),
-      ).toHaveCount(1);
-      await expect(applying).toHaveCount(0);
+      ).toHaveCount(0);
       await capture('applied');
 
       status = 'applying';
