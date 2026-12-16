@@ -65,6 +65,7 @@ function PreparationHost(
   const [detailsOpen, setDetailsOpen] = useState(false);
   const { lifecycle, context } = followup;
   const { intent, operation } = lifecycle ?? {};
+  const timeline = lifecycle?.timelineOperation;
   const pendingDraft = usePreparationDraft(
     client,
     intent
@@ -85,6 +86,8 @@ function PreparationHost(
     intent?.agentId === agentId &&
     operation?.id === intent?.receipt?.id &&
     operation?.agent_id === agentId;
+  const recordedOperation =
+    intent?.agentId === agentId && timeline?.agent_id === agentId ? timeline : undefined;
   const first = detail?.firstMessage;
   const started = Boolean(
     detail?.status === 'working' ||
@@ -139,7 +142,7 @@ function PreparationHost(
   const opening = props.openingSetupOperation;
   const disclosure = props.setupDisclosure ?? { open: detailsOpen, setOpen: setDetailsOpen };
   if (opening && !props.accessUncertain) {
-    const observed = matched && operation?.id === opening.id ? operation : undefined;
+    const observed = recordedOperation?.id === opening.id ? recordedOperation : undefined;
     return (
       <section ref={preparationRef} className={`agent-surface agent-preparation ${frame.host}`}>
         <PreparationView
@@ -227,7 +230,7 @@ function PreparationHost(
   const failureDetail = detail.failure ?? confirmedSandbox?.failure;
   const model = derivePreparationView({
     receipt: intent?.receipt,
-    operation: matched ? operation : undefined,
+    operation: recordedOperation,
     agentId,
     readError: failure,
     requestAccepted: first?.purpose === 'task',
@@ -257,7 +260,7 @@ function PreparationHost(
         message={intent?.body.initial_message}
         disclosure={disclosure}
         recordedProgress={
-          !matched ? (
+          !recordedOperation ? (
             <ProvisioningProgress
               title="Recorded setup progress"
               steps={agentProgress(detail, ready?.sandboxEvents ?? [])}

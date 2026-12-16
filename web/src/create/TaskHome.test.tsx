@@ -110,7 +110,7 @@ it('opens ordinary contextual creation as editable task templates without admitt
     />,
   );
   expect(screen.getByLabelText('Your task')).toHaveValue('');
-  expect(screen.getByText('Creating in Workspace workspace-owned')).toBeVisible();
+  expect(screen.getByText('In this Workspace')).toBeVisible();
   selectTaskTemplate('Research a topic');
   expect(screen.getByLabelText('Topic')).toHaveValue('');
   await waitFor(() => expect(screen.getByLabelText('Topic')).toHaveFocus());
