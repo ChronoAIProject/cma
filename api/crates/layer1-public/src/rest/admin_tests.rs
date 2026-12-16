@@ -99,6 +99,7 @@ impl ActivityStore for MemoryActivity {
 
 pub(crate) struct MemorySettings {
     reads: std::sync::atomic::AtomicUsize,
+    activity: Arc<MemoryActivity>,
     stored: Mutex<StoredPlatformSettings>,
 }
 
@@ -106,6 +107,7 @@ impl Default for MemorySettings {
     fn default() -> Self {
         Self {
             reads: Default::default(),
+            activity: Default::default(),
             stored: Mutex::new(StoredPlatformSettings {
                 changes: Default::default(),
                 revision: 0,
@@ -123,20 +125,12 @@ impl PlatformSettingsStore for MemorySettings {
         Ok(self.stored.lock().unwrap().clone())
     }
 
-    async fn replace(
-        &self,
-        expected_revision: u64,
-        settings: &PlatformSettings,
-    ) -> Result<StoredPlatformSettings, StoreError> {
-        self.replace_with_changes(expected_revision, settings, &Default::default())
-            .await
-    }
-
-    async fn replace_with_changes(
+    async fn replace_audited(
         &self,
         expected_revision: u64,
         settings: &PlatformSettings,
         changes: &layer2_core::PlatformSettingChanges,
+        audit: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         let mut stored = self.stored.lock().unwrap();
         if stored.revision != expected_revision {
@@ -145,6 +139,7 @@ impl PlatformSettingsStore for MemorySettings {
                 actual: stored.revision,
             });
         }
+        self.activity.records.lock().unwrap().push(audit.clone());
         *stored = StoredPlatformSettings {
             changes: changes.clone(),
             revision: expected_revision + 1,
@@ -207,15 +202,13 @@ pub(crate) fn fixture_with_configure(
     pools: Option<Arc<dyn warm_pools::WarmPoolAdministration>>,
     configure: impl FnOnce(AdminState, &Arc<InMemorySandboxStore>) -> AdminState,
 ) -> Fixture {
-    let activity = Arc::new(MemoryActivity::default());
+    let store = Arc::new(MemorySettings::default());
+    let activity = store.activity.clone();
     let activity_service = ActivityService::new(activity.clone());
     let sandboxes = Arc::new(InMemorySandboxStore::default());
     let settings = Arc::new(
-        PlatformSettingsService::new(
-            Arc::new(MemorySettings::default()),
-            Arc::clone(&activity_service),
-        )
-        .with_sandbox_quotas(sandboxes.clone()),
+        PlatformSettingsService::new(store, Arc::clone(&activity_service))
+            .with_sandbox_quotas(sandboxes.clone()),
     );
     let profiles = Arc::new(InMemoryProfileStore::default());
     let retirement = Arc::new(StoredSandboxRetirement::new(sandboxes.clone()));

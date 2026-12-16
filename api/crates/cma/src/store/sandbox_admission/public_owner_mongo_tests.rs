@@ -6,7 +6,7 @@ use layer2_core::{
     sandbox::{
         store::SandboxLimitClass, FixedSandboxCredentialPrerequisite, SandboxPolicy, SandboxService,
     },
-    Authorization, Caller, Capability, PlatformSettings, PlatformSettingsStore,
+    Authorization, Caller, Capability, PlatformSettings,
 };
 
 use super::owner_replicas::routed_store;

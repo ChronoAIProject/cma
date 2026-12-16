@@ -13,7 +13,6 @@ struct Observed {
 
 impl Observed {
     async fn new(seed: &Seeded, policy: LaunchAdmissionPolicy) -> Self {
-        use layer2_core::PlatformSettingsStore;
         // Keep insert failpoints on the quota-day write, after settings bootstrap.
         crate::store::MongoPlatformSettingsStore::open(&seed.client, &seed.database)
             .await

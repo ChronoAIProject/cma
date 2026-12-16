@@ -14,8 +14,7 @@ use layer2_core::trigger_domain::{
     RequirementsSnapshot, ReviewRequirements, TriggerId, TriggerStore,
 };
 use layer2_core::{
-    Authorization, Caller, Capability, PlatformDefaults, PlatformSettings, PlatformSettingsStore,
-    SubjectId,
+    Authorization, Caller, Capability, PlatformDefaults, PlatformSettings, SubjectId,
 };
 use mongodb::{
     bson::{doc, Document},
