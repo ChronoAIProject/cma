@@ -1,0 +1,222 @@
+.body,
+.column,
+.footer,
+.inlineFooter {
+  display: contents;
+}
+
+.host.host {
+  flex: 1;
+  display: flex;
+  min-block-size: 0;
+  padding: 0;
+  overflow: hidden;
+}
+
+.host.host > .frame {
+  align-self: stretch;
+}
+
+.frame.frame {
+  container: agent-conversation / inline-size;
+  flex: 1;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  gap: 0;
+  min-block-size: 0;
+  color: var(--dsw-alias-workspace-text);
+  background: var(--dsw-alias-bg-base);
+}
+
+.taskHeader.taskHeader {
+  min-block-size: 60px;
+  padding-block: 5px;
+}
+
+.setupHeader {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-inline: var(--space-6);
+  border-block-end: 1px solid var(--dsw-alias-border-l1);
+}
+
+.setupHeader > span {
+  display: flex;
+}
+
+.frame .setupHeader h1 {
+  margin: 0;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 600;
+}
+
+.activeHeader .identity > span {
+  flex-basis: 48px;
+  height: 48px;
+  margin-block-start: 0;
+}
+
+@container agent-conversation (max-width: 52rem) {
+  .taskHeader.taskHeader {
+    min-block-size: 105px;
+  }
+
+  .activeHeader.activeHeader {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: 48px minmax(32px, 1fr);
+    gap: var(--space-1) var(--space-2);
+  }
+
+  .activeHeader .identity {
+    grid-column: 1 / -1;
+  }
+
+  .setupHeader {
+    align-items: flex-start;
+    padding-block-start: 5px;
+  }
+
+  .frame .setupHeader h1 {
+    margin-block-start: 14px;
+  }
+}
+
+@container agent-conversation (max-width: 40rem) {
+  .taskHeader.taskHeader {
+    min-block-size: 120px;
+  }
+
+  .setupHeader {
+    padding-inline-start: var(--space-4);
+  }
+}
+
+@media (width < 640px) {
+  .setupHeader {
+    gap: var(--space-1);
+    padding-inline-start: 48px;
+  }
+
+  .frame .setupHeader h1 {
+    margin-block-start: 0;
+  }
+}
+
+@media (max-width: 29.999rem) {
+  .frame .setupHeader h1 {
+    padding-block-start: calc((var(--hit) - 20px) / 2);
+  }
+}
+
+@container agent-conversation (max-width: 16rem) {
+  @media (width < 640px) {
+    .setupHeader {
+      padding-inline-start: 40px;
+    }
+  }
+}
+
+.frame .body {
+  display: block;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  min-block-size: 0;
+}
+
+.frame .column {
+  display: grid;
+  gap: var(--space-5);
+  padding: 28px var(--agent-reading-gutter) 40px;
+}
+
+.frame .footer {
+  display: block;
+  padding: 0 var(--agent-reading-gutter) var(--space-4);
+}
+
+.frame .emptyDraft,
+.draft {
+  min-block-size: 122px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 18px;
+  background: var(--dsw-specific-menu);
+  box-shadow: var(--dsw-shadow-lv1), var(--dsw-shadow-lv3);
+}
+
+.frame .emptyDraft {
+  display: block;
+}
+
+.draft {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-2);
+}
+
+.draft textarea {
+  --textarea-min-height: 72px;
+
+  grid-column: 1 / -1;
+  inline-size: 100%;
+  padding: 12px var(--space-4) 6px;
+  border: 0;
+  border-radius: var(--radius-lg);
+  color: var(--dsw-alias-label-primary);
+  background: transparent;
+  font: inherit;
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.draft > p,
+.actions {
+  min-block-size: 44px;
+  align-content: center;
+}
+
+.draft > p {
+  margin: 0;
+  padding-inline-start: var(--space-4);
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--text-note);
+}
+
+.actions {
+  display: flex;
+  align-items: center;
+  padding-inline-end: var(--space-2);
+}
+
+.inlineFooter .actions {
+  align-items: end;
+  padding-block-end: var(--space-2);
+}
+
+.draftError {
+  grid-column: 1 / -1;
+}
+
+@container agent-conversation (max-width: 30rem) {
+  .frame .column {
+    padding: 18px var(--space-4) 32px;
+  }
+
+  .frame .footer {
+    padding-block-end: calc(10px + env(safe-area-inset-bottom));
+  }
+}
+
+@container agent-conversation (max-width: 19rem) {
+  .draft > p,
+  .actions {
+    min-block-size: 88px;
+  }
+}

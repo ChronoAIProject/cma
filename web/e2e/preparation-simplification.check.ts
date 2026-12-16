@@ -31,6 +31,7 @@ for (const [width, theme] of [
         );
       });
     const minHeight = width === 390 ? 84 : 96;
+    const followupMinHeight = 72;
     const longText = 'One line of a synthetic draft.\n'.repeat(30);
 
     await expect.poll(taskHeight).toBe(minHeight);
@@ -77,7 +78,7 @@ for (const [width, theme] of [
     await task.fill('Start a sample task.');
     await expect.poll(taskHeight).toBe(minHeight);
     await page.getByRole('button', { name: 'Start task', exact: true }).click();
-    await expect.poll(() => height(draft)).toBe(minHeight);
+    await expect.poll(() => height(draft)).toBe(followupMinHeight);
     await draft.fill(longText);
     await expect.poll(() => height(draft)).toBe(240);
     await expect
@@ -90,9 +91,9 @@ for (const [width, theme] of [
     await page.setViewportSize({ width, height: 250 });
     await expect.poll(() => height(draft)).toBe(80);
     await draft.fill('');
-    await expect.poll(() => height(draft)).toBe(80);
+    await expect.poll(() => height(draft)).toBe(followupMinHeight);
     await page.setViewportSize({ width, height: 900 });
-    await expect.poll(() => height(draft)).toBe(minHeight);
+    await expect.poll(() => height(draft)).toBe(followupMinHeight);
     await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
     expect(local.creates).toHaveLength(1);
     expect(local.boundary.writes).toEqual([]);

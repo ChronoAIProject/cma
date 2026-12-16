@@ -344,3 +344,14 @@
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+.accessSuccessSlot {
+  position: relative;
+}
+
+.accessSuccessSlot > p {
+  position: absolute;
+  inset-inline: 0;
+  inset-block-start: 0;
+  padding-block: 0;
+}

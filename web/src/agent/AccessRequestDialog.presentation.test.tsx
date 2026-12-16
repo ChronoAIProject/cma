@@ -208,75 +208,63 @@ it('keeps proposed services visible after a successful request poll while Agent 
   expect(within(dialog).queryByRole('button', { name: 'Approve' })).toBeNull();
 });
 
-it.each([
-  { case: 'a preloaded receipt', preloaded: true, sequence: 3 },
-  { case: 'a late receipt', preloaded: false, sequence: 3 },
-  { case: 'an older server without a sequence', preloaded: true, sequence: undefined },
-])('places the access confirmation with $case', async ({ preloaded, sequence }) => {
-  const inventory = 'The inventory is ready.';
-  const receipt = 'Submitted. [Open review round](https://example.org/review/1)';
-  const appendedAt = '2026-10-15T00:00:01Z';
-  const draw = (includeReceipt: boolean) => (
-    <AgentAccessRequests agentId={request.agent_id} owner="owner" granted={[]} enabled>
-      <OwnerMessageStream
-        agentId={request.agent_id}
-        viewerId="owner"
-        authorized
-        onApproval={vi.fn()}
-        conversation={conversationFromTranscript({
-          agentId: request.agent_id,
-          throughSeq: 4,
-          turns: [
-            {
-              turnSequence: 1,
-              startedAt: '2026-10-15T00:00:00Z',
-              ownerMessage: '',
-              agentMessages: includeReceipt ? [inventory, receipt] : [inventory],
-              outcome: { type: 'completed' },
-              messages: [
-                { sequence: 2, role: 'assistant', content: inventory, appendedAt },
-                ...(includeReceipt
-                  ? [
-                      {
-                        sequence: 4,
-                        role: 'assistant' as const,
-                        content: receipt,
-                        appendedAt,
-                      },
-                    ]
-                  : []),
+it.each(['answer', 'turn'] as const)(
+  'shows the observed success once before an assistant message and clears it after a new %s',
+  async (activity) => {
+    const draw = (advanced: boolean) => {
+      const conversation: ConversationState = {
+        ...conversationFromTranscript({ agentId: request.agent_id, throughSeq: 2, turns: [] }),
+        messages:
+          advanced && activity === 'answer'
+            ? [
+                {
+                  id: 'event:3',
+                  sequence: 3,
+                  role: 'assistant',
+                  content: 'Ready to proceed.',
+                  status: 'complete',
+                },
+              ]
+            : [
+                {
+                  id: 'event:2',
+                  sequence: 2,
+                  role: 'user',
+                  content: 'Review the sample.',
+                  status: 'complete',
+                },
               ],
-            },
-          ],
-        })}
-      />
-    </AgentAccessRequests>
-  );
-  const wireRequest =
-    sequence === undefined ? request : { ...request, conversation_sequence: sequence };
-  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(Response.json({ items: [wireRequest] }));
-  const [pending] = await readAccessRequests(request.agent_id, new AbortController().signal);
-  if (!pending) throw new Error('Expected the admitted request');
-  const succeeded = { ...pending, status: 'succeeded' } satisfies AgentAccessRequest;
-  vi.mocked(accessRequests.list).mockResolvedValue([pending]);
-  vi.spyOn(accessRequests, 'decide').mockResolvedValue(succeeded);
-  const view = render(draw(preloaded));
-  await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
-  const notice = await screen.findByText('Access ready. Your Agent was notified.');
-  if (sequence !== undefined) {
-    const summary = screen.getByText(inventory).closest('[data-message-key]');
-    expect(summary?.nextElementSibling === notice).toBe(true);
-  }
-  if (!preloaded) view.rerender(draw(true));
-  const link = screen.getByRole('link', { name: 'Open review round' });
-  if (sequence === undefined) {
-    expect(link.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  } else {
-    expect(notice.nextElementSibling === link.closest('[data-message-key]')).toBe(true);
-  }
-  expect(link).toHaveAttribute('href', 'https://example.org/review/1');
-  expect(screen.getAllByText(notice.textContent ?? '')).toHaveLength(1);
-});
+        latestTurnId: advanced && activity === 'turn' ? '3' : '1',
+      };
+      return (
+        <AgentAccessRequests agentId={request.agent_id} owner="owner" granted={[]} enabled>
+          <OwnerMessageStream
+            agentId={request.agent_id}
+            viewerId="owner"
+            authorized
+            onApproval={vi.fn()}
+            conversation={conversation}
+          />
+        </AgentAccessRequests>
+      );
+    };
+    const success = { ...request, status: 'succeeded' } satisfies AgentAccessRequest;
+    vi.spyOn(accessRequests, 'decide').mockResolvedValue(success);
+    const view = render(draw(false));
+    await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+    const notice = 'Access ready. Your Agent was notified.';
+    expect(await screen.findByText(notice)).toBeVisible();
+    expect(screen.getAllByText(notice)).toHaveLength(1);
+    view.rerender(draw(true));
+    expect(screen.queryByText(notice)).toBeNull();
+
+    view.unmount();
+    vi.mocked(accessRequests.list).mockClear().mockResolvedValue([success]);
+    render(draw(true));
+    await waitFor(() => expect(accessRequests.list).toHaveBeenCalled());
+    expect(screen.queryByText(notice)).toBeNull();
+  },
+);
 
 it('replaces the success notice only after the matching notification can be shown', async () => {
   const id = `aar_${'a'.repeat(64)}`;
@@ -317,9 +305,12 @@ it('replaces the success notice only after the matching notification can be show
     </AgentAccessRequests>
   );
   const notice = 'Access ready. Your Agent was notified.';
-  const view = render(draw(true));
+  const view = render(draw(false, ['optional-service']));
   await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
   expect(await screen.findByText(notice)).toBeVisible();
+
+  view.rerender(draw(true));
+  expect(screen.queryByText(notice)).toBeNull();
   expect(screen.getByText('Service access update')).toBeVisible();
   expect(screen.queryByText(receipt)).toBeNull();
   expect(screen.queryByText('Access active · Paper Review')).toBeNull();
@@ -341,6 +332,7 @@ it('replaces the success notice only after the matching notification can be show
   expect(disclosure).toHaveAttribute('aria-expanded', 'false');
   expect(screen.queryByRole('button', { name: 'Copy content' })).toBeNull();
   expect(screen.queryByText('Access active · Paper Review')).toBeNull();
+  expect(screen.queryByText(notice)).toBeNull();
 });
 
 it('keeps an open tool group mounted and focused during an access recheck', async () => {

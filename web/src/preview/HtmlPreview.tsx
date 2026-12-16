@@ -195,6 +195,7 @@ export function HtmlPreview({
   const expand = useRef<HTMLButtonElement>(null);
   const exit = useRef<HTMLButtonElement>(null);
   const expandLabel = expanded ? 'Exit expanded view' : 'Expand preview';
+  const expandUnavailable = !expanded && source === undefined;
   const collapse = () => setExpanded(false);
   const withinByteLimit =
     source !== undefined &&
@@ -218,8 +219,9 @@ export function HtmlPreview({
           icon={expanded ? <IconCloseOutline16 /> : <IconFullscreenOutline16 />}
           aria-label={expandLabel}
           title={expandLabel}
-          disabled={!expanded && source === undefined}
-          onClick={expanded ? collapse : () => setExpanded(true)}
+          aria-disabled={expandUnavailable || undefined}
+          tabIndex={expandUnavailable ? -1 : undefined}
+          onClick={expandUnavailable ? undefined : () => setExpanded(!expanded)}
         />
         <Button
           icon={<IconDownloadOutline16 />}
