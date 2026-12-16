@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 // back would leave this entry module's top-level await unsettled, and Node
 // would end the probe before its handler ran.
 import { assertInstallReceipt, assertReadiness, bootstrapPath, bootstrapRequest, negotiatedStatus,
-  requestHttp, responseJson } from './runtime-bootstrap-probe.mjs';
+  requestHttp, responseJson, startRuntime, stopRuntime } from './runtime-bootstrap-probe.mjs';
 import { githubProxyProbe } from './runtime-github-probe.mjs';
 import { assertPublicHomeSeed, homeSnapshot, sha256 } from './runtime-home-probe.mjs';
 
@@ -234,8 +234,14 @@ export async function qualifySlotControls(issue, provenance, plan, opened, crede
   const { launch } = plan;
   const slot = resources.agent_id;
   const control = async (t, request, receipt) => {
-    assert.deepEqual(await issue('/runtime/control', { t, d: { authority_fence, provenance, request } }),
-      { t, d: { authority_fence, receipt: { rt_op_id: request.rt_op_id, ...receipt } } });
+    const response = await issue('/runtime/control', { t, d: { authority_fence, provenance, request } });
+    if (t === 'prepare_agent_resources_v4') {
+      const stream = response.d.receipt.output_stream_id;
+      assert.match(stream, /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/);
+      assert.notEqual(stream, '00000000-0000-0000-0000-000000000000');
+      receipt = { ...receipt, output_stream_id: stream };
+    }
+    assert.deepEqual(response, { t, d: { authority_fence, receipt: { rt_op_id: request.rt_op_id, ...receipt } } });
   };
   await control('prepare_agent_resources_v4', {
     rt_op_id: operation.prepare, credential, resources: plan.resources, conversation_id, launch,
@@ -248,22 +254,25 @@ export async function qualifySlotControls(issue, provenance, plan, opened, crede
   complete('slot-restart-retains-conversation');
 }
 
+export const slotConversationShell = [
+  'record="$HOME/sessions/rollout.jsonl"',
+  'while IFS= read -r request; do',
+  '  case "$request" in',
+  `    *session/new*) test ! -e "$record" && mkdir -p "$HOME/sessions" || exit 1`,
+  `      printf '%s\\n' '{"type":"session_meta","payload":{"id":"smoke-conversation"}}' > "$record" || exit 1`,
+  `      result='{"sessionId":"smoke-conversation"}' ;;`,
+  `    *session/load*) session=$(printf '%s\\n' "$request" | jq -er .params.sessionId) || exit 1`,
+  `      retained=$(jq -er '.payload.id' "$record") && test "$session" = "$retained" || exit 1; result='{}' ;;`,
+  `    *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;`,
+  '  esac',
+  '  id=$(printf "%s\n" "$request" | jq -c .id)',
+  `  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\\n' "$id" "$result"`,
+  'done',
+].join('\n');
+
 async function slotProof(base, token, runtime, workspace, credential, complete) {
   const slot = 'ci-batch-agent';
   const worktree = { workspace: workspace.name, name: slot };
-  const shell = [
-    'while IFS= read -r request; do',
-    '  case "$request" in',
-    `    *session/new*) test ! -e .cma-probe-conversation || exit 1`,
-    `      printf '%s\\n' smoke-conversation > .cma-probe-conversation; result='{"sessionId":"smoke-conversation"}' ;;`,
-    `    *session/load*) session=$(printf '%s\\n' "$request" | jq -er .params.sessionId) || exit 1`,
-    `      test "$session" = "$(cat .cma-probe-conversation)" || exit 1; result='{}' ;;`,
-    `    *) result='{"protocolVersion":1,"agentCapabilities":{"loadSession":true}}' ;;`,
-    '  esac',
-    '  id=$(printf "%s\n" "$request" | jq -c .id)',
-    `  printf '{"jsonrpc":"2.0","id":%s,"result":%s}\\n' "$id" "$result"`,
-    'done',
-  ].join('\n');
   const issue = async (path, request) => {
     const response = await requestHttp(base + path, request, token);
     assert.equal(response.status, 200);
@@ -273,7 +282,7 @@ async function slotProof(base, token, runtime, workspace, credential, complete) 
   const open = { authority_fence: 2, provenance: origin, request: {
     rt_op_id: operation.slotOpen, resources: { agent_id: slot, worktree,
       base: workspace.resolved_commit, files: [{ path: 'AGENTS.md', bytes: [...Buffer.from('profile')] }] },
-    launch: { program: '/bin/sh', args: ['-c', shell] },
+    launch: { program: '/bin/sh', args: ['-c', slotConversationShell] },
   } };
   const openPath = '/runtime/agents/open-complete';
   const saved = await issue(openPath, open);
@@ -375,18 +384,8 @@ export async function probe(onStage = () => {}) {
     sandbox_id: process.env.CHRONO_SANDBOX_ID, generation: 1, home_identity: homeIdentity },
     token, ready.boot_id);
   const credential = { value: secret, custody_generation: 1 };
-  // The detached writer remains an adopted supervisor child after installation.
-  const writer = [
-    'import os,time', 'pid=os.fork()', 'if pid: os._exit(0)', 'os.setsid()',
-    'pid=os.fork()', 'if pid: os._exit(0)', 'n=0',
-    'while True:', ' n+=1',
-    ' with open("/home/cma/ci-writer-next", "w") as f: f.write(str(n))',
-    ' os.replace("/home/cma/ci-writer-next", "/home/cma/ci-writer")',
-    ' time.sleep(0.02)',
-  ].join('\n');
   const request = bootstrapRequest(runtime, secret, [
     'test "$(id -u)" = 10001 && test -z "${CHRONO_SANDBOX_ID+x}"',
-    "python3 -c '" + writer + "' </dev/null >/dev/null 2>&1",
   ]);
   request.request.rt_op_id = operation.bootstrap;
   const bootstrap = async () => {
@@ -417,6 +416,15 @@ export async function probe(onStage = () => {}) {
     return { t: 'credential', operation_id: fixture.operation_id, installed: true };
   });
   complete('github-api-proxy');
+  const writer = [
+    'import os,time', 'pid=os.fork()', 'if pid: os._exit(0)', 'os.setsid()',
+    'pid=os.fork()', 'if pid: os._exit(0)', 'n=0',
+    'while True:', ' n+=1',
+    ' with open("/home/cma/ci-writer-next", "w") as f: f.write(str(n))',
+    ' os.replace("/home/cma/ci-writer-next", "/home/cma/ci-writer")',
+    ' time.sleep(0.02)',
+  ].join('\n');
+  execFileSync('/usr/bin/python3', ['-c', writer], { timeout: 5000, stdio: 'ignore' });
   const counter = () => readFileSync('/home/cma/ci-writer', 'utf8');
   await waitForWriterProgress(counter);
   complete('daemon-writer-active');
@@ -468,6 +476,16 @@ export async function probe(onStage = () => {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let stage = 'runtime-ready';
-  try { process.stdout.write(`${JSON.stringify(await probe((value) => { stage = value; }))}\n`); }
-  catch { process.stderr.write(`runtime image probe failed at ${stage}; raw runtime data withheld\n`); process.exitCode = 1; }
+  // The runtime can establish writer finality when its probe is an ancestor.
+  const running = startRuntime(process.env, []);
+  try {
+    const proof = await probe((value) => { stage = value; });
+    await stopRuntime(running, true);
+    process.stdout.write(`${JSON.stringify(proof)}\n`);
+  } catch {
+    process.stderr.write(`runtime image probe failed at ${stage}; raw runtime data withheld\n`);
+    process.exitCode = 1;
+  } finally {
+    await stopRuntime(running);
+  }
 }

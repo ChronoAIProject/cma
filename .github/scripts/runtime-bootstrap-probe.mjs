@@ -140,13 +140,22 @@ export function validateLedgerStatus(value, runtime, previousBoot, expected = {}
     'exact_github_credential_route', 'github_repository_scope'];
   const coreFields = ['sandbox_id', 'generation', 'home_identity', 'boot_id',
     'installation_ready', 'credential_ready', 'restore_pending', 'agent_processes'];
-  fields(status, [...coreFields, ...capabilityFlags.filter(field => Object.hasOwn(status, field))]);
+  const optionalFields = [...capabilityFlags, 'owner_watermark'];
+  fields(status, [...coreFields, ...optionalFields.filter(field => Object.hasOwn(status, field))]);
   for (const field of capabilityFlags) if (Object.hasOwn(status, field)) assert.equal(typeof status[field], 'boolean');
   assert.equal(status.agent_skill_install, true);
   assert.equal(status.agent_model_catalog, true);
   assert.match(status.boot_id, bootId);
   if (runtime.boot_id !== undefined) assert.equal(status.boot_id, runtime.boot_id);
   if (previousBoot !== undefined) assert.notEqual(status.boot_id, previousBoot);
+  if (Object.hasOwn(status, 'owner_watermark')) {
+    // The canary never assigns a Sandbox owner on its isolated Home.
+    assert.deepEqual(status.owner_watermark, {
+      receiver: { sandbox_id: runtime.sandbox_id, generation: runtime.generation,
+        home_identity: runtime.home_identity, boot_id: status.boot_id },
+      record: { state: 'absent' },
+    });
+  }
   assert.equal(status.restore_pending, false);
   assert.equal(typeof status.installation_ready, 'boolean');
   assert.equal(typeof status.credential_ready, 'boolean');
@@ -193,8 +202,8 @@ async function connects(options) {
   });
 }
 
-function startRuntime(environment) {
-  const child = spawn(executable, ['--wait-for-assignment'], { env: environment, stdio: 'ignore' });
+export function startRuntime(environment, args = ['--wait-for-assignment']) {
+  const child = spawn(executable, args, { env: environment, stdio: 'ignore' });
   const running = { child, result: null };
   running.exited = new Promise((resolve) => {
     child.once('error', () => { running.result = { error: true }; resolve(running.result); });
@@ -227,7 +236,7 @@ async function waitForAssignment(running, socket, port) {
   assert.equal(await connects({ host: '127.0.0.1', port }), false, 'waiting runtime exposed a TCP listener');
 }
 
-async function stopRuntime(running, graceful = false) {
+export async function stopRuntime(running, graceful = false) {
   if (!running) return;
   if (!running.result) {
     running.child.kill('SIGTERM');
