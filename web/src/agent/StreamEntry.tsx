@@ -338,6 +338,7 @@ export const StreamEntry = memo(StreamEntryView, (previous, next) => {
   if (next.entry.kind === 'message')
     return (
       previous.footerMode === next.footerMode &&
+      previous.interruption === next.interruption &&
       previous.user === next.user &&
       previous.unknownUserName === next.unknownUserName &&
       previous.feedback === next.feedback &&

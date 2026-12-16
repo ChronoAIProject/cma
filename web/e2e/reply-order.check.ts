@@ -98,13 +98,22 @@ for (const theme of ['light', 'dark'] as const) {
       await fixture.close(page);
     }
   });
+}
 
-  test(`interrupt settles the previous reply before the replacement reply (${theme})`, async ({
+for (const [theme, receivesLateText] of [
+  ['light', true],
+  ['light', false],
+  ['dark', true],
+  ['dark', false],
+] as const) {
+  test(`interrupt settles the previous reply before the replacement reply (${theme}, ${receivesLateText ? 'with' : 'without'} late text)`, async ({
     page,
     baseURL,
   }) => {
     const fixture = new LocalAgentV2();
-    const lateText = ' Here is additional detail.';
+    const lateText = receivesLateText ? ' Here is additional detail.' : '';
+    const partialAnswer = firstAnswer + lateText;
+    const captureSuffix = receivesLateText ? theme : `${theme}-no-late-text`;
     const status = commandStatus(fixture.started);
     const response = {
       ...status,
@@ -144,15 +153,15 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(
         page.getByRole('article', { name: 'local-owner' }).getByText('Sent', { exact: true }),
       ).toBeVisible();
-      fixture.live('text_delta', lateText);
-      await expect(page.getByText(firstAnswer + lateText, { exact: true })).toBeVisible();
+      if (receivesLateText) fixture.live('text_delta', lateText);
+      await expect(page.getByText(partialAnswer, { exact: true })).toBeVisible();
       await expect(page.getByText('Reply incomplete', { exact: true })).toHaveCount(0);
       const oldReply = page.getByRole('article', { name: 'Chrono Agent' }).filter({
         hasText: firstAnswer,
       });
       await expect(oldReply).toHaveAttribute('data-streaming', '');
-      const pending = await replyHandoffGeometry(page, firstAnswer + lateText);
-      await capture(page, `interrupt-pending-${theme}`);
+      const pending = await replyHandoffGeometry(page, partialAnswer);
+      await capture(page, `interrupt-pending-${captureSuffix}`);
       expect(
         await record(page, 'interrupt accepted → old live text', [
           firstInput,
@@ -161,13 +170,13 @@ for (const theme of ['light', 'dark'] as const) {
         ]),
       ).toEqual([firstInput, firstAnswer, nextInput]);
 
-      if (theme === 'dark') {
-        fixture.append({ type: 'message', role: 'assistant', content: firstAnswer + lateText });
+      if (theme === 'dark' && receivesLateText) {
+        fixture.append({ type: 'message', role: 'assistant', content: partialAnswer });
         const priorSnapshots = fixture.snapshots;
         await page.reload();
         await expect.poll(() => fixture.snapshots).toBeGreaterThan(priorSnapshots);
         await expect.poll(() => fixture.streams.size).toBeGreaterThan(0);
-        await expect(page.getByText(firstAnswer + lateText, { exact: true })).toBeVisible();
+        await expect(page.getByText(partialAnswer, { exact: true })).toBeVisible();
         await expect(page.getByText(nextInput, { exact: true })).toHaveCount(1);
         expect(
           await record(page, 'reload while interruption is pending', [
@@ -186,14 +195,14 @@ for (const theme of ['light', 'dark'] as const) {
       );
       fixture.live('text_delta', nextAnswer, turn);
       await expect(page.getByText(nextAnswer, { exact: true })).toBeVisible();
-      await capture(page, `interrupt-confirmed-${theme}`);
+      await capture(page, `interrupt-confirmed-${captureSuffix}`);
       await record(page, 'old cancelled → new start → new live text', [
         firstInput,
         firstAnswer,
         nextInput,
         nextAnswer,
       ]);
-      const confirmed = await replyHandoffGeometry(page, firstAnswer + lateText);
+      const confirmed = await replyHandoffGeometry(page, partialAnswer);
       await test.info().attach('interruption confirmation geometry', {
         body: JSON.stringify({ pending, confirmed }),
         contentType: 'application/json',
@@ -207,7 +216,7 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(oldReply).not.toHaveAttribute('data-streaming', '');
       expect(await rows(page)).toEqual([
         expect.stringContaining(firstInput),
-        expect.stringContaining(firstAnswer + lateText),
+        expect.stringContaining(partialAnswer),
         expect.stringContaining(nextInput),
         expect.stringContaining(nextAnswer),
       ]);
@@ -223,7 +232,7 @@ for (const theme of ['light', 'dark'] as const) {
           nextAnswer,
         ]),
       ).toEqual([firstInput, firstAnswer, nextInput, nextAnswer]);
-      if (theme === 'dark') {
+      if (theme === 'dark' && receivesLateText) {
         await page.reload();
         await expect(page.getByText(nextAnswer, { exact: true })).toBeVisible();
         await expect(mark).toBeVisible();
