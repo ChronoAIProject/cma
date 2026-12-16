@@ -51,7 +51,7 @@ export function retryDeadline(delay?: number): number | undefined {
     : undefined;
 }
 
-function retrySentence(retryAt?: number): string {
+export function retrySentence(retryAt?: number): string {
   return retryAt === undefined
     ? 'Wait a moment, then try again.'
     : `Try again after ${utcTime(new Date(retryAt))}.`;

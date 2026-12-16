@@ -84,7 +84,7 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it.each(['focus', 'online', 'visibilitychange', 'retry'])(
+it.each(['focus', 'online', 'visibilitychange'])(
   'checks the current account after a queued %s without overlapping reads',
   async (event) => {
     const { current, held } = await fixture();
@@ -98,6 +98,30 @@ it.each(['focus', 'online', 'visibilitychange', 'retry'])(
     expect(screen.getByText('owner-b')).toBeInTheDocument();
     await advance(60_000);
     expect(current).toHaveBeenCalledTimes(3);
+  },
+);
+
+it.each([false, true])(
+  'ignores manual retries during an account check with bound runtime %s',
+  async (bound) => {
+    const { current, held, runtime, view } = await fixture(bound);
+    try {
+      await hint('retry');
+      await hint('retry');
+      expect(current).toHaveBeenCalledTimes(2);
+      await act(async () => held.resolve(owner('owner-a')));
+      await advance(0);
+      expect(current).toHaveBeenCalledTimes(2);
+      expect(screen.getByText('owner-a')).toBeInTheDocument();
+
+      current.mockResolvedValue(owner('owner-b'));
+      await hint('retry');
+      expect(current).toHaveBeenCalledTimes(3);
+      expect(screen.getByText('owner-b')).toBeInTheDocument();
+    } finally {
+      view.unmount();
+      runtime?.queryClient.clear();
+    }
   },
 );
 

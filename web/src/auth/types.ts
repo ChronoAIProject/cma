@@ -78,6 +78,7 @@ export type AuthState =
       readonly reason?: 'identity_unavailable' | 'service_unavailable' | 'sign_out_failed';
       readonly canContinueSignOut?: boolean;
       readonly retry?: AuthRetryMetadata;
+      readonly retryAfterMs?: number;
     };
 
 export interface AuthProvider {

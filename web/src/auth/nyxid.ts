@@ -247,18 +247,21 @@ export function createNyxidAuthProvider(): AuthProvider {
       if (!response.ok) {
         const problem = (await response.json().catch(() => undefined)) as
           { code?: unknown } | undefined;
-        const retry = authHttpRetry(response.status, problem, retryAfterMilliseconds(response));
+        const retryAfterMs = retryAfterMilliseconds(response);
+        const retry = authHttpRetry(response.status, problem, retryAfterMs);
         if (response.status === 503 && problem?.code === 'identity_unavailable') {
           return {
             status: 'error',
             reason: 'identity_unavailable',
             retry,
+            retryAfterMs,
             message: 'The identity service is temporarily unavailable. Retrying shortly.',
           };
         }
         return {
           status: 'error',
           retry,
+          retryAfterMs,
           // Auth-store failures include upstream limits and malformed evidence.
           // Do not turn those into automatic browser retries of a NyxID 429.
           reason:
