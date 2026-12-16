@@ -1,9 +1,13 @@
 import { persist, type PersistStorage } from 'zustand/middleware';
 import { createStore } from 'zustand/vanilla';
 
+function tabStorageBackend(): Storage {
+  return window.sessionStorage;
+}
+
 /** Read lazily so callers can handle a browser that denies tab storage access. */
 export function tabStorage(): Storage {
-  const storage = window.sessionStorage;
+  const storage = tabStorageBackend();
   const pending = storage.getItem(cleanupMarker);
   if (pending === 'sign-out' || pending === 'owner-change' || pending === 'refresh-owner-change') {
     cleanupPending = strongestCleanup(pending);
@@ -41,19 +45,20 @@ const taskCreateHoldPrefix = 'cma:task-create-hold:';
 const authKeys = new Set(['cma.auth.silent-attempt', 'cma.auth.confirmed-sign-out', cleanupMarker]);
 
 export function holdTaskCreateRecord(key: string) {
-  if (sessionStorage.getItem(key) !== null) sessionStorage.setItem(taskCreateHoldPrefix + key, '1');
+  const storage = tabStorageBackend();
+  if (storage.getItem(key) !== null) storage.setItem(taskCreateHoldPrefix + key, '1');
 }
 
 export function releaseTaskCreateRecord(key: string) {
   try {
-    sessionStorage.removeItem(taskCreateHoldPrefix + key);
+    tabStorageBackend().removeItem(taskCreateHoldPrefix + key);
   } catch {
     // A failed cleanup does not change the outcome of the create.
   }
 }
 
-export function isHeldTaskCreateRecord(key: string) {
-  return sessionStorage.getItem(taskCreateHoldPrefix + key) === '1';
+export function isHeldTaskCreateRecord(key: string, storage = tabStorageBackend()) {
+  return storage.getItem(taskCreateHoldPrefix + key) === '1';
 }
 
 export function tabRecoveryGeneration() {
@@ -98,7 +103,7 @@ export function removeVerifiedHandoffRecord(storage: Storage, key: string) {
 
 function clearSessionRecords(reason: Cleanup) {
   try {
-    const storage = window.sessionStorage;
+    const storage = tabStorageBackend();
     // Preserve the cleanup requirement across a reload if record removal fails.
     try {
       storage.setItem(cleanupMarker, reason);
@@ -114,7 +119,7 @@ function clearSessionRecords(reason: Cleanup) {
       if (reason !== 'sign-out' && handoff) continue;
       if (
         reason !== 'sign-out' &&
-        (isHeldTaskCreateRecord(key) ||
+        (isHeldTaskCreateRecord(key, storage) ||
           (key.startsWith(taskCreateHoldPrefix) &&
             storage.getItem(key.slice(taskCreateHoldPrefix.length)) !== null))
       )
