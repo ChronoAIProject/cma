@@ -110,7 +110,7 @@ it('keeps one cleanup footer outside the scrolling tree, including UNKNOWN witho
       unknownDeletingSandboxIds={new Set(['sbx_unknown'])}
     />,
   );
-  const summary = screen.getByText('2 deletions need checking');
+  const summary = screen.getByText('1 deleting · 1 to check');
   expect(summary.closest('.manager-navigation__list')).toBeNull();
   await user.click(summary);
   expect(screen.getByText('Deletion not confirmed')).toBeVisible();
@@ -118,7 +118,7 @@ it('keeps one cleanup footer outside the scrolling tree, including UNKNOWN witho
     within(screen.getByRole('list', { name: 'Sandbox deletion progress' })).getByText('Deleting'),
   ).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Environments' }));
-  expect(screen.getAllByText('2 deletions need checking')).toHaveLength(1);
+  expect(screen.getAllByText('1 deleting · 1 to check')).toHaveLength(1);
   expect(screen.getByRole('button', { name: 'View status for Environment' })).toBeVisible();
   expect(screen.queryByText('sbx_unknown')).not.toBeInTheDocument();
 });
@@ -208,7 +208,9 @@ it('exposes the current retirement deadline in the persistent deletion footer', 
   view.rerender(draw(delayed, 'Status unavailable'));
   expect(screen.queryByText('Cleanup taking longer')).not.toBeInTheDocument();
   expect(
-    within(screen.getByRole('list', { name: 'Sandbox deletion progress' })).getByText('Deleting'),
+    within(screen.getByRole('list', { name: 'Sandbox deletion progress' })).getByText(
+      'Deletion requested',
+    ),
   ).toBeVisible();
   view.rerender(draw({ ...delayed, status: 'retired' }));
   expect(screen.queryByRole('button', { name: 'View status for Atlas' })).not.toBeInTheDocument();
