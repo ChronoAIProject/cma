@@ -348,7 +348,7 @@ it('leaves focus alone while loading, then focuses the composer for a usable Age
       onNavigate={vi.fn()}
     />,
   );
-  const heading = screen.getByRole('heading', { name: 'Opening task', exact: true });
+  const heading = screen.getByRole('heading', { name: /^Opening task$/ });
   expect(heading.closest('section')).toHaveAttribute('aria-busy', 'true');
   expect(heading).not.toHaveFocus();
 

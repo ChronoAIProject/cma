@@ -276,9 +276,7 @@ export function registerSharedAgentAccessCases() {
       clock.mockReturnValue(Date.now() + 60_000);
       await userEvent.setup().click(await screen.findByRole('button', { name: 'Refresh access' }));
       expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
-      expect(
-        await screen.findByRole('heading', { name: 'Opening task', exact: true }),
-      ).toBeInTheDocument();
+      expect(await screen.findByRole('heading', { name: /^Opening task$/ })).toBeInTheDocument();
     } finally {
       clock.mockRestore();
     }
