@@ -1,23 +1,16 @@
 use super::*;
 
 #[tokio::test]
-async fn native_whatsapp_control_discovery_requires_its_own_gate_and_exact_owner() {
+async fn native_whatsapp_control_discovery_is_independent_of_relay_and_requires_exact_owner() {
     for named in [false, true] {
         let (mut app, graph) = fixture_for(named).await;
-        for (native, relay, consumers, expected) in [
-            (false, false, false, false),
-            (false, true, true, false),
-            (true, false, false, !named),
-            (true, false, true, true),
-            (false, false, true, false),
-        ] {
-            app.state.native_whatsapp_interactions_enabled = native;
+        for (relay, consumers) in [(false, false), (true, false), (false, true), (true, true)] {
             app.state.whatsapp_interactions_enabled = relay;
             app.state.consumer_interactions_enabled = consumers;
             let response = context(&app).await;
             assert_eq!(
                 response.capabilities.buttons,
-                if expected {
+                if !named || consumers {
                     "native_interactive"
                 } else {
                     "numbered_text"
@@ -33,12 +26,7 @@ async fn native_whatsapp_control_discovery_requires_its_own_gate_and_exact_owner
 async fn native_whatsapp_media_control_discovery_requires_all_private_owner_gates() {
     for named in [false, true] {
         let (mut app, graph) = fixture_for(named).await;
-        for (native, consumers, expected) in [
-            (true, true, true),
-            (false, true, false),
-            (true, false, !named),
-        ] {
-            app.state.native_whatsapp_interactions_enabled = native;
+        for consumers in [false, true] {
             app.state.consumer_interactions_enabled = consumers;
             app.state.native_discord_media_controls_enabled = true;
             app.state.whatsapp_interactions_enabled = true;
@@ -47,7 +35,7 @@ async fn native_whatsapp_media_control_discovery_requires_all_private_owner_gate
                 .capabilities
                 .native_media
                 .and_then(|native| native.controls);
-            assert_eq!(actual.is_some(), expected);
+            assert_eq!(actual.is_some(), !named || consumers);
             if let Some(actual) = actual {
                 assert_eq!(
                     serde_json::to_value(actual).unwrap(),

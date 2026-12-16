@@ -29,12 +29,7 @@ pub(crate) fn config() -> Config {
         channel_cache: Default::default(),
         managed_telegram_setup_enabled: false,
         profile_revisions_enabled: false,
-        native_whatsapp_forms_enabled: false,
-        native_whatsapp_media_enabled: false,
         native_discord_voice_enabled: false,
-        native_whatsapp_structured_replies_enabled: false,
-        native_whatsapp_interactions_enabled: false,
-        native_whatsapp_reactions_enabled: false,
         native_telegram_member_joins_enabled: false,
         relay_telegram_member_joins_enabled: false,
         native_discord: Default::default(),
@@ -214,8 +209,7 @@ async fn compose_preserves_retained_form_suppression_on_unavailable_probe_and_is
             .unwrap();
         assert_eq!(h.graph.calls.load(Ordering::SeqCst), 1);
 
-        let mut cfg = config();
-        cfg.native_whatsapp_forms_enabled = false;
+        let cfg = config();
         let providers = Arc::new(
             ProviderClient::new(
                 cfg.providers.clone(),
@@ -233,7 +227,7 @@ async fn compose_preserves_retained_form_suppression_on_unavailable_probe_and_is
             cfg.channel_cache.clone(),
         );
         state.whatsapp_flows_readiness = readiness;
-        state.native_whatsapp_forms_enabled = false;
+        assert!(!state.whatsapp_forms_available());
         let interactions = Arc::new(InteractionStore::new(
             h.server.records.clone(),
             cfg.management.master_keys.clone(),

@@ -53,7 +53,6 @@ pub struct ManagementState {
     /// Providers whose existing-Agent original-media continuation path is ready.
     pub custom_existing_agent_media_providers: BTreeSet<String>,
     pub profile_revisions_enabled: bool,
-    pub native_whatsapp_forms_enabled: bool,
     pub(crate) whatsapp_flows_readiness: crate::records::WhatsappFlowsReadiness,
     pub native_whatsapp_admission_enabled: bool,
     pub whatsapp: Option<Arc<crate::whatsapp::Client>>,
@@ -123,9 +122,7 @@ impl ManagementState {
         self.whatsapp_flows_readiness == crate::records::WhatsappFlowsReadiness::Ready
     }
     pub(crate) fn whatsapp_forms_available(&self) -> bool {
-        self.native_whatsapp_forms_enabled
-            && self.whatsapp_flows_ready()
-            && self.native_whatsapp_admission_enabled
+        self.whatsapp_flows_ready() && self.native_whatsapp_admission_enabled
     }
     pub(crate) fn write_flags(&self) -> super::write_gate::WriteFlags {
         super::write_gate::WriteFlags {
@@ -224,7 +221,6 @@ impl ManagementState {
             profile_revisions_enabled: false,
             native_lark_admission_enabled: false,
             native_lark: None,
-            native_whatsapp_forms_enabled: false,
             whatsapp_flows_readiness: crate::records::WhatsappFlowsReadiness::Unprovisioned,
             native_whatsapp_admission_enabled: false,
             whatsapp: None,

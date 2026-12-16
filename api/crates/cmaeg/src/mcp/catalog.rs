@@ -44,10 +44,7 @@ fn selected(state: &ToolsState) -> Vec<SelectedTool> {
     let mut selected = tools::selected(state.media.is_some());
     selected.extend(super::form_preparation::selected(state));
     let effects = state.native_media_edits.is_some()
-        || state
-            .whatsapp_reactions
-            .as_ref()
-            .is_some_and(|client| client.issuance_enabled)
+        || state.whatsapp_reactions.is_some()
         || state.native_lark_effects.as_ref().is_some_and(|c| {
             c.confirmed_issuance_enabled
                 || c.received_issuance_enabled

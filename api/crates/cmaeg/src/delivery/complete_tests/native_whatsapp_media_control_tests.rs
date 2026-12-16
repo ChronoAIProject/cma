@@ -31,7 +31,7 @@ async fn native_whatsapp_media_controls_bind_one_header_and_replay_original_call
             .filter(|mime| !mime.starts_with("audio/") && *mime != "image/webp")
         {
             let f = Fixture::new(named).await;
-            let (mut sender, graph) = sender(&f, 0, true);
+            let (sender, graph) = sender(&f, 0);
             let message = media_message(mime);
             let gate = RecordingGate::new(true);
             let receipt = send_media(&sender, &f.channel, &f.event, &message, &gate).await;
@@ -93,10 +93,6 @@ async fn native_whatsapp_media_controls_bind_one_header_and_replay_original_call
                 assert_eq!(header[kind].get("filename").is_some(), kind == "document");
                 assert!(!body.to_string().contains("private-"));
             }
-            sender.relay = sender.relay.with_native_whatsapp_interactions(false);
-            let refused = send_media(&sender, &f.channel, &f.event, &message, &gate).await;
-            assert!(matches!(refused.delivery, DeliveryOutcome::Unsupported));
-            assert_eq!(graph.calls.load(Ordering::SeqCst), 2);
             let loc = locator(&graph);
             let activity = f.activity(&loc, "wamid.click");
             let route = crate::interactions::whatsapp_authority::route(
@@ -131,12 +127,11 @@ async fn native_whatsapp_media_controls_bind_one_header_and_replay_original_call
 
 #[tokio::test]
 async fn native_whatsapp_media_controls_refuse_unsupported_mixtures_and_gates_before_effects() {
-    for defect in 2..16 {
+    for defect in 3..16 {
         let f = Fixture::new(true).await;
-        let (mut sender, graph) = sender(&f, 0, true);
+        let (mut sender, graph) = sender(&f, 0);
         let mut message = media_message("image/png");
         match defect {
-            2 => sender.relay = sender.relay.with_native_whatsapp_interactions(false),
             3 => sender.relay = sender.relay.with_consumer_interactions(false),
             4 => message.blocks = controls(true).blocks,
             5 => message.native_attachments.push(message.native_attachments[0].clone()),
@@ -173,7 +168,7 @@ async fn native_whatsapp_media_controls_refuse_unsupported_mixtures_and_gates_be
 async fn native_whatsapp_media_controls_uncertain_upload_send_and_binding_never_resend() {
     for mode in [1, 2, 3, 6, 7, 8, 9] {
         let f = Fixture::new(false).await;
-        let (sender, graph) = sender(&f, mode, true);
+        let (sender, graph) = sender(&f, mode);
         let receipt = send_media(
             &sender,
             &f.channel,
@@ -224,7 +219,7 @@ async fn native_whatsapp_media_controls_uncertain_upload_send_and_binding_never_
 #[tokio::test]
 async fn native_whatsapp_media_controls_recheck_authority_between_upload_and_send() {
     let f = Fixture::new(false).await;
-    let (sender, graph) = sender(&f, 0, true);
+    let (sender, graph) = sender(&f, 0);
     let gate = RevokeAfterUpload(AtomicUsize::new(0));
     let receipt = send_media(
         &sender,

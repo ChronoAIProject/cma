@@ -28,10 +28,8 @@ pub struct IngressState {
     pub(crate) routing_notice_relay: Option<Arc<crate::delivery::relay_client::RelayClient>>,
     pub whatsapp_receipts: Option<Arc<crate::whatsapp::receipts::Store>>,
     pub receipt_observer: Option<Arc<dyn super::receipts::PlatformReceiptObserver>>,
-    /// Shared media admission; native WhatsApp additionally requires its issuance gate.
+    /// Admission of new media events; retained events can still replay.
     pub media_enabled: bool,
-    /// Reader-first native WhatsApp locator issuance; retained reads remain available.
-    pub native_whatsapp_media_enabled: bool,
     pub telegram_effects_issuance_enabled: bool,
     pub native_telegram_member_joins_enabled: bool,
     pub relay_telegram_member_joins_enabled: bool,
@@ -50,10 +48,6 @@ impl IngressState {
     }
     pub fn with_native_lark_intake(mut self, enabled: bool) -> Self {
         self.native_lark_intake_enabled = enabled;
-        self
-    }
-    pub fn with_whatsapp_media(mut self, enabled: bool) -> Self {
-        self.native_whatsapp_media_enabled = enabled;
         self
     }
     pub(crate) fn with_profile_revisions(mut self, enabled: bool) -> Self {
@@ -154,7 +148,6 @@ impl IngressState {
             whatsapp_receipts: None,
             receipt_observer: None,
             media_enabled: false,
-            native_whatsapp_media_enabled: false,
             telegram_effects_issuance_enabled: false,
             native_telegram_member_joins_enabled: false,
             relay_telegram_member_joins_enabled: false,

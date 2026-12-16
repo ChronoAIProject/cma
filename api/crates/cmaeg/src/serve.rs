@@ -193,9 +193,8 @@ pub(crate) async fn serve(
             )),
         )
         .with_native_lark_config(native_lark_controls, native_lark_thread_start)
-        .with_native_presentation_config(&config)
+        .with_native_discord_voice(config.native_discord_voice_enabled)
         .with_discord_voice_decoder(media.as_ref().and_then(|service| service.voice_decoder()))
-        .with_native_whatsapp_config(&config)
         .with_complete_replies(complete_replies)
         .with_commonmark_platforms(commonmark_relay)
         .with_native_media(native_media)
@@ -258,6 +257,7 @@ pub(crate) async fn serve(
     .with_native_intake_config(&config)
     .with_routed(Some(routed.ingress.clone()))
     .with_activity_observer(observers.activity.clone());
+    effect(&registry::WHATSAPP_STRUCTURED_REPLIES, true);
     let tools_state = tools::ToolsState {
         native_typing: Some(native_typing),
         native_lark_conversation_history: source_settings::lark_history()?,
@@ -296,7 +296,6 @@ pub(crate) async fn serve(
         native_discord_media_card_replacements_enabled: true,
         native_discord_media_card_sets_enabled: true,
         whatsapp_interactions_enabled: whatsapp_interactions,
-        native_whatsapp_interactions_enabled: config.native_whatsapp_interactions_enabled,
         consumer_interactions_enabled: consumer_interactions,
         native_media_enabled: native_media,
         native_lark_sticker_replies_enabled: true,
@@ -308,13 +307,8 @@ pub(crate) async fn serve(
         native_lark_multi_image_controls_enabled: true,
         native_lark_media_card_replacements_enabled: true,
         native_discord_voice_enabled: config.native_discord_voice_enabled,
-        native_whatsapp_structured_replies_enabled: effect(
-            &registry::WHATSAPP_STRUCTURED_REPLIES,
-            config.native_whatsapp_structured_replies_enabled,
-        ),
         whatsapp_reactions: Some(Arc::new(tools::WhatsappReactionsClient::new(
             crate::whatsapp::Client::production()?,
-            config.native_whatsapp_reactions_enabled,
         ))),
         relay_text_edits_enabled: relay_text_edits,
         native_discord_edits_enabled: true,

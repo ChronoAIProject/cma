@@ -59,7 +59,6 @@ pub(super) async fn configure(
         crate::native_lark::Client::production()?
     ));
     state.whatsapp_flows_readiness = state.records.whatsapp_flows_readiness().await;
-    state.native_whatsapp_forms_enabled = config.native_whatsapp_forms_enabled;
     state.native_whatsapp_admission_enabled = true;
     state.native_discord_writes_enabled = true;
     state.native_telegram_member_joins_enabled = config.native_telegram_member_joins_enabled;
@@ -88,14 +87,6 @@ pub(super) async fn configure(
 }
 
 impl crate::delivery::relay_client::RelayClient {
-    /// Compose native media presentations while preserving each independent issuance gate.
-    pub(super) fn with_native_presentation_config(self, config: &Config) -> Self {
-        self.with_native_discord_voice(config.native_discord_voice_enabled)
-            .with_native_whatsapp_structured_replies(
-                config.native_whatsapp_structured_replies_enabled,
-            )
-    }
-
     pub(super) fn with_native_lark_config(self, controls: bool, thread_start: bool) -> Self {
         self.with_native_lark_sticker_replies(true)
             .with_native_lark_effects(true)
@@ -104,10 +95,6 @@ impl crate::delivery::relay_client::RelayClient {
             .with_native_lark_multi_image_controls(true)
             .with_native_lark_media_card_replacements(true)
             .with_native_lark_thread_start_readiness(thread_start)
-    }
-
-    pub(super) fn with_native_whatsapp_config(self, config: &Config) -> Self {
-        self.with_native_whatsapp_interactions(config.native_whatsapp_interactions_enabled)
     }
 }
 
@@ -142,6 +129,5 @@ impl crate::ingress::IngressState {
             .with_native_lark_intake(true)
             .with_native_lark_media(true)
             .with_native_lark_stickers(true)
-            .with_whatsapp_media(config.native_whatsapp_media_enabled)
     }
 }
