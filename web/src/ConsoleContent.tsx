@@ -132,7 +132,7 @@ export function ConsoleContent({
   const { panel, setPanel, computerObservation, ...panels } = useConsoleComputer(
     { client, subject: user.id, agentId: selectedAgent, authEpoch },
     surfaceRef,
-    panelDetail?.desktop === true,
+    { desktop: panelDetail?.desktop === true, accessConfirmed: !accessUncertain },
   );
   const historyIncomplete = ready?.historyLoading || Boolean(ready?.historyUnavailable);
   useConsoleDraftAccess(user.id, access, agent.state, draft.recoveryBlocked);
@@ -168,7 +168,7 @@ export function ConsoleContent({
   const canOpenTriggers = !user.visitor && user.capabilities.includes('publish_triggers');
   const [commandsOpen, setCommandsOpen] = useState(false);
   const newAgent = useCallback(() => onCreate?.({ kind: 'new_agent' }), [onCreate]);
-  const showAgentPanel = !accessUncertain && !agent.retained && Boolean(personalAgentId ?? shared);
+  const hasAgentPanel = !agent.retained && Boolean(personalAgentId ?? (!accessUncertain && shared));
   useConsoleTitle(route, (personalAgentId ?? shared) !== undefined);
   const taskPreparation = useTaskPreparationHandoff(
     { client, viewerId: user.id, authEpoch, agentId: selectedAgent },
@@ -335,14 +335,14 @@ export function ConsoleContent({
         mainContent={{ id: 'agent-manager-main', path: selectedAgent && routePath(route) }}
         taskLayout
         workspaceDetails
-        detailsOpen={showAgentPanel && panel !== undefined}
+        detailsOpen={hasAgentPanel && panel !== undefined}
         detailsExpanded={panels.computerExpanded}
         compactDetailsOverlay
         onDetailsClose={panels.dismissDetails}
         details={
-          route.kind === 'agent' && showAgentPanel ? (
+          route.kind === 'agent' && hasAgentPanel ? (
             <AgentSidePanel
-              key={route.agentId}
+              key={`${route.agentId}:${authEpoch}`}
               agentId={route.agentId}
               viewerId={user.id}
               shared={shared !== undefined}
