@@ -15,9 +15,12 @@
 }
 
 .insetPanel {
+  --textarea-panel-inset: var(--space-2);
+
+  display: block;
   width: 100%;
   box-sizing: border-box;
-  padding-block-start: var(--space-2);
+  padding-block-start: var(--textarea-panel-inset);
   border: 1px solid var(--textarea-panel-border, var(--dsw-alias-border-l2));
   border-radius: var(--textarea-panel-radius, var(--radius));
   background: var(--textarea-panel-background, var(--dsw-alias-bg-layer-1));
@@ -25,7 +28,7 @@
 
 .insetPanel > .endInset {
   display: block;
-  min-height: calc(var(--textarea-panel-min-height) - var(--space-2) - 2px);
+  min-height: calc(var(--textarea-panel-min-height) - var(--textarea-panel-inset) - 2px);
   padding-block-start: 0;
   border: 0;
   border-radius: 0 0 var(--textarea-panel-radius, var(--radius))
@@ -38,7 +41,7 @@
 }
 
 .insetPanel:has(> .endInset:focus-visible) {
-  box-shadow: var(--focus-ring);
+  box-shadow: var(--textarea-panel-focus-ring, var(--focus-ring));
 }
 
 .resizable {

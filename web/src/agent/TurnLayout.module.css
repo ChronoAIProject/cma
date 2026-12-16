@@ -13,6 +13,8 @@
 }
 
 [data-active-conversation] > .inputStack {
+  margin-block-start: calc(-1 * var(--space-1));
+  padding-block-start: var(--space-1);
   overflow-y: auto;
   scroll-padding-block: 4px;
 }
@@ -93,11 +95,6 @@
 }
 
 @media (height > 440px) {
-  [data-active-conversation] > .inputStack {
-    margin-block-start: calc(-1 * var(--space-1));
-    padding-block-start: var(--space-1);
-  }
-
   .composer .composerDraft {
     padding-block-end: var(--space-3);
     scroll-padding-block-end: var(--space-3);

@@ -166,6 +166,23 @@ for (const theme of ['light', 'dark'] as const) {
         await expect(field).toHaveValue('');
         await checkLayout(compact ? 44 : 72, false);
         expect(await field.evaluate((node) => node.scrollTop)).toBe(0);
+        if (compact) {
+          await field.press('Shift+Tab');
+          await page.keyboard.press('Tab');
+          await expect(field).toBeFocused();
+          expect(await field.evaluate((node) => node.matches(':focus-visible'))).toBe(true);
+          const clearance = await field.evaluate((node) => {
+            const panel = node.parentElement!;
+            let scrollport = panel.parentElement;
+            while (scrollport && getComputedStyle(scrollport).overflowY !== 'auto') {
+              scrollport = scrollport.parentElement;
+            }
+            if (!scrollport) throw new Error('Composer scrollport is missing');
+            return panel.getBoundingClientRect().top - scrollport.getBoundingClientRect().top;
+          });
+          expect(clearance).toBeGreaterThanOrEqual(4);
+          await page.screenshot({ path: info.outputPath(`${label}-keyboard-focus.png`) });
+        }
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
         );
