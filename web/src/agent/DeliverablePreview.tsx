@@ -132,9 +132,9 @@ export function DeliverablePreview({
         ? 'Live file'
         : 'Published artifact';
   const downloadInterrupted =
-    format !== 'markdown' &&
     !loadFailed &&
-    (downloadFailure?.status === 'error' || downloadFailure?.status === 'unavailable');
+    (downloadFailure?.status === 'error' || downloadFailure?.status === 'unavailable') &&
+    (format !== 'markdown' || (readValue?.tooLarge && downloadFailure.kind === 'retryable'));
   const downloadValue = downloadInterrupted ? readValue : value;
   const downloadDisabled =
     !downloadValue || !['ready', 'unchecked', 'version_changed'].includes(downloadValue.status);

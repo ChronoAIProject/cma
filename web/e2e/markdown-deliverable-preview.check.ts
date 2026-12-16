@@ -175,6 +175,42 @@ for (const { width, height } of [
   }
 }
 
+test('retries the download of a Markdown file one byte above the preview limit', async ({
+  page,
+  baseURL,
+}) => {
+  const filename = 'large-report.md';
+  const bytes = Buffer.alloc(1_048_577, 'a');
+  const { control } = await previewBoundary(page, baseURL!, [[filename, bytes]]);
+  await page.goto('/agents/agt_contract');
+  await page.getByText('Verified deliveries.', { exact: true }).scrollIntoViewIfNeeded();
+  await page.getByRole('button', { name: `Preview ${filename}`, exact: true }).click();
+  const preview = page.getByRole('complementary', { name: 'Deliverable preview' });
+  const download = preview.getByRole('button', { name: `Download ${filename}`, exact: true });
+  const previewLimit = preview.getByText(
+    'Preview exceeds the 1 MiB limit. Download to view this file.',
+  );
+  await expect(previewLimit).toBeVisible();
+  expect(control.requests.filter((path) => path.endsWith('/download'))).toHaveLength(0);
+  await page.route(
+    deliveryPath,
+    (route) => route.fulfill({ status: 503, json: { code: 'deliverable_unavailable' } }),
+    { times: 1 },
+  );
+
+  await download.click();
+  await expect(preview.getByText('Download unavailable. Try downloading again.')).toBeVisible();
+  await expect(download).toBeEnabled();
+  await expect(download).toBeFocused();
+  const downloaded = page.waitForEvent('download');
+  await download.press('Enter');
+  const file = await downloaded;
+  expect(file.suggestedFilename()).toBe(filename);
+  expect(await readFile((await file.path())!)).toEqual(bytes);
+  await expect(previewLimit).toBeVisible();
+  expect(control.requests.filter((path) => path.endsWith('/download'))).toHaveLength(1);
+});
+
 for (const outcome of [
   { code: 'resource_forbidden', status: 403 },
   { code: 'deliverable_changed', status: 409 },
@@ -195,7 +231,10 @@ for (const outcome of [
     await expect(retry).toBeEnabled();
     await page.route(deliveryPath, (route) =>
       outcome.status === 200
-        ? route.fulfill({ contentType: 'application/octet-stream', body: 'invalid' })
+        ? route.fulfill({
+            contentType: 'application/octet-stream',
+            body: Buffer.alloc(markdown.length, 'x'),
+          })
         : route.fulfill({
             status: outcome.status,
             json: { code: outcome.code, detail: 'The selected delivery is unavailable.' },
