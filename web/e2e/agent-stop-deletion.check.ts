@@ -298,7 +298,7 @@ for (const { combined, uncertain, sharedDesktop } of [
         });
       return route.fulfill({ status: 202, body: '' });
     });
-    if (sharedDesktop) await page.clock.install();
+    await page.clock.install();
     await page.goto(`/agents/${boundary.agent.id}`);
     const more = page.getByRole('button', { name: 'More Agent actions', exact: true });
     await more.click();
@@ -350,6 +350,7 @@ for (const { combined, uncertain, sharedDesktop } of [
       ...boundary.workspace,
       agents: [{ ...boundary.workspace.agents[0]!, status: 'stopped' }, sibling],
     };
+    await page.clock.fastForward(5_000);
     if (!combined) {
       await page
         .getByRole('dialog', { name: 'Agent stopped', exact: true })
@@ -389,9 +390,7 @@ for (const { combined, uncertain, sharedDesktop } of [
     expect(deletes).toHaveLength(combined && uncertain ? 2 : 1);
     expect(deletes[0]).not.toBe(stops[0]!.key);
     const detailFirst = !combined && !uncertain;
-    if (detailFirst && !sharedDesktop) await page.clock.install();
-    // Reload from Agent Manager so the Agent page's detail refresh cannot settle the receipt
-    // before the reopened status dialog observes cleanup.
+    // Start from Agent Manager so the reopened receipt sees cleanup before the detail page.
     await page.goto('/agent-manager');
     await page.reload();
     await page
@@ -444,7 +443,7 @@ for (const { combined, uncertain, sharedDesktop } of [
       });
       await expect(agentDeletion).toHaveCount(0);
       await page.clock.resume();
-    }
+    } else await page.clock.fastForward(5_000);
     await expect(deleted).toBeVisible();
     if (sharedDesktop)
       await page.screenshot({ path: info.outputPath('shared-desktop-deletion-confirmed.png') });
