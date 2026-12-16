@@ -97,6 +97,31 @@ it('keeps live state when an older transcript arrives and replaces it only with 
   expect(merged.responseBinding?.commandId).toBe('cmd_1');
 });
 
+it.each([2, 3])('carries observed tools only at the same confirmed cursor (%i)', (sequence) => {
+  const hydration = new ConversationHydration();
+  const opened = hydration.applyV2(
+    hydration.merge(empty(), 'agt_1', false),
+    durable(1, { type: 'turn_started', turn_sequence: 1 }, binding),
+    'agt_1',
+    true,
+  );
+  const current = hydration.applyV2(
+    opened,
+    durable(2, {
+      type: 'tool_started',
+      call_id: 'tool',
+      title: 'Check fixture',
+      status: 'running',
+    }),
+    'agt_1',
+    true,
+  );
+  expect(current.toolCalls).toHaveLength(1);
+  const head = { ...opened, cursor: sequence, agentCursor: cursor(sequence) };
+  const merged = hydration.merge(head, 'agt_1', false, current);
+  expect(merged.toolCalls).toEqual(sequence === 2 ? current.toolCalls : []);
+});
+
 it('refuses a changed conversation incarnation and clears buffered output on reset', () => {
   const hydration = new ConversationHydration();
   hydration.merge(empty(), 'agt_1', false);

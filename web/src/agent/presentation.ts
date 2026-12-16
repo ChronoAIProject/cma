@@ -3,12 +3,16 @@ import { UNTITLED_TASK } from '../vocabulary/taskTitle';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import { useEffect, useMemo, useState } from 'react';
 import type { AgentDetail, AgentStatus, AgentSummary } from '../api/types';
-import { observedActivity } from './activityStatus';
+import { projectActivity } from './activityStatus';
 import { currentAgentStatus } from './status';
 import { mergeRuntimeMetadata } from './runtimeMetadata';
 import type { AgentV2Session } from './transport/client';
 
-export function usePresentedAgent(state: AgentResourceState, summary?: AgentSummary) {
+export function usePresentedAgent(
+  state: AgentResourceState,
+  summary?: AgentSummary,
+  liveAvailable = true,
+) {
   return useMemo(
     () =>
       presentAgent(
@@ -17,8 +21,9 @@ export function usePresentedAgent(state: AgentResourceState, summary?: AgentSumm
           ? currentAgentStatus(state.detail, state.conversation, summary)
           : undefined,
         summary,
+        liveAvailable,
       ),
-    [state, summary],
+    [state, summary, liveAvailable],
   );
 }
 
@@ -135,15 +140,17 @@ export function presentAgent(
   state: AgentResourceState,
   status?: AgentStatus,
   summary?: AgentSummary,
+  liveAvailable = true,
 ): AgentResourceState {
   if (state.status !== 'ready') return state;
-  const activityStatus = observedActivity(state, summary);
+  const { status: activityStatus, toolCalls } = projectActivity(state, summary, liveAvailable);
   const ownerTitle = state.conversation.ownerTitle ?? state.detail.ownerTitle;
   const title = state.conversation.title ?? state.detail.title;
   const saved = state.detail.runtimeMetadata;
   const runtimeMetadata = mergeRuntimeMetadata(saved, state.conversation.runtimeMetadata);
   if (
     activityStatus === state.activityStatus &&
+    toolCalls === state.conversation.toolCalls &&
     (status === undefined || status === state.detail.status) &&
     runtimeMetadata === saved &&
     ownerTitle === state.detail.ownerTitle &&
@@ -153,6 +160,10 @@ export function presentAgent(
   return {
     ...state,
     activityStatus,
+    conversation:
+      toolCalls === state.conversation.toolCalls
+        ? state.conversation
+        : { ...state.conversation, toolCalls },
     detail: {
       ...state.detail,
       status: status ?? state.detail.status,

@@ -58,6 +58,7 @@ export default defineConfig({
     'agent-partial-reply.check.ts',
     'agent-short-viewport.check.ts',
     'agent-recovery-consistency.check.ts',
+    'agent-live-activity.check.ts',
     'agent-navigation-focus.check.ts',
     'agent-tree-keyboard.check.ts',
     'navigation-tree.check.ts',

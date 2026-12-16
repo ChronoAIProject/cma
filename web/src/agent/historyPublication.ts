@@ -1,4 +1,11 @@
-import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type Dispatch,
+  type RefObject,
+  type SetStateAction,
+} from 'react';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import {
   loadAgent,
@@ -57,6 +64,7 @@ export function useOpenAgent({
   setStreamError,
   stateRef,
   suspended,
+  streamError,
   metadataVersion,
   hydration,
   liveCursorRef,
@@ -74,6 +82,7 @@ export function useOpenAgent({
   readonly setStreamError: Dispatch<SetStateAction<string | undefined>>;
   readonly stateRef: RefObject<AgentResourceState>;
   readonly suspended: boolean;
+  readonly streamError?: string;
   readonly metadataVersion: RefObject<number>;
   readonly hydration: RefObject<ConversationHydration>;
   readonly liveCursorRef: RefObject<number>;
@@ -85,11 +94,25 @@ export function useOpenAgent({
   const owner = subject ?? viewerId ?? null;
   const visit = JSON.stringify([owner, epoch, agentId, revision, lineage]);
   const loaded = useRef<{ client: CmaWebClient; visit: string }>(undefined);
+  const opening = useRef<typeof loaded.current>(undefined);
+  useLayoutEffect(() => {
+    if (!suspended && streamError === undefined) return;
+    const current = stateRef.current;
+    if (
+      current.status === 'ready' &&
+      current.detail.id === agentId &&
+      current.v2 !== undefined &&
+      (current.historyLoading || current.historyUnavailable)
+    )
+      setState({ ...current, activityRecheck: { through: current.conversation.cursor } });
+  }, [agentId, setState, stateRef, streamError, suspended]);
+
   useEffect(() => {
     if (suspended || !enabled) return;
     setPending(undefined);
     if (agentId === undefined) {
       loaded.current = undefined;
+      opening.current = undefined;
       setState({ status: 'idle' });
       return;
     }
@@ -104,7 +127,15 @@ export function useOpenAgent({
     const repairing = retained.status === 'ready' && retained.historyUnavailable === true;
     const reopening =
       retained.status === 'ready' && !retained.historyLoading && !retained.historyUnavailable;
-    if (!repairing) hydration.current.reset(reopening ? retained.conversation : undefined);
+    const resuming =
+      opening.current?.client === client &&
+      opening.current.visit === visit &&
+      retained.status === 'ready' &&
+      retained.v2 !== undefined &&
+      retained.historyLoading === true;
+    opening.current = { client, visit };
+    if (!repairing && !resuming)
+      hydration.current.reset(reopening ? retained.conversation : undefined);
     if (reopening) liveCursorRef.current = retained.conversation.cursor;
     setActionError(undefined);
     setStreamError(undefined);
@@ -180,10 +211,17 @@ export function useOpenAgent({
         switch (value.kind) {
           case 'history': {
             const { ready, preserveEmpty } = value;
-            if (!ready.historyLoading && !ready.historyUnavailable)
-              loaded.current = { client, visit };
+            const complete = !ready.historyLoading && !ready.historyUnavailable;
+            if (complete) loaded.current = { client, visit };
             setState((current) => {
               const snapshot = ready.conversation;
+              const previous =
+                current.status === 'ready' &&
+                current.detail.id === ready.detail.id &&
+                ready.v2 !== undefined &&
+                current.v2?.owner === ready.v2.owner
+                  ? current
+                  : undefined;
               const conversation =
                 preserveEmpty &&
                 current.status === 'ready' &&
@@ -194,13 +232,24 @@ export function useOpenAgent({
                   : hydration.current.merge(
                       snapshot,
                       agentId,
-                      !ready.historyLoading && !ready.historyUnavailable,
+                      complete,
+                      resuming ? previous?.conversation : undefined,
                     );
               liveCursorRef.current = conversation.cursor;
+              const recheck = complete ? undefined : previous?.activityRecheck;
+              const transcriptThrough = Math.max(
+                recheck?.transcriptThrough ?? 0,
+                snapshot.agentCursor === undefined ? snapshot.cursor : 0,
+              );
               return {
                 status: 'ready',
                 ...(preserveMetadata ? retainCurrentMetadata(ready, current) : ready),
                 conversation,
+                ...(recheck === undefined
+                  ? {}
+                  : {
+                      activityRecheck: { ...recheck, transcriptThrough },
+                    }),
               };
             });
             break;

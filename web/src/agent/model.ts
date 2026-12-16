@@ -40,6 +40,7 @@ export interface ToolCall {
   readonly exitCode?: number;
   readonly order?: number;
   readonly sequence?: number;
+  readonly statusSequence?: number;
   readonly id: string;
   readonly runId?: string;
   readonly title: string;

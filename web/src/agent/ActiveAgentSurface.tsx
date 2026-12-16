@@ -139,7 +139,7 @@ export function ActiveAgentSurface(
     verified !== undefined,
     canUseConnection ? editing.inputAvailability : undefined,
   );
-  const { controlReady } = foreground;
+  const { controlReady, observed } = foreground;
   if (state.status === 'idle' || state.status === 'loading') return <AgentOpening />;
   if (state.status === 'error')
     return (
@@ -168,8 +168,8 @@ export function ActiveAgentSurface(
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
   const currentHistory = !accessUncertain && !historyIncomplete;
   const showHistory = currentHistory || foreground.checking;
+  const liveActivity = !accessUncertain && controlReady && state.activityStatus !== 'loading';
   const suggestions = canUseConnection && !historyIncomplete ? editing.source : undefined;
-
   const submitMessage = messageSubmission({
     controller,
     beforeSend,
@@ -194,7 +194,6 @@ export function ActiveAgentSurface(
     connectionError,
     connections.error,
   );
-  const observed = foreground.observed;
   const { reviewEnvironment, currentSandbox, headerMenu } = ownerAgentEnvironment(
     detail,
     viewerId,
@@ -205,11 +204,12 @@ export function ActiveAgentSurface(
     onNavigate,
   );
   const preparation = agentPreparation(detail, state.sandboxEvents);
+  const turnRecovery = recoveryNotice && !(liveActivity && issue === historyIssue);
   const turnAvailability = ownerTurnAvailability(
     currentSandbox ?? detail.sandbox,
     status,
-    preparation !== undefined || (recoveryNotice && issue !== undefined && !controller.stopRetry),
-    recoveryNotice || (accessUncertain && !foreground.checking) || currentSandbox === undefined,
+    preparation !== undefined || (turnRecovery && issue !== undefined && !controller.stopRetry),
+    turnRecovery || (accessUncertain && !foreground.checking) || currentSandbox === undefined,
   );
   const stopRetry = readOnly ? undefined : controller.stopRetry;
   const stopDisplay = readOnly ? undefined : (stopRetry ?? controller.stopPresentation);
