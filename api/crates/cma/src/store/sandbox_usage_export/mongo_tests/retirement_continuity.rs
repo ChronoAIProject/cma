@@ -62,16 +62,27 @@ async fn operator_retirement_preserves_the_usage_watermark() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_closes_partial_minute_before_late_publication() {
-    disk_retirement(25, 500, "normal-end-with-disk-partial-minute").await;
+    assert_retirement_usage(25, 25, 500, "normal-end-with-disk-partial-minute").await;
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn retirement_closes_compute_before_disk() {
-    disk_retirement(40, 575, "normal-end-with-disk-after-compute").await;
+    assert_retirement_usage(25, 40, 575, "normal-end-with-disk-after-compute").await;
 }
 
-async fn disk_retirement(disk_seconds: u64, milli_credits: u64, case: &str) {
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retirement_projects_both_limits_after_acceptance() {
+    assert_retirement_usage(30, 40, 650, "normal-end-with-two-limits-after-acceptance").await;
+}
+
+async fn assert_retirement_usage(
+    compute_seconds: u64,
+    disk_seconds: u64,
+    milli_credits: u64,
+    case: &str,
+) {
     const STOP: &str = "2026-09-05T00:00:25Z";
     let mut fixture = allocated_fixture().await;
     let mut capture_config = config();
@@ -193,19 +204,26 @@ async fn disk_retirement(disk_seconds: u64, milli_credits: u64, case: &str) {
     else {
         panic!("expected the original Home debt to be claimable");
     };
-    if disk_seconds > 25 {
+    if compute_seconds > 25 || disk_seconds > 25 {
+        let observed_ms = |seconds: u64| stop_ms + i64::try_from((seconds - 25) * 1000).unwrap();
         assert!(outbox
             .retain_retirement_usage_observation(
                 &claim,
                 &original,
-                stop_ms + i64::try_from((disk_seconds - 25) * 1000).unwrap() + 999,
+                observed_ms(disk_seconds) + 999,
                 false,
                 true,
             )
             .await
             .unwrap());
         assert!(outbox
-            .retain_retirement_usage_observation(&claim, &original, stop_ms, true, true,)
+            .retain_retirement_usage_observation(
+                &claim,
+                &original,
+                observed_ms(compute_seconds),
+                true,
+                compute_seconds <= disk_seconds,
+            )
             .await
             .unwrap());
     }
@@ -244,31 +262,32 @@ async fn disk_retirement(disk_seconds: u64, milli_credits: u64, case: &str) {
     ));
 
     let usage = fixture.store.usage(&parent.id).await.unwrap().unwrap();
-    assert_eq!(usage.totals.uptime_seconds, 25);
-    assert_eq!(usage.totals.cpu_millis_seconds, 25_000);
-    assert_eq!(usage.totals.memory_mib_seconds, 12_500);
+    assert_eq!(usage.totals.uptime_seconds, compute_seconds);
+    assert_eq!(usage.totals.cpu_millis_seconds, compute_seconds * 1_000);
+    assert_eq!(usage.totals.memory_mib_seconds, compute_seconds * 500);
     assert_eq!(usage.totals.disk_gib_seconds, disk_seconds);
     assert_eq!(usage.allocation, Default::default());
     assert!(usage.complete_lifecycle);
-    assert!(matches!(
-        fixture
-            .store
-            .publish_retirement(&target, stop_ms + 75_000, Duration::ZERO)
-            .await
-            .unwrap(),
-        RetirementPublication::Retired { .. }
-    ));
-    assert_eq!(
-        fixture.store.usage(&parent.id).await.unwrap(),
-        Some(usage.clone())
-    );
     let capture = fixture.capture();
     for revision in 1..=usage.revision {
-        assert!(capture
-            .project_one(&source_id(&parent, revision), now())
-            .await
-            .unwrap());
+        let id = source_id(&parent, revision);
+        assert!(
+            capture.project_one(&id, now()).await.unwrap(),
+            "capture revision {revision} must project"
+        );
     }
+    assert_eq!(
+        fixture
+            .db
+            .collection::<Document>(CAPTURES)
+            .count_documents(doc! {
+                "sandbox_id": parent.id.as_str(),
+                "projection_hold": { "$exists": true },
+            })
+            .await
+            .unwrap(),
+        0
+    );
     let frozen = events(&fixture, parent.id.as_str()).await;
     let wire = allocated_events(&fixture, &parent).await;
     let facts: Vec<_> = wire[1..]
@@ -287,12 +306,31 @@ async fn disk_retirement(disk_seconds: u64, milli_credits: u64, case: &str) {
             })
             .sum::<u64>()
     };
-    assert_eq!(total("sandbox_cpu_millis_seconds"), 25_000);
-    assert_eq!(total("sandbox_memory_mib_seconds"), 12_500);
+    assert_eq!(total("sandbox_cpu_millis_seconds"), compute_seconds * 1_000);
+    assert_eq!(total("sandbox_memory_mib_seconds"), compute_seconds * 500);
     assert_eq!(total("sandbox_disk_gib_seconds"), disk_seconds);
     let credits = (total("sandbox_cpu_millis_seconds") + total("sandbox_memory_mib_seconds")) / 100
         + total("sandbox_disk_gib_seconds") * 5;
     assert_eq!(credits, milli_credits);
+    assert!(matches!(
+        fixture
+            .store
+            .publish_retirement(&target, stop_ms + 75_000, Duration::ZERO)
+            .await
+            .unwrap(),
+        RetirementPublication::Retired { .. }
+    ));
+    assert_eq!(
+        fixture.store.usage(&parent.id).await.unwrap(),
+        Some(usage.clone())
+    );
+    for revision in 1..=usage.revision {
+        assert!(!capture
+            .project_one(&source_id(&parent, revision), now())
+            .await
+            .unwrap());
+    }
+    assert_eq!(allocated_events(&fixture, &parent).await, wire);
     let statements = continuity::allocated_statements(&capture, &frozen[0].stream_id).await;
     assert_eq!(statements.len(), 1);
     assert_eq!(
