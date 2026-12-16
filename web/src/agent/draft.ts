@@ -113,14 +113,16 @@ export function useAgentDraft(
               cache: new Map(),
             };
           const cache = new Map(previous.cache);
-          if (cache.get(acceptedAgent)?.value.revision === revision) cache.delete(acceptedAgent);
+          if (revision === undefined || cache.get(acceptedAgent)?.value.revision === revision)
+            cache.delete(acceptedAgent);
+          const cleared =
+            acceptedAgent === scope.agentId &&
+            (revision === undefined || previous.entry.value.revision === revision);
           return {
             ...previous,
+            scope: cleared && revision === undefined ? { ...scope } : scope,
             cache,
-            entry:
-              acceptedAgent === scope.agentId && previous.entry.value.revision === revision
-                ? { value: emptyDraft, error }
-                : previous.entry,
+            entry: cleared ? { value: emptyDraft, error } : previous.entry,
           };
         });
       }),

@@ -1,16 +1,9 @@
 import { storeAttachments } from '../agent/draftAttachments';
-import { agentDraftKey, agentDraftPrefix, parseAgentDraft } from '../agent/draftStorage';
+import { agentDraftPrefix, parseAgentDraft } from '../agent/draftStorage';
 import { parseLegacyTaskDraft, parseTaskDraftRecord } from '../create/taskDraftStorage';
 import { preparationDraftPrefix } from './preparationDraftIdentity';
 import { parsePreparationDraft } from './preparationDraftStorage';
 import { newChannelDraftKey, parseNewChannelDraft } from '../services/channelForm/newChannelDraft';
-
-import { tabStorage } from './persisted';
-
-/** Even an unreadable record identifies a previous personal draft on access loss. */
-export function hasLegacyAgentDraft(owner: string, agentId: string): boolean {
-  return tabStorage().getItem(agentDraftKey(owner, agentId)) !== null;
-}
 
 const taskPrefix = 'cma:task-draft:';
 const taskV3Prefix = 'cma:task-draft:v3:';
@@ -101,6 +94,7 @@ export function readLegacyDrafts(owner: string, storage: Storage): Record<string
       invalidEntry = true;
     }
     if (!scope) continue;
+    if (prefix === agentDraftPrefix && scope[3] === 'queued') continue;
     const raw = storage.getItem(key);
     if (raw === null) continue;
     try {

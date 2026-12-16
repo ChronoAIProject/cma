@@ -29,7 +29,7 @@ export interface QueuedInputsControl {
   readonly confirmedEdits?: ReadonlyMap<string, ConfirmedQueuedEdit>;
   readonly managedCommandIds: ReadonlySet<string>;
   readonly error?: string;
-  readonly edit: (item: QueuedInputRow, input: string) => Promise<void>;
+  readonly edit: (item: QueuedInputRow, input: string) => Promise<boolean | void>;
   readonly remove: (item: QueuedInputRow) => Promise<void>;
   readonly recover: (item: QueuedInputRow) => Promise<void>;
   readonly unappliedEdits?: readonly { key: string; text: string }[];
@@ -386,6 +386,7 @@ export function useQueuedInputs(
       tracker.finishMutation(item, result, retryingRemoval);
       publish();
       confirmed = result !== undefined && kind !== 'recover';
+      return result?.row !== undefined;
     } catch (error) {
       if (!request.signal.aborted) tracker.finishMutation(item, undefined, retryingRemoval);
       if (!request.signal.aborted && !onIdentityChange(error))
@@ -455,8 +456,12 @@ export function useQueuedInputs(
     },
     error: enabled ? (storageError ?? current?.error) : undefined,
     edit: (item, input) => mutate(item, 'edit', input),
-    remove: (item) => mutate(item, 'remove'),
-    recover: (item) => mutate(item, 'recover'),
+    remove: async (item) => {
+      await mutate(item, 'remove');
+    },
+    recover: async (item) => {
+      await mutate(item, 'recover');
+    },
     refresh: refreshStatus,
   };
 }

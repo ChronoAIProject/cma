@@ -68,7 +68,7 @@ it.each([
   ['refresh', false],
   ['reopen', false],
 ] as const)(
-  'clears the owner namespace when the same personal Agent becomes shared on %s (saved draft=%s)',
+  'clears only the affected draft when a personal Agent becomes shared on %s (saved draft=%s)',
   async (transition, savedDraft) => {
     vi.useFakeTimers();
     const test = fixture();
@@ -98,8 +98,8 @@ it.each([
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByRole('heading', { name: 'Legitimate shared Agent' })).toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
-    for (const id of ['agt_1', 'agt_2'])
-      expect(sessionStorage.getItem(agentDraftKey('owner', id))).toBeNull();
+    expect(sessionStorage.getItem(agentDraftKey('owner', 'agt_1'))).toBeNull();
+    expect(readAgentDraft('owner', 'agt_2').content).toBe('Another retained owner draft');
     test.readAccessible.mockRestore();
     test.clearShare();
     view.unmount();

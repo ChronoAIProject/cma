@@ -177,7 +177,7 @@ it('keeps a failed edit and respects IME confirmation, modifier Enter, and empty
   fireEvent.keyDown(input, { key: 'Enter', ctrlKey: true });
   expect(await screen.findByRole('alert')).toHaveTextContent('Dispatch won the race');
   expect(input).toHaveValue('Edited request');
-  expect(save).toHaveBeenCalledExactlyOnceWith('Edited request');
+  expect(save).toHaveBeenCalledExactlyOnceWith('Edited request', expect.any(Function));
   fireEvent.change(input, { target: { value: '  ' } });
   expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
 });

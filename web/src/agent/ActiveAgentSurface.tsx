@@ -378,6 +378,7 @@ export function ActiveAgentSurface(
             controlReady={controlReady}
             verified={verified !== undefined}
             draftJournal={draftJournal}
+            draftOwner={viewerId}
             draftIdentityCurrent={connection.ownerIdentityCurrent}
             draftBlocked={draft?.recoveryBlocked}
             onRestore={editing.restore}
