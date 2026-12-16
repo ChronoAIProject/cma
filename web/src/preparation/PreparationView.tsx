@@ -180,13 +180,9 @@ export function PreparationView({
           ) : null}
         </div>
       </div>
-      <div className={styles.footer}>
+      <div className={framed ? styles.footer : styles.inlineFooter}>
         {draft ? (
-          <PreparationDraft
-            draft={draft}
-            stopped={model.stage === 'failed'}
-            boxRef={composerRef}
-          />
+          <PreparationDraft draft={draft} stopped={model.stage === 'failed'} boxRef={composerRef} />
         ) : framed ? (
           <div
             inert

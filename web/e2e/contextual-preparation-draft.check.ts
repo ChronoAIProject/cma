@@ -2,14 +2,14 @@ import { expect, test } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { taskAdmission } from './resource-lifecycle.fixture';
 
-for (const width of [390, 1440]) {
+for (const width of [320, 390, 640, 1440]) {
   for (const theme of ['light', 'dark'] as const) {
     for (const target of ['Sandbox', 'Workspace']) {
       test(`Preparation in a ${target} keeps Send on the right at ${width}px in ${theme}`, async ({
         page,
         baseURL,
       }, info) => {
-        await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+        await page.setViewportSize({ width, height: width < 640 ? 844 : 900 });
         await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
         await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), theme);
         const fixture = new LocalStartup();
@@ -57,7 +57,25 @@ for (const width of [390, 1440]) {
         expect(button!.x + button!.width).toBeLessThan(card!.x + card!.width);
         expect(button!.y).toBeLessThan(notice!.y + notice!.height);
         expect(button!.y + button!.height).toBeGreaterThan(notice!.y);
-        await page.screenshot({ path: info.outputPath('context.png') });
+        const inset = await draft.evaluate((element) => {
+          const button = element.querySelector('button');
+          if (!button) throw new Error('Missing preparation Send button');
+          const style = getComputedStyle(element);
+          const distance =
+            element.getBoundingClientRect().bottom -
+            Number.parseFloat(style.borderBottomWidth) -
+            button.getBoundingClientRect().bottom;
+          return { distance, expected: Number.parseFloat(style.getPropertyValue('--space-2')) };
+        });
+        expect(inset.distance).toBe(inset.expected);
+        await info.attach('send-inset', {
+          body: JSON.stringify({ width, theme, target, ...inset }),
+          contentType: 'application/json',
+        });
+        await info.attach('context', {
+          body: await page.screenshot(),
+          contentType: 'image/png',
+        });
       });
     }
   }
