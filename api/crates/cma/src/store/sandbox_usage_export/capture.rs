@@ -6,7 +6,7 @@ use super::{
 };
 use layer2_core::{
     sandbox::SandboxStatus,
-    sandbox_usage::{SandboxUsage, UsageEvent},
+    sandbox_usage::{SandboxUsage, UsageEvent, UsageEventKind},
 };
 use mongodb::ClientSession;
 
@@ -55,10 +55,7 @@ impl CaptureStore {
             source_gap: !fresh
                 && (stream.last_revision.checked_add(1) != Some(event.revision)
                     || stream.last_ended_at != event.started_at
-                    || matches!(
-                        event.kind,
-                        layer2_core::sandbox_usage::UsageEventKind::Baseline
-                    )),
+                    || event.kind == UsageEventKind::Baseline),
             tracking_started_at: state.tracking_started_at,
             complete_lifecycle: state.complete_lifecycle,
             resource: stream.resource.clone(),
@@ -87,7 +84,22 @@ impl CaptureStore {
             .map_err(Driver)?;
         stream.last_revision = event.revision;
         stream.last_ended_at = event.ended_at;
-        stream.resource = records::ResourceSnapshot::from_sandbox(sandbox);
+        if sandbox.status == SandboxStatus::Retired
+            && event.kind == UsageEventKind::ResourcesChanged
+        {
+            // A split retirement uses the final Sandbox for every interval.
+            // Carry forward the recorded binding for each allocation still open.
+            if !event.next_allocation.running {
+                stream.resource.runtime_id = None;
+                stream.resource.runtime_generation = None;
+            }
+            if event.next_allocation.disk_gib == 0 {
+                stream.resource.home_id = None;
+                stream.resource.home_generation = None;
+            }
+        } else {
+            stream.resource = records::ResourceSnapshot::from_sandbox(sandbox);
+        }
         let document = stream.document().map_err(Domain)?;
         if fresh {
             self.collection(STREAMS)
