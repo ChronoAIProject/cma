@@ -9,7 +9,7 @@ import { StreamEntry, type ReplyFooterMode } from './StreamEntry';
 import { createStreamTimeline, messageStreamKey, optimisticStreamKey } from './streamTimeline';
 import { OptimisticMessageRow } from './OptimisticMessageRow';
 import { LiveCommandRow, ToolCallDialog, ToolCallGroup } from './ToolCallRows';
-import type { ConversationMessage, ToolCall } from './model';
+import type { ToolCall } from './model';
 import { toolOutcome } from './toolStatus';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { AgentViewPosition } from './viewPosition';
@@ -20,11 +20,8 @@ import { ActiveThinking } from './ActiveThinking';
 import { isIncompleteReplyNotice } from './liveRecovery';
 import timeline from './TurnLayout.module.css';
 import styles from './AgentSurfaceStates.module.css';
-import { MessageFooter } from './MessageFooter';
 import type { MessageFeedbackControls } from './useMessageFeedback';
-import { Button, PressButton } from '../ui/Button';
-import { Disclosure, DisclosurePanel } from '../ui/Disclosure';
-import { IconChevronRightOutline14 } from '../ui/icons';
+import { Button } from '../ui/Button';
 import { MessageMediaContext, type MessageMediaAccess } from './mediaSources';
 import { AnswerDeliveryContext, type AnswerDeliveryScope } from './answerDeliveries';
 import { ConversationEmpty } from './ConversationEmpty';
@@ -34,12 +31,10 @@ import { currentExternalApproval } from './externalApproval';
 import { TurnRetryAction } from './TurnRetryAction';
 import { turnStatus, type TurnAvailability } from './turnPresentation';
 import type { StopDisplay } from './transport/stopPresentation';
-import { AccessNotifications, DisplayedAccessNotices } from './AgentAccessRequests';
-import {
-  accessNotificationRows,
-  isAccessNotificationMessage,
-  type AccessNotice,
-} from './externalEventMessage';
+import { AccessConversation, AccessNotifications } from './AgentAccessRequests';
+import { AccessOutcome } from './AccessRequestPresentation';
+import { AccessReceipt, AccessSuccessNotice } from './AccessConversationNotice';
+import { accessNotificationRows, isAccessNotificationMessage } from './externalEventMessage';
 
 interface MessageStreamProps {
   readonly retained?: boolean;
@@ -52,7 +47,6 @@ interface MessageStreamProps {
   readonly onApproval: (id: string, decision: ApprovalDecision) => void;
   readonly onReviewRetry?: (input: string) => void;
   readonly children?: ReactNode;
-  readonly afterMessage?: { readonly id: string; readonly content: ReactNode };
   readonly emptyMessage?: string;
   /** The Agent's recorded status, which poses the empty conversation's character. */
   readonly agentStatus?: ResourceStatus;
@@ -84,7 +78,6 @@ export function MessageStream({
   onApproval,
   onReviewRetry,
   children,
-  afterMessage,
   emptyMessage = 'Tell the Agent what you need in your own words, for example “Compare three project management tools for a small team.”',
   agentStatus,
   optimisticMessages,
@@ -174,6 +167,7 @@ export function MessageStream({
       interruptedReplies.set(item.runId, item.id);
   }
   const accessRequests = useContext(AccessNotifications);
+  const access = useContext(AccessConversation);
   const accessRows = useMemo(
     () =>
       accessNotificationRows(
@@ -206,7 +200,7 @@ export function MessageStream({
   const endRef = useConversationScroll(viewPosition, historyLoading);
 
   return (
-    <MessageResources media={mediaAccess} deliverables={deliveryAccess} accessNotices={accessRows}>
+    <MessageResources media={mediaAccess} deliverables={deliveryAccess}>
       <Transcript historyOnly={historyOnly} streamRef={streamRef}>
         {!historyLoading &&
         items.length === 0 &&
@@ -313,9 +307,6 @@ export function MessageStream({
                   feedback={feedback}
                   continued={entry.kind === 'message' && continued.has(entry.item.id)}
                 />
-                {entry.kind === 'message' && entry.item.id === afterMessage?.id
-                  ? afterMessage.content
-                  : null}
               </Fragment>
             ),
           ),
@@ -343,7 +334,20 @@ export function MessageStream({
             </Button>
           </div>
         ) : null}
+        {access?.request?.status === 'denied' ? <AccessOutcome status="denied" /> : null}
         {children}
+        {access?.request && !historyOnly ? (
+          <AccessSuccessNotice
+            key={JSON.stringify([access.scope, access.request.id])}
+            status={access.request.status}
+            observing={access.request.status === 'pending' && !access.submittingApproval}
+            historyLoading={historyLoading}
+            conversation={conversation}
+            receiptDisplayed={[...accessRows.values()].some(
+              ({ requestId }) => requestId === access.request?.id,
+            )}
+          />
+        ) : null}
         <div ref={endRef} />
       </Transcript>
       {detailsTool ? (
@@ -371,56 +375,6 @@ export function MessageStream({
         <AsyncStatus as="span" className="sr-only" kind="complete" message="Turn completed." />
       ) : null}
     </MessageResources>
-  );
-}
-
-function AccessReceipt({
-  message,
-  notice,
-}: {
-  readonly message: ConversationMessage;
-  readonly notice?: AccessNotice;
-}) {
-  if (notice) {
-    return (
-      <AsyncStatus
-        as="p"
-        live="polite"
-        className="message__delivery"
-        style={{ textAlign: 'center', overflowWrap: 'anywhere' }}
-      >
-        Access active · {notice.label}
-      </AsyncStatus>
-    );
-  }
-
-  return (
-    <Disclosure className={timeline.accessReceipt}>
-      {({ isExpanded }) => (
-        <>
-          <PressButton slot="trigger" size="responsive">
-            <span className={timeline.accessReceiptChevron} aria-hidden="true">
-              <IconChevronRightOutline14 size={14} />
-            </span>
-            Service access update
-          </PressButton>
-          <DisclosurePanel>
-            {isExpanded && (
-              <div className={timeline.accessReceiptContent}>
-                <p>{message.content}</p>
-                <MessageFooter
-                  id={message.id}
-                  content={message.content}
-                  committed
-                  userMessage
-                  canVote={false}
-                />
-              </div>
-            )}
-          </DisclosurePanel>
-        </>
-      )}
-    </Disclosure>
   );
 }
 
@@ -454,18 +408,14 @@ function MessageResources({
   children,
   media,
   deliverables,
-  accessNotices,
 }: {
   readonly children: ReactNode;
   readonly media?: MessageMediaAccess;
   readonly deliverables?: AnswerDeliveryScope;
-  readonly accessNotices: ReadonlyMap<string, AccessNotice>;
 }) {
   return (
     <AnswerDeliveryContext.Provider value={deliverables}>
-      <MessageMediaContext.Provider value={media}>
-        <DisplayedAccessNotices value={accessNotices}>{children}</DisplayedAccessNotices>
-      </MessageMediaContext.Provider>
+      <MessageMediaContext.Provider value={media}>{children}</MessageMediaContext.Provider>
     </AnswerDeliveryContext.Provider>
   );
 }

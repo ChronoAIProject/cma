@@ -20,7 +20,7 @@ export function OwnerAgentHeader({
   actionsBusy = false,
   onTitleUpdated,
   ...header
-}: Omit<ComponentProps<typeof AgentHeader>, 'readOnly' | 'onShare' | 'taskFrame'> & {
+}: Omit<ComponentProps<typeof AgentHeader>, 'readOnly' | 'onShare' | 'ownerLayout'> & {
   readonly detail: AgentDetail;
   readonly readOnly: boolean;
   readonly busy?: boolean;
@@ -69,7 +69,7 @@ export function OwnerAgentHeader({
     <>
       <AgentHeader
         {...header}
-        taskFrame={detail.firstMessage?.purpose === 'task'}
+        ownerLayout={detail.firstMessage?.purpose === 'task' ? 'task' : 'agent'}
         parentSandbox={readOnly ? undefined : header.parentSandbox}
         repository={repository}
         branch={repository ? detail.worktree.branch : undefined}
