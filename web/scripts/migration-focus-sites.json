@@ -25,8 +25,8 @@
     "metric": "focus",
     "anchor": "focusTarget ( inputRef . current , { preventScroll : true } )",
     "owner": "caller",
-    "reason": "Editing a suggestion gives focus to the editor input. A restored editable suggestion returns focus to the editor input. A new suggestion selection retains focus on the editor input.",
-    "count": 3
+    "reason": "Editing or restoring a suggestion and undoing a replacement return focus to the editor input.",
+    "count": 2
   },
   {
     "path": "agent/DeliverablePreview.tsx",
