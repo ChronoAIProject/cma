@@ -126,6 +126,13 @@ test('LOCAL a paused Machine reconnects after message-driven resume without reop
     await expect(desktop.getByRole('status')).toContainText('Desktop is idle');
     expect(stream.connections).toHaveLength(1);
     expect(parentReads()).toHaveLength(1);
+    expect(reads.filter((path) => path === '/api/v1/agents/agt_contract')).toHaveLength(1);
+    expect(reads.filter((path) => path === '/api/v1/workspaces/wks_route')).toHaveLength(1);
+    expect(
+      reads.filter((path) =>
+        /agt_contract\/(transcript|usage|events\/(head|snapshot))$/.test(path),
+      ),
+    ).toEqual([]);
     expect(await message.evaluate((node, original) => node === original, composer)).toBe(true);
     await expect(message).toHaveValue('Keep this draft during resume');
     expect(fixture.writes).toEqual([]);
