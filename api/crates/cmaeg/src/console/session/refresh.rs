@@ -30,7 +30,8 @@ impl SessionStore {
         let shared = self.shared.as_ref().ok_or(StoreError::Invalid)?;
         let mut permit = None;
         let id = codec::id(&cell.key);
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(8);
+        let budget = Duration::from_secs(8);
+        let mut deadline = tokio::time::Instant::now() + budget;
         loop {
             if !self.synchronize(cell, auth).await? {
                 return Ok(Refresh::Ended);
@@ -40,12 +41,19 @@ impl SessionStore {
                 return Ok(Refresh::NotDue);
             }
             if permit.is_none() {
-                permit = Some(
-                    shared
-                        .refreshes
-                        .try_acquire()
-                        .map_err(|_| StoreError::Unavailable)?,
-                );
+                let slot = shared
+                    .refreshes
+                    .acquire(Some(digest(&snapshot.data.subject)), deadline)
+                    .await?;
+                let waited = slot.waited;
+                permit = Some(slot);
+                if waited {
+                    // Queue time does not age another caller's in-progress claim.
+                    deadline = tokio::time::Instant::now() + budget;
+                    // Logout, an owner switch or a completed rotation can all
+                    // win while waiting. Read the current row before acting.
+                    continue;
+                }
             }
             if snapshot.data.refreshing {
                 if tokio::time::Instant::now() >= deadline {
