@@ -2,6 +2,12 @@
   inline-size: 12rem;
 }
 
+@media (width < 640px) {
+  span.sandboxStatus[data-sandbox-status='active']:not([data-rechecking]) {
+    display: none;
+  }
+}
+
 .activityStatus {
   /* Keep the Sandbox link anchored when Status unavailable uses Larger text. */
   min-inline-size: 9.875rem;

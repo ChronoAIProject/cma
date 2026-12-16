@@ -367,6 +367,7 @@ export function ActiveAgentSurface(
             )}
             <AgentSandboxStatus
               observation={observed}
+              actionsDisabled={foreground.checking}
               onNavigate={onNavigate}
               onReviewEnvironment={reviewEnvironment}
             />
