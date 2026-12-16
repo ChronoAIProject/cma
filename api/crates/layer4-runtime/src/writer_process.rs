@@ -125,13 +125,16 @@ fn unexpected_live_processes(table: &BTreeMap<i32, ProcessRecord>, supervisor: i
 }
 
 #[cfg(target_os = "linux")]
-pub(crate) async fn verify_slot_namespace_absence(siblings: &[(i32, u64)]) -> Result<(), String> {
+pub(crate) async fn verify_slot_namespace_absence(
+    siblings: &[(i32, u64)],
+    preexisting: &BTreeSet<(i32, u64)>,
+) -> Result<(), String> {
     let supervisor = std::process::id() as i32;
     let relay = crate::writer_control_relay::is_nonwriting_relay;
     let started = Instant::now();
     let mut quiet = false;
     loop {
-        match verify_fallback_absence(&process_table()?, supervisor, siblings, relay) {
+        match verify_absence_since(&process_table()?, supervisor, siblings, preexisting, relay) {
             Ok(()) if quiet => return Ok(()),
             Ok(()) => quiet = true,
             Err(error) if started.elapsed() >= TIMEOUT => return Err(error),
@@ -148,6 +151,19 @@ pub(super) fn verify_fallback_absence(
     table: &BTreeMap<i32, ProcessRecord>,
     supervisor: i32,
     siblings: &[(i32, u64)],
+    is_relay: impl FnMut(i32) -> Result<bool, String>,
+) -> Result<(), String> {
+    verify_absence_since(table, supervisor, siblings, &BTreeSet::new(), is_relay)
+}
+
+/// A process is exempt through `preexisting` only when both its PID and its
+/// kernel start time match, so a process that reuses a PID is still checked.
+#[cfg(any(target_os = "linux", test))]
+fn verify_absence_since(
+    table: &BTreeMap<i32, ProcessRecord>,
+    supervisor: i32,
+    siblings: &[(i32, u64)],
+    preexisting: &BTreeSet<(i32, u64)>,
     mut is_relay: impl FnMut(i32) -> Result<bool, String>,
 ) -> Result<(), String> {
     let mut ancestors = BTreeSet::new();
@@ -168,6 +184,7 @@ pub(super) fn verify_fallback_absence(
         if matches!(record.state, 'Z' | 'X')
             || ancestors.contains(pid)
             || sibling_processes.contains(pid)
+            || preexisting.contains(&(*pid, record.started))
         {
             continue;
         }

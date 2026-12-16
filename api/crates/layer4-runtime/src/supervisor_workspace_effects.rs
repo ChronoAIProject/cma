@@ -120,19 +120,22 @@ impl Supervisor {
     }
 
     async fn workspace_setup_siblings(&self, workspace: &str) -> Vec<(i32, u64)> {
-        self.agents
-            .read()
-            .await
-            .values()
-            .filter_map(|process| {
-                let (name, _) =
-                    crate::worktree::parse_path(&self.config.home, Path::new(&process.launch.cwd))?;
-                if name == workspace {
-                    return None;
-                }
-                process.verified_writer_identity()
-            })
-            .collect()
+        let mut siblings = Vec::new();
+        siblings.extend(self.agents.read().await.values().filter_map(|process| {
+            let (name, _) =
+                crate::worktree::parse_path(&self.config.home, Path::new(&process.launch.cwd))?;
+            if name == workspace {
+                return None;
+            }
+            process.verified_writer_identity()
+        }));
+        #[cfg(target_os = "linux")]
+        siblings.extend(
+            self.desktop_process
+                .as_ref()
+                .and_then(|desktop| desktop.live_process_identity()),
+        );
+        siblings
     }
 
     pub(crate) async fn remove_workspace_effect(

@@ -225,7 +225,7 @@ impl SlotProcess {
             .map_err(|_| finality("slot leader was not reaped before the deadline"))?
             .map_err(finality)?;
         if matches!(&self.custody, SlotCustody::Unconfirmed(None)) {
-            crate::writer_process::verify_slot_namespace_absence(siblings)
+            crate::writer_process::verify_slot_namespace_absence(siblings, &Default::default())
                 .await
                 .map_err(finality)?;
         }
