@@ -102,12 +102,6 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.task-home__heading > a,
-.task-home > a {
-  color: var(--dsw-alias-label-secondary);
-  justify-self: start;
-  font-size: var(--text-note);
-}
 .task-home[data-overview] {
   max-width: 760px;
   padding-block-start: 84px;

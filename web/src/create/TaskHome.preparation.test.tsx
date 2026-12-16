@@ -53,7 +53,6 @@ it('renders one preparation host and keeps the original request separate from a 
   await screen.findByText('Getting its cloud computer ready');
   expect(screen.getAllByRole('heading', { name: 'New agent' })).toHaveLength(1);
   expect(screen.queryByText('Task request')).not.toBeInTheDocument();
-  expect(screen.queryByRole('link', { name: 'Help starting a task' })).not.toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Original request' }).textContent).toBe(request);
   expect(screen.getAllByText('Setup details')).toHaveLength(1);
   expect(document.querySelectorAll('.agent-mascot__artwork')).toHaveLength(1);

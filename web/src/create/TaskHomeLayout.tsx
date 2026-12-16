@@ -6,7 +6,6 @@ import type { AppRoute } from '../routing/routes';
 import type { TaskTemplate } from './taskTemplateModel';
 import type { AssistantReplyPreview } from '../api/replyPreview';
 import { AgentMascot } from '../brand/AgentMascot';
-import { DocsLink } from '../services/DocsLink';
 import { TaskCrew } from './TaskCrew';
 import { selectTaskHomePresentation } from './taskHomePresentation';
 import { HomeRuntimeAttention } from './HomeRuntimeAttention';
@@ -104,7 +103,6 @@ export function TaskHomeLayout({
                 : 'What should your Agent work on? It gets its own cloud computer.'}
             </p>
           ) : null}
-          {personalOverview ? null : <DocsLink view="start-a-task">Help starting a task</DocsLink>}
         </header>
       )}
       {personalOverview ? (
@@ -124,7 +122,6 @@ export function TaskHomeLayout({
           previews={previews}
         />
       ) : null}
-      {personalOverview ? <DocsLink view="start-a-task">Help starting a task</DocsLink> : null}
       {personalOverview && navigation?.status === 'loading' ? null : capabilityFallback}
     </section>
   );
