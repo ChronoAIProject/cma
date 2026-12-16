@@ -290,14 +290,13 @@ for (const width of [390, 1440]) {
       await expect(overlay).toBeHidden();
       expect(await box.boundingBox()).toEqual(bounds);
     }
-    for (const name of ['Context usage', 'Turn token usage']) {
-      await form.getByRole('button', { name, exact: true }).hover();
-      await expect(page.getByRole('tooltip')).toBeVisible();
-      expect(await box.boundingBox()).toEqual(bounds);
-      await page.mouse.move(0, 0);
-      await expect(page.getByRole('tooltip')).toBeHidden();
-      expect(await box.boundingBox()).toEqual(bounds);
-    }
+    await form.getByRole('button', { name: /^Context usage:/ }).hover();
+    const usage = page.getByRole('dialog', { name: 'Composer usage' });
+    await expect(usage).toBeVisible();
+    expect(await box.boundingBox()).toEqual(bounds);
+    await page.mouse.move(0, 0);
+    await expect(usage).toBeHidden();
+    expect(await box.boundingBox()).toEqual(bounds);
     await expect(field).toHaveValue(draft);
     await field.fill('');
     expect(await box.boundingBox()).toEqual(bounds);

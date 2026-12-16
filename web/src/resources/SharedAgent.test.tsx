@@ -121,8 +121,7 @@ it('allows current admin interaction through the public SDK and removes it on do
   const user = userEvent.setup();
   const composer = await screen.findByRole('textbox', { name: 'Message' });
   const form = within(screen.getByRole('form', { name: 'Message Agent' }));
-  expect(form.getByRole('button', { name: 'Context usage' })).toBeVisible();
-  expect(form.getByRole('button', { name: 'Turn token usage' })).toBeVisible();
+  expect(form.getByRole('button', { name: /^Context usage:/ })).toBeVisible();
   expect(form.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
   expect(form.queryByRole('button', { name: 'Permission mode' })).toBeNull();
   await user.type(composer, 'Review as the current admin');

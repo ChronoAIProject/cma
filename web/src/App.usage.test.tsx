@@ -60,15 +60,16 @@ it.each([false, true])(
       ),
     );
     const editor = await screen.findByRole('textbox', { name: 'Message' });
-    const context = await screen.findByRole('button', { name: 'Context usage' });
-    const tokens = screen.getByRole('button', { name: 'Turn token usage' });
-    await waitFor(() => expect(tokens).toHaveAccessibleDescription(/120 input/));
+    const context = await screen.findByRole('button', { name: /^Context usage:/ });
+    await waitFor(() => expect(context).toHaveAccessibleDescription(/120 input/));
     expect(context).toHaveAccessibleDescription(/400 \/ 1,000/);
     expect(screen.getByText('Settings unavailable')).toBeVisible();
     expect(screen.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
     expect(context).not.toHaveAttribute('title');
     act(() => context.focus());
-    expect(await screen.findByRole('tooltip')).toHaveTextContent('400 / 1,000');
+    expect(await screen.findByRole('dialog', { name: 'Composer usage' })).toHaveTextContent(
+      '400 / 1,000',
+    );
     await actor.keyboard('{Escape}');
     expect(context).toHaveFocus();
     fireEvent.change(editor, { target: { value: 'Preserve this unsent draft' } });
@@ -92,7 +93,6 @@ it.each([false, true])(
     ).toHaveTextContent('1 of 25,001 Sandboxes on this page.');
     expect(dialog).not.toHaveTextContent('Total tokens:');
     expect(context).toBeInTheDocument();
-    expect(tokens).toBeInTheDocument();
     expect(metrics.create).toHaveBeenCalledTimes(1);
     expect(adminMetrics.create).not.toHaveBeenCalled();
     if (measured)
@@ -122,9 +122,8 @@ it.each([false, true])(
     await waitFor(() => expect(window.location.pathname).toBe('/agents/agt_1'));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(screen.getByRole('textbox', { name: 'Message' })).toBe(editor);
-    expect(screen.getByRole('button', { name: 'Context usage' })).toBe(context);
-    expect(screen.getByRole('button', { name: 'Turn token usage' })).toBe(tokens);
-    expect(tokens).toHaveAccessibleDescription(/120 input/);
+    expect(screen.getByRole('button', { name: /^Context usage:/ })).toBe(context);
+    expect(context).toHaveAccessibleDescription(/120 input/);
     expect(editor).toHaveValue('Preserve this unsent draft');
     expect(trigger).toHaveFocus();
     await waitFor(() => expect(replay).toHaveBeenCalledTimes(2));
