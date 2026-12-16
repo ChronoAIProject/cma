@@ -72,6 +72,7 @@ for (const mode of [
   test(`LOCAL Agent opening ${mode}`, async ({ page, baseURL, browserName }, info) => {
     const fixture = new LocalAgentV2();
     const measureRenderedReadiness =
+      mode === 'cold' ||
       (browserName === 'firefox' && mode === 'list') ||
       (browserName === 'webkit' && (mode === 'list' || mode === 'hover' || mode === 'retained'));
     let openingCheckFinished = false;
@@ -98,7 +99,11 @@ for (const mode of [
           { owner: fixture.owner, text: savedOpeningDraft },
         );
       }
-      await observeAgentOpening(page, measureRenderedReadiness ? savedOpeningDraft : undefined);
+      await observeAgentOpening(
+        page,
+        measureRenderedReadiness ? savedOpeningDraft : undefined,
+        mode === 'cold',
+      );
       fixture.append({ type: 'message', role: 'assistant', content: 'Previous recorded answer' });
       await fixture.route(page, baseURL!);
       await page.route('**/api/v2/ui/task-experience', (route) =>
