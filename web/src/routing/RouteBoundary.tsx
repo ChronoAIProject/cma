@@ -238,6 +238,7 @@ export function RouteBoundary({
   managesTitle = true,
   observeArrival = true,
   title = routeLabels[route.kind],
+  withdrawnTitle = `${routeLabels[route.kind]} unavailable`,
 }: {
   readonly route: AppRoute;
   readonly children: ReactNode;
@@ -247,6 +248,7 @@ export function RouteBoundary({
   readonly managesTitle?: boolean | 'initial';
   readonly observeArrival?: boolean;
   readonly title?: string;
+  readonly withdrawnTitle?: string;
 }) {
   const navigation = useContext(RouteNavigationContext);
   const ready = useRef<HTMLTemplateElement>(null);
@@ -256,10 +258,10 @@ export function RouteBoundary({
   const active = observeArrival && committed;
   const withdrawn = active && navigation?.withdrawn;
   useLayoutEffect(() => {
-    if (withdrawn) document.title = `${routeLabels[route.kind]} unavailable · CMA`;
+    if (withdrawn) document.title = `${withdrawnTitle} · CMA`;
     else if (active && managesTitle)
       document.title = route.kind === 'home' ? CMA_DOCUMENT_TITLE : `${title} · CMA`;
-  }, [active, managesTitle, route.kind, routeKey, title, withdrawn]);
+  }, [active, managesTitle, route.kind, routeKey, title, withdrawn, withdrawnTitle]);
 
   return (
     <>

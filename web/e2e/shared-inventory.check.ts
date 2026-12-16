@@ -300,18 +300,16 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
   revoked = false;
   await navigation.getByRole('link', { name: 'View all shared tasks' }).click();
   await expect(page).toHaveURL(/\/shared\/agents$/);
-  const inventory = page.locator('.agent-inventory');
+  const inventory = page.getByRole('region', { name: 'Shared tasks', exact: true });
   await expect(inventory.getByRole('link', { name: rows[0].title })).toBeVisible();
   await page.reload();
-  await expect(inventory.getByRole('button', { name: 'Resource scope' })).toHaveText('Shared');
+  await expect(inventory.getByRole('button', { name: 'Scope' })).toHaveText('Shared');
   await inventory.getByRole('button', { name: 'Creation origin' }).click();
   await page.getByRole('option', { name: 'Created by Trigger', exact: true }).click();
   await inventory.getByRole('button', { name: 'Channel activity' }).click();
   await page.getByRole('option', { name: 'Previously linked, now detached', exact: true }).click();
-  await expect(
-    inventory.getByText('No matches on this page. Continue to check the next page.'),
-  ).toBeVisible();
-  await inventory.getByRole('button', { name: 'Next page' }).click();
+  await expect(inventory.getByText('No matching tasks')).toBeVisible();
+  await inventory.getByRole('button', { name: 'Next' }).click();
   await expect(inventory.getByRole('link', { name: rows[1].title })).toHaveAttribute(
     'href',
     '/agents/agt_shared_b',
@@ -367,7 +365,7 @@ test('LOCAL shared aggregate preserves personal work and supports filtered pages
   }
   revoked = true;
   await inventory.getByRole('button', { name: 'Refresh', exact: true }).click();
-  await expect(inventory.getByRole('alert')).toContainText('Shared access removed');
+  await expect(inventory.getByRole('alert')).toContainText('Couldn’t load tasks');
   await expect(inventory.getByRole('link', { name: rows[1].title })).toHaveCount(0);
   expect(boundary.unexpected).toEqual([]);
 });

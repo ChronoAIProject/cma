@@ -48,11 +48,11 @@ for (const width of [390, 1600]) {
       );
       await page.goto('/shared/agents');
       await expect(page.locator('body')).toHaveCSS('color-scheme', theme);
-      const inventory = page.getByRole('region', { name: 'Agents', exact: true });
+      const inventory = page.getByRole('region', { name: 'Shared tasks', exact: true });
       const sidebar = page.locator('.scoped-navigation__tree');
       const openNavigation = page.getByRole('button', { name: 'Show navigation', exact: true });
       const closeNavigation = page.getByRole('button', { name: 'Hide navigation', exact: true });
-      await expect(inventory.getByRole('alert')).toContainText(unavailable);
+      await expect(inventory.getByRole('alert')).toContainText('Couldn’t load tasks');
       if (width === 390) await openNavigation.click();
       await expect(sidebar.getByRole('alert')).toHaveText('Couldn’t load tasks');
       await page.screenshot({ path: info.outputPath('sidebar-error.png'), animations: 'disabled' });
