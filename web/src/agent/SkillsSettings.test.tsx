@@ -314,7 +314,7 @@ it.each([
   );
   await userEvent.click(await screen.findByRole('button', { name: 'Add skill to Task one' }));
   const drawer = within(screen.getByRole('dialog', { name: 'Add skill to Task one' }));
-  await userEvent.click(await drawer.findByRole('button', { name: 'Install TypeScript' }));
+  await userEvent.click(await drawer.findByRole('button', { name: 'Install Skill' }));
   expect(await drawer.findByRole('alert')).toHaveTextContent(message);
   expect(drawer.queryByRole('button', { name: 'Retry installation' })).not.toBeInTheDocument();
   expect(screen.queryByText('Synthetic refusal')).not.toBeInTheDocument();

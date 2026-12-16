@@ -155,21 +155,19 @@ function SkillsSettingsForm({
     onSkillSummary(agentId, summary);
     return () => onSkillSummary(agentId);
   }, [agentId, onSkillSummary, summary]);
-  useEffect(() => {
-    if (!observed) return;
-    setSaved(observed);
-    setInstallation((current) =>
-      observed.items.some(
+  const [previousObservation, setPreviousObservation] = useState<AgentSkillsView>();
+  if (observed !== previousObservation) {
+    setPreviousObservation(observed);
+    if (observed) setSaved(observed);
+    if (
+      intent &&
+      observed?.items.some(
         (item) =>
-          'intent' in current &&
-          item.id === current.intent.id &&
-          item.version === current.intent.version &&
-          item.status !== 'failed',
+          item.id === intent.id && item.version === intent.version && item.status !== 'failed',
       )
-        ? { kind: 'idle' }
-        : current,
-    );
-  }, [observed]);
+    )
+      setInstallation({ kind: 'idle' });
+  }
   const previous = useRef({ active, busy });
   useEffect(() => {
     const changed = previous.current;
