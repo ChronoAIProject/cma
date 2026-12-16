@@ -70,6 +70,8 @@ for (const outcome of [
     const resourceStarted = heldResponse();
     const releaseResource = heldResponse();
     const confirm = page.getByRole('dialog', { name: 'Delete Sandbox', exact: true });
+    const progress = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
+    const progressChecking = progress.getByText('Checking your sign-in...', { exact: true });
     const submit = confirm.getByRole('button', { name: 'Request deletion' });
     const acknowledge = confirm.getByRole('checkbox');
     const checking = confirm.getByText('Checking your sign-in...', { exact: true });
@@ -151,8 +153,9 @@ for (const outcome of [
           await submit.scrollIntoViewIfNeeded();
           await page.screenshot({ path: info.outputPath('checking-sign-in.png') });
         }
-      } else
-        await expect(page.getByText('Checking your sign-in...', { exact: true })).toBeVisible();
+      } else {
+        await expect(progressChecking).toBeVisible();
+      }
       renewTarget = outcome === 'held' || outcome === 'resource refused';
       releaseAccount.release();
       if (renewTarget) {
@@ -172,11 +175,11 @@ for (const outcome of [
         return;
       }
       if (late) {
-        await expect(page.getByText('Checking your sign-in...', { exact: true })).toHaveCount(0);
+        await expect(progressChecking).toHaveCount(0);
         if (outcome === 'late receipt after sign-out') {
-          await expect(page.getByRole('dialog', { name: 'Deleting Sandbox' })).toHaveCount(0);
+          await expect(progress).toHaveCount(0);
         } else {
-          await expect(page.getByRole('button', { name: 'Check request' })).toBeDisabled();
+          await expect(progress.getByRole('button', { name: 'Check request' })).toBeDisabled();
         }
         expect(deletions).toHaveLength(1);
         releaseDelete.release();

@@ -6,6 +6,7 @@ import { Button } from './Button';
 import { Modal } from './Modal';
 import { IconWarningOutline16 } from './icons';
 import './RiskConfirmation.css';
+import styles from './RiskConfirmation.module.css';
 
 /**
  * Confirming something that cannot be undone — the shared style contracts
@@ -49,6 +50,7 @@ interface RiskConfirmationProps {
   readonly failure?: string;
   /** Current command state, announced politely and held in the dialog. */
   readonly status?: string;
+  readonly reserveStatusSpace?: boolean;
 }
 
 export function RiskConfirmation({
@@ -67,6 +69,7 @@ export function RiskConfirmation({
   dismissible = true,
   failure,
   status,
+  reserveStatusSpace = false,
 }: RiskConfirmationProps) {
   const [acknowledged, setAcknowledged] = useState(false);
   const unavailable = busy || confirmDisabled || !acknowledged;
@@ -85,6 +88,16 @@ export function RiskConfirmation({
     setAcknowledged(false);
     onCancel();
   };
+
+  const statusRegion = (
+    <AsyncStatus
+      as="p"
+      live="polite"
+      className={reserveStatusSpace ? `risk__status ${styles.reservedStatus}` : 'risk__status'}
+    >
+      {status}
+    </AsyncStatus>
+  );
 
   return (
     <Modal
@@ -137,13 +150,11 @@ export function RiskConfirmation({
         />
         {acknowledgeLabel}
       </label>
-      <Presence>
-        {status === undefined ? null : (
-          <AsyncStatus as="p" live="polite" className="risk__status">
-            {status}
-          </AsyncStatus>
-        )}
-      </Presence>
+      {reserveStatusSpace ? (
+        statusRegion
+      ) : (
+        <Presence>{status === undefined ? null : statusRegion}</Presence>
+      )}
       <Presence>
         {failure === undefined ? null : (
           <p className="risk__failure" role="alert">

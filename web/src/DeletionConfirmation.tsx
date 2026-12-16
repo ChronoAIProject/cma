@@ -30,6 +30,7 @@ export function DeletionConfirmation({
   return (
     <RiskConfirmation
       open
+      reserveStatusSpace
       preserveConfirmFocus={action.kind === 'delete_agent'}
       title={`Delete ${target}`}
       description={

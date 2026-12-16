@@ -101,6 +101,37 @@ async function paint(page: Page) {
   );
 }
 
+test('LOCAL deletion confirmation stays in place during sign-in renewal', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { commands, confirm } = await openDeletion(page, baseURL!, 'sandbox');
+  const dialog = page.getByRole('dialog', { name: 'Delete Sandbox', exact: true });
+  const keep = dialog.getByRole('button', { name: 'Keep environment', exact: true });
+  const checking = dialog.getByText('Checking your sign-in...', { exact: true });
+  const positions = () =>
+    Promise.all([dialog.boundingBox(), keep.boundingBox(), confirm.boundingBox()]);
+  await expect(dialog.getByText('Preview of known resources;', { exact: false })).toBeVisible();
+  await page.evaluate(() => document.fonts.ready.then(() => undefined));
+  const normal = await positions();
+  const account = await holdAccount(page);
+  try {
+    await foreground(page);
+    await account.started.ready;
+    await expect(checking).toBeVisible();
+    await expect(confirm).toBeDisabled();
+    expect(await positions()).toEqual(normal);
+    account.release.release();
+    await expect(confirm).toBeEnabled();
+    await expect(checking).toHaveCount(0);
+    expect(await positions()).toEqual(normal);
+    expect(commands).toEqual([]);
+  } finally {
+    account.release.release();
+  }
+});
+
 for (const target of ['agent', 'sandbox'] as const) {
   for (const input of ['Space', 'Enter', 'mouse', 'touch'] as const) {
     test(`LOCAL deletion renewal rejects a held ${input} press for ${target}`, async ({
