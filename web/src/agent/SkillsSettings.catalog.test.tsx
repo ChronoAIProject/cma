@@ -359,6 +359,31 @@ it('clears an uncertain install error when installed-state refresh confirms that
   expect(f.install).toHaveBeenCalledTimes(1);
 });
 
+it.each(['success', 'failure'] as const)(
+  'ignores a late install %s after observation confirms it',
+  async (outcome) => {
+    const f = fixture();
+    const request = deferred<AgentSkillsView>();
+    f.install.mockReturnValueOnce(request.promise);
+    const { rerender } = render(f.view());
+    await open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Install TypeScript' }));
+    f.read.mockResolvedValue({
+      ...empty,
+      items: [{ id: 'typescript', version: '1.2', source: 'ornn', status: 'installed' }],
+    });
+    rerender(f.view('agent-one', 'owner-one', true, true));
+    await screen.findByText('1.2 · Installed');
+    await act(async () => {
+      if (outcome === 'success') request.resolve(empty);
+      else request.reject(new Error('Late install failure'));
+    });
+    expect(screen.getByText('1.2 · Installed')).toBeVisible();
+    expect(screen.queryByText('Late install failure')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry installation' })).not.toBeInTheDocument();
+  },
+);
+
 it('retains search and a chosen version across catalog page failure and retry', async () => {
   const f = fixture();
   const versions = { ...skill, versions: ['1.2', '1.1'] };
