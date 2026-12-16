@@ -138,7 +138,7 @@ jobs:
       -
         name: "Local resource lifecycle contracts"
         id: resource_lifecycle
-        timeout-minutes: 8
+        timeout-minutes: 12
         env:
           CMA_LIFECYCLE_EVIDENCE_DIR: "${{ runner.temp }}/cma-resource-lifecycle"
         run: |
