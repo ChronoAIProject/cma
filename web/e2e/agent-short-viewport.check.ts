@@ -1,4 +1,4 @@
-import type { EffectiveAccess } from '@cma/client';
+import type { AgentTranscript, EffectiveAccess } from '@cma/client';
 import { expect, test, type Locator } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 
@@ -124,8 +124,13 @@ test('shows the shared Agent working status once in a compact conversation', asy
   const title = 'Shared project review';
   const started = new Date().toISOString();
   const turn = { type: 'turn_started', turn_sequence: 1 };
-  fixture.boundary.events.push({ seq: 1, appended_at: started, kind: turn });
+  const prompt = 'Inspect the shared project.';
+  fixture.boundary.events.push(
+    { seq: 1, appended_at: started, kind: turn },
+    { seq: 2, appended_at: started, kind: { type: 'owner_message', content: prompt } },
+  );
   fixture.append(turn, null, started);
+  fixture.append({ type: 'message', role: 'user', content: prompt }, null, started);
   try {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
@@ -133,6 +138,24 @@ test('shows the shared Agent working status once in a compact conversation', asy
     await page.route('**/api/v1/sandboxes', (route) => route.fulfill({ json: { items: [] } }));
     await page.route(`**/api/v1/agents/${agent.id}`, (route) =>
       route.fulfill({ json: { ...agent, title, status: 'working', access: 'shared' } }),
+    );
+    await page.route(`**/api/v1/agents/${agent.id}/transcript`, (route) =>
+      route.fulfill({
+        json: {
+          agent_id: agent.id,
+          through_seq: 2,
+          turns: [
+            {
+              turn_sequence: 1,
+              started_at: started,
+              owner_message: prompt,
+              agent_messages: [],
+              messages: [{ sequence: 2, role: 'user', content: prompt, appended_at: started }],
+              outcome: { type: 'active' },
+            },
+          ],
+        } satisfies AgentTranscript,
+      }),
     );
     await page.route(`**/api/v1/resource-access/agent/${agent.id}`, (route) =>
       route.fulfill({
