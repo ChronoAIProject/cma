@@ -147,7 +147,7 @@ export function useHomeAgentEntry({
     onCreate !== undefined,
   );
   const unavailableReason = taskUnavailable
-    ? (access.newAgentInlineGuidance ?? access.newAgentUnavailable)
+    ? (access.newAgentRefusal ?? access.newAgentUnavailable)
     : access.newAgentUnavailable;
   const checkLanding = isHome && access.canCreateInScope;
   const policy = useTaskExperience(client, checkLanding ? user.id : undefined, {
@@ -224,7 +224,7 @@ export function useHomeAgentEntry({
     newAgent: access.canStartNewAgent
       ? {
           checking,
-          inlineGuidance: access.newAgentInlineGuidance,
+          inlineGuidance: access.newAgentRefusal === undefined ? undefined : '',
           unavailableReason:
             checking || ready
               ? access.checkingCreationAccess

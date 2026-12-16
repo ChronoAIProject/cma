@@ -42,7 +42,7 @@ export function agentReadyIssue(
   );
 }
 
-function agentDetailReadMessage(error: unknown): string {
+function agentDetailReadMessage(error: unknown): string | undefined {
   const access = accessIssue(error);
   if (access) return access;
   if (error instanceof ApiError && error.status === 404)
@@ -54,7 +54,6 @@ function agentDetailReadMessage(error: unknown): string {
     (typeof error === 'object' && error !== null && 'name' in error && error.name === 'AbortError')
   )
     return errorMessage(error);
-  return 'CMA could not open this Agent. Try again or return to Agents.';
 }
 
 export function agentReadFailure(
