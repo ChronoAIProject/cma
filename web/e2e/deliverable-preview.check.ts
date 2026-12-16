@@ -287,7 +287,11 @@ for (const committed of [false, true]) {
     await panel.save.click();
     await expect.poll(() => control.saveCount).toBe(1);
     await page.getByRole('link', { name: 'CMA home', exact: true }).click();
-    await expect(page.getByRole('textbox', { name: 'Your task' })).toBeVisible();
+    const leave = page.getByRole('dialog', { name: 'Leave before confirming the save?' });
+    await expect(leave).toBeVisible();
+    await leave.getByRole('button', { name: 'Leave anyway', exact: true }).click();
+    await expect(page).toHaveURL(new URL('/agent-manager', baseURL).href);
+    await expect(leave).toBeHidden();
     const receipt = fileReceipt(page);
     control.releaseSave();
     expect((await receipt).ok()).toBe(true);
