@@ -5,6 +5,7 @@ import { AgentMascot } from '../brand/AgentMascot';
 import { agentVisual } from '../brand/agentVisual';
 import styles from './AgentSurfaceStates.module.css';
 import { sandboxStatusPresentation, type SandboxStatusObservation } from '../sandbox/presentation';
+import { AccessConversation } from './AgentAccessRequests';
 import type { ActivityStatus } from './activityStatus';
 import { Button } from '../ui/Button';
 import { Badge, toneDot } from '../ui/Badge';
@@ -98,8 +99,11 @@ export function AgentHeader({
     acceptance,
     turnId,
   });
-  const tone =
-    visual.action === 'working'
+  const accessProgress = useContext(AccessConversation)?.progress;
+  const label = accessProgress ?? visual.label;
+  const tone = accessProgress
+    ? 'neutral'
+    : visual.action === 'working'
       ? 'active'
       : visual.action === 'question'
         ? 'warning'
@@ -204,16 +208,16 @@ export function AgentHeader({
           ) : null}
         </h1>
       </div>
-      <div className="agent-toolbar__status" title={visual.detail}>
+      <div className="agent-toolbar__status" title={accessProgress ?? visual.detail}>
         <span
           className={`agent-toolbar__pill ${styles.activityStatus} ${timeline.activePhase}`}
           data-tone={tone}
         >
           {toneDot(tone)}
-          {visual.label === taskWords.loading || visual.label === statusLabel('ready') ? (
-            <AsyncStatus as="span" kind="refresh" message={visual.label} />
+          {accessProgress || label === taskWords.loading || label === statusLabel('ready') ? (
+            <AsyncStatus as="span" kind="refresh" message={label} />
           ) : (
-            <span>{visual.label}</span>
+            <span>{label}</span>
           )}
           {now >= startedAt ? (
             <time dateTime={`PT${Math.floor((now - startedAt) / 1000)}S`}>

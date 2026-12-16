@@ -1,9 +1,9 @@
-import type { ComponentProps } from 'react';
+import { useContext, type ComponentProps } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { resourceScopeId } from '../data/sourceIdentity';
 import { MessageStream } from './MessageStream';
 import { conversationMedia } from './mediaSources';
-import { AgentAccessRequests } from './AgentAccessRequests';
+import { AccessConversation } from './AgentAccessRequests';
 import type { ConversationMessage } from './model';
 
 interface OwnerMessageStreamProps extends Omit<
@@ -16,10 +16,6 @@ interface OwnerMessageStreamProps extends Omit<
   readonly authorized: boolean;
   readonly recheckingDeliveries?: boolean;
   readonly deliveryOwnerMismatch?: boolean;
-  readonly accessRequests?: Omit<
-    ComponentProps<typeof AgentAccessRequests>,
-    'agentId' | 'owner' | 'render'
-  >;
 }
 
 /** Keep owner conversation reads scoped to the currently authorized Agent. */
@@ -30,16 +26,20 @@ export function OwnerMessageStream({
   authorized,
   recheckingDeliveries = false,
   deliveryOwnerMismatch = false,
-  accessRequests,
   children,
   ...stream
 }: OwnerMessageStreamProps) {
   const deliveryClient = client?.deliverables;
   const sourceId = resourceScopeId(deliveryClient);
-  const draw = (props: Pick<ComponentProps<typeof MessageStream>, 'afterMessage' | 'children'>) => (
+  const { controls, outcome } = useContext(AccessConversation) ?? {};
+  const anchor =
+    outcome?.sequence === undefined
+      ? undefined
+      : lastAssistantAtOrBefore(stream.conversation.messages, outcome.sequence);
+  return (
     <MessageStream
       {...stream}
-      {...props}
+      afterMessage={anchor && outcome ? { id: anchor.id, content: outcome.content } : undefined}
       retainedOutput={client && viewerId && authorized ? { client, agentId, viewerId } : undefined}
       deliverables={
         !deliveryOwnerMismatch && deliveryClient && viewerId
@@ -56,33 +56,11 @@ export function OwnerMessageStream({
         authorized && !stream.retained,
         stream.conversation.runtimeMetadata?.workingDirectory,
       )}
-    />
-  );
-  if (!accessRequests) return draw({ children });
-  return (
-    <AgentAccessRequests
-      key={agentId}
-      agentId={agentId}
-      owner={viewerId}
-      {...accessRequests}
-      render={({ controls, outcome }) => {
-        const sequence = outcome?.sequence;
-        const anchor =
-          sequence === undefined
-            ? undefined
-            : lastAssistantAtOrBefore(stream.conversation.messages, sequence);
-        return draw({
-          afterMessage: anchor && outcome ? { id: anchor.id, content: outcome.content } : undefined,
-          children: (
-            <>
-              {anchor ? null : outcome?.content}
-              {controls}
-              {children}
-            </>
-          ),
-        });
-      }}
-    />
+    >
+      {anchor ? null : outcome?.content}
+      {controls}
+      {children}
+    </MessageStream>
   );
 }
 

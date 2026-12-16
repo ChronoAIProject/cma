@@ -36,6 +36,17 @@ async function readAgentReach(
 
 type ReachSample = Awaited<ReturnType<typeof readAgentReach>>;
 
+export type ApprovalSubmission = 'saving' | 'unconfirmed';
+
+export const AccessConversation = createContext<
+  | {
+      readonly progress?: string;
+      readonly outcome?: AccessResult;
+      readonly controls: ReactNode;
+    }
+  | undefined
+>(undefined);
+
 export const AccessNotifications = createContext<
   ReadonlyMap<string, ObservedAccessNotification> | undefined
 >(undefined);
@@ -61,7 +72,7 @@ export function AgentAccessRequests({
   resume,
   running = false,
   eventRevision = '',
-  render,
+  children,
 }: {
   readonly agentId: string;
   readonly owner?: string;
@@ -72,10 +83,7 @@ export function AgentAccessRequests({
   readonly resume?: AccessApprovalResume;
   readonly running?: boolean;
   readonly eventRevision?: string | number;
-  readonly render?: (access: {
-    readonly outcome: AccessResult | undefined;
-    readonly controls: ReactNode;
-  }) => ReactNode;
+  readonly children?: ReactNode;
 }) {
   const { requests, error, refresh, update } = useAccessRequests(
     agentId,
@@ -84,6 +92,11 @@ export function AgentAccessRequests({
     running,
     eventRevision,
   );
+  const [submission, setSubmission] = useState<{
+    readonly scope: string;
+    readonly requestId: string;
+    readonly phase: ApprovalSubmission;
+  }>();
   const [dismissed, setDismissed] = useState<readonly string[]>([]);
   const [dismissedFailures, setDismissedFailures] = useState<readonly string[]>([]);
   const reviewButton = useRef<HTMLButtonElement>(null);
@@ -105,7 +118,7 @@ export function AgentAccessRequests({
     [agentId, granted, requests],
   );
   const { data: catalogue } = usePickerServices(
-    enabled && render && succeeded.length > 0 ? source : undefined,
+    enabled && children !== undefined && succeeded.length > 0 ? source : undefined,
   );
   const notifications = useMemo(() => {
     const result = new Map<string, ObservedAccessNotification>();
@@ -134,6 +147,22 @@ export function AgentAccessRequests({
     owner,
     enabled && error === undefined,
   );
+  const approval =
+    request?.status === 'pending' &&
+    submission?.scope === scope &&
+    submission.requestId === request.id
+      ? submission.phase
+      : undefined;
+  const progress =
+    approval === 'saving'
+      ? 'Saving approval…'
+      : approval === 'unconfirmed'
+        ? 'Approval could not be confirmed.'
+        : sandboxStatus === 'active' &&
+            (request?.status === 'applying' || request?.status === 'connecting') &&
+            !closedConnection.needsConnection
+          ? 'Applying access'
+          : undefined;
   const client = useCmaClient();
   const authority = useResourceAuthority();
   const requestId = open && request.status === 'pending' ? request.id : undefined;
@@ -213,9 +242,11 @@ export function AgentAccessRequests({
   const controls = (
     <>
       {error ? <Alert tone="warning">Service access could not be loaded.</Alert> : null}
-      {request && !open && (request.status === 'pending' || closedConnection.needsConnection) ? (
+      {request && !open && progress && approval !== 'unconfirmed' ? (
+        <Alert tone="info">{progress}</Alert>
+      ) : request && !open && (request.status === 'pending' || closedConnection.needsConnection) ? (
         <AccessReviewEntry
-          kind={closedConnection.needsConnection ? 'connection' : 'approval'}
+          kind={closedConnection.needsConnection ? 'connection' : approval ? 'retry' : 'approval'}
           buttonRef={reviewButton}
           onOpen={() => setDismissed((ids) => ids.filter((id) => id !== request.id))}
         />
@@ -232,6 +263,9 @@ export function AgentAccessRequests({
           verifyReach={verifyReach}
           sandboxStatus={sandboxStatus}
           resume={resume}
+          onApprovalSubmission={(phase) =>
+            setSubmission(phase && { scope, requestId: request.id, phase })
+          }
           onUpdate={update}
           onRefresh={refresh}
           onClose={() => {
@@ -245,9 +279,11 @@ export function AgentAccessRequests({
       ) : null}
     </>
   );
-  return render ? (
+  return children !== undefined ? (
     <AccessNotifications value={enabled ? notifications : undefined}>
-      {render(enabled ? { outcome: result, controls } : { outcome: undefined, controls: null })}
+      <AccessConversation value={enabled ? { progress, outcome: result, controls } : undefined}>
+        {children}
+      </AccessConversation>
     </AccessNotifications>
   ) : enabled ? (
     <>

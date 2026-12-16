@@ -35,7 +35,11 @@ import { turnStatus, type TurnAvailability } from './turnPresentation';
 import type { StopDisplay } from './transport/stopPresentation';
 import { waitingForRecordedOutput } from './liveRecovery';
 import { AccessNotifications, DisplayedAccessNotices } from './AgentAccessRequests';
-import { accessNotificationRows, type AccessNotice } from './externalEventMessage';
+import {
+  accessNotificationRows,
+  isAccessNotificationMessage,
+  type AccessNotice,
+} from './externalEventMessage';
 
 interface MessageStreamProps {
   readonly retained?: boolean;
@@ -195,7 +199,7 @@ export function MessageStream({
           <ConversationEmpty message={emptyMessage} status={agentStatus} />
         ) : null}
         {items.map((entry) =>
-          entry.kind === 'message' && accessRows.has(entry.item.id) ? (
+          entry.kind === 'message' && isAccessNotificationMessage(entry.item) ? (
             <AsyncStatus
               key={messageStreamKey(entry)}
               as="p"
@@ -203,7 +207,9 @@ export function MessageStream({
               className="message__delivery"
               style={{ textAlign: 'center', overflowWrap: 'anywhere' }}
             >
-              Access active · {accessRows.get(entry.item.id)?.label}
+              {accessRows.has(entry.item.id)
+                ? `Access active · ${accessRows.get(entry.item.id)?.label}`
+                : 'Service access update'}
             </AsyncStatus>
           ) : entry.kind === 'tools' || entry.kind === 'tool' ? (
             <ToolCallGroup
