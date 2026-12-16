@@ -11,6 +11,7 @@ import type { AgentDetail } from '../api/types';
 import { useCmaClient } from '../api/context';
 import { useFileSaveAvailability } from '../data/agentFiles/save';
 import { useAgentAccess } from '../resources/agentAccess';
+import { filePanelSaveAccess } from './files/filePanelSaveAccess';
 import { FileExplorer } from './files/FileExplorer';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { Button } from '../ui/Button';
@@ -193,6 +194,7 @@ export function AgentSidePanel({
     runtimeVersion?: string;
     runtime?: { incarnation: string; revision: number };
     listingAllowed?: boolean;
+    writablePolicy?: number;
   }>();
   const sameFileAgent =
     fileEnvironment?.client === client &&
@@ -201,6 +203,10 @@ export function AgentSidePanel({
   const sameFileEnvironment = sameFileAgent && fileEnvironment.runtimeVersion === runtimeVersion;
   const listingAllowed = sameFileEnvironment ? fileEnvironment.listingAllowed : undefined;
   const previousRuntime = sameFileAgent ? fileEnvironment.runtime : undefined;
+  const previousWritablePolicy = sameFileAgent ? fileEnvironment.writablePolicy : undefined;
+  const writablePolicy = features?.files.writable
+    ? features.policy_revision
+    : previousWritablePolicy;
   const incarnation = features?.runtime_incarnation;
   const runtime =
     incarnation && incarnation !== previousRuntime?.incarnation
@@ -214,7 +220,12 @@ export function AgentSidePanel({
   const nextListingAllowed = environmentReady
     ? environmentAllowsListing
     : recheckingEnvironment && listingAllowed;
-  if (!sameFileEnvironment || listingAllowed !== nextListingAllowed || runtime !== previousRuntime)
+  if (
+    !sameFileEnvironment ||
+    listingAllowed !== nextListingAllowed ||
+    runtime !== previousRuntime ||
+    writablePolicy !== previousWritablePolicy
+  )
     setFileEnvironment({
       client,
       agentId,
@@ -222,6 +233,7 @@ export function AgentSidePanel({
       runtimeVersion,
       runtime,
       listingAllowed: nextListingAllowed,
+      writablePolicy,
     });
   const hasFileAccess =
     computerOpen &&
@@ -242,37 +254,16 @@ export function AgentSidePanel({
       (environment.state.status === 'ready' && features?.files.state !== 'forbidden'));
   if (filesOpen && mayRead && !visited)
     setVisitedScope({ client, agentId, subject, generation: (visitedScope?.generation ?? 0) + 1 });
-  const filesFeature = features?.files;
-  const fileAccessWithdrawn =
-    filesFeature !== undefined &&
-    filesFeature.state !== 'available' &&
-    filesFeature.state !== 'temporarily_unavailable';
-  const checkingFileWrites =
-    filesFeature?.state === 'temporarily_unavailable' ||
-    (filesFeature?.state === 'available' &&
-      (!filesFeature.writable || filesFeature.reason === 'runtime_not_ready'));
-  const mayWrite =
-    !checkingFileWrites &&
-    (!shared || authorized?.capabilities.includes('operate_agent') === true) &&
-    (filesFeature?.writable ?? (!client.files?.environment || environmentReady));
-  const checkingSandbox = accessChecking || resourceAvailability?.state === 'checking';
-  const saveAccessWithdrawn =
-    (lifecycleHeld && !checkingSandbox) ||
-    (shared &&
-      access.state.status === 'ready' &&
-      !authorized?.capabilities.includes('view_files')) ||
-    fileAccessWithdrawn ||
-    (environment.state.status === 'error' && !environment.state.transient);
-  const saveAvailability = saveAccessWithdrawn
-    ? 'withdrawn'
-    : checkingSandbox ||
-        (!!client.files?.environment && recheckingEnvironment) ||
-        filesFeature?.state === 'temporarily_unavailable' ||
-        filesFeature?.reason === 'runtime_not_ready'
-      ? 'checking'
-      : !mayWrite && (shared || filesFeature?.state === 'available')
-        ? 'write-withdrawn'
-        : 'available';
+  const { mayWrite, saveAccessWithdrawn, saveAvailability } = filePanelSaveAccess({
+    access,
+    accessChecking,
+    environment,
+    reportsEnvironment: !!client.files?.environment,
+    lifecycleHeld,
+    previousWritablePolicy,
+    sandboxChecking: resourceAvailability?.state === 'checking',
+    shared,
+  });
   useFileSaveAvailability(
     {
       client: client.files,

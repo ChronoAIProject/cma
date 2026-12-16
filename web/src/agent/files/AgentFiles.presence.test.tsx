@@ -86,7 +86,7 @@ it('finishes an admitted save when the computer closes for a deliverable preview
   expect(editor).toBeInTheDocument();
 
   rerender(view());
-  expect(await screen.findByText('File saved.')).toBeVisible();
+  expect(await screen.findByText('File saved.', { selector: 'li *' })).toBeVisible();
   expect(screen.getByRole('textbox', { name: 'Contents of draft.txt' })).toBe(editor);
   expect(editor).toHaveValue('saved edit');
   expect(write).toHaveBeenCalledTimes(1);
@@ -119,7 +119,7 @@ it('keeps a pending save alive while the reopened computer checks file access', 
   expect(signal?.aborted).toBe(false);
   await act(async () => receipt.resolve());
   await act(async () => recheck.resolve(allowed));
-  expect(await screen.findByText('File saved.')).toBeVisible();
+  expect(await screen.findByText('File saved.', { selector: 'li *' })).toBeVisible();
   expect(screen.getByRole('textbox', { name: 'Contents of draft.txt' })).toHaveValue('saved edit');
   expect(write).toHaveBeenCalledOnce();
 });
@@ -235,7 +235,11 @@ it('cancels an admitted save when the renewed runtime explicitly removes write a
   const signal = write.mock.calls[0]?.[2]?.signal;
   rerender(view(false));
   expect(signal?.aborted).toBe(false);
-  check.mockResolvedValue({ ...allowed, files: { ...available, writable: false } });
+  check.mockResolvedValue({
+    ...allowed,
+    policy_revision: allowed.policy_revision + 1,
+    files: { ...available, writable: false },
+  });
   rerender(view());
   await vi.waitFor(() => expect(signal?.aborted).toBe(true));
   await act(async () =>

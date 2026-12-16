@@ -72,7 +72,10 @@ export function FileWorkspace({
   readonly reads: ReturnType<typeof useAgentFileReads>;
   readonly saveScope: FileSaveScope;
 }) {
-  const knownDirectory = homeFilePath(absoluteFilePath(suppliedDirectory ?? '') ?? '');
+  const knownDirectory =
+    suppliedDirectory === undefined
+      ? undefined
+      : homeFilePath(absoluteFilePath(suppliedDirectory) ?? '');
   const initialDirectory = knownDirectory ?? '';
   const [directories, setDirectories] = useState<ReadonlyMap<string, readonly AgentFileEntry[]>>(
     new Map(),
@@ -458,7 +461,6 @@ export function FileWorkspace({
           onDirectory={(path) => void navigateDirectory(path)}
         />
         <FilePreview
-          active={active}
           file={selected}
           content={content}
           draft={draft}

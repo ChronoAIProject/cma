@@ -205,9 +205,9 @@ it.each([
     expect(signal?.aborted).toBe(false);
     expect(reloadBlocked()).toBe(false);
     expect(list).toHaveBeenCalledTimes(listsBeforeRenewal);
+    expect(await screen.findByText('File saved.', { selector: 'li *' })).toBeVisible();
     await act(async () => proof.resolve(grant));
-    expect(await screen.findByText('File saved.')).toBeVisible();
-    expect(screen.getByRole('textbox', { name: `Contents of ${filename}` })).toHaveValue(
+    expect(await screen.findByRole('textbox', { name: `Contents of ${filename}` })).toHaveValue(
       'saved edit',
     );
     expect(write).toHaveBeenCalledOnce();
