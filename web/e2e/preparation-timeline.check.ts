@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { expect, test } from '@playwright/test';
 import { acceptedAt, preparationFixture } from './preparation-simplification.fixture';
 
@@ -13,8 +15,8 @@ for (const theme of ['light', 'dark'] as const) {
     test(`LOCAL setup elapsed survives status interruption and Agent retry at ${width}px in ${theme}`, async ({
       page,
       baseURL,
-    }) => {
-      await page.setViewportSize({ width, height: 900 });
+    }, info) => {
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await page.clock.install({ time: at(7) });
@@ -49,20 +51,42 @@ for (const theme of ['light', 'dark'] as const) {
         .toBeGreaterThanOrEqual(216);
       const before = secondsOfElapsed(await elapsed.textContent());
 
-      local.readError(true);
-      await page.clock.runFor(2_000);
       const frozen = preparation.getByText(/^Setup elapsed at interruption:/);
-      await expect(frozen).toBeVisible();
-      const atInterruption = secondsOfElapsed(await frozen.textContent());
-      expect(atInterruption).toBeGreaterThanOrEqual(before);
-      await page.clock.runFor(4_000);
-      expect(secondsOfElapsed(await frozen.textContent())).toBe(atInterruption);
+      const lastProgress = preparation.getByText(/^Last progress/).locator('time');
+      await expect(lastProgress).toHaveAttribute('datetime', at(7));
+      const statusPath = '/api/agent-manager/v1/agent-lifecycle/preparation-operation';
+      const statusURL = new URL(statusPath, baseURL).href;
+      await using slowStatus = createServer((_request, response) => {
+        response.writeHead(503, { 'Content-Type': 'application/json', 'Content-Length': '22' });
+        response.write('{"code":');
+      });
+      await new Promise<void>((resolve) => slowStatus.listen(0, '127.0.0.1', resolve));
+      const address = slowStatus.address();
+      if (!address || typeof address === 'string') throw new Error('Missing local fixture port');
+      let atInterruption: number;
+      try {
+        await page.route(statusURL, (route) =>
+          route.continue({ url: `http://127.0.0.1:${address.port}${statusPath}` }),
+        );
+        await expect(
+          preparation.getByRole('heading', { name: 'Setup updates interrupted' }),
+        ).toBeVisible();
+        await expect(frozen).toBeVisible();
+        atInterruption = secondsOfElapsed(await frozen.textContent());
+        expect(atInterruption).toBeGreaterThanOrEqual(before);
+        await delay(1_100);
+        expect(secondsOfElapsed(await frozen.textContent())).toBe(atInterruption);
+        await expect(lastProgress).toHaveAttribute('datetime', at(7));
+        await page.screenshot({ path: info.outputPath('timeline-interrupted.png') });
+      } finally {
+        await page.unroute(statusURL);
+        slowStatus.closeAllConnections();
+      }
 
       unavailable = true;
       await page.reload();
       await expect(page.getByRole('heading', { name: 'Agent unavailable' })).toBeVisible();
       await expect(preparation.getByText(/^Setup elapsed/)).toHaveCount(0);
-      local.readError(false);
       unavailable = false;
       await page.getByRole('button', { name: 'Try again', exact: true }).press('Enter');
       await expect(page).toHaveURL(agentPath);

@@ -49,6 +49,7 @@ export function useLifecycleIntent(
   const boundAgentId = binding?.agentId;
   const storageScope = { owner, workspaceId, sandboxId };
   const scope = JSON.stringify([owner ?? null, workspaceId ?? null, sandboxId ?? null, binding]);
+  const generation = useMemo(() => ({ scope, client, enabled }), [scope, client, enabled]);
   const [loadedScope, setLoadedScope] = useState(scope);
   const [saved, setSaved] = useState(() => loadLifecycleIntent(storageScope, binding));
   const current = useRef(saved.intent);
@@ -59,7 +60,20 @@ export function useLifecycleIntent(
   const [failure, setFailure] = useState<LifecycleFailure | FundingActionMessage>();
   const retryAt = failure?.kind === 'limit' ? failure.retryAt : undefined;
   const coolingDown = useRetryCooldown(retryAt);
-  const [operation, setOperation] = useState<AgentLifecycleOperationView>();
+  const [observation, setObservation] = useState<{
+    generation: typeof generation;
+    requestKey: string | undefined;
+    value: AgentLifecycleOperationView;
+    kind: 'verified' | 'body-timeout';
+  }>();
+  const currentObservation =
+    observation?.generation.client === client &&
+    observation.generation.scope === scope &&
+    observation.requestKey === saved.intent?.key &&
+    observation.value.id === saved.intent?.receipt?.id
+      ? observation
+      : undefined;
+  const operation = currentObservation?.kind === 'verified' ? currentObservation.value : undefined;
   const [connection, setConnection] = useState<AgentLifecycleOperationView['connection']>();
   const statusRead = useRef<{ retry: () => void; recover: (startedAt: number) => void }>(undefined);
   const interruption = useRef<{
@@ -78,7 +92,7 @@ export function useLifecycleIntent(
     setSaved(loadLifecycleIntent(storageScope, binding));
     setPending(false);
     setFailure(undefined);
-    setOperation(undefined);
+    setObservation(undefined);
     setConnection(undefined);
   }
   useLayoutEffect(() => {
@@ -86,7 +100,6 @@ export function useLifecycleIntent(
   }, [saved.intent]);
   // An unsettled request belongs to the scope that sent it. Leaving that scope
   // abandons only its response; its key stays retained there for recovery.
-  const generation = useMemo(() => ({ scope, client, enabled }), [scope, client, enabled]);
   const live = useRef<typeof generation | undefined>(undefined);
   useLayoutEffect(() => {
     live.current = generation.enabled ? generation : undefined;
@@ -157,7 +170,7 @@ export function useLifecycleIntent(
         }
         interruption.current = undefined;
         recordPreparationObservation(value, client, owner);
-        setOperation(value);
+        setObservation({ generation, requestKey, value, kind: 'verified' });
         observedWait.current =
           version === submitVersion.current &&
           !active.current &&
@@ -184,9 +197,19 @@ export function useLifecycleIntent(
           lifecycleFailure(error, 'status', current.current?.body.initial_message !== undefined),
         );
         if (!retryLifecycleRead(error, abort.signal)) {
-          // Lost access or identity invalidates the visible observation, but
-          // never erases the retained command or submits a replacement.
-          setOperation(undefined);
+          const keepTimeline =
+            error instanceof BusinessReadError &&
+            error.status === 503 &&
+            error.problem.bodyTimedOut;
+          setObservation((previous) =>
+            keepTimeline &&
+            previous?.generation.client === client &&
+            previous.generation.scope === scope &&
+            previous.requestKey === requestKey &&
+            previous.value.id === receipt.id
+              ? { ...previous, generation, kind: 'body-timeout' }
+              : undefined,
+          );
           setConnection(undefined);
           if (
             boundAgentId !== undefined &&
@@ -313,7 +336,7 @@ export function useLifecycleIntent(
       if (!abort.signal.aborted) {
         if (intent.receipt && result.id !== intent.receipt.id)
           throw new Error('Agent setup identity changed. Your original request has been saved.');
-        setOperation(undefined);
+        setObservation(undefined);
         if (retain(attempted, { ...attempted, receipt: result }) && readCreateAccount) {
           releaseTaskCreateRecord(draftKey);
           releaseTaskCreateRecord(requestKey);
@@ -385,6 +408,11 @@ export function useLifecycleIntent(
         ? visibleFailure
         : { kind: 'message' as const, message: saved.error },
     operation,
+    timelineOperation:
+      operation ??
+      (enabled && currentObservation?.generation === generation
+        ? currentObservation.value
+        : undefined),
     connection,
     setConnection: (value: AgentLifecycleOperationView['connection']) => {
       if (live.current === generation && saved.intent?.key === current.current?.key)
@@ -413,7 +441,7 @@ export function useLifecycleIntent(
       )
         return false;
       observedWait.current = undefined;
-      setOperation(undefined);
+      setObservation(undefined);
       setConnection(undefined);
       return true;
     },
