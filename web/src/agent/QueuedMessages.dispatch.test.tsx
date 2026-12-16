@@ -43,10 +43,80 @@ const uploaded = (file: File): UploadedAttachment => ({
 const queued = (position: number) =>
   within(screen.getByRole('article', { name: `Queued message ${String(position)}` }));
 const retained = () => within(screen.getByRole('article', { name: 'Retained message draft 1' }));
+const retainedPreview = () => retained().getByRole('region', { name: 'Retained draft' });
 function finishExit() {
   act(() => vi.advanceTimersByTime(250));
   vi.useRealTimers();
 }
+
+it.each(['unchanged', 'changed back'] as const)(
+  'closes the %s editor on dispatch and focuses the Composer',
+  async (draft) => {
+    const edit = vi.fn();
+    const remove = vi.fn();
+    const draw = (items: readonly QueuedMessageItem[]) => (
+      <section data-active-conversation="">
+        <QueuedMessages items={items} onEdit={edit} onRemove={remove} />
+        <div className="agent-composer">
+          <textarea aria-label="Message" />
+        </div>
+      </section>
+    );
+    const view = render(draw([first, second]));
+    await userEvent.click(queued(1).getByRole('button', { name: 'Edit queued message content' }));
+    const field = queued(1).getByRole('textbox');
+    if (draft === 'changed back') {
+      fireEvent.change(field, { target: { value: 'Temporary edit' } });
+      fireEvent.change(field, { target: { value: 'Original request' } });
+    }
+    expect(field).toHaveFocus();
+
+    view.rerender(draw([second]));
+
+    expect(screen.queryByRole('article', { name: /Retained message draft/ })).toBeNull();
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
+    expect(queued(1).getByText(second.input)).toBeVisible();
+    expect(edit).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+  },
+);
+
+it('retains an attachment-only change when the original text is untouched', async () => {
+  const user = userEvent.setup();
+  const copy = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
+  const edit = vi.fn();
+  const remove = vi.fn();
+  const view = render(<QueuedMessages items={[first]} onEdit={edit} onRemove={remove} />);
+  await user.click(queued(1).getByRole('button', { name: 'Edit queued message content' }));
+  await user.click(queued(1).getByRole('button', { name: 'Remove original.txt' }));
+  view.rerender(<QueuedMessages items={[]} onEdit={edit} onRemove={remove} />);
+
+  expect(retainedPreview()).toHaveTextContent('Original request');
+  await user.click(retained().getByRole('button', { name: 'Copy draft' }));
+  expect(copy).toHaveBeenCalledExactlyOnceWith('Original request');
+  expect(retainedPreview()).toBeVisible();
+  expect(edit).not.toHaveBeenCalled();
+});
+
+it('closes an unchanged editor without taking focus from another open editor', async () => {
+  const edit = vi.fn();
+  const remove = vi.fn();
+  const draw = (items: readonly QueuedMessageItem[]) => (
+    <QueuedMessages items={items} onEdit={edit} onRemove={remove} />
+  );
+  const view = render(draw([first, second]));
+  await userEvent.click(queued(1).getByRole('button', { name: 'Edit queued message content' }));
+  await userEvent.click(queued(2).getByRole('button', { name: 'Edit queued message content' }));
+  const field = queued(2).getByRole('textbox');
+  fireEvent.change(field, { target: { value: 'Second draft' } });
+  expect(field).toHaveFocus();
+
+  view.rerender(draw([second]));
+
+  expect(screen.queryByRole('article', { name: /Retained message draft/ })).toBeNull();
+  expect(field).toHaveFocus();
+  expect(field).toHaveValue('Second draft');
+});
 
 it('keeps a dispatched edit and revised attachments until copied or dismissed without disturbing another draft', async () => {
   const user = userEvent.setup();
@@ -74,16 +144,18 @@ it('keeps a dispatched edit and revised attachments until copied or dismissed wi
   vi.useFakeTimers();
   rerender(draw([second]));
   finishExit();
-  expect(retained().getByRole('textbox')).toHaveValue('Keep my revised request');
-  expect(retained().getByRole('textbox')).toHaveAttribute('readonly');
-  expect(retained().getByText('revised.txt')).toBeVisible();
+  expect(retainedPreview()).toHaveTextContent('Keep my revised request');
+  expect(retained().queryByRole('textbox')).not.toBeInTheDocument();
+  expect(retained().getByText(/revised.txt/)).toBeVisible();
   expect(retained().queryByRole('list', { name: 'Saved attachments' })).not.toBeInTheDocument();
-  expect(retained().getByText(/no longer queued and cannot be edited/)).toBeVisible();
+  expect(retained().getByRole('status')).toHaveTextContent('Draft retained');
   expect(retained().queryByText('Queued', { exact: true })).not.toBeInTheDocument();
   expect(retained().queryByRole('button', { name: 'Save' })).not.toBeInTheDocument();
-  expect(retained().queryByRole('button', { name: 'Remove' })).not.toBeInTheDocument();
-  fireEvent.keyDown(retained().getByRole('textbox'), { key: 'Enter', ctrlKey: true });
-  fireEvent.submit(retained().getByRole('form'));
+  expect(retained().getAllByRole('button')).toHaveLength(2);
+  expect(retained().queryByRole('form')).not.toBeInTheDocument();
+  fireEvent.keyDown(retainedPreview(), { key: 'Enter', ctrlKey: true });
+  fireEvent.keyDown(retainedPreview(), { key: 'Escape' });
+  expect(retainedPreview()).toBeVisible();
   await user.click(retained().getByRole('button', { name: 'Copy draft' }));
   expect(splitAttachmentMessage(copy.mock.calls[0]![0])).toEqual({
     text: 'Keep my revised request',
@@ -154,16 +226,16 @@ it('retains the last editor through dispatch, finishes or retries its existing u
   expect(upload.mock.calls[0]![1].signal.aborted).toBe(false);
   await act(async () => reject(new Error('Upload interrupted')));
   rerender(draw([], true));
-  expect(retained().getByRole('button', { name: 'Retry pending.txt' })).toBeDisabled();
+  expect(retained().queryByRole('button', { name: 'Retry pending.txt' })).not.toBeInTheDocument();
   expect(retained().getByRole('button', { name: 'Copy draft' })).toBeEnabled();
   expect(retained().getByRole('button', { name: 'Dismiss' })).toBeEnabled();
   rerender(draw([]));
   await user.click(retained().getByRole('button', { name: 'Retry pending.txt' }));
-  await retained().findByText('Ready');
+  await retained().findByText('pending.txt · Ready');
   expect(upload.mock.calls[1]![1].idempotencyKey).toBe(upload.mock.calls[0]![1].idempotencyKey);
   await user.click(retained().getByRole('button', { name: 'Copy draft' }));
   expect(retained().getByRole('alert')).toHaveTextContent('draft could not be copied');
-  expect(retained().getByRole('textbox')).toHaveValue('Retain pending attachment');
+  expect(retainedPreview()).toHaveTextContent('Retain pending attachment');
   await user.click(retained().getByRole('button', { name: 'Copy draft' }));
   expect(splitAttachmentMessage(copy.mock.calls[1]![0])?.files).toEqual([
     saved,
@@ -171,7 +243,6 @@ it('retains the last editor through dispatch, finishes or retries its existing u
   ]);
   await user.click(retained().getByRole('button', { name: 'Dismiss' }));
   expect(screen.queryByRole('region', { name: 'Retained drafts' })).not.toBeInTheDocument();
-  expect(document.querySelector('form[aria-label="Retained message draft"]')).toBeNull();
   expect(edit).not.toHaveBeenCalled();
   expect(remove).not.toHaveBeenCalled();
 });
@@ -193,7 +264,7 @@ it('keeps an edit that loses the dispatch race while its save acknowledgment is 
   await userEvent.click(queued(1).getByRole('button', { name: 'Save' }));
   rerender(draw([]));
   await act(async () => refuse(new Error('This message already started.')));
-  expect(retained().getByRole('textbox')).toHaveValue('Save lost the race');
+  expect(retainedPreview()).toHaveTextContent('Save lost the race');
   expect(retained().getByRole('alert')).toHaveTextContent('already started');
   expect(retained().getByRole('button', { name: 'Copy draft' })).toBeEnabled();
   expect(edit).toHaveBeenCalledExactlyOnceWith(

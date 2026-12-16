@@ -65,6 +65,15 @@ export function QueuedMessageEditor({
     uploadAttachment,
     !locked,
   );
+  const discardUnchanged =
+    unavailable &&
+    text === (original?.text ?? input) &&
+    existing.length === (original?.files.length ?? 0) &&
+    existing.every((file, index) => file === original?.files[index]) &&
+    files.length === 0;
+  useLayoutEffect(() => {
+    if (discardUnchanged) onCancel();
+  }, [discardUnchanged, onCancel]);
 
   const add = (incoming: readonly File[]) => {
     if (locked || unavailable) return;
@@ -75,18 +84,18 @@ export function QueuedMessageEditor({
     setError(undefined);
     attachments.add(incoming);
   };
-  function draftMessage() {
+  function draftMessage(content: string) {
     const added = attachments.items.map(toMessageAttachment).filter((entry) => entry !== undefined);
     const manifest = [...existing, ...added];
     return manifest.length
-      ? `${text.trim() || attachmentOnlyPrompt}${attachmentMarker}${JSON.stringify(manifest, null, 2)}`
-      : text.trim();
+      ? `${content || attachmentOnlyPrompt}${attachmentMarker}${JSON.stringify(manifest, null, 2)}`
+      : content;
   }
   async function copy() {
-    if (localLocked) return;
+    if (exiting) return;
     setError(undefined);
     try {
-      await navigator.clipboard.writeText(draftMessage());
+      await navigator.clipboard.writeText(draftMessage(text));
       setCopied(true);
     } catch {
       setError('The draft could not be copied. It is still kept here; try again.');
@@ -94,7 +103,7 @@ export function QueuedMessageEditor({
   }
   async function save() {
     if (unavailable || locked || submitting.current || attachments.blocked) return;
-    const content = draftMessage();
+    const content = draftMessage(text.trim());
     if (!content) return;
     submitting.current = true;
     setError(undefined);
@@ -115,11 +124,79 @@ export function QueuedMessageEditor({
     form.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
   }, []);
 
+  if (unavailable && !discardUnchanged) {
+    return (
+      <div
+        className={`${styles.editor} ${styles.retainedCard}`}
+        onFocus={(event) =>
+          event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+        }
+      >
+        <div className={styles.retainedHeader}>
+          <AsyncStatus as="span" live="polite">
+            Draft retained
+          </AsyncStatus>
+          <div className={styles.retainedActions}>
+            <Button
+              size="sm"
+              disabled={exiting}
+              onClick={() => void copy()}
+              aria-label="Copy draft"
+            >
+              Copy
+            </Button>
+            <Button size="sm" disabled={exiting} onClick={onCancel}>
+              Dismiss
+            </Button>
+          </div>
+        </div>
+        <div
+          className={styles.retainedPreview}
+          role="region"
+          aria-label="Retained draft"
+          tabIndex={0}
+        >
+          <p>{text}</p>
+          {existing.length || attachments.items.length ? (
+            <ul aria-label="Attachments">
+              {existing.map((file, index) => (
+                <li key={`${String(index)}:${file.path}`}>{file.name}</li>
+              ))}
+              {attachments.items.map((item) => {
+                const { name } = describeAttachment(item);
+                return (
+                  <li key={item.key}>
+                    {name}
+                    {item.status === 'ready' ? ' · Ready' : null}
+                    {item.status === 'error' && !locked ? (
+                      <Button size="sm" onClick={() => attachments.retry(item.key)}>
+                        Retry {name}
+                      </Button>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+          {attachments.blocked ? <p>Unfinished uploads are not included when copying.</p> : null}
+        </div>
+        {copied ? (
+          <AsyncStatus className="sr-only" kind="complete" message="Draft copied." />
+        ) : null}
+        {error ? (
+          <p role="alert" className="sr-only">
+            {error}
+          </p>
+        ) : null}
+      </div>
+    );
+  }
+
   return (
     <form
       ref={form}
       className={`queued-message-editor ${styles.editor}`}
-      aria-label={unavailable ? 'Retained message draft' : 'Edit queued message'}
+      aria-label="Edit queued message"
       onSubmit={(event) => {
         event.preventDefault();
         void save();
@@ -134,8 +211,7 @@ export function QueuedMessageEditor({
       onDragOver={(event) => {
         if (Array.from(event.dataTransfer.types).includes('Files')) {
           event.preventDefault();
-          event.dataTransfer.dropEffect =
-            unavailable || locked || !uploadAttachment ? 'none' : 'copy';
+          event.dataTransfer.dropEffect = locked || !uploadAttachment ? 'none' : 'copy';
         }
       }}
       onDrop={(event) => {
@@ -147,7 +223,7 @@ export function QueuedMessageEditor({
       }}
     >
       <label className="sr-only" htmlFor={label}>
-        {unavailable ? 'Retained draft' : 'Queued message'}
+        Queued message
       </label>
       <div className={`${sizing.insetPanel} ${styles.draftPanel}`}>
         <textarea
@@ -156,8 +232,7 @@ export function QueuedMessageEditor({
           id={label}
           value={text}
           rows={3}
-          disabled={unavailable ? localLocked : locked}
-          readOnly={unavailable}
+          disabled={locked}
           onChange={(event) => setText(event.target.value)}
           onFocus={(event) =>
             event.currentTarget.parentElement?.scrollIntoView?.({
@@ -181,7 +256,7 @@ export function QueuedMessageEditor({
               event.nativeEvent.keyCode === 229
             )
               return;
-            if (event.key === 'Escape' && !(unavailable ? localLocked : locked)) {
+            if (event.key === 'Escape' && !locked) {
               event.preventDefault();
               event.stopPropagation();
               onCancel();
@@ -204,7 +279,7 @@ export function QueuedMessageEditor({
                 size="sm"
                 icon={<IconCloseOutline16 />}
                 aria-label={`Remove ${file.name}`}
-                disabled={locked || unavailable}
+                disabled={locked}
                 onClick={() =>
                   setExisting((current) => current.filter((_, position) => position !== index))
                 }
@@ -216,65 +291,35 @@ export function QueuedMessageEditor({
       <ComposerAttachments
         {...attachments}
         error={attachments.error}
-        enabled={!locked && !unavailable && uploadAttachment !== undefined}
-        locked={locked || unavailable}
+        enabled={!locked && uploadAttachment !== undefined}
+        locked={locked}
       />
-      {unavailable ? (
-        <AsyncStatus
-          className="queued-messages__error"
-          kind="refresh"
-          message={`This message is no longer queued and cannot be edited. Your draft and attachments are kept here. Copy the draft before dismissing it.${attachments.blocked ? ' Unfinished uploads are not included when copying.' : ''}${copied ? ' Draft copied.' : ''}`}
-        />
-      ) : null}
       {error ? (
         <p className="queued-messages__error" role="alert">
           {error}
         </p>
       ) : null}
       <div className="queued-message-editor__actions">
-        {uploadAttachment && !unavailable ? (
+        {uploadAttachment ? (
           <ComposerAttachmentPicker enabled={!locked} locked={locked} add={add} />
         ) : null}
-        {unavailable ? (
-          <>
-            {attachments.items
-              .filter((item) => item.status === 'error')
-              .map((item) => (
-                <Button
-                  key={item.key}
-                  size="sm"
-                  disabled={locked}
-                  onClick={() => attachments.retry(item.key)}
-                >
-                  Retry {describeAttachment(item).name}
-                </Button>
-              ))}
-            <Button size="sm" disabled={localLocked} onClick={() => void copy()}>
-              Copy draft
-            </Button>
-            <Button size="sm" disabled={localLocked} onClick={onCancel}>
-              Dismiss
-            </Button>
-          </>
-        ) : (
-          <div className={styles.editButtons}>
-            <Button size="sm" disabled={locked} onClick={onCancel}>
-              Cancel
-            </Button>
-            <Button
-              size="sm"
-              variant="primary"
-              type="submit"
-              disabled={
-                locked ||
-                attachments.blocked ||
-                (!text.trim() && existing.length + attachments.items.length === 0)
-              }
-            >
-              {saving ? 'Saving…' : 'Save'}
-            </Button>
-          </div>
-        )}
+        <div className={styles.editButtons}>
+          <Button size="sm" disabled={locked} onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            type="submit"
+            disabled={
+              locked ||
+              attachments.blocked ||
+              (!text.trim() && existing.length + attachments.items.length === 0)
+            }
+          >
+            {saving ? 'Saving…' : 'Save'}
+          </Button>
+        </div>
       </div>
     </form>
   );
