@@ -145,3 +145,133 @@ pub(super) fn write_allocated_fixture(
     )
     .unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn allocated_completeness_covers_pause_and_resume_inside_minutes() {
+    use layer2_core::sandbox_usage::timestamp;
+
+    const PAUSE: &str = "2026-09-05T00:01:25Z";
+    const RESUME: &str = "2026-09-05T00:03:25Z";
+    const THROUGH: &str = "2026-09-05T00:04:00Z";
+
+    let mut fixture = allocated_fixture().await;
+    let mut enabled = config();
+    enabled.completeness_enabled = true;
+    fixture.store = fixture
+        .store
+        .clone()
+        .with_usage_capture(Some(enabled))
+        .await
+        .unwrap();
+    let mut parent = provisioning_parent(&fixture).await;
+    let mut source = record_source(&fixture, &parent, None, 1, NOW).await;
+    parent.runtime = Some(RuntimeBinding {
+        runtime_id: "mid-minute-start".into(),
+        runtime_version: "image-fixture".into(),
+        bound_at: NOW.into(),
+        boot_id: None,
+        provision_generation: Some(1),
+    });
+    parent.lifecycle.runtime_generation_high_water = 1;
+    parent.lifecycle.home = Some(retained_home(&parent.id));
+    parent
+        .transition(SandboxStatus::Active, NOW.into(), None)
+        .unwrap();
+    source = record_source(&fixture, &parent, Some(&source), 2, NOW).await;
+    parent
+        .transition(SandboxStatus::Pausing, PAUSE.into(), None)
+        .unwrap();
+    source = record_source(&fixture, &parent, Some(&source), 3, PAUSE).await;
+    let previous_runtime = parent.runtime.take().unwrap();
+    parent
+        .transition(SandboxStatus::Paused, PAUSE.into(), None)
+        .unwrap();
+    source = record_source(&fixture, &parent, Some(&source), 4, PAUSE).await;
+    parent
+        .transition(SandboxStatus::Reviving, RESUME.into(), None)
+        .unwrap();
+    source = record_source(&fixture, &parent, Some(&source), 5, RESUME).await;
+    parent.runtime = Some(RuntimeBinding {
+        runtime_id: "mid-minute-resume".into(),
+        bound_at: RESUME.into(),
+        provision_generation: Some(2),
+        ..previous_runtime
+    });
+    parent.lifecycle.runtime_generation_high_water = 2;
+    parent
+        .transition(SandboxStatus::Active, RESUME.into(), None)
+        .unwrap();
+    source = record_source(&fixture, &parent, Some(&source), 6, RESUME).await;
+    let projected = record_source(&fixture, &parent, Some(&source), 6, THROUGH).await;
+    assert_eq!(projected.totals.uptime_seconds, 120);
+    assert_eq!(projected.totals.disk_gib_seconds, 240);
+
+    let frozen = events(&fixture, parent.id.as_str()).await;
+    let wire = allocated_events(&fixture, &parent).await;
+    assert_eq!(
+        wire.iter().map(source_revisions).collect::<Vec<_>>(),
+        [vec![1], vec![2, 3], vec![4, 5], vec![6, 7]]
+    );
+    let start = timestamp(NOW).unwrap();
+    let mut slices = Vec::new();
+    for fact in wire[1..]
+        .iter()
+        .flat_map(|event| event["facts"].as_array().unwrap())
+    {
+        let number = |value: &Value| value.as_str().unwrap().parse::<u64>().unwrap();
+        let from = number(&fact["start_ms"]) / 1000 - start;
+        let to = number(&fact["end_ms"]) / 1000 - start;
+        let state = fact["lifecycle_state"].as_str().unwrap();
+        let duration = to - from;
+        assert_eq!(
+            number(&fact["audit_time"]["retained_home_ms"]),
+            duration * 1000
+        );
+        if state == "paused" {
+            assert_eq!(number(&fact["audit_time"]["paused_ms"]), duration * 1000);
+            assert_eq!(number(&fact["audit_time"]["compute_uptime_ms"]), 0);
+            assert_eq!(number(&fact["quantities"]["sandbox_cpu_millis_seconds"]), 0);
+            assert_eq!(number(&fact["quantities"]["sandbox_memory_mib_seconds"]), 0);
+        } else {
+            assert_eq!(
+                number(&fact["audit_time"]["compute_uptime_ms"]),
+                duration * 1000
+            );
+        }
+        assert_eq!(
+            number(&fact["quantities"]["sandbox_disk_gib_seconds"]),
+            duration
+        );
+        slices.push((from, to, state));
+    }
+    slices.sort_unstable();
+    assert_eq!(
+        slices,
+        [
+            (0, 60, "active"),
+            (60, 85, "active"),
+            (85, 120, "paused"),
+            (120, 180, "paused"),
+            (180, 205, "paused"),
+            (205, 240, "active"),
+        ]
+    );
+
+    let statements = allocated_statements(&fixture.capture(), &frozen[0].stream_id).await;
+    assert_eq!(statements.len(), 4);
+    for ((statement, _), (minute, slices)) in
+        statements.iter().zip([1, 2, 1, 2].into_iter().enumerate())
+    {
+        assert_eq!(
+            statement.minute_start_ms.0,
+            (start + minute as u64 * 60) * 1000
+        );
+        assert_eq!(statement.timeline.len(), slices);
+        assert_eq!(statement.facts.len(), slices);
+        assert_eq!(statement.capture_revision, statement.projected_revision);
+        assert!(statement.validate().is_ok());
+    }
+    fixture.db.drop().await.unwrap();
+    write_allocated_fixture("pause-resume-mid-minute", &frozen, &statements);
+}
