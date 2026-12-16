@@ -399,13 +399,11 @@ pub(in crate::sandbox::worker_tests) async fn assert_zero_epoch_predecessor_cann
             )
             .unwrap();
         let before = sandbox_row(&fixture).await;
-        assert_eq!(
-            worker
-                .run_due_in(SystemTime::now(), &dispatch)
-                .await
-                .unwrap(),
-            0
-        );
+        assert!(matches!(
+            worker.run_due_in(SystemTime::now(), &dispatch).await,
+            Err(SandboxStoreError::Corrupt(detail))
+                if detail == "invalid BSON Sandbox owner epoch"
+        ));
         assert_eq!(receiver.calls(), 0);
         assert_eq!(sandbox_row(&fixture).await, before);
         fixture.drop_database().await;
