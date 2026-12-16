@@ -87,11 +87,12 @@ async fn exercise() {
     let pools =
         constructed(|| install_pool(&env, &store, &worker, &context.lease.owner_member)).await;
     let receipt = constructed(|| {
-        worker.execute_cold_create_in_fixture_scope(
+        worker.execute_cold_create_with_runtime_owner_in_fixture_scope(
             &store,
-            Some(issuer.controller.as_ref()),
+            issuer.controller.as_ref(),
             &custody,
             &context,
+            env.am_a.provider_transport.clone(),
         )
     })
     .await
