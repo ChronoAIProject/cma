@@ -38,7 +38,7 @@ function Indicator({
         {details}
       </span>
       <Tooltip
-        className={styles.tooltip}
+        className={styles.tooltip!}
         placement="top end"
         offset={6}
         hoverable
