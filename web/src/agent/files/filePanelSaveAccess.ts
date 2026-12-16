@@ -1,4 +1,5 @@
 import type { useAgentAccess } from '../../resources/agentAccess';
+import type { FileSaveAvailability } from '../../data/agentFiles/save';
 import type { useAgentEnvironment } from '../environment/availability';
 
 export function filePanelSaveAccess({
@@ -55,7 +56,7 @@ export function filePanelSaveAccess({
       !authorized?.capabilities.includes('view_files')) ||
     fileAccessWithdrawn ||
     (environment.state.status === 'error' && !environment.state.transient);
-  const saveAvailability = saveAccessWithdrawn
+  const saveAvailability: FileSaveAvailability = saveAccessWithdrawn
     ? 'withdrawn'
     : checkingSandbox ||
         (!!reportsEnvironment && recheckingEnvironment) ||

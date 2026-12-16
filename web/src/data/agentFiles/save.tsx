@@ -135,7 +135,7 @@ interface FileSaves {
   readonly isPending: (scope: FileSaveScope) => boolean;
 }
 
-type FileSaveAvailability = 'checking' | 'available' | 'write-withdrawn' | 'withdrawn';
+export type FileSaveAvailability = 'checking' | 'available' | 'write-withdrawn' | 'withdrawn';
 
 const FileSaveContext = createContext<FileSaves | undefined>(undefined);
 const toastResource = 'files-save';
