@@ -517,7 +517,7 @@ selects the Web track. See [the frontend design system](web/design/SYSTEM.md).
 
 | Status | Checks | Scope |
 | --- | --- | --- |
-| M0 live after #6433 lands | Vitest units and critical coverage | Four unit shards and a separate coverage run for the designated auth and Agent transport sources. |
+| M0 live after #6433 lands | Vitest units and critical coverage | Eight unit shards and a separate coverage run for the designated auth and Agent transport sources. |
 | M0 live once B1 wires the checks into required Web CI | ESLint and application TypeScript | `npm run lint` and `npm run typecheck` run in the required Web workflow. |
 | M0 live once B2 wires the guard into required Web CI | CSS boundary guard | `web/scripts/css-boundaries.mjs` checks the non-module stylesheet count, module selectors and composition, and label tokens in borders and outlines. |
 | M4 phased | Full data-layer lint | Import direction, client construction, network APIs, and polling ownership. |

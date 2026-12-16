@@ -46,7 +46,7 @@ class WebResultTests(unittest.TestCase):
         self.required = needs(web_result.JOBS)
         self.jobs = [execution(name, steps) for name, steps in WORK_STEPS.items()]
         self.jobs.append(execution("Web lint and types", ("Lint", "Type check")))
-        self.files = [self.root / f"file{i}.test.ts" for i in range(1, 5)]
+        self.files = [self.root / f"file{i}.test.ts" for i in range(1, 9)]
         self.coverage = self.write_receipt("coverage", self.files[0])
         self.write(self.coverage / "coverage-selection.json", [self.files[0].name])
         self.discovery = self.coverage / "discovery.json"
@@ -106,7 +106,7 @@ class WebResultTests(unittest.TestCase):
         self.assertEqual(web_result.JOBS, ("web-units", "web-critical-coverage", "web-quality"))
         status, output = self.run_result()
         self.assertEqual(status, 0)
-        self.assertIn("PASS required Web lint, typecheck, units and critical coverage: 4 discovered files", output)
+        self.assertIn("PASS required Web lint, typecheck, units and critical coverage: 8 discovered files", output)
         for name in self.required:
             for result in ("failure", "cancelled", "skipped", "timed_out", None):
                 with self.subTest(job=name, outcome=result):
@@ -176,8 +176,8 @@ class WebResultTests(unittest.TestCase):
                 rerun = execution(name, WORK_STEPS[name], attempt=2)
                 self.rejects(f"web-unit-report-2-{receipt}", attempt=2, jobs=[rerun, *self.jobs])
         self.assertEqual(self.run_result(attempt=2)[0], 0)
-        self.write_receipt("shard-4", self.files[3], attempt=2)
-        jobs = [execution("Web units (4/4)", WORK_STEPS["Web units (4/4)"], attempt=2), *self.jobs]
+        self.write_receipt("shard-8", self.files[7], attempt=2)
+        jobs = [execution("Web units (8/8)", WORK_STEPS["Web units (8/8)"], attempt=2), *self.jobs]
         self.assertEqual(self.run_result(attempt=2, jobs=jobs)[0], 0)
 
     def test_discovery_rejects_overlap_and_omitted_files_in_each_shard(self):
@@ -295,7 +295,7 @@ class WebResultTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Missing Web execution"):
                     successful_attempts([{"jobs": incomplete}], RUN_ID, 1, {**web_result.REQUIRED_STEPS, **promoted})
         self.assertEqual(len(successful_attempts([{"jobs": required_stage1}], RUN_ID, 1,
-                                                 {**web_result.REQUIRED_STEPS, **promoted})), 9)
+                                                 {**web_result.REQUIRED_STEPS, **promoted})), 13)
         failed = dict(jobs[1], conclusion="failure")
         stage1_jobs = [*self.jobs, jobs[0], failed, jobs[2]]
         self.assertEqual(self.run_result(jobs=stage1_jobs)[0], 0)
