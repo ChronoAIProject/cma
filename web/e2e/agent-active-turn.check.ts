@@ -1,5 +1,8 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
+import type { Launch, TriggerPreview } from '@cma/client';
+import { recorded } from './agent-startup-fixtures';
 import { binding, LocalAgentV2 } from './agent-v2.fixture';
+import { verifiedEntryHeaders } from './public-entry-binding.fixture';
 
 const reply = '- First item\n- **Last item**';
 
@@ -316,3 +319,225 @@ test('LOCAL a recorded partial answer survives Stop and reload', async ({ page, 
     await fixture.close(page);
   }
 });
+
+const triggerNow = Date.parse('2026-12-16T12:00:00Z');
+const triggerTask = 'Review the example';
+const triggerAnswer = 'The review is complete.';
+
+function triggerTurn(ageMs: number) {
+  const fixture = new LocalAgentV2();
+  const { boundary } = fixture;
+  const started = new Date(triggerNow - ageMs).toISOString();
+  const created = new Date(triggerNow - 2 * 60 * 60_000).toISOString();
+  boundary.sandbox = {
+    ...boundary.sandbox,
+    status: 'active',
+    created_at: created,
+    last_activity_at: created,
+    updated_at: created,
+  };
+  boundary.agent = {
+    ...boundary.agent,
+    title: triggerTask,
+    created_at: created,
+    status: 'working',
+    sandbox: { ...boundary.agent.sandbox, status: 'active' },
+  };
+  const summary = boundary.workspace.agents.find(({ id }) => id === boundary.agent.id);
+  if (!summary) throw new Error('Missing task list fixture');
+  boundary.workspace = {
+    ...boundary.workspace,
+    agents: [
+      {
+        ...summary,
+        title: triggerTask,
+        status: 'working',
+        task_status: 'working',
+        task_started_at: started,
+        task_activity_at: started,
+      },
+    ],
+  };
+  fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding, started);
+  fixture.append({ type: 'message', role: 'user', content: triggerTask }, null, started);
+  return fixture;
+}
+
+async function enterTrigger({
+  page,
+  baseURL,
+  fixture,
+  resolution,
+}: {
+  page: Page;
+  baseURL: string;
+  fixture: LocalAgentV2;
+  resolution: 'created' | 'reused';
+}) {
+  const { boundary } = fixture;
+  const launch: Launch = {
+    ...recorded<Launch>('launches.json', 'launch-immediate-create'),
+    first_message: resolution === 'reused' ? 'completed' : 'queued',
+  };
+  const ready: Launch = {
+    ...launch,
+    state: 'ready',
+    revision: launch.revision + 1,
+    first_message: resolution === 'reused' ? 'completed' : 'execution_observed',
+    resolution: {
+      choice_required: false,
+      sandbox: { state: 'reused', id: boundary.sandbox.id },
+      workspace: { state: resolution, id: boundary.workspace.id },
+      agent: { state: resolution, id: boundary.agent.id },
+    },
+  };
+  await page.clock.setFixedTime(triggerNow);
+  await fixture.route(page, baseURL);
+  await page.route('**/auth/session', (route) =>
+    route.fulfill({
+      json: {
+        authenticated: true,
+        subject: fixture.owner,
+        visitor: false,
+        capabilities: ['launch_triggers', 'use_own_sandboxes'],
+      },
+    }),
+  );
+  await page.route('**/api/v1/triggers/public/public_contract', (route) =>
+    route.fulfill({
+      json: {
+        ...recorded<TriggerPreview>('triggers.json', 'triggers-preview'),
+        always_review: true,
+      },
+    }),
+  );
+  await page.route('**/api/v2/triggers/public/public_contract/launches', (route) =>
+    route.fulfill({
+      status: 202,
+      headers: verifiedEntryHeaders(route.request(), fixture.owner),
+      json: launch,
+    }),
+  );
+  await page.route(`**/api/v1/launches/${launch.id}`, (route) => route.fulfill({ json: ready }));
+  await page.goto('/t/public_contract');
+  await page.getByRole('button', { name: 'Try it', exact: true }).click();
+  await expect(page).toHaveURL(new URL(`/agents/${boundary.agent.id}`, baseURL).href);
+}
+
+function triggerTimers(page: Page) {
+  return {
+    header: page.locator('[data-agent-toolbar]').locator('time[datetime^="PT"]'),
+    task: page
+      .getByRole('tree', { name: 'Personal Agents' })
+      .getByRole('treeitem', { name: /^Review the example,/ }),
+  };
+}
+
+async function expectRunningTime(page: Page, times: { headerTime: string; taskTime: string }) {
+  const { header, task } = triggerTimers(page);
+  await expect(header).toHaveText(times.headerTime);
+  await expect(header).toBeVisible();
+  await expect(task.getByText(times.taskTime, { exact: true })).toBeVisible();
+  await expect(task).toHaveAccessibleName(`${triggerTask}, Working, ${times.taskTime}`);
+}
+
+for (const scenario of [
+  { resolution: 'created', age: 15_000, headerTime: '15s', taskTime: '<1m' },
+  { resolution: 'reused', age: 110 * 60_000, headerTime: '1h 50m', taskTime: '1h 50m' },
+] satisfies ReadonlyArray<{
+  resolution: 'created' | 'reused';
+  age: number;
+  headerTime: string;
+  taskTime: string;
+}>) {
+  test(`LOCAL Trigger shows the recorded start of a ${scenario.resolution} conversation after reload`, async ({
+    page,
+    baseURL,
+  }) => {
+    if (baseURL === undefined) throw new Error('A loopback preview is required.');
+    const fixture = triggerTurn(scenario.age);
+    try {
+      await enterTrigger({ page, baseURL, fixture, resolution: scenario.resolution });
+      await expectRunningTime(page, scenario);
+
+      const snapshots = fixture.snapshots;
+      await page.reload();
+      await expect.poll(() => fixture.snapshots).toBeGreaterThan(snapshots);
+      await expectRunningTime(page, scenario);
+      expect(fixture.errors).toEqual([]);
+      expect(fixture.boundary.errors).toEqual([]);
+      expect(fixture.boundary.unexpected).toEqual([]);
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.boundary.writes).toEqual([]);
+    } finally {
+      await fixture.close(page);
+    }
+  });
+}
+
+for (const visibility of ['open', 'closed']) {
+  test(`LOCAL Trigger timers stop when the turn completes with the page ${visibility}`, async ({
+    page,
+    baseURL,
+  }) => {
+    if (baseURL === undefined) throw new Error('A loopback preview is required.');
+    const fixture = triggerTurn(15_000);
+    const { boundary } = fixture;
+    const agentPath = `/agents/${boundary.agent.id}`;
+    let conversation = page;
+    try {
+      await enterTrigger({ page, baseURL, fixture, resolution: 'created' });
+      await expectRunningTime(page, { headerTime: '15s', taskTime: '<1m' });
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      if (visibility === 'closed') {
+        await page.close();
+        await expect.poll(() => fixture.streams.size).toBe(0);
+      }
+
+      const finishedAt = new Date(triggerNow).toISOString();
+      boundary.agent = { ...boundary.agent, status: 'ready' };
+      boundary.workspace = {
+        ...boundary.workspace,
+        agents: boundary.workspace.agents.map((agent) => ({
+          ...agent,
+          status: 'ready',
+          task_status: 'completed',
+          task_started_at: undefined,
+          task_activity_at: finishedAt,
+        })),
+      };
+      fixture.append(
+        { type: 'message', role: 'assistant', content: triggerAnswer },
+        null,
+        finishedAt,
+      );
+      fixture.append({ type: 'turn_completed', turn_sequence: 1 }, null, finishedAt);
+      fixture.append({ type: 'status_changed', from: 'working', to: 'ready' }, null, finishedAt);
+
+      if (visibility === 'closed') {
+        conversation = await page.context().newPage();
+        await conversation.clock.setFixedTime(triggerNow + 2 * 60_000);
+        await fixture.route(conversation, baseURL);
+        await conversation.goto(agentPath);
+      }
+      const timers = triggerTimers(conversation);
+      const expectFinished = async () => {
+        await expect(conversation.getByText(triggerAnswer, { exact: true })).toBeVisible();
+        await expect(timers.header).toHaveCount(0);
+        await expect(timers.task).toHaveAccessibleName(/^Review the example, Turn ended,/);
+      };
+      await expectFinished();
+      await conversation.clock.setFixedTime(triggerNow + 3 * 60_000);
+      await expectFinished();
+      await conversation.reload();
+      await expectFinished();
+      expect(fixture.errors).toEqual([]);
+      expect(fixture.boundary.errors).toEqual([]);
+      expect(fixture.boundary.unexpected).toEqual([]);
+      expect(fixture.writes).toEqual([]);
+      expect(fixture.boundary.writes).toEqual([]);
+    } finally {
+      await fixture.close(conversation);
+    }
+  });
+}
