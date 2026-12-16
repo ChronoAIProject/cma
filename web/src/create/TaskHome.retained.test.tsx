@@ -5,6 +5,7 @@ import { WIRE_AGENT, WIRE_SANDBOX_DETAIL } from '../test/rest';
 import { taskExperience } from '../test/taskExperience';
 import { TaskHome } from './TaskHome';
 import { AuthenticatedTask, identity, taskClient } from '../test/taskHomeTestSupport';
+import { lifecycleStorageKey } from './lifecycleIntent';
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -249,48 +250,69 @@ it.each([true, false])(
   },
 );
 
-it('shows terminal preparation failure and requires an explicit new task before changing its key', async () => {
-  const keys: (string | null)[] = [];
-  const transport: typeof fetch = async (_input, options) => {
-    if (options?.method === 'POST') {
-      keys.push(new Headers(options.headers).get('Idempotency-Key'));
-      return Response.json(
-        { id: `failed-operation-${keys.length}`, status: 'provisioning' },
-        { status: 202 },
+it.each([202, 409, 429])(
+  'requires an explicit new task after failure with HTTP %i',
+  async (http) => {
+    const keys: (string | null)[] = [];
+    const operations: string[] = [];
+    const failure =
+      http === 429 ? { code: 'sandbox_limit_reached', limit: 10, live: 10 } : undefined;
+    const transport: typeof fetch = async (input, options) => {
+      if (options?.method === 'POST') {
+        keys.push(new Headers(options.headers).get('Idempotency-Key'));
+        return Response.json(
+          http === 202
+            ? { id: `failed-operation-${keys.length}`, status: 'provisioning' }
+            : {
+                id: `failed-operation-${keys.length}`,
+                status: 'failed',
+                ...(failure ? { failure } : { error: 'Environment unavailable' }),
+              },
+          { status: http },
+        );
+      }
+      operations.push(String(input));
+      return Response.json({
+        id: `failed-operation-${keys.length}`,
+        status: 'failed',
+        phase: 'sandbox_ready',
+        error: 'Environment unavailable',
+        failure,
+        events: [],
+      });
+    };
+    render(
+      <TaskHome
+        client={taskClient(transport)}
+        viewerId="owner"
+        canCreateSandbox
+        onCreated={() => {}}
+      />,
+    );
+    await waitFor(() =>
+      expect(screen.queryByText('Checking task creation…')).not.toBeInTheDocument(),
+    );
+    fireEvent.change(screen.getByLabelText('Your task'), {
+      target: { value: 'Keep the task draft' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
+    if (failure) {
+      expect(await screen.findByText(/Your task draft is saved/)).toHaveAttribute('role', 'alert');
+    } else {
+      await waitFor(() =>
+        expect(screen.getByRole('alert')).toHaveTextContent('Environment unavailable'),
       );
     }
-    return Response.json({
-      id: `failed-operation-${keys.length}`,
-      status: 'failed',
-      phase: 'sandbox_ready',
-      error: 'Environment unavailable',
-      events: [],
-    });
-  };
-  render(
-    <TaskHome
-      client={taskClient(transport)}
-      viewerId="owner"
-      canCreateSandbox
-      onCreated={() => {}}
-    />,
-  );
-  await waitFor(() =>
-    expect(screen.queryByText('Checking task creation…')).not.toBeInTheDocument(),
-  );
-  fireEvent.change(screen.getByLabelText('Your task'), {
-    target: { value: 'Keep the task draft' },
-  });
-  fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
-  await waitFor(() =>
-    expect(screen.getByRole('alert')).toHaveTextContent('Environment unavailable'),
-  );
-  expect(screen.queryByText('Getting its cloud computer ready')).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: 'Start task' })).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole('button', { name: 'Start another task' }));
-  expect(keys).toHaveLength(1);
-  expect(screen.getByLabelText('Your task')).toHaveValue('Keep the task draft');
-  fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
-  await waitFor(() => expect(keys).toHaveLength(2));
-  expect(keys[1]).not.toEqual(keys[0]);
-});
+    expect(operations).toContain('/api/agent-manager/v1/agent-lifecycle/failed-operation-1');
+    expect(sessionStorage.getItem(lifecycleStorageKey('owner'))).toContain('failed-operation-1');
+    expect(screen.queryByText('Getting its cloud computer ready')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start task' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Recover original task' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Start another task' }));
+    expect(keys).toHaveLength(1);
+    expect(screen.getByLabelText('Your task')).toHaveValue('Keep the task draft');
+    fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
+    await waitFor(() => expect(keys).toHaveLength(2));
+    expect(keys[1]).not.toEqual(keys[0]);
+  },
+);
