@@ -1,9 +1,35 @@
 use crate::rfc3339_at;
 use crate::sandbox::store::SandboxMutationGuard;
+use crate::sandbox::SandboxStatus;
 
 use super::*;
 
 pub(super) const QUEUE_LIFETIME: Duration = Duration::from_secs(300);
+const REVIVAL_QUEUE_LIFETIME: Duration = Duration::from_secs(540);
+
+impl CommandReservation {
+    /// Choose the default once, when the admission snapshot includes the parent.
+    /// A cold revival can outlast the ordinary queue even before dispatch starts.
+    pub(in crate::sandbox::agent_io) fn with_revival_deadline(mut self) -> Self {
+        if !matches!(
+            self.parent.status,
+            SandboxStatus::Paused | SandboxStatus::Reviving
+        ) || self.binding.is_some()
+            || !self.envelope.is_interactive_followup()
+            || self.envelope.has_startup_command_authority()
+        {
+            return self;
+        }
+        let Some(start) = crate::seconds_from_rfc3339(&self.admitted_at) else {
+            return self;
+        };
+        let admitted = SystemTime::UNIX_EPOCH + Duration::from_secs(start);
+        if self.queue_deadline == rfc3339_at(admitted + QUEUE_LIFETIME) {
+            self.queue_deadline = rfc3339_at(admitted + REVIVAL_QUEUE_LIFETIME);
+        }
+        self
+    }
+}
 
 pub(in crate::sandbox::agent_io) struct ValidatedSubmission {
     pub(super) started_at: SystemTime,
@@ -316,6 +342,6 @@ impl ValidatedSubmission {
                 capability,
             )?),
         };
-        Ok((authorized, request))
+        Ok((authorized, request.with_revival_deadline()))
     }
 }

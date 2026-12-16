@@ -256,11 +256,11 @@ fn timeout<'r>(root: &'r std::path::Path, variant: &str, commit_at: u128) -> Bun
     for (name, source, at) in [
         ("dispatch", Source::Runner, MILLI),
         ("durable_admitted", Source::MongoMajority, 2 * MILLI),
-        ("deadline", Source::MongoMajority, 2 * MILLI + 90 * SECOND),
-        ("rollback_entered", Source::MongoMajority, 92 * SECOND),
-        ("pod_absence_confirmed", Source::K8sOperator, 93 * SECOND),
+        ("deadline", Source::MongoMajority, 2 * MILLI + 480 * SECOND),
+        ("rollback_entered", Source::MongoMajority, 482 * SECOND),
+        ("pod_absence_confirmed", Source::K8sOperator, 483 * SECOND),
         ("rollback_commit", Source::MongoMajority, commit_at),
-        ("terminal", Source::Runner, 95 * SECOND),
+        ("terminal", Source::Runner, 485 * SECOND),
     ] {
         bundle.event(name, source, at);
     }
@@ -283,20 +283,20 @@ fn timeout<'r>(root: &'r std::path::Path, variant: &str, commit_at: u128) -> Bun
 fn imported_revive_timeout_proves_physical_rollback_before_paused() {
     let root = tempfile::tempdir().unwrap();
     assert_eq!(
-        assess(timeout(root.path(), "revive_pending_timeout", 94 * SECOND)),
+        assess(timeout(root.path(), "revive_pending_timeout", 484 * SECOND)),
         vec![]
     );
     assert_eq!(
         assess(timeout(
             root.path(),
             "revive_pending_timeout",
-            92 * SECOND + 500 * MILLI
+            482 * SECOND + 500 * MILLI
         )),
         vec![Finding::Failed("sandbox_rollback_order")]
     );
 
     let message = |state: &str| {
-        let mut bundle = timeout(root.path(), "revive_message_timeout", 94 * SECOND);
+        let mut bundle = timeout(root.path(), "revive_message_timeout", 484 * SECOND);
         bundle.subject(
             "command-1",
             SubjectRole::AffectedOperation,

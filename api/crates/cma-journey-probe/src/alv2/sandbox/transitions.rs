@@ -5,7 +5,7 @@ use std::{
 };
 
 const HOME_CAPACITY_BYTES: u64 = 64 * 1024 * 1024 * 1024;
-const REVIVE_LIMIT: Duration = Duration::from_secs(90);
+const REVIVE_LIMIT: Duration = Duration::from_millis(super::REVIVE_LIMIT_MS);
 const UPDATE_LIMIT: Duration = Duration::from_secs(120);
 const FALLBACK_LIMIT: Duration = Duration::from_secs(60);
 

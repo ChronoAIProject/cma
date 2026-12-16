@@ -1,4 +1,5 @@
 use super::{fault, sla, strict_maximum, timing, variant, Class, Row, Variant};
+use crate::alv2::sandbox::REVIVE_LIMIT_MS;
 
 pub(super) const WARM_CREATE: Row = Row {
     id: "8.1-1A",
@@ -138,11 +139,21 @@ pub(super) const REVIVE: Row = Row {
     variants: &[
         sla(
             "revive_manual",
-            &[timing("e2e", Some(4_000), Some(10_000), Some(240_000))],
+            &[timing(
+                "e2e",
+                Some(4_000),
+                Some(10_000),
+                Some(REVIVE_LIMIT_MS),
+            )],
         ),
         sla(
             "revive_message",
-            &[timing("e2e", Some(4_000), Some(10_000), Some(240_000))],
+            &[timing(
+                "e2e",
+                Some(4_000),
+                Some(10_000),
+                Some(REVIVE_LIMIT_MS),
+            )],
         ),
         fault("revive_original_after_release", &["other_approved"]),
         fault("revive_one_session_invalid", &["saved_session_invalid"]),
@@ -162,7 +173,12 @@ pub(super) const UPDATE: Row = Row {
         sla(
             "update_paused",
             &[
-                timing("revive_leg", Some(4_000), Some(10_000), Some(240_000)),
+                timing(
+                    "revive_leg",
+                    Some(4_000),
+                    Some(10_000),
+                    Some(REVIVE_LIMIT_MS),
+                ),
                 timing("update_leg", Some(12_000), Some(30_000), Some(120_000)),
                 timing("e2e", None, None, None),
             ],
