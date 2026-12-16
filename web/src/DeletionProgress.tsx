@@ -46,11 +46,13 @@ export function DeletionProgress({
             <li key={request.key}>
               <strong>{label}</strong>
               <p>
-                {isStopped(request)
-                  ? `${deletionTarget(action)} deletion stopped.`
-                  : !request.accepted
-                    ? 'We couldn’t confirm the deletion request. Select View deletion status to check what happened.'
-                    : 'Your deletion request was accepted. Select View deletion status to check progress.'}
+                {request.checkUnavailable
+                  ? 'Deletion was accepted. Status checks stopped.'
+                  : isStopped(request)
+                    ? `${deletionTarget(action)} deletion stopped.`
+                    : !request.accepted
+                      ? 'We couldn’t confirm the deletion request. Select View deletion status to check what happened.'
+                      : 'Your deletion request was accepted. Select View deletion status to check progress.'}
               </p>
               <Button
                 variant="outline"

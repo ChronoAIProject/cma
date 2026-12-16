@@ -23,6 +23,8 @@ function decode(raw: string | null, combined = false): DeletionRequest | undefin
       value.key.length === 0 ||
       value.key.length > 128 ||
       typeof value.accepted !== 'boolean' ||
+      (value.checkUnavailable !== undefined &&
+        (!value.accepted || (value.checkUnavailable !== 403 && value.checkUnavailable !== 404))) ||
       (value.deleteSent !== undefined && typeof value.deleteSent !== 'boolean')
     )
       return undefined;
@@ -110,7 +112,10 @@ function matchingDeletion(
 // accepted or uncertain deletion. The old single-request key remains readable.
 export function persistDeletion(viewerId: string, request: DeletionRequest): DeletionRequest {
   const retained = matchingDeletion(viewerId, request);
-  if (retained?.accepted) request = retained;
+  return writeDeletion(viewerId, retained?.accepted ? retained : request);
+}
+
+function writeDeletion(viewerId: string, request: DeletionRequest): DeletionRequest {
   try {
     if (request.stop) {
       localStorage.setItem(
@@ -141,6 +146,45 @@ export function forgetDeletion(viewerId: string, key: string): void {
   } catch {
     // An accepted request can be observed again safely if storage is unavailable.
   }
+}
+
+function dismissedSandboxKey(viewerId: string, sandboxId: string) {
+  return `cma:deletion-dismissed:${encodeURIComponent(viewerId)}:${encodeURIComponent(sandboxId)}`;
+}
+
+export function isSandboxDeletionDismissed(viewerId: string, sandboxId: string): boolean {
+  try {
+    return localStorage.getItem(dismissedSandboxKey(viewerId, sandboxId)) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function dismissDeletion(viewerId: string, request: DeletionRequest) {
+  if (request.action.kind === 'delete_sandbox') {
+    try {
+      localStorage.setItem(dismissedSandboxKey(viewerId, request.action.sandboxId), '1');
+    } catch {
+      // Storage can be unavailable.
+    }
+  }
+  forgetDeletion(viewerId, request.key);
+}
+
+export function stopDeletionChecks(
+  viewerId: string,
+  expected: DeletionRequest,
+  status: 403 | 404,
+): DeletionRequest | undefined {
+  const retained = matchingDeletion(viewerId, expected);
+  if (!retained?.accepted) return undefined;
+  if (retained.checkUnavailable) return retained;
+  return writeDeletion(viewerId, { ...retained, checkUnavailable: status });
+}
+
+export function resumeDeletionChecks(viewerId: string, request: DeletionRequest): DeletionRequest {
+  const next = { ...request, checkUnavailable: undefined };
+  return matchingDeletion(viewerId, request) ? writeDeletion(viewerId, next) : next;
 }
 
 export function acceptedDeletion(request: DeletionRequest): DeletionRequest {

@@ -98,7 +98,7 @@ export function useDeletionToast({
   readonly onOpen: () => void;
   readonly onDismiss: () => void;
 }) {
-  const pending = requests.filter((request) => !isStopped(request));
+  const pending = requests.filter((request) => !request.checkUnavailable && !isStopped(request));
   const unknown = pending.filter((request) => !request.accepted).length;
   const stopped = requests.length - pending.length;
   const kind = pending[0]?.action.kind;
@@ -126,7 +126,12 @@ export function useDeletionToast({
     .filter(Boolean)
     .join(' · ');
   const stateRevision = JSON.stringify(
-    requests.map((request) => [identity(request), request.accepted, isStopped(request)]),
+    requests.map((request) => [
+      identity(request),
+      request.accepted,
+      request.checkUnavailable,
+      isStopped(request),
+    ]),
   );
   const scope = useMemo(
     () => ({ viewerId, authEpoch, resource, stateRevision }),

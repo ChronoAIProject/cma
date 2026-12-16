@@ -1,3 +1,4 @@
+import { useSignIn } from './auth/context';
 import { refreshSandboxCapacity } from './sandbox/useSandboxCapacity';
 import { usePresenceExiting } from './ui/Presence';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -17,6 +18,7 @@ import {
 import { ApiError } from '@cma/client';
 import {
   deletionTarget,
+  DeletionTargetUnavailable,
   observeDeletion,
   requestDeletion,
   type DeletionObservation,
@@ -25,6 +27,10 @@ import {
 } from './deletion';
 import {
   forgetDeletion,
+  dismissDeletion,
+  restoreDeletions,
+  resumeDeletionChecks,
+  stopDeletionChecks,
   persistDeletion,
   acceptedDeletion,
   acknowledgeRetainedDeletion,
@@ -71,6 +77,7 @@ export function DeletionDialog({
   readonly onClose: () => void;
 }) {
   const exiting = usePresenceExiting();
+  const signIn = useSignIn();
   const [request, setRequest] = useState(initial);
   const [started, setStarted] = useState(restored);
   const [sendingScope, setSendingScope] = useState<object>();
@@ -78,6 +85,8 @@ export function DeletionDialog({
   const [identity] = useState({ client, viewerId });
   const [observation, setObservation] = useState<DeletionObservation>();
   const [readError, setReadError] = useState<string>();
+  const [needsSignIn, setNeedsSignIn] = useState(false);
+  const activePoll = useRef<AbortController>(undefined);
   const [commandError, setCommandError] = useState<string>();
   const [revision, setRevision] = useState(0);
   const inFlight = useRef(false);
@@ -157,16 +166,17 @@ export function DeletionDialog({
     [persist],
   );
   useEffect(() => {
-    if (exiting) return;
+    const authorized = enabled && client === identity.client && viewerId === identity.viewerId;
+    if (exiting || request.checkUnavailable || needsSignIn) return;
     backgrounded.current = false;
     const controller = new AbortController();
+    activePoll.current = controller;
     let timer: ReturnType<typeof setTimeout> | undefined;
     let events: DeletionObservation['events'] = [];
     let agentEvents: DeletionObservation['agentEvents'] = [];
     let reading = false;
     let retirementFailed = false;
     const startedAt = Date.now();
-    const authorized = enabled && client === identity.client && viewerId === identity.viewerId;
     const observeRetirement = authorized && request.action.kind === 'delete_sandbox';
     const settled = () => completed.current || deletionWasSettled(client, latestRequest.current);
     const poll = () => {
@@ -184,6 +194,15 @@ export function DeletionDialog({
       void Promise.resolve()
         .then(() => {
           if (controller.signal.aborted || settled()) return;
+          if (request.accepted && authorized) {
+            const stopped = restoreDeletions(viewerId).find(
+              (item) => item.checkUnavailable && sameDeletionRequest(item, request),
+            );
+            if (stopped) {
+              setRequest(stopped);
+              return;
+            }
+          }
           if (
             request.stop &&
             !request.accepted &&
@@ -229,6 +248,21 @@ export function DeletionDialog({
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted || settled()) return;
+          if (error instanceof DeletionTargetUnavailable) {
+            const stopped = authorized
+              ? stopDeletionChecks(viewerId, request, error.status)
+              : undefined;
+            const next = stopped ?? { ...request, checkUnavailable: error.status };
+            latestRequest.current = next;
+            setRequest(next);
+            if (stopped) requestChanged.current?.(stopped);
+            return;
+          }
+          if (request.accepted && error instanceof ApiError && error.status === 401) {
+            setObservation(undefined);
+            setNeedsSignIn(true);
+            return;
+          }
           const inaccessible = error instanceof ApiError && [401, 403, 404].includes(error.status);
           if (
             error instanceof DeletionBlocked ||
@@ -259,10 +293,23 @@ export function DeletionDialog({
     poll();
     return () => {
       controller.abort();
+      activePoll.current = undefined;
       clearTimeout(timer);
       document.removeEventListener('visibilitychange', poll);
     };
-  }, [client, request, revision, viewerId, exiting, authority, identity, enabled, block, persist]);
+  }, [
+    client,
+    request,
+    revision,
+    viewerId,
+    exiting,
+    authority,
+    identity,
+    enabled,
+    block,
+    persist,
+    needsSignIn,
+  ]);
   const submit = useCallback(
     async (source: 'user' | 'observation' = 'user') => {
       const lifetime = activeScope.current;
@@ -430,6 +477,7 @@ export function DeletionDialog({
       void submit('observation');
   }, [request, sending, observation, readError, submit]);
   const invalidate = () => {
+    activePoll.current?.abort();
     activeScope.current?.controller.abort();
     activeScope.current = undefined;
     autoDelete.current = false;
@@ -438,6 +486,23 @@ export function DeletionDialog({
     invalidate();
     if (!started || completed.current) persist(undefined);
     onClose();
+  };
+  const dismiss = () => {
+    invalidate();
+    dismissDeletion(identity.viewerId, latestRequest.current);
+    requestChanged.current?.(undefined);
+    onClose();
+  };
+  const reauthenticate = signIn ? () => void signIn().then(() => setNeedsSignIn(false)) : undefined;
+  const statusUnavailable = request.checkUnavailable !== undefined;
+  const refresh = () => {
+    if (statusUnavailable) {
+      const next = resumeDeletionChecks(identity.viewerId, latestRequest.current);
+      latestRequest.current = next;
+      setRequest(next);
+      requestChanged.current?.(next);
+    }
+    setRevision((value) => value + 1);
   };
   const abandon = () => {
     const value = latestRequest.current;
@@ -466,7 +531,11 @@ export function DeletionDialog({
   return (
     <Modal
       open
-      title={deletionStatusTitle(target, complete, observation)}
+      title={
+        !complete && (statusUnavailable || needsSignIn)
+          ? `${target} deletion status`
+          : deletionStatusTitle(target, complete, observation)
+      }
       description={deletionDisplayName(observation?.name, targetId(request.action), target)}
       dismissible={!sending}
       recoverFocusOnContentChange
@@ -478,11 +547,17 @@ export function DeletionDialog({
           complete={complete}
           sending={sending}
           enabled={enabled}
-          canRefresh={readError !== undefined || observation?.retirementFailed === true}
+          canRefresh={
+            enabled &&
+            !needsSignIn &&
+            (statusUnavailable || readError !== undefined || observation?.retirementFailed === true)
+          }
+          onSignIn={needsSignIn ? reauthenticate : undefined}
+          onDismiss={dismiss}
           onClose={close}
           onRetry={() => void submit()}
           onAbandon={abandon}
-          onRefresh={() => setRevision((value) => value + 1)}
+          onRefresh={refresh}
         />
       }
     >
@@ -493,6 +568,7 @@ export function DeletionDialog({
         sending={sending}
         commandError={commandError}
         readError={readError}
+        needsSignIn={needsSignIn}
       />
     </Modal>
   );

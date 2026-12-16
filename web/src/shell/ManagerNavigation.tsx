@@ -13,7 +13,7 @@ import {
 import { RetiredAgentRow } from './PersonalAgentTree';
 import { Tree as NavigationTree } from '../ui/Tree';
 import { DeletionProgressList } from './DeletionProgressList';
-import deletionStyles from '../DeletionProgress.module.css';
+import { isSandboxDeletionDismissed } from '../deletionRecovery';
 import { runtimeAttention, type RuntimeAttention } from './runtimeAttention';
 import { SkeletonRows } from '../ui/Skeleton';
 import type { AgentDetail, SandboxSummary } from '../api/types';
@@ -79,7 +79,9 @@ function ViewerNavigation({
   settledDeletions,
   onScope,
   onViewDeletion,
-  onViewAllDeletions,
+  deletionReceipts,
+  isDeletionStopped,
+  onViewDeletionReceipt,
   onNavigate,
   onRestoreTaskRoute = onNavigate,
   onAgentIntent,
@@ -110,7 +112,9 @@ function ViewerNavigation({
   readonly settledDeletions?: readonly DeletionRequest[];
   readonly onScope: (scope: string) => void;
   readonly onViewDeletion: (id: string) => void;
-  readonly onViewAllDeletions?: () => void;
+  readonly deletionReceipts?: readonly DeletionRequest[];
+  readonly isDeletionStopped?: (request: DeletionRequest) => boolean;
+  readonly onViewDeletionReceipt?: (request: DeletionRequest) => void;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onRestoreTaskRoute?: (route: AppRoute) => void;
   readonly onAgentIntent?: (agentId: string, active: boolean) => void;
@@ -273,6 +277,12 @@ function ViewerNavigation({
           settledDeletions?.some(
             ({ action }) => action.kind === 'delete_sandbox' && action.sandboxId === sandbox.id,
           )
+        )
+          continue;
+        if (
+          sandbox.status === 'retiring' &&
+          !deletions.has(sandbox.id) &&
+          isSandboxDeletionDismissed(viewerId, sandbox.id)
         )
           continue;
         if (sandbox.status === 'retiring' || deletions.has(sandbox.id))
@@ -471,22 +481,16 @@ function ViewerNavigation({
           ) : null}
         </TreeCreationScope>
       </div>
-      {onViewAllDeletions && !sidebar?.collapsed ? (
-        <Button
-          variant="ghost"
-          size="sm"
-          placement={deletionStyles.control}
-          data-deletion-recovery
-          onClick={onViewAllDeletions}
-        >
-          View deletion receipts
-        </Button>
+      {!sidebar?.collapsed ? (
+        <DeletionProgressList
+          footer
+          sandboxes={[...deletions.values()]}
+          receipts={deletionReceipts}
+          isStopped={isDeletionStopped}
+          onViewStatus={onViewDeletion}
+          onViewReceipt={onViewDeletionReceipt}
+        />
       ) : null}
-      <DeletionProgressList
-        footer
-        sandboxes={[...deletions.values()]}
-        onViewStatus={onViewDeletion}
-      />
     </div>
   );
 }

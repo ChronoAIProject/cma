@@ -3,8 +3,8 @@ import { useContext, useLayoutEffect } from 'react';
 import { ApiError } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
-import type { DeletionRequest } from '../deletion';
-import { restoreDeletions, sameDeletionRequest } from '../deletionRecovery';
+import { deletionUnavailableStatus, type DeletionRequest } from '../deletion';
+import { restoreDeletions, sameDeletionRequest, stopDeletionChecks } from '../deletionRecovery';
 import { acceptedDeletionForTarget, targetId } from '../useDeletionNoticeReconciliation';
 import { waitForRetryDeadline } from './authorizedRetry';
 import { subscribeToPageFocus } from './pageFocus';
@@ -25,10 +25,13 @@ export function useAcceptedDeletionChecks(
   viewerId: string,
   verifiedEpoch: number | undefined,
   requests: readonly DeletionRequest[],
+  onUnavailable?: (request: DeletionRequest) => void,
 ) {
   const queryClient = useContext(QueryClientContext);
   const read = useTransientRead();
-  const newest = requests.filter(({ accepted }) => accepted).at(-1)?.key;
+  const newest = requests
+    .filter(({ accepted, checkUnavailable }) => accepted && !checkUnavailable)
+    .at(-1)?.key;
   useLayoutEffect(() => {
     if (!queryClient || !newest || verifiedEpoch === undefined) return;
     const cache = queryClient.getQueryCache();
@@ -49,7 +52,7 @@ export function useAcceptedDeletionChecks(
         action.kind,
         targetId(action),
       );
-      return accepted && sameDeletionRequest(accepted, receipt);
+      return accepted && !accepted.checkUnavailable && sameDeletionRequest(accepted, receipt);
     };
     let firstDeadline: number | undefined;
     const check = async (signal: AbortSignal) => {
@@ -102,7 +105,13 @@ export function useAcceptedDeletionChecks(
             else await client.readAgent(action.agentId, options);
           } catch (error) {
             if (signal.aborted) return;
-            if (error instanceof ApiError && [401, 403].includes(error.status)) {
+            const status = deletionUnavailableStatus(error);
+            if (status) {
+              const stopped = stopDeletionChecks(viewerId, receipt, status);
+              if (stopped) onUnavailable?.(stopped);
+              continue;
+            }
+            if (error instanceof ApiError && error.status === 401) {
               scope.setData(Infinity);
               return;
             }
@@ -136,5 +145,5 @@ export function useAcceptedDeletionChecks(
       unsubscribe();
       cancel?.();
     };
-  }, [client, newest, queryClient, read, verifiedEpoch, viewerId]);
+  }, [client, newest, onUnavailable, queryClient, read, verifiedEpoch, viewerId]);
 }

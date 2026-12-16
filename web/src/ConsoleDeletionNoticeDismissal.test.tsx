@@ -62,7 +62,7 @@ it.each([
       <ToastRegion />
     </CmaClientProvider>,
   );
-  const openProgress = () => screen.getByRole('button', { name: 'View deletion receipts' });
+  const openProgress = () => screen.getByRole('button', { name: 'Deletion status' });
   await actor.click(openProgress());
   const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
   await actor.click(
@@ -74,7 +74,11 @@ it.each([
   await actor.keyboard('{Enter}');
   const stopped = receipt.status === 'retiring';
   await waitFor(() =>
-    expect(stopped || receipt.remaining ? openProgress() : screen.getByRole('main')).toHaveFocus(),
+    expect(
+      stopped || receipt.remaining
+        ? screen.getByText(/^(Cleaning up|1 deletion needs checking)/, { selector: 'summary' })
+        : screen.getByRole('main'),
+    ).toHaveFocus(),
   );
   if (!stopped) return;
 
@@ -142,12 +146,11 @@ it('remembers dismissal across navigation and reload while all progress remains 
   const reloaded = render(draw(environment));
   await act(async () => {});
   expect(screen.queryByRole('list', { name: 'Current notifications' })).not.toBeInTheDocument();
-  await actor.click(screen.getByRole('button', { name: 'View deletion receipts' }));
-  const progress = screen.getByRole('dialog', { name: 'Deletion progress' });
+  await actor.click(screen.getByText('Deletion progress', { selector: 'summary' }));
+  const progress = screen.getByRole('list', { name: 'Deletion progress' });
   expect(within(progress).getAllByRole('listitem')).toHaveLength(3);
   expect(restoreDeletions('owner')).toEqual(expect.arrayContaining(requests));
   expect(deleteSandbox).not.toHaveBeenCalled();
-  await actor.keyboard('{Escape}');
   readSandbox.mockResolvedValue(sandboxFixture('retired'));
   reloaded.rerender(draw({ kind: 'home' }));
   reloaded.rerender(draw(environment));

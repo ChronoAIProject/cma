@@ -1,3 +1,4 @@
+import { ApiError } from '@cma/client';
 import { DeletionBlocked } from './agent/stopDeletion';
 import type { CmaWebClient } from './api/client';
 import type { AgentEvent, AgentStatus, Failure, SandboxEvent } from './api/types';
@@ -22,6 +23,7 @@ export interface DeletionRequest {
   readonly key: string;
   readonly accepted: boolean;
   readonly acceptedAt?: string;
+  readonly checkUnavailable?: 403 | 404;
   readonly deleteSent?: boolean;
   readonly stop?: {
     readonly key: string;
@@ -76,6 +78,41 @@ function step(label: string, done: boolean, started: boolean): ProvisioningStep 
   return { label, status: done ? 'Done' : started ? 'In progress' : 'Waiting' };
 }
 
+export function deletionUnavailableStatus(error: unknown) {
+  return error instanceof ApiError && (error.status === 403 || error.status === 404)
+    ? error.status
+    : undefined;
+}
+
+export class DeletionTargetUnavailable extends Error {
+  constructor(readonly status: 403 | 404) {
+    super('Deletion target unavailable');
+  }
+}
+
+async function deletionDetail<T>(read: Promise<T>, accepted: boolean): Promise<T> {
+  try {
+    return await read;
+  } catch (error) {
+    const status = deletionUnavailableStatus(error);
+    if (accepted && status) throw new DeletionTargetUnavailable(status);
+    throw error;
+  }
+}
+
+async function optionalDeletionRead<T>(
+  read: Promise<T>,
+  fallback: T,
+  optional: boolean,
+): Promise<T> {
+  try {
+    return await read;
+  } catch (error) {
+    if (optional && deletionUnavailableStatus(error)) return fallback;
+    throw error;
+  }
+}
+
 export async function observeDeletion(
   client: CmaWebClient,
   action: DeleteAction,
@@ -90,7 +127,10 @@ export async function observeDeletion(
   },
 ): Promise<DeletionObservation> {
   if (action.kind === 'delete_sandbox') {
-    const sandbox = await client.readSandbox(action.sandboxId, { signal });
+    const sandbox = await deletionDetail(
+      client.readSandbox(action.sandboxId, { signal }),
+      accepted,
+    );
     if (sandbox.id !== action.sandboxId)
       throw new Error('Deletion status referred to another Sandbox.');
     const complete = sandbox.status === 'retired';
@@ -98,7 +138,11 @@ export async function observeDeletion(
     const inProgress = sandbox.status === 'retiring' && !retirementFailed;
     const events =
       accepted || complete || inProgress || retirementFailed
-        ? await readSandboxHistory(client, sandbox.id, signal, previous)
+        ? await optionalDeletionRead(
+            readSandboxHistory(client, sandbox.id, signal, previous),
+            previous,
+            accepted || complete,
+          )
         : [];
     // Retirement publishes no public per-stage events; its stages settle together.
     return {
@@ -119,25 +163,38 @@ export async function observeDeletion(
     };
   }
   if (action.kind === 'remove_workspace') {
-    const workspace = await client.readWorkspace(action.workspaceId, { signal });
+    const workspace = await deletionDetail(
+      client.readWorkspace(action.workspaceId, { signal }),
+      accepted,
+    );
     if (workspace.id !== action.workspaceId)
       throw new Error('Deletion status referred to another Workspace.');
-    const sandbox = await client.readSandbox(workspace.sandboxId, { signal });
-    if (sandbox.id !== workspace.sandboxId)
-      throw new Error('Deletion status referred to another Sandbox.');
     const complete = workspace.status === 'removed';
+    const sandbox = await optionalDeletionRead(
+      client.readSandbox(workspace.sandboxId, { signal }),
+      undefined,
+      accepted || complete,
+    );
+    if (sandbox && sandbox.id !== workspace.sandboxId)
+      throw new Error('Deletion status referred to another Sandbox.');
     const live = workspace.agents.some(
       (agent) => !['stopped', 'failed', 'deleted'].includes(agent.status),
     );
     const agentsRemoved = complete || workspace.agents.every((agent) => agent.status === 'deleted');
     const events =
-      accepted || complete ? await readSandboxHistory(client, sandbox.id, signal, previous) : [];
+      (accepted || complete) && sandbox
+        ? await optionalDeletionRead(
+            readSandboxHistory(client, sandbox.id, signal, previous),
+            previous,
+            accepted || complete,
+          )
+        : [];
     return {
       name: workspace.name,
       observedAt: new Date().toISOString(),
       complete,
       events,
-      blocked: workspaceDeletionReason(sandbox, workspace),
+      blocked: sandbox && workspaceDeletionReason(sandbox, workspace),
       failure: workspace.status === 'failed' ? workspace.failure : undefined,
       steps: [
         step('Stop Agents', complete || !live, accepted || workspace.status === 'removing'),
@@ -147,9 +204,10 @@ export async function observeDeletion(
       ],
     };
   }
-  const agent = await client.readAgent(action.agentId, { signal });
+  const agent = await deletionDetail(client.readAgent(action.agentId, { signal }), accepted);
   if (agent.id !== action.agentId || agent.worktree.agentId !== agent.id)
     throw new DeletionBlocked('Deletion status referred to another Agent or Worktree.');
+  const complete = agent.status === 'deleted' && agent.worktree.status === 'removed';
   const stopsAgent = !['stopped', 'failed', 'deleted'].includes(agent.status);
   let blocked = stopsAgent
     ? 'Stop this Agent before deleting it and its Worktree.'
@@ -158,28 +216,37 @@ export async function observeDeletion(
       : undefined;
   if (authority) {
     signal.throwIfAborted();
-    const parent = await client.readSandbox(agent.sandbox.id, { signal });
+    const parent = await optionalDeletionRead(
+      client.readSandbox(agent.sandbox.id, { signal }),
+      undefined,
+      accepted || complete,
+    );
     if (
-      parent.id !== agent.sandbox.id ||
-      agent.worktree.sandboxId !== parent.id ||
+      (parent && parent.id !== agent.sandbox.id) ||
+      agent.worktree.sandboxId !== agent.sandbox.id ||
       agent.worktree.workspaceId !== agent.workspace.id
     )
       throw new DeletionBlocked('Deletion status referred to another parent or Worktree.');
     signal.throwIfAborted();
-    blocked = agentDeletionReason(
-      agent.status,
-      authority.permissions,
-      parent,
-      authority.viewerId,
-      authority.stopBeforeDelete,
-    );
+    if (parent)
+      blocked = agentDeletionReason(
+        agent.status,
+        authority.permissions,
+        parent,
+        authority.viewerId,
+        authority.stopBeforeDelete,
+      );
   }
-  const complete = agent.status === 'deleted' && agent.worktree.status === 'removed';
   const agentEvents = [...previousAgentEvents];
   if (accepted || complete) {
     let cursor = agentEvents.at(-1)?.seq ?? 0;
     for (;;) {
-      const page = await client.readAgentEvents(agent.id, { cursor, signal });
+      const page = await optionalDeletionRead(
+        client.readAgentEvents(agent.id, { cursor, signal }),
+        undefined,
+        accepted || complete,
+      );
+      if (!page) break;
       for (const event of page.items) {
         if (!Number.isSafeInteger(event.seq) || event.seq <= cursor)
           throw new Error('Agent deletion events did not advance.');
