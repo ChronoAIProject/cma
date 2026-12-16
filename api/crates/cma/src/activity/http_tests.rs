@@ -139,6 +139,64 @@ async fn runtime_policy_is_captured_before_audited_work_and_preserves_refusals()
     assert_eq!(store.records.lock().unwrap().len(), 3);
 }
 
+#[tokio::test(start_paused = true)]
+async fn activity_uses_verified_subject_and_route_template_even_without_ingress_audit() {
+    use layer1_public::AuthenticatedSubject;
+    use layer2_core::{ActivityTarget, DetailKey, SubjectId};
+    let store = Arc::new(Store::default());
+    let recorder = ActivityRecorder::new(ActivityService::new(store.clone()));
+    let app = Router::new()
+        .route(
+            "/api/v1/agents/{id}/history",
+            get(|| async {
+                tokio::time::sleep(Duration::from_millis(15)).await;
+                StatusCode::OK
+            }),
+        )
+        .fallback(|| async { StatusCode::NOT_FOUND })
+        .layer(middleware::from_fn_with_state(recorder, super::record));
+    for (path, route, status) in [
+        (
+            "/api/v1/agents/omitted-id/history?private=omitted-query",
+            "/api/v1/agents/{id}/history",
+            200,
+        ),
+        ("/omitted-raw-path", "unknown", 404),
+    ] {
+        let request = Request::builder()
+            .uri(path)
+            .header("x-cma-actor", "omitted-header")
+            .extension(AuthenticatedSubject(SubjectId::new("fixture")))
+            .body(Body::from("omitted-body"))
+            .unwrap();
+        assert_eq!(
+            app.clone()
+                .oneshot(request)
+                .await
+                .unwrap()
+                .status()
+                .as_u16(),
+            status
+        );
+        let rows = store.records.lock().unwrap();
+        let row = rows.last().unwrap();
+        assert_eq!(row.actor, Some(SubjectId::new("fixture")));
+        assert_eq!(row.target, Some(ActivityTarget::Resource(route.to_owned())));
+        assert_eq!(row.detail.get(DetailKey::RequestRoute), Some(route));
+        assert_eq!(row.detail.get(DetailKey::RequestMethod), Some("GET"));
+        assert_eq!(
+            row.detail.get(DetailKey::HttpStatus),
+            Some(status.to_string().as_str())
+        );
+        assert_eq!(
+            row.detail.get(DetailKey::DurationMs),
+            Some(if status == 200 { "15" } else { "0" })
+        );
+        assert!(!serde_json::to_string(row).unwrap().contains("omitted"));
+    }
+    assert_eq!(store.records.lock().unwrap().len(), 2);
+}
+
 #[tokio::test]
 async fn thousand_responses_stay_within_budget_during_thirty_second_storage_stall() {
     let store = Arc::new(Store {

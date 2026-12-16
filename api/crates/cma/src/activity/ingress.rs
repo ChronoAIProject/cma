@@ -112,6 +112,8 @@ pub(crate) async fn audit(
         .extensions()
         .get::<MatchedPath>()
         .map_or("unknown", MatchedPath::as_str);
+    let started = tokio::time::Instant::now();
+    let at = layer2_core::now_rfc3339();
     let target = matched_target(route, request.uri().path());
     let route = route.to_owned();
     let method = request.method().clone();
@@ -150,6 +152,7 @@ pub(crate) async fn audit(
         ActivityOutcome::Failed(ACTIVITY_OUTCOME_UNCONFIRMED.into()),
     )
     .on(ActivityTarget::Resource(route.clone()));
+    record.at = at;
     record.detail.record(DetailKey::RequestId, key.clone());
     record
         .detail
@@ -190,9 +193,12 @@ pub(crate) async fn audit(
     let status = outcome(response.status());
     let finished = tokio::time::timeout(
         STORAGE_TIMEOUT,
-        admission
-            .activity
-            .finish_attempt(&attempt.record.id, &status, response.status().as_u16()),
+        admission.activity.finish_timed_attempt(
+            &attempt.record.id,
+            &status,
+            response.status().as_u16(),
+            started.elapsed(),
+        ),
     )
     .await;
     if !matches!(finished, Ok(Ok(()))) {

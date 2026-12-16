@@ -67,12 +67,27 @@ impl ActivityStore for Store {
         Ok(())
     }
 
+    async fn finish_timed_attempt(
+        &self,
+        id: &ActivityId,
+        outcome: &ActivityOutcome,
+        status: u16,
+        duration: Duration,
+    ) -> Result<(), StoreError> {
+        self.finish_attempt(id, outcome, status).await?;
+        let mut rows = self.rows.lock().unwrap();
+        let row = rows.iter_mut().find(|row| &row.id == id).unwrap();
+        row.detail
+            .record(DetailKey::DurationMs, duration.as_millis().to_string());
+        Ok(())
+    }
+
     async fn list(&self, _: &ActivityQuery) -> Result<Page<ActivityRecord>, StoreError> {
         Ok(Page::new(self.rows.lock().unwrap().clone(), None))
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn audit_binds_verified_identity_and_final_result_to_one_attempt() {
     let store = Arc::new(Store::default());
     let calls = Arc::new(AtomicUsize::new(0));
@@ -104,6 +119,7 @@ async fn audit_binds_verified_identity_and_final_result_to_one_attempt() {
                                 && row.outcome
                                     == ActivityOutcome::Failed(ACTIVITY_OUTCOME_UNCONFIRMED.into())
                         }));
+                        tokio::time::sleep(Duration::from_millis(37)).await;
                         calls.fetch_add(1, Ordering::SeqCst);
                         StatusCode::ACCEPTED
                     }
@@ -148,6 +164,7 @@ async fn audit_binds_verified_identity_and_final_result_to_one_attempt() {
             Some("/api/v1/agents/{id}/input")
         );
         assert_eq!(row.detail.get(DetailKey::HttpStatus), Some("202"));
+        assert_eq!(row.detail.get(DetailKey::DurationMs), Some("37"));
         assert_eq!(row.target, Some(ActivityTarget::Resource(target.into())));
         let serialized = serde_json::to_string(row).unwrap();
         for forbidden in [
@@ -174,6 +191,7 @@ async fn audit_binds_verified_identity_and_final_result_to_one_attempt() {
     assert_eq!(calls.load(Ordering::SeqCst), 3);
     let rows = store.rows.lock().unwrap();
     assert_eq!(rows.len(), 3);
+    assert_eq!(rows[2].detail.get(DetailKey::DurationMs), None);
     assert_eq!(
         rows[2].outcome,
         ActivityOutcome::Failed(ACTIVITY_OUTCOME_UNCONFIRMED.into())
