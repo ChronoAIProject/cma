@@ -12,10 +12,27 @@ import { conversationFromHead } from './liveHead';
 import { createIdentityHandoff, IDENTITY_HANDOFF_ENABLED } from './identityGate';
 import { createProjectionPublication } from './publication';
 import { readAgentProjections } from './projections';
-import type { AuthorizedOpeningReads } from './openingReads';
+import type { AuthorizedOpeningReads, takeOpeningReads } from './openingReads';
 import { IdentityChangedError } from './identity';
 import { ApprovalBaselineRequired } from './approvalBaseline';
 import { OPENING_EVENT_PAGE_LIMIT } from './openingReplay';
+
+export function readyOpeningPreview(
+  prepared: AuthorizedOpeningReads | undefined,
+  v2: AgentV2Session,
+): ReadyAgent | undefined {
+  if (!prepared?.replay?.isPending()) return;
+  const hierarchy = prepared.reads.completedHierarchy();
+  const transcript = prepared.reads.completedTranscript();
+  if (!hierarchy || !transcript) return;
+  return {
+    ...hierarchy,
+    v2,
+    v2Items: [],
+    conversation: conversationFromTranscript(transcript),
+    historyLoading: true,
+  };
+}
 
 export async function loadV2Agent(
   client: CmaWebClient,
@@ -27,18 +44,40 @@ export async function loadV2Agent(
   lineage?: AgentLoadLineage,
   onInputReady?: (ready: ReadyAgent) => void,
   onReadAuthorized?: () => void,
-  opening?: () => Promise<AuthorizedOpeningReads>,
+  opening?: Pick<NonNullable<ReturnType<typeof takeOpeningReads>>, 'read' | 'completed'>,
+  publishedOpening?: ReadyAgent,
 ): Promise<ReadyAgent & { readonly durableEvents: readonly [] }> {
-  await v2.authorizeLoad(signal);
+  const preparedAtEntry = opening?.completed();
+  const previewAtEntry =
+    onInputReady && !publishedOpening ? readyOpeningPreview(preparedAtEntry, v2) : undefined;
+  const earlyPreview = publishedOpening ?? previewAtEntry;
+  if (previewAtEntry) {
+    // The preview already exists when this fresh account read starts.
+    await v2.authorize(signal);
+  } else if (!publishedOpening) {
+    await v2.authorizeLoad(signal);
+  }
   // The same fresh check can publish observed preparation and admit this batch.
   // This synchronous callback cannot supply or retain authorization itself.
   onReadAuthorized?.();
   signal.throwIfAborted();
   v2.journal.read();
-  const prepared = opening === undefined ? undefined : await opening();
+  const prepared = preparedAtEntry ?? (await opening?.read());
   signal.throwIfAborted();
   prepared?.assertCurrent();
   if (prepared !== undefined && prepared.owner !== v2.owner) throw new IdentityChangedError();
+  const publishInput = (
+    metadata: Pick<ReadyAgent, 'detail' | 'workspace'>,
+    preview: ConversationState,
+  ) =>
+    onInputReady?.({
+      ...metadata,
+      v2,
+      v2Items: [],
+      conversation: preview,
+      historyLoading: true,
+    });
+  if (previewAtEntry) onInputReady?.(previewAtEntry);
   const reads = prepared?.reads ?? readAgentProjections(client, agentId, signal, lineage);
   const tolerateIncomplete = async <Value>(read: () => Promise<Value>) => {
     try {
@@ -101,16 +140,9 @@ export async function loadV2Agent(
   const blank = conversationFromTranscript({ agentId, turns: [], throughSeq: 0 });
   const publishPreview = (preview: ConversationState, skipIfComplete = true) =>
     publish((metadata) => {
-      if (!skipIfComplete || !preparedHistoryComplete())
-        onInputReady?.({
-          ...metadata,
-          v2,
-          v2Items: [],
-          conversation: preview,
-          historyLoading: true,
-        });
+      if (!skipIfComplete || !preparedHistoryComplete()) publishInput(metadata, preview);
     });
-  const hierarchyPublished = onInputReady ? publishPreview(blank) : hierarchy;
+  const hierarchyPublished = onInputReady && !earlyPreview ? publishPreview(blank) : hierarchy;
   const publishTranscript = async (transcript: AgentTranscript | undefined) => {
     if (!transcript) return;
     const preview = conversationFromTranscript(transcript);
@@ -120,8 +152,9 @@ export async function loadV2Agent(
   // A completed route read can join metadata's fresh publication check now.
   // Pending data still waits for completion and can only join a later batch.
   const completedTranscript = reads.completedTranscript();
-  const transcriptPublished =
-    completedTranscript === undefined
+  const transcriptPublished = earlyPreview
+    ? Promise.resolve(earlyPreview.conversation)
+    : completedTranscript === undefined
       ? tolerateIncomplete(() => reads.transcript).then(publishTranscript)
       : publishTranscript(completedTranscript);
   const projections = Promise.all([hierarchy, transcriptPublished]).then(([metadata, preview]) => ({

@@ -17,6 +17,7 @@ interface Opening {
   readonly lineage?: AgentLoadLineage;
   readonly request: AbortController;
   readonly result: Promise<AuthorizedOpeningReads>;
+  readonly completed: () => AuthorizedOpeningReads | undefined;
   readonly expiry: ReturnType<typeof setTimeout>;
   readonly leases: Set<object>;
 }
@@ -74,12 +75,13 @@ export function prepareOpeningReads(
   }
   if (previous) cancelOpening(client, previous);
   const request = new AbortController();
+  let completed: AuthorizedOpeningReads | undefined;
   const result = (async () => {
     const admission = await preparation.authorizeRead(request.signal);
     request.signal.throwIfAborted();
     admission.assertCurrent();
     counts.started += 1;
-    return {
+    completed = {
       owner: admission.owner,
       assertCurrent: () => {
         request.signal.throwIfAborted();
@@ -96,6 +98,7 @@ export function prepareOpeningReads(
               admission.assertCurrent,
             ),
     };
+    return completed;
   })();
   // Preserve the rejection for the load, even if navigation abandons it first.
   void result.catch(() => undefined);
@@ -105,6 +108,7 @@ export function prepareOpeningReads(
     lineage,
     request,
     result,
+    completed: () => completed,
     expiry: setTimeout(() => cancelOpening(client, value), 5000),
     leases: new Set([lease]),
   };
@@ -145,6 +149,7 @@ export function takeOpeningReads(
   signal.addEventListener('abort', abort, { once: true });
   return {
     read: () => raceWithAbortSignal(signal, () => value.result),
+    completed: value.completed,
     dispose: () => {
       signal.removeEventListener('abort', abort);
       value.request.abort();

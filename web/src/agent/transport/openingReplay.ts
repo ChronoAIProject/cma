@@ -29,6 +29,9 @@ export function prepareOpeningReplay(
   const head = selected.then((events) => events?.head(agent, { signal, externalApprovals: true }));
   // Preserve both failures for the loader; abandoning speculative navigation
   // must not leave an unhandled rejection or cause a replacement request.
-  void Promise.allSettled([firstPage, head]);
-  return { firstPage, head };
+  let pending = true;
+  void Promise.allSettled([firstPage, head]).then(() => {
+    pending = false;
+  });
+  return { firstPage, head, isPending: () => pending };
 }
