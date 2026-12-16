@@ -13,6 +13,7 @@ import { useLifecycleIntent } from './lifecycleIntent';
 import { lifecycleFailureMessage } from './lifecycleFailure';
 import { useLifecycleAgent } from './lifecycleAgent';
 import { useLifecycleTransport } from './lifecycleTransport';
+import { useTaskSetupNavigation } from './taskSetupNavigation';
 import { TaskCreationFailure, TaskCreationStatus, TaskQuotaNotice } from './TaskCreationStatus';
 import { useTaskHomeAdmission } from './taskHomeAdmission';
 import { TaskHomeLayout } from './TaskHomeLayout';
@@ -158,25 +159,15 @@ export function TaskHomeContent({
     viewerId,
     intent?.body.machine_included === true,
   );
-  const opened = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    if (!agent || !operation || opened.current === operation.id) return;
-    if (
-      !preparationDraft.bind({
-        operationId: operation.id,
-        agentId: agent.id,
-        sandboxId: agent.sandbox.id,
-        workspaceId: agent.workspace.id,
-        worktreeId: agent.worktree.id,
-      })
-    )
-      return;
-    if (!lifecycle.bindAgent(agent.id)) return;
-    opened.current = operation.id;
-    handoff();
-    home?.onSetupHandoff?.(operation);
-    onCreated({ kind: 'agent', agentId: agent.id });
-  }, [agent, handoff, home, lifecycle, onCreated, operation, preparationDraft]);
+  const preparationComposer = useTaskSetupNavigation({
+    agent,
+    operation,
+    prepareTransport: handoff,
+    bindAgent: lifecycle.bindAgent,
+    bindDraft: preparationDraft.bind,
+    retain: home?.onSetupHandoff,
+    navigate: onCreated,
+  });
   const submission = taskSubmission(
     { ...draft, template },
     {
@@ -357,6 +348,8 @@ export function TaskHomeContent({
         </p>
       ) : null}
       <TaskCreationStatus
+        framed={!contextual}
+        composerRef={preparationComposer}
         titleId={titleId}
         focusHeading={contextual}
         motion={{ client, viewerId, authEpoch: home?.authEpoch, visible: home?.visible }}
