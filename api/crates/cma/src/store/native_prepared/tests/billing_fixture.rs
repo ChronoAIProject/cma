@@ -29,7 +29,7 @@ impl BillingAdoption {
             profile,
             workspace,
             plan.warm.workspaces[0].agents[0].content.clone(),
-            plan.warm.reaches,
+            vec![ServiceId::new("service-a")],
             plan.warm.runtime_version,
             plan.warm.execution,
             plan.home_policy,

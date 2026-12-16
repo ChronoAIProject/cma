@@ -66,6 +66,7 @@ async fn exercise() {
     let custody = Arc::new(store.create_credential_custody_fixture().await);
     let issuer = RoutedCredentialProvider::with_services(
         custody.clone(),
+        &initial.owner,
         initial.credential.reaches.clone(),
     )
     .await;

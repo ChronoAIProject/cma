@@ -171,13 +171,15 @@ async fn allocated_source_continuity_after_create_timeout() {
         )
         .unwrap();
     source = record_source(&fixture, &parent, Some(&source), 2, MINUTE).await;
-    parent
-        .transition(SandboxStatus::Retiring, MINUTE.into(), None)
-        .unwrap();
-    source = record_source(&fixture, &parent, Some(&source), 3, MINUTE).await;
     parent.revision += 1;
-    source = record_source(&fixture, &parent, Some(&source), 3, MINUTE).await;
-    source = record_source(&fixture, &parent, Some(&source), 3, TWO_MINUTES).await;
+    source = record_source(&fixture, &parent, Some(&source), 2, MINUTE).await;
+    parent.revision += 1;
+    source = record_source(&fixture, &parent, Some(&source), 2, MINUTE).await;
+    source = record_source(&fixture, &parent, Some(&source), 2, TWO_MINUTES).await;
+    parent
+        .transition(SandboxStatus::Retiring, THREE_MINUTES.into(), None)
+        .unwrap();
+    source = record_source(&fixture, &parent, Some(&source), 3, THREE_MINUTES).await;
     parent
         .transition(SandboxStatus::Retired, THREE_MINUTES.into(), None)
         .unwrap();
@@ -191,7 +193,7 @@ async fn allocated_source_continuity_after_create_timeout() {
         .map(|event| event["facts"].as_array().unwrap().len())
         .collect();
     fixture.db.drop().await.unwrap();
-    assert_eq!(terminal.revision, 7);
+    assert_eq!(terminal.revision, 8);
     assert_eq!(terminal.totals, Default::default());
     assert_eq!(fact_counts, [1, 1, 1]);
     assert_eq!(revisions, [vec![1], vec![2], vec![3, 4, 5, 6], vec![7]]);

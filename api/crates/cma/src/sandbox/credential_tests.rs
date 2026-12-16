@@ -191,21 +191,23 @@ impl RoutedCredentialProvider {
     pub(in crate::sandbox) async fn new(
         custody: Arc<crate::store::MongoSandboxCredentialStore>,
     ) -> Self {
-        Self::with_seed_services(custody, None).await
+        Self::with_seed_services(custody, "owner", None).await
     }
 
     pub(in crate::sandbox) async fn with_services(
         custody: Arc<crate::store::MongoSandboxCredentialStore>,
+        owner: &SubjectId,
         services: Vec<ServiceId>,
     ) -> Self {
-        Self::with_seed_services(custody, Some(services)).await
+        Self::with_seed_services(custody, owner.as_str(), Some(services)).await
     }
 
     async fn with_seed_services(
         custody: Arc<crate::store::MongoSandboxCredentialStore>,
+        actor: &str,
         seed_services: Option<Vec<ServiceId>>,
     ) -> Self {
-        let (base_url, effects, server) = provider_with_seed_services(seed_services).await;
+        let (base_url, effects, server) = provider_with_seed_services(actor, seed_services).await;
         let controller = ManagedSandboxCredentials::new(
             Arc::new(KeyIssuer::new(reqwest::Client::new(), base_url, "test")),
             Arc::new(Tokens::default()),
@@ -241,7 +243,12 @@ impl crate::store::MongoSandboxStore {
         SandboxCredentialAuthority,
     ) {
         let custody = Arc::new(self.create_credential_custody_fixture().await);
-        let provider = RoutedCredentialProvider::new(custody.clone()).await;
+        let provider = RoutedCredentialProvider::with_seed_services(
+            custody.clone(),
+            parent.owner.as_str(),
+            None,
+        )
+        .await;
         let material = provider
             .controller
             .issue_for_create(&custody, parent, operation, SystemTime::now())

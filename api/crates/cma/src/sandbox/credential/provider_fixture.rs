@@ -7,6 +7,7 @@ pub(super) struct ProviderState {
     pub(super) revoked: Mutex<Vec<String>>,
     pub(super) mint_requests: Mutex<Vec<serde_json::Value>>,
     pub(super) rebound: AtomicBool,
+    pub(super) actor: String,
     pub(super) seed_services: Option<Vec<ServiceId>>,
     issued: Mutex<BTreeMap<String, String>>,
 }
@@ -109,13 +110,15 @@ async fn revoke(State(state): State<Arc<ProviderState>>, Path(id): Path<String>)
 }
 
 pub(super) async fn provider() -> (String, Arc<ProviderState>, tokio::task::JoinHandle<()>) {
-    provider_with_seed_services(None).await
+    provider_with_seed_services("owner", None).await
 }
 
 pub(super) async fn provider_with_seed_services(
+    actor: &str,
     seed_services: Option<Vec<ServiceId>>,
 ) -> (String, Arc<ProviderState>, tokio::task::JoinHandle<()>) {
     let state = Arc::new(ProviderState {
+        actor: actor.to_owned(),
         seed_services,
         ..Default::default()
     });
