@@ -3,35 +3,10 @@ import type { AgentLifecycleOperationView } from '../api/client';
 import type { Intent } from './lifecycleIntentStorage';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { DocsLink } from '../services/DocsLink';
-import { Button } from '../ui/Button';
 import { DiscardWaitingCreation } from './DiscardWaitingCreation';
 import { PreparationView, type PreparationMotionContext } from '../preparation/PreparationView';
 import type { PreparationDraftValue } from '../preparation/PreparationDraft';
 import { derivePreparationView } from '../preparation/preparationPresentation';
-
-export function TaskCreationFallback({
-  disabled,
-  onCreate,
-}: {
-  readonly disabled: boolean;
-  readonly onCreate: () => void;
-}) {
-  return (
-    <>
-      <p className="task-home__status" role="status">
-        Task creation is unavailable. You can create an Agent and start a conversation.
-      </p>
-      <Button
-        variant="outline"
-        placement="task-home__action"
-        disabled={disabled}
-        onClick={onCreate}
-      >
-        New agent
-      </Button>
-    </>
-  );
-}
 
 export function TaskQuotaNotice({
   quotaUsage,

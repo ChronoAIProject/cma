@@ -87,7 +87,7 @@ function show(
   return render(
     <CmaClientProvider client={agentClient()} profiles={referenceClient()}>
       <SandboxAccess
-        sandbox={{ ...sandbox, nyxidServices: [...baseline, 'github'] }}
+        sandbox={sandbox}
         contents={contents}
         owner={notOwner ? undefined : 'owner'}
         active
@@ -122,6 +122,37 @@ it('reserves a loading card while workspace tasks have no detailed observations'
   const skills = within(screen.getByRole('region', { name: 'Skills by workspace' }));
   expect(skills.getByRole('status', { name: 'Loading skills' })).toBeVisible();
   expect(skills.queryByText('No task skills to show')).toBeNull();
+});
+
+it('uses refreshed Sandbox grants while keeping an unsaved removal', async () => {
+  const client = agentClient();
+  const profiles = referenceClient();
+  const contents = {
+    workspaces: [workspaceFixture()],
+    agents: [{ ...AGENT_DETAIL, reach: [...baseline, 'storage'] }],
+    failed: false,
+  };
+  const view = (nyxidServices: readonly string[]) => (
+    <CmaClientProvider client={client} profiles={profiles}>
+      <SandboxAccess
+        sandbox={{ ...sandboxFixture(), nyxidServices }}
+        contents={contents}
+        owner="owner"
+        active
+        onRetry={() => {}}
+      />
+    </CmaClientProvider>
+  );
+  const { rerender } = render(view(['storage']));
+  await userEvent.click(await screen.findByRole('button', { name: 'Remove Chrono Storage' }));
+  const dialog = within(screen.getByRole('dialog', { name: 'Add tools' }));
+  expect(await dialog.findByText('Pending removal')).toBeVisible();
+  rerender(view(['storage', 'github']));
+  expect(await dialog.findByRole('checkbox', { name: 'GitHub' })).toBeChecked();
+  expect(dialog.getByText('Pending removal')).toBeVisible();
+  await userEvent.click(dialog.getByRole('button', { name: 'Cancel' }));
+  expect(screen.getByRole('button', { name: 'Remove GitHub' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Remove Chrono Storage' })).toBeVisible();
 });
 
 it('restores focus after cancelling or completing a tool removal', async () => {
@@ -268,7 +299,10 @@ it('prefers a running Agent when none holds an update', async () => {
 });
 
 it('lists effective access read-only and says how to enable changes without an Agent', async () => {
-  show({ workspaces: [{ ...workspaceFixture(), agents: [] }], agents: [], failed: false });
+  show(
+    { workspaces: [{ ...workspaceFixture(), agents: [] }], agents: [], failed: false },
+    { sandbox: { ...sandboxFixture(), nyxidServices: ['github'] } },
+  );
   expect(screen.queryByRole('button', { name: 'Add tool' })).not.toBeInTheDocument();
   const list = screen.getByRole('list', { name: 'Connected tools' });
   const tools = within(list);
@@ -285,7 +319,10 @@ it('lists effective access read-only and says how to enable changes without an A
 
 it('offers a retry when the Agents could not be read', async () => {
   const onRetry = vi.fn();
-  show({ workspaces: [workspaceFixture()], agents: [], failed: true }, { onRetry });
+  show(
+    { workspaces: [workspaceFixture()], agents: [], failed: true },
+    { onRetry, sandbox: { ...sandboxFixture(), nyxidServices: ['github'] } },
+  );
   expect(screen.getByText(/Service access could not be loaded/)).toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
   expect(onRetry).toHaveBeenCalledOnce();

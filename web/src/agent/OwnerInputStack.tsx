@@ -35,7 +35,7 @@ interface OwnerInputStackProps extends Pick<
   readonly controlReady: boolean;
   readonly verified: OwnerAccess['connection']['verified'];
   readonly draftJournal: ReturnType<typeof visibleDraftJournal>;
-  readonly connection: Pick<OwnerAccess['connection'], 'ownerIdentityCurrent'>;
+  readonly connection: Pick<OwnerAccess['connection'], 'ownerIdentityCurrent' | 'ownerMismatch'>;
   readonly editing: ReturnType<typeof useAgentSuggestions>;
   readonly uploadAttachment: ReturnType<typeof agentAttachmentUploader>;
   readonly detail: ReadyState['detail'];
@@ -138,7 +138,7 @@ export function OwnerInputStack({
         editorRef={editing.editorRef}
         suggestionScope={suggestions?.id}
         settings={
-          ownerAccess.ownerMismatch || (readOnly && !keepSettings)
+          ownerAccess.ownerMismatch || connection.ownerMismatch || (readOnly && !keepSettings)
             ? undefined
             : (statusSlot) => (
                 <SessionSettings

@@ -2,7 +2,7 @@
   "version": 2,
   "counts": {
     ".": {
-      "focus": 2,
+      "focus": 1,
       "statusRole": 2,
       "busyState": 1,
       "abortController": 3,
@@ -93,7 +93,7 @@
     },
     "create": {
       "focus": 9,
-      "statusRole": 16,
+      "statusRole": 13,
       "busyState": 2,
       "abortController": 17,
       "visibilityListener": 2,

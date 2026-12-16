@@ -1,10 +1,16 @@
 import { tabStorage } from './persisted';
 import { validAccessServices } from '../agent/accessRequests';
 
+export interface ScopeObservation {
+  readonly revision: number;
+  readonly services: readonly string[];
+}
+
 export interface ScopeUpdateIntent {
   readonly key: string;
   readonly services: readonly string[];
   readonly expectedServices: readonly string[];
+  readonly observation?: ScopeObservation;
   readonly requestId?: string;
 }
 function storageKey(owner: string, agent: string) {
@@ -24,6 +30,11 @@ export function loadScopeUpdate(owner: string | undefined, agent: string) {
       !/^[a-zA-Z0-9-]{1,200}$/.test(intent.key) ||
       !validAccessServices(intent.services) ||
       !validAccessServices(intent.expectedServices) ||
+      (intent.observation !== undefined &&
+        (!intent.observation ||
+          !Number.isSafeInteger(intent.observation.revision) ||
+          intent.observation.revision < 0 ||
+          !validAccessServices(intent.observation.services))) ||
       (intent.requestId !== undefined &&
         (!intent.requestId || typeof intent.requestId !== 'string'))
     )

@@ -9,19 +9,41 @@ import type { AgentDetail } from '../api/types';
 import { REQUIRED_AGENT_SCOPES } from './requiredScopes';
 import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
 import { useScopeConnections } from './scopeConnections';
-import { loadScopeUpdate, saveScopeUpdate, type ScopeUpdateIntent } from './scopeUpdateStorage';
+import {
+  loadScopeUpdate,
+  saveScopeUpdate,
+  type ScopeObservation,
+  type ScopeUpdateIntent,
+} from './scopeUpdateStorage';
 
 const scopes = (value: readonly string[]) =>
   [...new Set([...REQUIRED_AGENT_SCOPES, ...value])].sort();
 const same = (left: readonly string[], right: readonly string[]) =>
   JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 
+type ScopeDraft = {
+  readonly added: readonly string[];
+  readonly removed: readonly string[];
+};
+
+function applyDraft(granted: readonly string[], draft: ScopeDraft | undefined) {
+  if (!draft) return granted;
+  return [
+    ...granted.filter((service) => !draft.removed.includes(service)),
+    ...draft.added.filter((service) => !granted.includes(service)),
+  ];
+}
+
 export function useScopeSettings({
   detail,
   owner,
   active = true,
+  observedServices = detail.reach,
+  observedRevision,
 }: {
   readonly detail: AgentDetail;
+  readonly observedRevision: number;
+  readonly observedServices?: readonly string[];
   readonly owner?: string;
   readonly active?: boolean;
 }) {
@@ -29,8 +51,19 @@ export function useScopeSettings({
   const authority = useResourceAuthority();
   const [saved, setSaved] = useState(() => loadScopeUpdate(owner, detail.id));
   const intent = saved.intent;
-  const [granted, setGranted] = useState(() => scopes(detail.reach));
-  const [selected, setSelected] = useState<readonly string[]>(intent?.services ?? granted);
+  const observed = scopes(observedServices);
+  const [confirmed, setConfirmed] = useState<{
+    readonly observation: ScopeObservation;
+    readonly services: readonly string[];
+  }>();
+  const useConfirmation =
+    confirmed !== undefined &&
+    confirmed.observation.revision === observedRevision &&
+    same(confirmed.observation.services, observed);
+  if (confirmed && !useConfirmation) setConfirmed(undefined);
+  const granted = useConfirmation ? confirmed.services : observed;
+  const [draft, setDraft] = useState<ScopeDraft>();
+  const selected = intent?.services ?? applyDraft(granted, draft);
   const [error, setError] = useState<string>();
   const [result, setResult] = useState<AgentAccessRequest>();
   const [conflict, setConflict] = useState(false);
@@ -63,12 +96,12 @@ export function useScopeSettings({
     saveScopeUpdate(owner, detail.id, value);
     setSaved(value ? { intent: value } : {});
   };
-  const observe = (request: AgentAccessRequest) => {
+  const observe = (request: AgentAccessRequest, observation: ScopeObservation | undefined) => {
     setResult(request);
     if (request.status === 'succeeded') {
       remember();
-      setGranted([...request.services].sort());
-      setSelected([...request.services].sort());
+      if (observation) setConfirmed({ observation, services: scopes(request.services) });
+      setDraft(undefined);
     }
   };
   const observeRef = useRef(observe);
@@ -104,7 +137,7 @@ export function useScopeSettings({
       const request = requests.find(
         ({ id, agent_id }) => id === requestId && agent_id === detail.id,
       );
-      if (request) observeRef.current(request);
+      if (request) observeRef.current(request, intent?.observation);
       return { value: request };
     },
   });
@@ -127,6 +160,7 @@ export function useScopeSettings({
       key: crypto.randomUUID(),
       services: selected,
       expectedServices: granted,
+      observation: { revision: observedRevision, services: observed },
     };
     if (retained.requestId) return;
     try {
@@ -144,7 +178,7 @@ export function useScopeSettings({
       const request = await write.run(retained, retained.key);
       if (inFlight.current !== operation) return;
       remember({ ...retained, requestId: request.id });
-      observe(request);
+      observe(request, retained.observation);
     } catch (cause) {
       if (
         inFlight.current !== operation ||
@@ -177,8 +211,11 @@ export function useScopeSettings({
         if (inFlight.current !== request)
           return { kind: 'rejected', message: 'The Agent changed.' };
         remember();
-        setGranted(scopes(current.reach));
-        setSelected(scopes(current.reach));
+        setConfirmed({
+          observation: { revision: observedRevision, services: observed },
+          services: scopes(current.reach),
+        });
+        setDraft(undefined);
         setResult(undefined);
         setConflict(false);
         setError(undefined);
@@ -199,7 +236,15 @@ export function useScopeSettings({
   const locked = !active || pending || !owner || Boolean(saved.error || intent);
   const choose = (selection: SetStateAction<readonly string[]>) => {
     if (locked) return;
-    setSelected(selection);
+    setDraft((current) => {
+      const next =
+        typeof selection === 'function' ? selection(applyDraft(granted, current)) : selection;
+      if (same(next, granted)) return undefined;
+      return {
+        added: next.filter((service) => !granted.includes(service)),
+        removed: granted.filter((service) => !next.includes(service)),
+      };
+    });
     setResult(undefined);
   };
   return {

@@ -104,11 +104,13 @@ export function SandboxRetainedRecovery({
     confirmation.revision === failureRevision;
   const feedback = command.storageError
     ? 'The recovery request could not be saved. Check that your browser allows local storage.'
-    : command.intent?.refused
-      ? 'We couldn’t start recovery. Refresh the Sandbox to check what you can do next.'
-      : pending
-        ? 'We couldn’t confirm recovery. Check its status again.'
-        : message;
+    : command.busy
+      ? undefined
+      : command.intent?.refused
+        ? 'We couldn’t start recovery. Refresh the Sandbox to check what you can do next.'
+        : pending
+          ? 'We couldn’t confirm recovery. Check its status again.'
+          : message;
   if (!failed && !command.intent) return null;
   return (
     <Section title="Recover your Sandbox">
