@@ -112,6 +112,7 @@
         }
         document.addEventListener('load', loaded, true);
         document.addEventListener('error', failed, true);
+        document.addEventListener('cma:application-load-failed', showFailure, { once: true });
       })();
     </script>
   </head>
@@ -146,40 +147,39 @@
         document.body.toggleAttribute('data-ds-dark-theme', dark);
       })();
     </script>
-    <div id="root">
-      <div id="cma-startup" class="shell-loading shell-loading--branded">
-        <div class="shell-loading__rail" aria-hidden="true">
-          <div class="shell-loading__brand">
-            <img
-              src="./src/assets/brand/pixel/lockup-light.svg"
-              width="128"
-              height="40"
-              alt=""
-              data-light
-            />
-            <img
-              src="./src/assets/brand/pixel/lockup-dark.svg"
-              width="128"
-              height="40"
-              alt=""
-              data-dark
-            />
-          </div>
-          <span class="skeleton skeleton-block"></span>
-          <span class="skeleton skeleton-block"></span>
-          <span class="skeleton skeleton-block"></span>
-          <span class="skeleton skeleton-block"></span>
+    <div id="root"></div>
+    <div id="cma-startup" class="shell-loading shell-loading--branded">
+      <div class="shell-loading__rail" aria-hidden="true">
+        <div class="shell-loading__brand">
+          <img
+            src="./src/assets/brand/pixel/lockup-light.svg"
+            width="128"
+            height="40"
+            alt=""
+            data-light
+          />
+          <img
+            src="./src/assets/brand/pixel/lockup-dark.svg"
+            width="128"
+            height="40"
+            alt=""
+            data-dark
+          />
         </div>
-        <div class="shell-loading__page">
-          <span class="skeleton skeleton-block" aria-hidden="true"></span>
-          <span class="skeleton skeleton-block" aria-hidden="true"></span>
-          <span class="skeleton skeleton-block" aria-hidden="true"></span>
-          <span class="skeleton skeleton-block" aria-hidden="true"></span>
-          <section id="cma-startup-recovery" class="console__empty" hidden>
-            <h1 role="alert"></h1>
-            <a href="/">Reload page</a>
-          </section>
-        </div>
+        <span class="skeleton skeleton-block"></span>
+        <span class="skeleton skeleton-block"></span>
+        <span class="skeleton skeleton-block"></span>
+        <span class="skeleton skeleton-block"></span>
+      </div>
+      <div class="shell-loading__page">
+        <span class="skeleton skeleton-block" aria-hidden="true"></span>
+        <span class="skeleton skeleton-block" aria-hidden="true"></span>
+        <span class="skeleton skeleton-block" aria-hidden="true"></span>
+        <span class="skeleton skeleton-block" aria-hidden="true"></span>
+        <section id="cma-startup-recovery" class="console__empty" hidden>
+          <h1 role="alert"></h1>
+          <a href="/">Reload page</a>
+        </section>
       </div>
     </div>
     <script src="/browser-telemetry.js"></script>

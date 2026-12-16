@@ -50,10 +50,20 @@ if (prepareHistoryDocument()) {
     );
 
   // Mount once so the same account observer can run while the application loads.
+  const startup = document.getElementById('cma-startup');
   flushSync(() => render(null));
   void import('./application')
-    .then(({ createApplication }) => render(createApplication(identityProvider)))
+    .then(({ createApplication }) => {
+      const application = createApplication(identityProvider);
+      if (startup && document.documentElement.hasAttribute('data-cma-startup')) {
+        flushSync(() => render(application));
+        startup.remove();
+      } else {
+        render(application);
+      }
+    })
     .catch((error) => {
+      document.dispatchEvent(new Event('cma:application-load-failed'));
       window.cmaReportFatal?.('chunk_error');
       console.error(error);
     });
