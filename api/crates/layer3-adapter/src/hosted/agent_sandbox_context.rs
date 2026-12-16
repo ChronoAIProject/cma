@@ -207,15 +207,7 @@ impl AgentSandboxBackend {
         &self,
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
-    ) -> Result<()> {
-        self.bind_resumed_target(handle, request, None).await
-    }
-
-    pub(super) async fn bind_resumed_target(
-        &self,
-        handle: &RuntimeHandle,
-        request: &ProviderSandboxRequest,
-        target: Option<&crate::agent_sandbox::TargetStartupExpectation>,
+        readiness: binding::Readiness<'_>,
     ) -> Result<()> {
         self.check_startup_hold_before_wait(handle, request, None)
             .await?;
@@ -226,7 +218,7 @@ impl AgentSandboxBackend {
             .get("cma/runtime-generation")
             .and_then(|value| value.parse::<u64>().ok());
         let ready = self
-            .wait_ready_with_breaker(handle, target, resumed_generation)
+            .wait_ready_with_breaker(handle, readiness, resumed_generation)
             .await?;
         if let Some(timing) = &mut poll_timing {
             timing.completed("wait_ready");

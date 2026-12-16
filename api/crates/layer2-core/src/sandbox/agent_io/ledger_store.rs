@@ -307,7 +307,8 @@ impl DirectPersonalCommandRequest {
             },
             authority_deadline: self.authority_deadline,
             admission_audit: Some(audit),
-        })
+        }
+        .with_revival_deadline())
     }
 }
 

@@ -276,6 +276,14 @@ fn revive_keeps_original_image_and_individual_session_outcomes() {
         e2e: Duration::from_secs(8),
     };
     assert_eq!(check_revive(&observation, true, Some("two")), Ok(()));
+    observation.e2e = Duration::from_secs(345);
+    assert_eq!(check_revive(&observation, true, Some("two")), Ok(()));
+    observation.e2e = Duration::from_secs(481);
+    assert_eq!(
+        check_revive(&observation, true, Some("two")),
+        Err(Finding::Failed("revive_e2e"))
+    );
+    observation.e2e = Duration::from_secs(8);
     assert_eq!(
         check_revive(&observation, true, Some("three")),
         Err(Finding::Failed("revive_child_session"))
@@ -362,10 +370,10 @@ fn message_timeout_settles_the_original_command() {
         history: "history",
     };
     let mut observation = ReviveTimeout {
-        original_deadline: Duration::from_secs(90),
+        original_deadline: Duration::from_secs(480),
         entered_since_admission: Elapsed {
-            lower: Duration::from_secs(90),
-            upper: Duration::from_secs(91),
+            lower: Duration::from_secs(480),
+            upper: Duration::from_secs(481),
         },
         rollback: rollback(),
         original_pvc: "home",
@@ -378,7 +386,7 @@ fn message_timeout_settles_the_original_command() {
         retry_admissible: true,
         queued_command: Some("parked-command"),
         failed_command: Some("parked-command"),
-        full_e2e: Duration::from_secs(92),
+        full_e2e: Duration::from_secs(482),
     };
     assert_eq!(check_revive_timeout(&observation, true), Ok(()));
     observation.failed_command = Some("other-command");

@@ -33,6 +33,8 @@ use super::{
 };
 use std::{path::Path, time::Duration};
 
+pub(crate) const REVIVE_LIMIT_MS: u64 = 480_000;
+
 /// Import the operator-observed attempt, including failed and unavailable attempts.
 pub fn run(case: &CaseSpec, context: &CaseContext<'_>) -> EvidenceResult<OperationResult> {
     let plan = context.case;

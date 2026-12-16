@@ -161,13 +161,14 @@ macro_rules! native_hosted_backend {
                 &self,
                 handle: &RuntimeHandle,
                 request: &ProviderSandboxRequest,
+                readiness: binding::Readiness<'_>,
             ) -> Result<()> {
                 if let Some(until) = request.funded_until {
                     self.client
                         .set_runtime_deadline(handle, request, until)
                         .await?;
                 }
-                self.bind_resumed(handle, request).await
+                self.bind_resumed(handle, request, readiness).await
             }
         }
 
@@ -271,7 +272,7 @@ macro_rules! native_hosted_backend {
                 self.client
                     .resume_with_permit(handle, previous, next, home, permit)
                     .await?;
-                self.finish_resume(handle, next).await
+                self.finish_resume(handle, next, binding::Readiness::Revive).await
             }
             async fn fence_runtime_transition(
                 &self,

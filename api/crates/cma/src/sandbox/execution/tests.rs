@@ -301,7 +301,9 @@ async fn cold_revival_allows_slow_completion_but_fences_timeout_and_refusal() {
     .unwrap();
     for (delay, error, elapsed, outcome, steps) in [
         (195, None, 195, Outcome::Published, &["revive", "c"][..]),
-        (300, None, 240, Outcome::RolledBack, &["r1", "r2", "r3"]),
+        (345, None, 345, Outcome::Published, &["revive", "c"]),
+        (479, None, 479, Outcome::Published, &["revive", "c"]),
+        (540, None, 480, Outcome::RolledBack, &["r1", "r2", "r3"]),
         (
             3,
             Some(PhaseBError::Fatal),

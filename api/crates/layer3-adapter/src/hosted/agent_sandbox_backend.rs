@@ -296,7 +296,7 @@ super::adapter::native_hosted_backend! {
         next: &ProviderSandboxRequest,
     ) -> Result<()> {
         self.client.resume(handle, previous, next).await?;
-        self.finish_resume(handle, next).await
+        self.finish_resume(handle, next, binding::Readiness::Revive).await
     }
     async fn resume_with_home(
         &self,
@@ -308,7 +308,7 @@ super::adapter::native_hosted_backend! {
         self.client
             .resume_with_home(handle, previous, next, home)
             .await?;
-        self.finish_resume(handle, next).await
+        self.finish_resume(handle, next, binding::Readiness::Revive).await
     }
     async fn upgrade_with_home(
         &self,
@@ -320,7 +320,7 @@ super::adapter::native_hosted_backend! {
         self.client
             .upgrade_with_home(handle, previous, next, home)
             .await?;
-        self.finish_resume(handle, next).await
+        self.finish_resume(handle, next, binding::Readiness::Standard).await
     }
     async fn provision_receipted(
         &self,
