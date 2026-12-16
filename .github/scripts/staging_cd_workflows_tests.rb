@@ -419,7 +419,18 @@ class StagingWorkflowTest < Minitest::Test
     assert_equal 'read', image['permissions']['actions']
     publication = image['steps'].find { |step| step['id'] == 'publication' }
     assert_equal '${{ github.token }}', publication.dig('env', 'GH_TOKEN')
-    assert_equal 'write', final['permissions']['contents']
+    allocate = workflow('staging-cd')['jobs']['allocate']
+    [[allocate, 'allocate'], [final, 'finalize']].each do |job, id|
+      assert_equal 'read', job.dig('permissions', 'contents')
+      assert_equal({ 'name' => 'image-publication', 'deployment' => false }, job['environment'])
+      mint, writer = ['tag-token', id].map { |key| job['steps'].find { |step| step['id'] == key } }
+      assert_match(%r{\Aactions/create-github-app-token@[0-9a-f]{40}\z}, mint.fetch('uses'))
+      assert_equal({ 'app-id' => '${{ vars.CMA_RELEASE_APP_ID }}', 'private-key' => '${{ secrets.CMA_RELEASE_APP_PRIVATE_KEY }}',
+                     'permission-contents' => 'write', 'permission-workflows' => 'write' }, mint['with'])
+      assert_equal '${{ github.token }}', writer.dig('env', 'GH_TOKEN')
+      assert_equal '${{ steps.tag-token.outputs.token }}', writer.dig('env', 'CD_TAG_PUSH_TOKEN')
+      assert_equal [writer], job['steps'].select { |step| step.to_s.include?('steps.tag-token.outputs.token') }
+    end
     refute final['permissions'].key?('packages')
     refute workflow('redeploy-staging').to_s.include?('packages')
     refute workflow('redeploy-staging').to_s.include?('contents"=>"write')
