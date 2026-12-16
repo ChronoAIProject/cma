@@ -165,7 +165,10 @@ export function MessageStream({
     [conversation.messages, historyLoading, historyOnly, accessRequests],
   );
   const waitingForApproval = currentExternalApproval(conversation) !== undefined;
-  const liveNotices = conversation.recovery.filter((notice) => notice.clearsOn !== undefined);
+  const liveNotices = conversation.recovery.filter(
+    (notice) =>
+      notice.clearsOn !== undefined && (!notice.discardedReply || notice.runId === activeRunId),
+  );
   const verdictOnPlan =
     taskAcceptance !== undefined &&
     items.some(

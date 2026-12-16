@@ -140,11 +140,17 @@ export function mergeTranscriptSnapshot(
   const messages = new Map(current.messages.map((message) => [message.id, message]));
   const liveByRun = new Map<string | undefined, (typeof current.messages)[number]>();
   const replacedLiveRuns = new Set<string>();
+  const recordedReplySequences = new Map<string, number>();
   for (const message of current.messages)
     if (message.liveOnly && !liveByRun.has(message.runId)) liveByRun.set(message.runId, message);
   const missing: Row[] = [];
   for (const message of snapshot.messages) {
     const sequence = message.sequence ?? Number(message.id.slice('event:'.length));
+    if (message.role === 'assistant' && !message.liveOnly && message.runId !== undefined)
+      recordedReplySequences.set(
+        message.runId,
+        Math.max(recordedReplySequences.get(message.runId) ?? 0, sequence),
+      );
     const alias = messages.get(`msg_${String(sequence)}`);
     const existing = messages.get(message.id) ?? (alias?.liveOnly ? undefined : alias);
     const row = {
@@ -214,6 +220,15 @@ export function mergeTranscriptSnapshot(
       order: 0,
     });
   }
+  const restoredNotices = new Set<string>();
+  for (const notice of recovery) {
+    if (!notice.discardedReply || notice.runId === undefined) continue;
+    const sequence = recordedReplySequences.get(notice.runId);
+    if (sequence !== undefined && sequence > (notice.afterSequence ?? 0)) {
+      restoredNotices.add(notice.id);
+      replacedLiveRuns.add(notice.runId);
+    }
+  }
   const completedRuns = new Set(replacedLiveRuns);
   if (
     snapshot.cursor > previousCursor &&
@@ -221,8 +236,10 @@ export function mergeTranscriptSnapshot(
     snapshot.activeRunId !== current.activeRunId
   )
     completedRuns.add(current.activeRunId);
-  const clearedRecovery = recovery.filter(
-    (notice) => notice.clearsOn === undefined || !completedRuns.has(notice.runId ?? ''),
+  const clearedRecovery = recovery.filter((notice) =>
+    notice.discardedReply
+      ? !restoredNotices.has(notice.id)
+      : notice.clearsOn === undefined || !completedRuns.has(notice.runId ?? ''),
   );
   const clearedGapRuns =
     current.liveGapRuns === undefined
