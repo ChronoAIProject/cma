@@ -17,6 +17,7 @@ export interface FileExplorerProps {
   readonly agentId: string;
   readonly viewerId?: string;
   readonly readOnly: boolean;
+  readonly writeRevoked?: boolean;
   readonly renameEnabled?: boolean;
   readonly onClose: () => void;
   readonly onAccessChanged?: (downloadMessage?: string) => void;

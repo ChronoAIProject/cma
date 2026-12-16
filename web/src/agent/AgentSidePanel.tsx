@@ -190,7 +190,6 @@ export function AgentSidePanel({
     runtimeVersion?: string;
     runtime?: { incarnation: string; revision: number };
     listingAllowed?: boolean;
-    writable?: boolean;
   }>();
   const sameFileAgent =
     fileEnvironment?.client === client &&
@@ -198,9 +197,6 @@ export function AgentSidePanel({
     fileEnvironment.subject === subject;
   const sameFileEnvironment = sameFileAgent && fileEnvironment.runtimeVersion === runtimeVersion;
   const listingAllowed = sameFileEnvironment ? fileEnvironment.listingAllowed : undefined;
-  const previousWritable = sameFileAgent ? fileEnvironment.writable : undefined;
-  const writable =
-    features?.files.state === 'available' ? features.files.writable : previousWritable;
   const previousRuntime = sameFileAgent ? fileEnvironment.runtime : undefined;
   const incarnation = features?.runtime_incarnation;
   const runtime =
@@ -215,12 +211,7 @@ export function AgentSidePanel({
   const nextListingAllowed = environmentReady
     ? environmentAllowsListing
     : recheckingEnvironment && listingAllowed;
-  if (
-    !sameFileEnvironment ||
-    listingAllowed !== nextListingAllowed ||
-    runtime !== previousRuntime ||
-    writable !== previousWritable
-  )
+  if (!sameFileEnvironment || listingAllowed !== nextListingAllowed || runtime !== previousRuntime)
     setFileEnvironment({
       client,
       agentId,
@@ -228,7 +219,6 @@ export function AgentSidePanel({
       runtimeVersion,
       runtime,
       listingAllowed: nextListingAllowed,
-      writable,
     });
   const hasFileAccess =
     computerOpen &&
@@ -252,6 +242,9 @@ export function AgentSidePanel({
   const mayOperate = !shared || authorized?.capabilities.includes('operate_agent') === true;
   const mayWrite =
     mayOperate && (features?.files.writable ?? (!client.files?.environment || environmentReady));
+  const writeRevoked =
+    (shared && access.state.status === 'ready' && !mayOperate) ||
+    (features?.files.state === 'available' && features.files.writable === false);
   const fileAvailability = lifecycleNotice ?? (
     <FileAvailability
       shared={shared}
@@ -352,7 +345,7 @@ export function AgentSidePanel({
               initialDirectory={homeFilePath(workingDirectory ?? '')}
               navigationMemory={currentObservation?.fileNavigation}
               changes={changedFiles(operations?.toolCalls, workingDirectory)}
-              key={`${agentId}:${shared}:${subject}:${currentObservation?.scope.authEpoch}:${visitedScope?.generation}:${runtime?.revision ?? 0}:${writable === false}`}
+              key={`${agentId}:${shared}:${subject}:${currentObservation?.scope.authEpoch}:${visitedScope?.generation}:${runtime?.revision ?? 0}`}
               panel
               embedded
               active={mayRead}
@@ -362,6 +355,7 @@ export function AgentSidePanel({
               agentId={agentId}
               viewerId={subject}
               readOnly={!mayWrite}
+              writeRevoked={writeRevoked}
               renameEnabled={features?.file_rename === true}
               onClose={onClose}
               onAccessChanged={accessChanged}

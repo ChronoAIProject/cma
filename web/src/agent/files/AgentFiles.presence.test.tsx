@@ -208,7 +208,9 @@ it('cancels an admitted save when the renewed runtime explicitly removes write a
   await act(async () =>
     receipt.resolve({ path: 'draft.txt', size_bytes: 10, sha256: 'b'.repeat(64) }),
   );
-  expect(editor).not.toBeInTheDocument();
+  const draft = await screen.findByRole('textbox', { name: 'Contents of draft.txt' });
+  expect(draft).toHaveValue('saved edit');
+  expect(draft).toHaveAttribute('readonly');
   expect(screen.queryByText('File saved.')).toBeNull();
 });
 

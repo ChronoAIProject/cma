@@ -17,6 +17,7 @@ it.each([
   { sharing: 'personal', outcome: 'withdrawn' },
   { sharing: 'shared', outcome: 'renewed' },
   { sharing: 'shared', outcome: 'withdrawn' },
+  { sharing: 'shared', outcome: 'withdrawing file access' },
   { sharing: 'shared', outcome: 'downgraded to read only' },
   { sharing: 'shared', outcome: 'replaced by another account' },
 ] as const)(
@@ -129,16 +130,26 @@ it.each([
     expect(reloadBlocked()).toBe(true);
     expect(list).toHaveBeenCalledTimes(listsBeforeRenewal);
 
-    if (outcome === 'withdrawn' || outcome === 'downgraded to read only') {
+    if (outcome !== 'renewed') {
       await act(async () => {
         if (outcome === 'withdrawn') proof.reject(new ApiError(403, 'Access withdrawn'));
-        else
-          proof.resolve({ ...grant, capabilities: ['view_details', 'view_history', 'view_files'] });
+        else {
+          const capabilities = ['view_details', 'view_history'];
+          if (outcome === 'downgraded to read only') capabilities.push('view_files');
+          proof.resolve({ ...grant, capabilities });
+        }
       });
       await waitFor(() => expect(signal?.aborted).toBe(true));
       await act(async () => receipt.resolve());
-      expect(editor).not.toBeInTheDocument();
-      expect(reloadBlocked()).toBe(false);
+      if (outcome === 'downgraded to read only') {
+        const draft = await screen.findByRole('textbox', { name: `Contents of ${filename}` });
+        expect(draft).toHaveValue('saved edit');
+        expect(draft).toHaveAttribute('readonly');
+        expect(reloadBlocked()).toBe(true);
+      } else {
+        expect(editor).not.toBeInTheDocument();
+        expect(reloadBlocked()).toBe(false);
+      }
       expect(screen.queryByText('File saved.')).toBeNull();
       return;
     }

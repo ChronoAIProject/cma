@@ -168,7 +168,7 @@ export function ConsoleContent({
   const canOpenTriggers = !user.visitor && user.capabilities.includes('publish_triggers');
   const [commandsOpen, setCommandsOpen] = useState(false);
   const newAgent = useCallback(() => onCreate?.({ kind: 'new_agent' }), [onCreate]);
-  const hasAgentPanel = !agent.retained && Boolean(personalAgentId ?? access.sharedFiles);
+  const hasAgentPanel = !agent.retained && Boolean(personalAgentId ?? access.sharedPanel);
   useConsoleTitle(route, (personalAgentId ?? shared) !== undefined);
   const taskPreparation = useTaskPreparationHandoff(
     { client, viewerId: user.id, authEpoch, agentId: selectedAgent },
@@ -342,11 +342,11 @@ export function ConsoleContent({
         details={
           route.kind === 'agent' && hasAgentPanel ? (
             <AgentSidePanel
-              key={`${route.agentId}:${authEpoch}:${access.sharedFiles ?? 'personal'}`}
+              key={`${route.agentId}:${authEpoch}:${access.sharedPanel}`}
               agentId={route.agentId}
               viewerId={user.id}
-              shared={access.sharedFiles !== undefined}
-              sharedAccess={access.sharedFiles ? agentAccess : undefined}
+              shared={access.sharedPanel}
+              sharedAccess={access.sharedPanel ? agentAccess : undefined}
               detail={panelDetail}
               onStopForControl={agent.interruptForControl}
               onPrepareComputerReview={prepareComputerReview(
@@ -355,7 +355,7 @@ export function ConsoleContent({
                 personalAgentId,
                 !accessUncertain,
               )}
-              resourceAvailability={access.sharedFiles ? undefined : agent.resourceAvailability}
+              resourceAvailability={access.sharedPanel ? undefined : agent.resourceAvailability}
               canManageSandbox={permissions.pauseSandbox}
               panel={panel}
               onSelect={setPanel}

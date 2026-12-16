@@ -14,7 +14,7 @@ import { FileRoots } from './FilePaths';
 import { absoluteFilePath } from './filePath';
 import { homeFilePath } from '../fileChanges';
 import { ChangedFiles } from './ChangedFiles';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   PREVIEW_BYTES,
   type AgentFileContent,
@@ -47,6 +47,7 @@ export function FileWorkspace({
   agentId,
   viewerId,
   readOnly,
+  writeRevoked = false,
   renameEnabled = false,
   onClose,
   onAccessChanged,
@@ -101,6 +102,9 @@ export function FileWorkspace({
   >();
   const lifetime = useRef<AbortController | undefined>(undefined);
   const cancelSave = saveCommand.cancel;
+  useLayoutEffect(() => {
+    if (writeRevoked) cancelSave();
+  }, [writeRevoked, cancelSave]);
   const previewRevision = useRef(0);
   const cancelInitialListing = useCallback(() => reads.cancel('standalone-directory'), [reads]);
   const cancelPreview = useCallback(() => {
