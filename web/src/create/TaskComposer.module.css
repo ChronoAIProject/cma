@@ -145,10 +145,11 @@ button.composerRemove {
 
 @container task-composer (width < 640px) {
   .composerModel {
-    margin-block-end: var(--space-2);
+    margin-block-end: var(--composer-model-gap, var(--space-3));
   }
   .composerFooter {
-    margin-block-start: calc(1lh + var(--space-2));
+    --composer-model-gap: var(--space-3);
+    margin-block-start: calc(1lh + var(--composer-model-gap));
     gap: var(--space-1);
     min-block-size: 44px;
   }
@@ -178,13 +179,13 @@ button.composerRemove {
   }
   .composerRepoDetails > .composerRepoName {
     flex: 0 1 auto;
-    min-inline-size: 48px;
+    min-inline-size: 68px;
     max-inline-size: 180px;
     gap: var(--space-1);
   }
   .composerRepoDetails > .composerRepoRef {
-    flex: 1 0 32px;
-    min-inline-size: 32px;
+    flex: 1 0 52px;
+    min-inline-size: 52px;
     max-inline-size: 180px;
     gap: var(--space-1);
   }

@@ -112,7 +112,7 @@ export function TaskComposer({
             </Button>
           ) : null}
           <span className={`task-home__model ${styles.composerModel}`}>Default model</span>
-          <div className={styles.composerSubmit}>
+          <div className={styles.composerSubmit} data-task-submit-group>
             {capacity}
             <Tooltip
               className={styles.tooltip!}
