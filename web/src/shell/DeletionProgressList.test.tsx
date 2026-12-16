@@ -104,9 +104,10 @@ it('keeps UNKNOWN requests distinct in a mixed footer', async () => {
       onViewStatus={vi.fn()}
     />,
   );
-  await user.click(screen.getByText('2 deletions need checking'));
-  expect(screen.getByText('Deletion not confirmed')).toBeVisible();
-  expect(screen.getByText('Deletion requested')).toBeVisible();
+  await user.click(screen.getByText('1 deletion needs checking'));
+  const rows = screen.getAllByRole('listitem');
+  expect(within(rows[0]!).getByText('Deletion not confirmed')).toBeVisible();
+  expect(within(rows[1]!).getByText('Deletion requested')).toBeVisible();
   expect(screen.queryByText('Deleting')).not.toBeInTheDocument();
 });
 
@@ -122,7 +123,7 @@ it('does not treat a delayed non-retirement operation as a deletion deadline', a
       onViewStatus={vi.fn()}
     />,
   );
-  await user.click(screen.getByText('2 deletions need checking'));
+  await user.click(screen.getByText('1 deletion needs checking'));
   const rows = screen.getAllByRole('listitem');
   expect(within(rows[0]!).getByText('Cleanup taking longer')).toBeVisible();
   expect(within(rows[1]!).getByText('Deletion requested')).toBeVisible();

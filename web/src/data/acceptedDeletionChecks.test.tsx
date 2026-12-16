@@ -121,14 +121,14 @@ it('pauses while hidden, cancels an in-flight check and wakes on visibility', as
   expect(readSandbox).toHaveBeenCalledTimes(2);
 });
 
-it.each([401, 403])('stops further checks on a %i response', async (status) => {
+it('pauses checks until the account is verified again after a 401', async () => {
   const other: DeletionRequest = {
     key: 'other-synthetic-deletion',
     accepted: true,
     action: { kind: 'delete_sandbox', sandboxId: 'sbx_other' },
   };
   const { readSandbox, props, rerender, result } = setup([request, other]);
-  readSandbox.mockRejectedValue(new ApiError(status, 'Synthetic permission denial'));
+  readSandbox.mockRejectedValue(new ApiError(401, 'Synthetic permission denial'));
   await advance(2000);
   rerender({ ...props, requests: [request, other] });
   visibility(true);
@@ -144,9 +144,33 @@ it.each([401, 403])('stops further checks on a %i response', async (status) => {
   expect(result.current.settlements?.requests).toEqual([request]);
 });
 
+it.each([403, 404])('stops only the affected receipt after a %i', async (status) => {
+  const other: DeletionRequest = {
+    key: 'other-synthetic-deletion',
+    accepted: true,
+    action: { kind: 'delete_sandbox', sandboxId: 'sbx_other' },
+  };
+  const readSandbox = vi.fn(async (id: string) => {
+    if (id === 'sbx_1') throw new ApiError(status, 'Synthetic permission denial');
+    return { ...sandboxFixture('retired'), id };
+  });
+  const { props, rerender, result } = setup([request, other], { readSandbox });
+  await advance(2000);
+  expect(result.current.settlements?.requests).toEqual([other]);
+  expect(restoreDeletions('owner')).toEqual([{ ...request, checkUnavailable: status }]);
+  rerender({ ...props, authEpoch: 2 });
+  visibility(true);
+  visibility(false);
+  await advance(60_000);
+  expect(readSandbox.mock.calls).toEqual([
+    ['sbx_1', expect.anything()],
+    ['sbx_other', expect.anything()],
+  ]);
+});
+
 it('uses the exact five delays across rerenders and gives a replacement receipt a new check', async () => {
   const { readSandbox, props, rerender, result } = setup();
-  readSandbox.mockRejectedValue(new ApiError(404, 'Synthetic missing detail'));
+  readSandbox.mockRejectedValue(new ApiError(503, 'Synthetic temporary failure'));
   for (const [index, delay] of [2000, 3000, 5000, 8000, 10_000].entries()) {
     visibility(true);
     visibility(false);

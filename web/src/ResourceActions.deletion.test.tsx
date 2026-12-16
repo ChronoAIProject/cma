@@ -157,14 +157,15 @@ it('keeps accepted status recoverable on access loss and removes only proven ter
   await remove('Delete second');
   missing = true;
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Delete first' })));
-  expect(await screen.findByRole('alert', { hidden: false })).toHaveTextContent(
-    'could not be verified',
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Deletion was accepted. This Agent is no longer available to this account.',
   );
   expect(restoreDeletions('owner')).toHaveLength(2);
   await act(async () => fireEvent.click(screen.getByText('Close', { selector: 'button' })));
   missing = false;
   complete = true;
   await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Delete first' })));
+  await act(async () => fireEvent.click(screen.getByRole('button', { name: 'Refresh status' })));
   await screen.findByRole('dialog', { name: 'Agent deleted' });
   expect(restoreDeletions('owner').map((request) => request.action)).toEqual([
     { kind: 'delete_agent', agentId: 'second' },
@@ -367,8 +368,15 @@ it.each([401, 403, 404])(
     await tick(100);
     missing = true;
     await click('View deletion status for Agent 1');
-    expect(screen.getByRole('alert')).toHaveTextContent('could not be verified');
-    expect(restoreDeletions('owner')).toEqual([original]);
+    expect(screen.getByRole('status')).toHaveTextContent(
+      status === 401
+        ? 'Sign in to continue checking the deletion.'
+        : 'Deletion was accepted. This Agent is no longer available to this account.',
+    );
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(restoreDeletions('owner')).toEqual([
+      status === 401 ? original : { ...original, checkUnavailable: status },
+    ]);
     expect(screen.queryByRole('button', { name: 'Done' })).not.toBeInTheDocument();
     expect(deleteAgent).toHaveBeenCalledTimes(1);
   },

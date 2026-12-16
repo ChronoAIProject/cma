@@ -49,28 +49,25 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-it.each([401, 403])(
-  'keeps a %i refusal latched across remounts under the same authority',
-  async (status) => {
-    const { mount, readSandbox } = setup();
-    readSandbox.mockRejectedValueOnce(new ApiError(status, 'Synthetic denial'));
-    const first = mount();
-    await advance(2000);
-    expect(readSandbox).toHaveBeenCalledOnce();
-    first.unmount();
-    const second = mount();
-    await advance(360_000);
-    expect(readSandbox).toHaveBeenCalledOnce();
-    expect(restoreDeletions('owner')).toEqual([receipt]);
-    second.unmount();
+it('keeps a 401 refusal latched across remounts under the same authority', async () => {
+  const { mount, readSandbox } = setup();
+  readSandbox.mockRejectedValueOnce(new ApiError(401, 'Synthetic denial'));
+  const first = mount();
+  await advance(2000);
+  expect(readSandbox).toHaveBeenCalledOnce();
+  first.unmount();
+  const second = mount();
+  await advance(360_000);
+  expect(readSandbox).toHaveBeenCalledOnce();
+  expect(restoreDeletions('owner')).toEqual([receipt]);
+  second.unmount();
 
-    readSandbox.mockResolvedValue(sandboxFixture('retired'));
-    const fresh = mount(2);
-    await advance(2000);
-    expect(readSandbox).toHaveBeenCalledTimes(2);
-    expect(fresh.result.current.settlements?.requests).toEqual([receipt]);
-  },
-);
+  readSandbox.mockResolvedValue(sandboxFixture('retired'));
+  const fresh = mount(2);
+  await advance(2000);
+  expect(readSandbox).toHaveBeenCalledTimes(2);
+  expect(fresh.result.current.settlements?.requests).toEqual([receipt]);
+});
 
 it('preserves remaining backoff and the exhausted budget across remounts', async () => {
   const { mount, readSandbox } = setup();
@@ -99,7 +96,7 @@ it.each(['viewer', 'source'] as const)(
   'keeps a refusal isolated when the %s changes',
   async (change) => {
     const { mount, readSandbox } = setup();
-    readSandbox.mockRejectedValueOnce(new ApiError(403, 'Synthetic denial'));
+    readSandbox.mockRejectedValueOnce(new ApiError(401, 'Synthetic denial'));
     const first = mount();
     await advance(2000);
     first.unmount();

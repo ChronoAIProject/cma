@@ -344,16 +344,13 @@ for (const width of [1440, 390]) {
         toastAction: await measureControl(action, size),
         toastDismiss: await measureControl(dismiss, size, true),
       };
-      await dismiss.click();
-      await expect(toasts.getByRole('list')).toBeHidden();
-      await navigation(page, true);
       if (hasSafeName)
         await expect(
           page.locator('.deletion-progress__name').filter({ hasText: name }),
         ).toHaveCount(1);
-      const recovery = page.getByRole('button', { name: 'View deletion receipts' });
+      const recovery = page.locator('summary[data-deletion-recovery]');
       const entry = await measureControl(recovery, size);
-      await recovery.click();
+      await action.click();
       const modal = page.getByRole('dialog', { name: 'Deletion progress' });
       const receipt = modal.getByRole('button', { name: 'View deletion status for Sandbox 1' });
       const receiptAction = await measureControl(receipt, size);
@@ -372,8 +369,10 @@ for (const width of [1440, 390]) {
       expect(await recoveryLeaks(detail)).toEqual([]);
       await page.keyboard.press('Escape');
       await expect(detail).toHaveCount(0);
-      if (width === 390) await navigation(page, true);
-      await page.getByText('Cleaning up 1 sandbox', { exact: true }).click();
+      await dismiss.click();
+      await expect(toasts.getByRole('list')).toBeHidden();
+      await navigation(page, true);
+      await recovery.click();
       const rows = page.getByRole('list', { name: 'Sandbox deletion progress' });
       expect(await recoveryLeaks(rows)).toEqual([]);
       const copy = rows.getByRole('button', { name: `Copy support reference for ${expectedName}` });
@@ -396,7 +395,6 @@ for (const width of [1440, 390]) {
       expect(await recoveryLeaks(rows)).toEqual([]);
       expect(await recoveryLeaks(toastSurface)).toEqual([]);
       if (width === 390) await navigation(page, true);
-      await recovery.click();
       const metrics = await finishCapture(page, start);
       writeFileSync(info.outputPath('recovery-layout.json'), JSON.stringify(metrics, null, 2));
       expect(metrics.cls).toBeLessThanOrEqual(0.01);
@@ -404,7 +402,7 @@ for (const width of [1440, 390]) {
       expect(metrics.flashes).toBe(0);
       expect(metrics.frames).toBeGreaterThan(100);
       const mutations = [
-        { name: 'modal text ID', surface: modal, attribute: '', value: recoveryId },
+        { name: 'receipt text ID', surface: rows, attribute: '', value: recoveryId },
         {
           name: 'sidebar title ID',
           surface: page.locator('.deletion-progress__list').first(),
@@ -412,8 +410,8 @@ for (const width of [1440, 390]) {
           value: recoveryId,
         },
         {
-          name: 'modal aria raw error',
-          surface: modal,
+          name: 'receipt aria raw error',
+          surface: rows,
           attribute: 'aria-label',
           value: recoveryError,
         },

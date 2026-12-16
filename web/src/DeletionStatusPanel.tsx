@@ -60,6 +60,8 @@ export function DeletionStatusActions({
   enabled,
   canRefresh,
   onClose,
+  onDismiss,
+  onSignIn,
   onRetry,
   onAbandon,
   onRefresh,
@@ -70,6 +72,8 @@ export function DeletionStatusActions({
   readonly enabled: boolean;
   readonly canRefresh: boolean;
   readonly onClose: () => void;
+  readonly onDismiss?: () => void;
+  readonly onSignIn?: () => void;
   readonly onRetry: () => void;
   readonly onAbandon: () => void;
   readonly onRefresh: () => void;
@@ -79,6 +83,16 @@ export function DeletionStatusActions({
       <Button variant="outline" disabled={sending} onClick={onClose}>
         {complete ? 'Done' : 'Close'}
       </Button>
+      {!complete && onDismiss ? (
+        <Button variant="outline" onClick={onDismiss}>
+          Dismiss
+        </Button>
+      ) : null}
+      {!complete && onSignIn ? (
+        <Button variant="primary" onClick={onSignIn}>
+          Sign in
+        </Button>
+      ) : null}
       {!request.accepted && !complete ? (
         <Button
           variant="primary"
@@ -111,6 +125,7 @@ export function DeletionStatusPanel({
   sending,
   readError,
   commandError,
+  needsSignIn = false,
 }: {
   readonly request: DeletionRequest;
   readonly observation?: DeletionObservation;
@@ -118,8 +133,22 @@ export function DeletionStatusPanel({
   readonly sending: boolean;
   readonly readError?: string;
   readonly commandError?: string;
+  readonly needsSignIn?: boolean;
 }) {
   const target = deletionTarget(request.action);
+  if (!complete && (request.checkUnavailable || needsSignIn)) {
+    return (
+      <section className="deletion-status" aria-label="Deletion status">
+        <p role="status">
+          {needsSignIn
+            ? 'Sign in to continue checking the deletion.'
+            : `Deletion was accepted. This ${target} is no longer available to this account.`}
+        </p>
+        {needsSignIn && commandError ? <p role="alert">{commandError}</p> : null}
+        <DeletionReference key={request.key} request={request} />
+      </section>
+    );
+  }
   const unknownDelete = !request.accepted && deleteMayHaveBeenSent(request);
   const blocked = request.stop?.phase === 'blocked' && !request.accepted;
   const stopping =

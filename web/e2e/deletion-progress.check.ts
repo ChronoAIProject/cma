@@ -495,3 +495,87 @@ for (const theme of ['light', 'dark']) {
 }
 
 registerDeletionStatusCases();
+
+for (const width of [1440, 390]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL accepted Sandbox deletion stays dismissed at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const fixture = new LocalStartup();
+      const sandbox = {
+        ...fixture.sandbox,
+        id: 'sbx_deletion_receipt',
+        name: 'Research Sandbox',
+        status: 'retiring',
+        workspaces: [],
+        workspace_count: 0,
+        agent_count: 0,
+        worktree_count: 0,
+      };
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      await fixture.route(page, baseURL!);
+      await page.route(/\/api\/v1\/sandboxes(?:\?|$)/, (route) =>
+        route.fulfill({ json: { items: [sandbox] } }),
+      );
+      await page.route(`**/api/v1/sandboxes/${sandbox.id}`, (route) =>
+        route.fulfill({
+          status: 404,
+          json: { code: 'sandbox_not_found', detail: 'Sandbox not found.' },
+        }),
+      );
+      await page.addInitScript(
+        ({ sandboxId, theme }) => {
+          localStorage.setItem('cma:appearance', theme);
+          if (sessionStorage.getItem('deletion-seeded')) return;
+          sessionStorage.setItem('deletion-seeded', 'yes');
+          localStorage.setItem(
+            'cma:deletion:local-owner',
+            JSON.stringify({
+              key: 'accepted-deletion',
+              accepted: true,
+              action: { kind: 'delete_sandbox', sandboxId },
+            }),
+          );
+        },
+        { sandboxId: sandbox.id, theme },
+      );
+      await page.goto('/');
+      await navigation(page, true);
+      await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
+      const summary = page.locator('summary[data-deletion-recovery]');
+      await expect(summary).toHaveCount(1);
+      await summary.press('Enter');
+      const rows = page.getByRole('list', { name: 'Sandbox deletion progress' });
+      await expect(rows.getByRole('listitem')).toHaveCount(1);
+      const viewStatus = rows.getByRole('button', { name: 'View status for Research Sandbox' });
+      await viewStatus.press('Enter');
+      const status = page.getByRole('dialog', { name: 'Sandbox deletion status' });
+      await expect(status.getByRole('status')).toHaveText(
+        'Deletion was accepted. This Sandbox is no longer available to this account.',
+      );
+      await expect(status.getByRole('alert')).toHaveCount(0);
+      await expect(status.getByRole('button', { name: 'Done' })).toHaveCount(0);
+      const dismiss = status
+        .locator('.modal__footer')
+        .getByRole('button', { name: 'Dismiss', exact: true });
+      await expect(dismiss).toBeInViewport({ ratio: 1 });
+      await page.evaluate(() => document.fonts.ready);
+      await page.screenshot({ path: info.outputPath(`deletion-dialog-${width}-${theme}.png`) });
+      await status.locator('.modal__footer').getByRole('button', { name: 'Close' }).press('Enter');
+      await expect(status).toHaveCount(0);
+      await expect(summary).toHaveText('1 deletion needs checking');
+      await expect(viewStatus).toBeFocused();
+      await page.screenshot({ path: info.outputPath(`deletion-sidebar-${width}-${theme}.png`) });
+      await viewStatus.press('Enter');
+      await dismiss.press('Enter');
+      await expect(status).toHaveCount(0);
+      await expect(summary).toHaveCount(0);
+      await page.reload();
+      await navigation(page, true);
+      await expect(summary).toHaveCount(0);
+      expect(fixture.writes).toEqual([]);
+    });
+  }
+}

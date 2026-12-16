@@ -221,7 +221,7 @@ operationsAccessibilityTest(
     const trigger = page
       .getByRole('list', { name: 'Current notifications' })
       .getByRole('button', { name: 'Deletion status', exact: true });
-    const recovery = page.getByRole('button', { name: 'View deletion receipts', exact: true });
+    const recovery = page.locator('summary[data-deletion-recovery]');
     const focusTarget = page.viewportSize()?.width === 390 ? trigger : recovery;
     const progress = page.getByRole('dialog', { name: 'Deletion progress', exact: true });
     await trigger.focus();

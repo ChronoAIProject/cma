@@ -110,7 +110,7 @@ it('keeps one cleanup footer outside the scrolling tree, including UNKNOWN witho
       unknownDeletingSandboxIds={new Set(['sbx_unknown'])}
     />,
   );
-  const summary = screen.getByText('2 deletions need checking');
+  const summary = screen.getByText('1 deletion needs checking');
   expect(summary.closest('.manager-navigation__list')).toBeNull();
   await user.click(summary);
   expect(screen.getByText('Deletion not confirmed')).toBeVisible();
@@ -118,7 +118,7 @@ it('keeps one cleanup footer outside the scrolling tree, including UNKNOWN witho
     within(screen.getByRole('list', { name: 'Sandbox deletion progress' })).getByText('Deleting'),
   ).toBeVisible();
   await user.click(screen.getByRole('button', { name: 'Environments' }));
-  expect(screen.getAllByText('2 deletions need checking')).toHaveLength(1);
+  expect(screen.getAllByText('1 deletion needs checking')).toHaveLength(1);
   expect(screen.getByRole('button', { name: 'View status for Environment' })).toBeVisible();
   expect(screen.queryByText('sbx_unknown')).not.toBeInTheDocument();
 });

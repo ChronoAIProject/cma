@@ -2,6 +2,8 @@ import { ToastRegion } from './ui/ToastRegion';
 import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
+import * as auth from './auth/context';
+import { DeletionDialog } from './DeletionDialog';
 import { useResourceActions } from './ResourceActions';
 import { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
 import { persistDeletion, restoreDeletions } from './deletionRecovery';
@@ -225,3 +227,79 @@ it.each([403, 404])(
     expect(f.stopAgent).not.toHaveBeenCalled();
   },
 );
+
+it('stops checking an accepted Sandbox deletion after a 404 and forgets it on Dismiss', async () => {
+  const f = fixture();
+  const sandbox = sandboxFixture();
+  persistDeletion('owner', {
+    action: { kind: 'delete_sandbox', sandboxId: sandbox.id },
+    key: 'unavailable-sandbox-delete',
+    accepted: true,
+  });
+  f.readSandbox.mockRejectedValue(new ApiError(404, 'Sandbox not found'));
+  const view = render(<f.Actions />);
+  const openStatus = async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Reopen request' }));
+    fireEvent.click(screen.getByRole('button', { name: 'View deletion status for Sandbox 1' }));
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    return screen.getByRole('dialog');
+  };
+  const dialog = await openStatus();
+  expect
+    .soft(within(dialog).getByRole('status'))
+    .toHaveTextContent(
+      'Deletion was accepted. This Sandbox is no longer available to this account.',
+    );
+  expect.soft(within(dialog).queryByRole('alert')).not.toBeInTheDocument();
+  expect.soft(dialog).not.toHaveAccessibleName('Sandbox deleted');
+  await act(() => vi.advanceTimersByTimeAsync(15000));
+  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
+  expect.soft(f.readSandbox).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(dialog).getByText('Close', { selector: 'button' }));
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  const reopened = await openStatus();
+  expect(f.readSandbox).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(reopened).getByText('Dismiss', { selector: 'button' }));
+  await act(() => vi.advanceTimersByTimeAsync(1000));
+  expect(restoreDeletions('owner')).toEqual([]);
+  view.unmount();
+  render(<f.Actions />);
+  expect(screen.getByRole('button', { name: 'Reopen request' })).toBeDisabled();
+  expect(f.deleteSandbox).not.toHaveBeenCalled();
+});
+
+it('waits for sign-in after a 401 and can then confirm completed deletion', async () => {
+  const sandbox = sandboxFixture('retired');
+  const initial: DeletionRequest = {
+    action: { kind: 'delete_sandbox', sandboxId: sandbox.id },
+    key: 'signed-out-sandbox-delete',
+    accepted: true,
+  };
+  const readSandbox = vi.fn().mockRejectedValue(new ApiError(401, 'Not signed in'));
+  const signIn = vi.fn(async () => {
+    readSandbox.mockResolvedValue(sandbox);
+  });
+  vi.spyOn(auth, 'useSignIn').mockReturnValue(signIn);
+  persistDeletion('owner', initial);
+  render(
+    <DeletionDialog
+      client={agentClient({ readSandbox, readSandboxEvents: async () => [] })}
+      viewerId="owner"
+      initial={initial}
+      restored
+      onChanged={vi.fn()}
+      onClose={vi.fn()}
+    />,
+  );
+  await act(() => vi.advanceTimersByTimeAsync(15000));
+  expect(readSandbox).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Sign in to continue checking the deletion.',
+  );
+  expect(restoreDeletions('owner')).toEqual([initial]);
+  fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(signIn).toHaveBeenCalledOnce();
+  expect(screen.getByRole('dialog', { name: 'Sandbox deleted' })).toBeVisible();
+  expect(restoreDeletions('owner')).toEqual([]);
+});

@@ -437,7 +437,9 @@ export function ConsoleContent({
                 busySandboxIds={actions.busySandboxIds}
                 deletingSandboxIds={actions.deletingSandboxIds}
                 onViewDeletion={actions.viewDeletion}
-                onViewAllDeletions={actions.viewAllDeletionReceipts}
+                deletionReceipts={actions.deletionReceipts}
+                isDeletionStopped={actions.isDeletionStopped}
+                onViewDeletionReceipt={actions.viewDeletionReceipt}
                 onNavigate={navigateFromSidebar(onNavigate, onSidebarNavigate)}
                 onRestoreTaskRoute={(target) => {
                   routeNavigation?.retainFocusOn(target);

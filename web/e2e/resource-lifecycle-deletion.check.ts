@@ -453,9 +453,8 @@ for (const width of [390, 1600]) {
       const launcher = page
         .getByRole('list', { name: 'Current notifications' })
         .getByRole('button', { name: 'Deletion status', exact: true });
-      await launcher.focus();
       for (const attempt of [1, 2, 3]) {
-        await page.keyboard.press('Enter');
+        await launcher.press('Enter');
         const queue = page.getByRole('dialog', { name: 'Deletion progress' });
         const row = queue.getByRole('listitem');
         await expect(row, `queue visit ${attempt}`).toContainText(
@@ -487,7 +486,7 @@ for (const width of [390, 1600]) {
         }
         await receipt.getByText('Close', { exact: true }).press('Enter');
         await expect(
-          width === 390 ? launcher : page.getByRole('button', { name: 'View deletion receipts' }),
+          width === 390 ? launcher : page.locator('summary[data-deletion-recovery]'),
         ).toBeFocused();
       }
       noEffects(boundary);

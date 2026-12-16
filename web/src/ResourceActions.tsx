@@ -1,6 +1,14 @@
 import { useFundingDispatchGuard } from './data/useFundingDispatchGuard';
 import { fundingActionMessage, type FundingActionMessage } from './data/fundingActionMessage';
-import { useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import {
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent,
+  type ReactNode,
+} from 'react';
 import { SandboxFundingError } from '@cma/client';
 import { useSandboxFunding } from './data/sandboxStanding';
 import type { ResourceChange } from './agent/resourceChange';
@@ -19,7 +27,7 @@ import {
   type DeletionRequest,
   type AgentDeletionPermissions,
 } from './deletion';
-import { restoreDeletions, sameDeletionRequest } from './deletionRecovery';
+import { persistDeletion, restoreDeletions, sameDeletionRequest } from './deletionRecovery';
 import {
   reconcileDeletionRequests,
   type DeletionSettlements,
@@ -98,7 +106,12 @@ export function useResourceActions(
       invalidateToasts({ viewerId, authEpoch, resourcePrefix: 'agent-manager:' });
     };
   }, [authority, viewerId, authEpoch]);
-  useAcceptedDeletionChecks(client, viewerId, verifiedEpoch, deletionRequests);
+  const updateDeletionCheck = useCallback((request: DeletionRequest) => {
+    setDeletionRequests((current) =>
+      current.map((item) => (sameDeletionRequest(item, request) ? request : item)),
+    );
+  }, []);
+  useAcceptedDeletionChecks(client, viewerId, verifiedEpoch, deletionRequests, updateDeletionCheck);
   const notice = useDeletionNotice(viewerId, deletionRequests, noticeContext);
   const queueReturnFocus = useRef<(() => HTMLElement | null) | undefined>(undefined);
   const openDeletionList = (event?: MouseEvent<HTMLButtonElement>) => {
@@ -268,22 +281,20 @@ export function useResourceActions(
     }
   };
   const viewDeletion = (sandboxId: string) => {
-    if (pending || stopping || deletion) return;
+    if (!authorized || pending || stopping || deletion) return;
     const retained = deletionRequests.find(
       (request) =>
         request.action.kind === 'delete_sandbox' && request.action.sandboxId === sandboxId,
     );
-    setDeletion({
-      request: retained
-        ? retained
-        : {
-            action: { kind: 'delete_sandbox', sandboxId },
-            key: keys.current.for(JSON.stringify({ kind: 'delete_sandbox', sandboxId })),
-            accepted: true,
-          },
-      restored: true,
-      getReturnFocus: deletionReturnFocus(),
-    });
+    const request =
+      retained ??
+      persistDeletion(viewerId, {
+        action: { kind: 'delete_sandbox', sandboxId },
+        key: keys.current.for(JSON.stringify({ kind: 'delete_sandbox', sandboxId })),
+        accepted: true,
+      });
+    if (!retained) setDeletionRequests((current) => [...current, request]);
+    reopenDeletion(request);
   };
   const select = (action: TreeAction, eligibility?: AbortSignal) => {
     if (!authorized) return;
@@ -402,7 +413,11 @@ export function useResourceActions(
       history.error ??
       fundingActionMessage(error, funding?.enabled ? funding.scope : undefined) ??
       connections.error,
-    viewAllDeletionReceipts: authorized && retained ? openDeletionList : undefined,
+    deletionReceipts: authorized ? deletionRequests : [],
+    isDeletionStopped: isStopped,
+    viewDeletionReceipt: (request: DeletionRequest) => {
+      if (!noticeDisabled) reopenDeletion(request);
+    },
     viewDeletionStatus: noticeDisabled
       ? undefined
       : agentDeletion

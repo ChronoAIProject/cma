@@ -191,7 +191,15 @@ it.each([401, 403, 404])('does not declare success on a %s read failure', async 
       onClose={vi.fn()}
     />,
   );
-  expect(await screen.findByRole('alert')).toHaveTextContent('could not be verified');
+  expect(
+    await screen.findByText(
+      status === 401
+        ? 'Sign in to continue checking the deletion.'
+        : 'Deletion was accepted. This Sandbox is no longer available to this account.',
+    ),
+  ).toBeInTheDocument();
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  expect(screen.getByText('Dismiss', { selector: 'button' })).toBeEnabled();
   expect(screen.queryByRole('button', { name: 'Done' })).not.toBeInTheDocument();
 });
 
