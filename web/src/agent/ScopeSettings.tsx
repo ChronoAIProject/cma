@@ -9,7 +9,12 @@ import type { AgentDetail } from '../api/types';
 import { REQUIRED_AGENT_SCOPES } from './requiredScopes';
 import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
 import { useScopeConnections } from './scopeConnections';
-import { loadScopeUpdate, saveScopeUpdate, type ScopeUpdateIntent } from './scopeUpdateStorage';
+import {
+  loadScopeUpdate,
+  saveScopeUpdate,
+  type ScopeObservation,
+  type ScopeUpdateIntent,
+} from './scopeUpdateStorage';
 
 const scopes = (value: readonly string[]) =>
   [...new Set([...REQUIRED_AGENT_SCOPES, ...value])].sort();
@@ -34,8 +39,10 @@ export function useScopeSettings({
   owner,
   active = true,
   observedServices = detail.reach,
+  observedRevision,
 }: {
   readonly detail: AgentDetail;
+  readonly observedRevision: number;
   readonly observedServices?: readonly string[];
   readonly owner?: string;
   readonly active?: boolean;
@@ -46,10 +53,13 @@ export function useScopeSettings({
   const intent = saved.intent;
   const observed = scopes(observedServices);
   const [confirmed, setConfirmed] = useState<{
-    readonly observed: readonly string[];
+    readonly observation: ScopeObservation;
     readonly services: readonly string[];
   }>();
-  const useConfirmation = confirmed !== undefined && same(confirmed.observed, observed);
+  const useConfirmation =
+    confirmed !== undefined &&
+    confirmed.observation.revision === observedRevision &&
+    same(confirmed.observation.services, observed);
   if (confirmed && !useConfirmation) setConfirmed(undefined);
   const granted = useConfirmation ? confirmed.services : observed;
   const [draft, setDraft] = useState<ScopeDraft>();
@@ -86,11 +96,11 @@ export function useScopeSettings({
     saveScopeUpdate(owner, detail.id, value);
     setSaved(value ? { intent: value } : {});
   };
-  const observe = (request: AgentAccessRequest) => {
+  const observe = (request: AgentAccessRequest, observation: ScopeObservation | undefined) => {
     setResult(request);
     if (request.status === 'succeeded') {
       remember();
-      setConfirmed({ observed, services: scopes(request.services) });
+      if (observation) setConfirmed({ observation, services: scopes(request.services) });
       setDraft(undefined);
     }
   };
@@ -127,7 +137,7 @@ export function useScopeSettings({
       const request = requests.find(
         ({ id, agent_id }) => id === requestId && agent_id === detail.id,
       );
-      if (request) observeRef.current(request);
+      if (request) observeRef.current(request, intent?.observation);
       return { value: request };
     },
   });
@@ -150,6 +160,7 @@ export function useScopeSettings({
       key: crypto.randomUUID(),
       services: selected,
       expectedServices: granted,
+      observation: { revision: observedRevision, services: observed },
     };
     if (retained.requestId) return;
     try {
@@ -167,7 +178,7 @@ export function useScopeSettings({
       const request = await write.run(retained, retained.key);
       if (inFlight.current !== operation) return;
       remember({ ...retained, requestId: request.id });
-      observe(request);
+      observe(request, retained.observation);
     } catch (cause) {
       if (
         inFlight.current !== operation ||
@@ -200,7 +211,10 @@ export function useScopeSettings({
         if (inFlight.current !== request)
           return { kind: 'rejected', message: 'The Agent changed.' };
         remember();
-        setConfirmed({ observed, services: scopes(current.reach) });
+        setConfirmed({
+          observation: { revision: observedRevision, services: observed },
+          services: scopes(current.reach),
+        });
         setDraft(undefined);
         setResult(undefined);
         setConflict(false);
