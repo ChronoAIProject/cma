@@ -149,9 +149,19 @@ it.each([true, false, undefined, 'true', 'error'] as const)(
     await waitFor(() => expect(screen.queryByText('Checking template availability…')).toBeNull());
     expect(saved().template).toEqual(retained);
     const start = screen.getByRole('button', { name: 'Start task' });
-    if (v2 === 'error') expect(start).toBeDisabled();
-    else expect(start).toBeEnabled();
-    expect(view.create).not.toHaveBeenCalled();
+    if (v2 === 'error') {
+      expect(start).toBeDisabled();
+      expect(view.create).not.toHaveBeenCalled();
+      return;
+    }
+    expect(start).toBeEnabled();
+    fireEvent.click(start);
+    await waitFor(() => expect(view.create).toHaveBeenCalledOnce());
+    expect(view.create.mock.calls[0]?.[0]).toMatchObject({
+      template: retained,
+      initial_message:
+        'Research Original topic and summarize the key findings, with links to sources.',
+    });
   },
 );
 

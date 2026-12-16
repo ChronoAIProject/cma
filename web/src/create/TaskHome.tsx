@@ -96,13 +96,20 @@ function TaskHomeContent({
     viewerId,
     canCreateSandbox && !contextual && home?.visible !== false && !home?.scope,
   );
-  const draft = useTaskDraft(viewerId, workspaceId, sandboxId, allowTemplateV2, prefill);
+  const draft = useTaskDraft(
+    viewerId,
+    workspaceId,
+    sandboxId,
+    allowTemplateV2,
+    prefill,
+    titleModeSupported,
+  );
   const websiteAvailability = useTaskTemplateAvailability(
     client,
     3,
     draft.template?.id === 'website',
   );
-  const template = taskTemplateForSubmission(draft.template, templateV2Availability);
+  const template = taskTemplateForSubmission(draft.template);
   const input = useRef<HTMLTextAreaElement>(null);
   const [validation, setValidation] = useState<TemplateIssue>();
   const templateAvailability = {
@@ -191,6 +198,7 @@ function TaskHomeContent({
     lifecycle.pending ||
     lifecycle.blocked ||
     Boolean(intent) ||
+    draft.upgradingRevision ||
     !canCreate ||
     titleModeSupported === undefined ||
     supported !== true;
@@ -288,7 +296,6 @@ function TaskHomeContent({
               taskCreateRequest(
                 { ...draft, template, text: submission.text },
                 { workspaceId, sandboxId },
-                titleModeSupported,
               ),
               draftRevision,
             );
