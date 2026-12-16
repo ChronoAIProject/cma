@@ -46,6 +46,7 @@ export function QueuedMessageEditor({
   const [copyResult, setCopyResult] = useState<'copied' | 'failed'>();
   const [composing, setComposing] = useState(false);
   const submitting = useRef(false);
+  const compositionActive = useRef(false);
   const compositionFrame = useRef(0);
   const label = useId();
   const exiting = usePresenceExiting();
@@ -129,6 +130,7 @@ export function QueuedMessageEditor({
   }, []);
 
   function finishComposition(field: HTMLTextAreaElement) {
+    compositionActive.current = false;
     cancelAnimationFrame(compositionFrame.current);
     // The final input event can follow compositionend.
     compositionFrame.current = requestAnimationFrame(() => {
@@ -258,6 +260,7 @@ export function QueuedMessageEditor({
           }
           onCompositionStart={() => {
             cancelAnimationFrame(compositionFrame.current);
+            compositionActive.current = true;
             setComposing(true);
           }}
           onCompositionEnd={(event) => finishComposition(event.currentTarget)}
@@ -265,7 +268,11 @@ export function QueuedMessageEditor({
             if (composing) finishComposition(event.currentTarget);
           }}
           onKeyDown={(event) => {
-            if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
+            if (
+              compositionActive.current ||
+              event.nativeEvent.isComposing ||
+              event.nativeEvent.keyCode === 229
+            )
               return;
             if (event.key === 'Escape' && !editorLocked) {
               event.preventDefault();
