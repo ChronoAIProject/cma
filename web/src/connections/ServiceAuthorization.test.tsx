@@ -12,9 +12,17 @@ vi.mock('../auth/serviceAuthorization', async (load) => ({
 const target = { type: 'sandbox', id: 'sandbox-a' } as const;
 const draftKey = taskDraftStorageKey('owner-a');
 const consentUrl = 'https://provider.example/approve';
+const automatic = '"Connect all" continues your requested action automatically.';
+const retry = 'After authorizing, retry your original action.';
 
-function Draft({ submit }: { readonly submit: () => void }) {
-  const connection = useConnectionGate();
+function Draft({
+  submit,
+  description,
+}: {
+  readonly submit: () => void;
+  readonly description?: string;
+}) {
+  const connection = useConnectionGate(true, undefined, description);
   return (
     <>
       <input readOnly aria-label="Draft" value={sessionStorage.getItem(draftKey) ?? ''} />
@@ -24,7 +32,7 @@ function Draft({ submit }: { readonly submit: () => void }) {
   );
 }
 
-function setup(granted: () => Promise<Response>) {
+function setup(granted: () => Promise<Response>, description?: string) {
   const submit = vi.fn();
   let ready = false;
   const popup = { opener: {}, close: vi.fn(), closed: false };
@@ -53,7 +61,7 @@ function setup(granted: () => Promise<Response>) {
   });
   vi.stubGlobal('fetch', fetcher);
   sessionStorage.setItem(draftKey, 'Review the repository');
-  const view = render(<Draft submit={submit} />);
+  const view = render(<Draft submit={submit} description={description} />);
   fireEvent.click(screen.getByRole('button', { name: 'Send draft' }));
   return {
     view,
@@ -70,6 +78,19 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it('names the primary button when either path can connect the Sandbox', async () => {
+  const description =
+    'CMA automatically continues opening your Sandbox once required connections are verified.';
+  setup(async () => new Response(null, { status: 503 }), description);
+
+  expect(await screen.findByRole('button', { name: 'Authorize required services' })).toBeVisible();
+  expect(screen.getByRole('button', { name: /^Connect all$/ })).toBeVisible();
+  expect(
+    screen.getByText('"Connect all" continues opening your Sandbox automatically.'),
+  ).toBeVisible();
+  expect(screen.queryByText(description)).not.toBeInTheDocument();
 });
 
 it('leaves the original draft and discards the queued action before navigating', async () => {
@@ -101,8 +122,12 @@ it('preserves the draft when the authorization window is closed before consent l
         finish = resolve;
       }),
   );
-  fireEvent.click(await screen.findByRole('button', { name: 'Authorize required services' }));
+  const authorize = await screen.findByRole('button', { name: 'Authorize required services' });
+  expect(screen.getByText(automatic)).toBeVisible();
+  fireEvent.click(authorize);
   await waitFor(() => expect(finish).toBeTypeOf('function'));
+  expect(screen.getByText(retry)).toBeVisible();
+  expect(screen.queryByText(automatic)).not.toBeInTheDocument();
   popup.closed = true;
   await act(async () => finish(Response.json({ owner: 'owner-a', hosted_url: consentUrl })));
   expect(navigateToServiceAuthorization).not.toHaveBeenCalled();
@@ -157,6 +182,8 @@ it.each(['provider outage', 'blocked window'] as const)(
 
     fireEvent.click(await screen.findByRole('button', { name: 'Authorize required services' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('Your draft is still here.');
+    expect(screen.getByText(retry)).toBeVisible();
+    expect(screen.queryByText(automatic)).not.toBeInTheDocument();
     connect();
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument(), {
       timeout: 3500,

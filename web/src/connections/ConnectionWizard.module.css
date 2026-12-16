@@ -1,23 +1,60 @@
-@media (min-height: 481px) {
-  .dialogPlacement {
-    block-size: 406px;
-  }
+.dialogPlacement.dialogPlacement {
+  max-block-size: calc(100dvh - 2 * var(--space-4));
+}
 
-  .dialogPlacement > :has(.form) {
-    flex: 1;
+@media (min-height: 481px) {
+  .dialogPlacement.dialogPlacement {
     overflow: hidden;
   }
 
-  .dialogPlacement :has(> .form) {
-    flex: 1;
+  .dialogPlacement > :has(> .bodyPlacement),
+  .dialogPlacement .bodyPlacement {
+    flex: 0 1 auto;
+    overflow: hidden;
+  }
+
+  .scroll {
     overflow: auto;
-    scrollbar-gutter: stable;
+    overscroll-behavior: contain;
   }
 }
 
+.form,
+.scroll {
+  min-block-size: 0;
+}
+
 .form {
-  flex: none;
-  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.scroll:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
+}
+
+@media (max-width: 480px) {
+  .dialogPlacement .authorizationPlacement {
+    flex-basis: 100%;
+  }
+}
+
+@media (max-width: 360px) {
+  .dialogPlacement.dialogPlacement:has(.scroll[data-connection-error]) {
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+
+  .dialogPlacement:has(.scroll[data-connection-error]) > :has(> .bodyPlacement),
+  .dialogPlacement:has(.scroll[data-connection-error]) .bodyPlacement {
+    flex: none;
+    overflow: visible;
+  }
+
+  .scroll[data-connection-error] {
+    overflow: visible;
+  }
 }
 
 .wizard {
@@ -82,6 +119,7 @@
 }
 
 .group {
+  container-type: inline-size;
   display: grid;
   gap: 8px;
   min-width: 0;

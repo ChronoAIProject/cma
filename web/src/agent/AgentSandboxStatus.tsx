@@ -6,10 +6,12 @@ import { Button } from '../ui/Button';
 
 export function AgentSandboxStatus({
   observation,
+  actionsDisabled,
   onNavigate,
   onReviewEnvironment,
 }: {
   readonly observation: AgentController['progressObservation'];
+  readonly actionsDisabled: boolean;
   readonly onNavigate: (route: AppRoute) => void;
   readonly onReviewEnvironment?: () => void;
 }) {
@@ -18,13 +20,14 @@ export function AgentSandboxStatus({
     <>
       <SandboxRecoveryNotice
         {...observation}
+        actionsDisabled={actionsDisabled}
         onDetails={() => onNavigate({ kind: 'sandbox', sandboxId: observation.sandbox.id })}
       />
       {observation.sandbox.status === 'provisioning' ? (
         <LifecycleProgress {...observation} />
       ) : null}
       {onReviewEnvironment ? (
-        <Button variant="ghost" onClick={onReviewEnvironment}>
+        <Button variant="ghost" disabled={actionsDisabled} onClick={onReviewEnvironment}>
           View cancellation options
         </Button>
       ) : null}

@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { connectionCopy } from '../vocabulary/connect';
 import { ConnectionWizard } from './ConnectionWizard';
 import { isConnectionReport, type ConnectionReport, type ConnectionTarget } from './client';
 import { readConnectionReadiness } from '../data/connections/readiness';
@@ -137,7 +138,10 @@ export function useConnectionGate(
         dialogTitle="Connect your accounts"
         forceSubscription={current.forceSubscription}
         expectedOwner={current.owner}
-        description={description}
+        description={
+          description ??
+          (current.forceSubscription ? undefined : connectionCopy.continueAutomatically)
+        }
         repositoryRecovery={repositoryRecovery}
         onReady={(report) => complete(current, report)}
         onCancel={cancel}

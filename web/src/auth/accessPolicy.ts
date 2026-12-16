@@ -58,9 +58,9 @@ const creationGuidance = {
   checking: 'Checking your access.',
   allowed: undefined,
   sign_in_required: 'Sign in again to create an Agent.',
-  forbidden: 'You don’t have access to this view. Open Agent Manager to create an Agent.',
+  forbidden: 'You don’t have access to this view.',
   wrong_scope: 'Switch to Personal to create an Agent.',
-  unavailable: 'Open Agent Manager to create an Agent.',
+  unavailable: 'Agent creation is unavailable in this view.',
   error: 'CMA could not verify your access.',
 } satisfies Record<ReturnType<typeof evaluateAccessGate>['state'], string | undefined>;
 
@@ -109,7 +109,10 @@ export function managerAccess(
     canStartNewAgent,
     canCreateInScope,
     newAgentUnavailable: creationGuidance[gate.state],
-    newAgentInlineGuidance: gate.state === 'forbidden' ? creationGuidance.unavailable : undefined,
+    newAgentRefusal:
+      gate.state === 'forbidden' || gate.state === 'unavailable'
+        ? creationGuidance.unavailable
+        : undefined,
     checkingCreationAccess: gate.state === 'checking',
     permissions,
   };

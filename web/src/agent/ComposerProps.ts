@@ -15,6 +15,7 @@ import type { FirstTextSend } from './useFirstTextSend';
 
 export interface ComposerProps {
   readonly fundingBlocked?: boolean;
+  readonly rechecking?: boolean;
   readonly editorRef?: RefObject<ComposerSuggestionEditorHandle | null>;
   readonly suggestionScope?: string;
   readonly draft?: AgentDraft;

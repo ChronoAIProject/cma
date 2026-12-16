@@ -248,7 +248,7 @@ it.each([403, 404])(
   async (status) => {
     const test = fixture();
     const onCreate = vi.fn();
-    const guidance = 'Open Agent Manager to create an Agent.';
+    const guidance = 'Agent creation is unavailable in this view.';
     test.readProof.mockRejectedValue(new ApiError(status, 'Private upstream details'));
     render(
       <CmaClientProvider client={test.client}>
@@ -272,6 +272,7 @@ it.each([403, 404])(
     const create = sidebar.getByRole('button', { name: 'New agent' });
     expect(create).toHaveAttribute('aria-disabled', 'true');
     expect.soft(create).toHaveAccessibleDescription(guidance);
+    expect(sidebar.queryByText(guidance, { selector: 'p' })).not.toBeInTheDocument();
     const announcements = sidebar.getAllByRole('status').map((region) => region.textContent);
     expect(announcements.filter(Boolean)).toEqual([guidance]);
     fireEvent.click(create);

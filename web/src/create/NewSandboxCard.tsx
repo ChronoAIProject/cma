@@ -27,6 +27,7 @@ import { ProfilePicker } from './ProfilePicker';
 import { TrustConfirmation } from './TrustConfirmation';
 import { useCreationCommand } from './transaction';
 import { useConnectionGate } from '../connections/useConnectionGate';
+import { connectionCopy } from '../vocabulary/connect';
 import '../profiles/ProfileControls.css';
 import './Create.css';
 
@@ -34,6 +35,7 @@ interface SandboxCardProps {
   readonly client: CmaWebClient;
   readonly catalog: CreationClient;
   readonly initial?: CreationProfile;
+  readonly opensSandbox?: boolean;
   readonly onCreated: (sandbox: SandboxDetail) => void;
   readonly onClose: () => void;
 }
@@ -49,6 +51,7 @@ function SandboxCard({
   client,
   catalog,
   initial,
+  opensSandbox,
   onCreated,
   onClose,
   owner,
@@ -113,7 +116,11 @@ function SandboxCard({
         }
       : undefined,
   );
-  const connections = useConnectionGate();
+  const connections = useConnectionGate(
+    true,
+    undefined,
+    opensSandbox ? connectionCopy.continueOpeningSandbox : connectionCopy.continueCreatingSandbox,
+  );
   const needsSignIn = command.failure?.credentialSetupRequired === true && !accountChecked;
   const nameInvalid = new TextEncoder().encode(name.trim()).length > 64 || /[\r\n\0]/.test(name);
   const ready =

@@ -249,10 +249,19 @@ it.each(['inline', 'dialog'] as const)(
 it('one Connect all action verifies every service in sequence before continuing once', async () => {
   const { client, connected } = fixture();
   const ready = vi.fn();
-  render(<ConnectionWizard target={target} client={client} onReady={ready} />);
+  const description =
+    'CMA automatically continues opening your Sandbox once required connections are verified.';
+  render(
+    <ConnectionWizard target={target} client={client} onReady={ready} description={description} />,
+  );
   await flush();
+  expect(screen.getByText(description)).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: 'Connect all' }));
   await flush();
+  expect(screen.getByText(description)).toBeVisible();
+  expect(
+    screen.queryByText('After authorizing, retry your original action.'),
+  ).not.toBeInTheDocument();
   expect(popup.location.href).toContain('api-github');
   expect(ready).not.toHaveBeenCalled();
   for (const service of services) {
@@ -501,7 +510,7 @@ it('stops polling and hides dead actions on terminal connection_target_not_found
   await flush();
   const dialog = screen.getByRole('dialog', { name: 'Connect required services' });
   expect(dialog).toBeVisible();
-  expect(screen.getByText(/Connect the accounts this Sandbox needs\./)).toBeVisible();
+  expect(screen.getByText('CMA checks the required connections automatically.')).toBeVisible();
   expect(screen.queryByText(/Checking your connections/)).not.toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Required connections' })).toHaveAttribute(
     'aria-busy',
