@@ -24,8 +24,8 @@ OMARCHY_PACKAGE_EVIDENCE = Path(".github/scripts/image-omarchy-package-evidence.
 # Independently reviewed evidence and verdict digests. Evidence gathered from
 # the candidate image cannot supply either pin.
 APPROVED_PACKAGE_EVIDENCE = (
-    "7c9ed88d8e0dc0037043af4a7b5fa8df92fb51c6b37ecde72322f7be13898dea",
-    "c5187e1c418b31c388b1efc7579abd035c1814d5c4eb792e554dfcf4cae69529",
+    "8af9e052fc469d5f70a9c737ac01818d36fe15b7e12443609f6078b99c272af2",
+    "25aed058e16e6f0bf218fed1121cd9ecbe717010bf7551ea78e1761b63b22c93",
 )
 APPROVED_OMARCHY_PACKAGE_EVIDENCE = (
     "df802673705f5e4abae296fec50ed2f9b7e534a0dd4167f7a2fa64ef2ed9f8dd",
