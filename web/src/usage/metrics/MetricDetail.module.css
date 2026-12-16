@@ -1,0 +1,4 @@
+.detail .historyToggle[aria-expanded='true'] {
+  background: var(--dsw-alias-interactive-bg-active);
+  border-color: var(--dsw-alias-brand-primary);
+}

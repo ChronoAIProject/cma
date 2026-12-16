@@ -1,10 +1,10 @@
-.composer-usage {
+.usage {
   display: inline-flex;
   flex: none;
   gap: 4px;
 }
 
-.composer-usage .composer-usage__button {
+.usage .button {
   position: relative;
   flex: none;
   width: 44px;
@@ -18,27 +18,27 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-.composer-usage__button[aria-expanded='true'] {
+.button[aria-expanded='true'] {
   background: var(--dsw-alias-interactive-bg-hover);
 }
 
-.composer-usage__button > svg {
+.button > svg {
   position: absolute;
   inset: 0;
   fill: none;
   stroke-width: 2;
 }
 
-.composer-usage__track {
+.track {
   stroke: var(--dsw-alias-border-l2);
 }
 
-.composer-usage__arc {
+.arc {
   stroke: var(--dsw-alias-state-business-primary);
   stroke-linecap: round;
 }
 
-.composer-usage__tokens {
+.tokens {
   display: grid;
   align-content: center;
   justify-content: center;
@@ -51,22 +51,22 @@
   white-space: nowrap;
 }
 
-.composer-usage__tokens > span {
+.tokens > span {
   display: flex;
   align-items: center;
   justify-content: space-between;
 }
 
-.composer-usage__tokens svg {
+.tokens svg {
   color: var(--dsw-alias-label-secondary);
   stroke-width: 2;
 }
 
-.composer-usage__tokens > span:last-child svg {
+.tokens > span:last-child svg {
   transform: rotate(180deg);
 }
 
-.composer-usage__tooltip {
+.tooltip {
   z-index: 100;
   display: grid;
   gap: 2px;
@@ -86,21 +86,21 @@
   white-space: normal;
 }
 
-.composer-usage__tooltip strong:not(:first-child) {
+.tooltip strong:not(:first-child) {
   margin-top: 6px;
 }
 
-.composer-usage__tooltip > span:last-child {
+.tooltip > span:last-child {
   margin-top: 4px;
   opacity: 0.8;
 }
 
 @media (forced-colors: active) {
-  .composer-usage__track {
+  .track {
     stroke: GrayText;
   }
 
-  .composer-usage__arc {
+  .arc {
     stroke: Highlight;
   }
 }

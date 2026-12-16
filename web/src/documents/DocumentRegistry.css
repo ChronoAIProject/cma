@@ -6,9 +6,6 @@
   overflow-y: auto;
   color: var(--dsw-alias-label-primary);
 }
-.documents-page > .alert {
-  margin-bottom: 16px;
-}
 .documents-page__header {
   margin-bottom: 24px;
 }

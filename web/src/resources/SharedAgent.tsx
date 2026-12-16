@@ -342,7 +342,7 @@ export function SharedAgent({
       ? conversation.agentStatus
       : detail.status;
   return (
-    <section className="agent-surface">
+    <section className={`agent-surface ${timeline.conversation}`}>
       <AgentHeader
         title={title}
         status={status}

@@ -48,7 +48,7 @@ const illustration: readonly (readonly ChannelNode[])[] = [
 export function GatewayWelcome({
   kind,
   onCreate,
-  loading = false,
+  loading,
   headingRef,
 }: {
   readonly kind: 'channel' | 'consumer';
@@ -81,7 +81,16 @@ export function GatewayWelcome({
           )
         }
       >
-        {loading ? <AsyncStatus kind="loading" message={`Loading ${kind}s…`} /> : null}
+        {/* Keep the welcome header steady when the initial read settles. */}
+        {loading === undefined ? null : (
+          <p>
+            {loading ? (
+              <AsyncStatus as="span" kind="loading" message={`Loading ${kind}s…`} />
+            ) : (
+              <br aria-hidden="true" />
+            )}
+          </p>
+        )}
       </PageHeader>
       <figure
         className="gateway-welcome__diagram"

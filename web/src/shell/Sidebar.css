@@ -85,10 +85,6 @@
   min-height: 34px;
   font-size: 0.84375rem;
 }
-.sidebar__new--active {
-  border-color: var(--dsw-alias-border-l2);
-  border-inline-start-color: var(--dsw-alias-button-primary-fill);
-}
 .sidebar__new[aria-disabled='true'] {
   opacity: 0.4;
   cursor: not-allowed;
@@ -203,7 +199,7 @@
   max-height: none;
 }
 @media (max-width: 15rem) and (max-height: 30rem) {
-  .sidebar__navigation {
+  .sidebar__navigation:not([hidden]) {
     overflow-y: auto;
     scroll-padding-block: 4px;
   }
@@ -384,11 +380,7 @@
   min-width: 0;
   font-size: 0.8125rem;
 }
-/* Touch targets, after every rule they override. */
 @media (max-width: 30rem) {
-  .sidebar__toggle {
-    width: 44px;
-  }
   .sidebar__new,
   .sidebar__search,
   .sidebar__link,
@@ -408,7 +400,6 @@
     right: 12px;
   }
 }
-
 .sidebar__new > svg,
 .sidebar__link[aria-current='page'] > svg {
   color: var(--dsw-alias-brand-primary);

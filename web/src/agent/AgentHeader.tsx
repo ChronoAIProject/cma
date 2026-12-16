@@ -24,6 +24,7 @@ import {
 } from '../ui/icons';
 import './AgentHeader.css';
 import headerStyles from './AgentHeader.module.css';
+import timeline from './TurnLayout.module.css';
 import { SETUP_ENVIRONMENT_NOTICE } from './setupEnvironment';
 import { OPEN_RUNTIME_UPDATE, OPEN_SANDBOX_TO_RESUME } from '../shell/treeActions';
 import { taskWords } from '../shell/taskStatus';
@@ -207,7 +208,10 @@ export function AgentHeader({
         </h1>
       </div>
       <div className="agent-toolbar__status" title={visual.detail}>
-        <span className={`agent-toolbar__pill ${styles.activityStatus}`} data-tone={tone}>
+        <span
+          className={`agent-toolbar__pill ${styles.activityStatus} ${timeline.activePhase}`}
+          data-tone={tone}
+        >
           {toneDot(tone)}
           {visual.label === taskWords.loading || visual.label === statusLabel('ready') ? (
             <AsyncStatus as="span" kind="refresh" message={visual.label} />

@@ -112,11 +112,6 @@
   padding: 0 10px 8px;
 }
 
-.agent-composer__controls .composer-usage,
-.agent-composer__controls:not(:has(.composer-usage)) .agent-composer__actions {
-  margin-inline-start: auto;
-}
-
 .agent-composer__attach,
 .agent-composer__steering,
 .agent-composer__actions {
@@ -229,16 +224,6 @@
   .agent-composer__controls {
     gap: 0;
   }
-  .agent-settings__model .composer-chip__caret,
-  .agent-settings__model .model-effort__chip-effort {
-    display: none;
-  }
-}
-
-@container agent-conversation (max-width: 22rem) {
-  .agent-settings__model .composer-chip__label {
-    display: none;
-  }
 }
 
 @container agent-conversation (max-width: 19rem) {
@@ -275,8 +260,7 @@
 }
 
 @container agent-conversation (max-width: 22rem) {
-  .agent-composer__controls[data-steering] :is(.composer-chip, .agent-composer__attach button),
-  .agent-composer__controls[data-steering] .agent-settings__model {
+  .agent-composer__controls[data-steering] :is(.composer-chip, .agent-composer__attach button) {
     min-width: 36px;
     width: 36px;
     padding-inline: 0;

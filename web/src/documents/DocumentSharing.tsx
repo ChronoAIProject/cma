@@ -13,6 +13,7 @@ import {
 import type { CommandOptions } from '../api/client';
 import { documentShareUrl } from './shareToken';
 import { Modal } from '../ui/Modal';
+import styles from './DocumentSharing.module.css';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Alert } from '../ui/Alert';
@@ -262,7 +263,8 @@ export function DocumentSharing({
     <Modal
       open={open}
       title={`Share ${document.title}`}
-      placement="document-sharing-dialog"
+      placement={styles.dialogPlacement}
+      bodyPlacement={styles.bodyPlacement}
       dismissible={!busy}
       recoverFocusOnContentChange
       onClose={close}

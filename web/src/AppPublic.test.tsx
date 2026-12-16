@@ -187,14 +187,13 @@ it.each(
           </AuthContextProvider>
         </StrictMode>,
       );
-      await screen.findByRole('heading', {
-        name:
-          path === '/'
-            ? visitor
-              ? 'Welcome to CMA'
-              : 'What should your Agent work on?'
-            : PUBLIC_PREVIEW.title,
-      });
+      if (path === '/' && !visitor) {
+        await screen.findByRole('textbox', { name: 'Your task' });
+      } else {
+        await screen.findByRole('heading', {
+          name: path === '/' ? 'Welcome to CMA' : PUBLIC_PREVIEW.title,
+        });
+      }
       await waitFor(() =>
         expect(requests.slice(before)).toContainEqual(
           path === '/'

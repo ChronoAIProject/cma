@@ -201,3 +201,11 @@
 .elapsed {
   min-width: 4em;
 }
+
+@container agent-conversation (max-width: 16rem) {
+  @media (max-height: 440px) {
+    .conversation:has(.activity) .activePhase[data-tone='active'] {
+      display: none;
+    }
+  }
+}

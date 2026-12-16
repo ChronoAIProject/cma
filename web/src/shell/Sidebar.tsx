@@ -5,9 +5,10 @@ import { routePath } from '../routing/routes';
 import { pixelBrand } from '../assets/brand/pixel/identity';
 import { useBrandTheme } from '../brand/AgentMascot';
 import { ThemeButton } from '../theme/ThemeButton';
+import { NewAgentEntry, type NewAgentAction } from './HomeMasthead';
 import { PressButton } from '../ui/Button';
-import styles from './Sidebar.module.css';
 import './Sidebar.css';
+import styles from './Sidebar.module.css';
 
 /** A service destination in the sidebar footer. */
 export interface SidebarLink {
@@ -25,15 +26,11 @@ export interface SidebarLink {
  * Organization scope the control used to vanish, which read as the feature
  * having gone away rather than as "switch scope first".
  */
-export interface SidebarNewAgent {
+export interface SidebarNewAgent extends NewAgentAction {
   /** Purely visual emphasis on the task-creation landing; never exposes aria-current. */
   readonly active?: boolean;
-  readonly onCreate: () => void;
   readonly label?: string;
   readonly icon?: ReactNode;
-  readonly unavailableReason?: string;
-  readonly inlineGuidance?: string;
-  readonly checking?: boolean;
 }
 
 interface SidebarProps {
@@ -43,6 +40,8 @@ interface SidebarProps {
   readonly showTheme?: boolean;
   readonly navigation?: ReactNode;
   readonly newAgent?: SidebarNewAgent;
+  readonly reserveTwoLineRefusal?: boolean;
+  readonly onNewAgentNavigate?: () => void;
   /** Opens the command menu. Absent where there is nothing to search. */
   readonly onSearch?: () => void;
   readonly links?: readonly SidebarLink[];
@@ -64,6 +63,8 @@ export function Sidebar({
   showTheme = true,
   navigation,
   newAgent,
+  reserveTwoLineRefusal = false,
+  onNewAgentNavigate,
   onSearch,
   links = [],
   onHome,
@@ -115,20 +116,36 @@ export function Sidebar({
         )}
       </div>
       {newAgent === undefined && onSearch === undefined ? null : (
-        <div className={reserveHelp ? `sidebar__actions ${styles.actions}` : 'sidebar__actions'}>
-          {newAgent === undefined ? null : (
+        <div
+          className={`sidebar__actions ${styles.sidebarActions}${reserveTwoLineRefusal ? ` ${styles.sidebarActionsWithLongRefusal}` : ''}`}
+        >
+          {newAgent === undefined ? null : newAgent.label === undefined &&
+            newAgent.icon === undefined ? (
+            <NewAgentEntry
+              {...newAgent}
+              collapsed={collapsed}
+              sidebar
+              onCreate={() => {
+                onNewAgentNavigate?.();
+                newAgent.onCreate();
+              }}
+            />
+          ) : (
             <>
               <PressButton
                 type="button"
                 size="sm"
-                placement={`sidebar__new ${styles.create}${newAgent.active ? ' sidebar__new--active' : ''}`}
+                placement={`sidebar__new ${styles.create}${newAgent.active ? ' sidebar__new--active ${styles.sidebarAgentActive}' : ''}`}
                 aria-label={newAgent.label ?? 'New agent'}
                 aria-disabled={creationDisabled || undefined}
                 aria-describedby={unavailableReason === undefined ? undefined : unavailableId}
                 title={collapsed ? (newAgent.label ?? 'New agent') : undefined}
                 busy={newAgent.checking || undefined}
                 onPress={() => {
-                  if (!creationDisabled) newAgent.onCreate();
+                  if (!creationDisabled) {
+                    onNewAgentNavigate?.();
+                    newAgent.onCreate();
+                  }
                 }}
               >
                 {newAgent.icon ?? <IconPlusOutline16 />}
@@ -195,7 +212,7 @@ export function Sidebar({
           ))}
         </nav>
       )}
-      <div className="sidebar__account">
+      <div className={`sidebar__account ${styles.sidebarAccount}`}>
         {account}
         {showTheme ? <ThemeButton placement="sidebar__theme" /> : null}
       </div>
