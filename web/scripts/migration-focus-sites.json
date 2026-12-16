@@ -31,9 +31,9 @@
   {
     "path": "agent/DeliverablePreview.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( root . current ?. querySelector ( 'button' ) , { preventScroll : true } )",
+    "anchor": "focusTarget ( closeButton . current , { preventScroll : true } )",
     "owner": "caller",
-    "reason": "The preview selects its first control on entry."
+    "reason": "The preview focuses Close when opened."
   },
   {
     "path": "agent/DeliverablePreviewFrame.tsx",
