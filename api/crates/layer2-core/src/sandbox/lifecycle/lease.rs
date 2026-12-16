@@ -29,7 +29,10 @@ impl MajorOpKind {
         let seconds = match self {
             Self::ClaimPreparedSandbox => 30,
             // Each path can require both fresh node placement and a container start.
-            Self::ProvisionSandbox | Self::ReviveSandbox | Self::UpdateSandboxImage => 120,
+            Self::ProvisionSandbox | Self::UpdateSandboxImage => 120,
+            // A cold revival can spend 180s starting the pinned image before it
+            // can verify the retained home and reopen the original conversations.
+            Self::ReviveSandbox => 240,
             Self::CreateWorkspace | Self::RemoveWorkspace => 180,
             Self::StartAgent => 60,
             Self::Turn => 5,
