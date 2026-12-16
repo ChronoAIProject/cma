@@ -19,6 +19,9 @@ pub(super) async fn fence_parent_transaction(
         .session(&mut *session)
         .await?
         .ok_or(SandboxStoreError::NotFound)?;
+    if MongoSandboxStore::create_owns_workspace(&parent, claimed) {
+        return Ok(false);
+    }
     let parent = read_sandbox(&parent)?;
     if parent.owner != claimed.owner
         || parent.retirement_archive_pending()

@@ -26,7 +26,6 @@ impl ReceiverPauseLookup for MongoSandboxStore {
             .find_one(doc! {
                 "_id": sandbox_id,
                 "status": { "$in": ["paused", "retiring"] },
-                "op_pause_receipt_sha256": { "$exists": true },
             })
             .read_concern(ReadConcern::majority())
             .await
@@ -91,8 +90,7 @@ async fn lookup_committed_receiver_stop(
         .find_one(doc! {
             "_id": sandbox_id,
             "$or": [
-                { "status": { "$in": ["retiring", "retired"] } },
-                { "status": "paused", "op_pause_receipt_sha256": { "$exists": true } },
+                { "status": { "$in": ["paused", "retiring", "retired"] } },
                 {
                     "status": "active",
                     "record.runtime.runtime_id": runtime.as_str(),

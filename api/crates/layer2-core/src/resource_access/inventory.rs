@@ -42,6 +42,14 @@ impl ResourceAccessSnapshot {
         &self,
         organization: &SubjectId,
     ) -> Result<&Agent, ResourceAccessStoreError> {
+        self.organization_agent_scope(organization)
+            .map(|(agent, _)| agent)
+    }
+
+    fn organization_agent_scope(
+        &self,
+        organization: &SubjectId,
+    ) -> Result<(&Agent, ResourceScope), ResourceAccessStoreError> {
         let agent = self
             .lineage
             .agent
@@ -61,7 +69,7 @@ impl ResourceAccessSnapshot {
         {
             return Err(ResourceAccessStoreError::Corrupt);
         }
-        Ok(agent)
+        Ok((agent, scope))
     }
 }
 
@@ -127,14 +135,18 @@ impl ResourceAccessService {
             self.store.organization_agents(organization, query, page),
         )
         .await
-        .map_err(|_| ResourceAccessStoreError::Unavailable)??;
+        .map_err(|_| {
+            tracing::warn!(target: "cma.agent_inventory.timeout", phase = "discovery", "Organization Agent inventory timed out");
+            ResourceAccessStoreError::Unavailable
+        })??;
         if snapshots.len() > usize::from(page.limit) + 1 {
             return Err(ResourceAccessStoreError::Corrupt.into());
         }
         let mut previous = page.cursor.clone();
         let mut authorized = Vec::with_capacity(snapshots.len());
+        let mut targets = Vec::with_capacity(snapshots.len());
         for snapshot in snapshots {
-            let agent = snapshot.organization_agent(organization)?;
+            let (agent, scope) = snapshot.organization_agent_scope(organization)?;
             if !query.matches(agent)
                 || previous
                     .as_deref()
@@ -143,9 +155,9 @@ impl ResourceAccessService {
                 return Err(ResourceAccessStoreError::Corrupt.into());
             }
             previous = Some(agent.id.to_string());
-            let scope = snapshot.scope(&ResourceTarget::Agent {
+            targets.push(ResourceTarget::Agent {
                 agent_id: agent.id.clone(),
-            })?;
+            });
             let decision = AccessDecision::evaluate(
                 &current,
                 &scope,
@@ -164,15 +176,6 @@ impl ResourceAccessService {
         // Validate the hidden lookahead as well: the presence of `next` must not
         // disclose an Agent whose grant has just disappeared.
         tokio::time::timeout(Duration::from_secs(15), async {
-            let targets: Vec<_> = authorized
-                .iter()
-                .map(|value| {
-                    let agent = value.snapshot.organization_agent(organization)?;
-                    Ok(ResourceTarget::Agent {
-                        agent_id: agent.id.clone(),
-                    })
-                })
-                .collect::<Result<_, ResourceAccessError>>()?;
             let current = match self.organization_agent_fences(&authorized).await? {
                 Some(current) => current,
                 None => self.store.resource_access_snapshots(&targets).await?,
@@ -196,7 +199,10 @@ impl ResourceAccessService {
             Ok::<_, ResourceAccessError>(())
         })
         .await
-        .map_err(|_| ResourceAccessStoreError::Unavailable)??;
+        .map_err(|_| {
+            tracing::warn!(target: "cma.agent_inventory.timeout", phase = "release", "Organization Agent inventory timed out");
+            ResourceAccessStoreError::Unavailable
+        })??;
         // Empty inventory also needs current membership; it must not return a
         // misleading successful scope observation after its evidence expires.
         self.require_inventory_membership(&current, organization)?;
@@ -224,6 +230,12 @@ impl ResourceAccessService {
         })
     }
 
+    #[tracing::instrument(
+        level = "debug",
+        target = "cma.agent_inventory",
+        name = "membership",
+        skip_all
+    )]
     pub(crate) async fn inventory_context(
         &self,
         context: &CallerContext,

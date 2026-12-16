@@ -29,6 +29,9 @@ use std::{
     },
 };
 
+#[path = "cross_replica_control_tests.rs"]
+mod controls;
+
 #[path = "cross_replica_file_tests.rs"]
 mod files;
 
@@ -155,6 +158,7 @@ struct ReceiverState {
     replay_started: tokio::sync::Notify,
     reply_to_replay: tokio::sync::Notify,
     file_lists: AtomicUsize,
+    controls: controls::ControlWitness,
 }
 
 impl NativeReceiver {
@@ -241,6 +245,7 @@ impl NativeReceiver {
             replay_started: Default::default(),
             reply_to_replay: Default::default(),
             file_lists: AtomicUsize::new(0),
+            controls: Default::default(),
         });
         let router =
             Router::new()
@@ -390,11 +395,14 @@ async fn ready_response(mut socket: WebSocket, state: Arc<ReceiverState>) {
     let body = if head.starts_with("GET /readyz ") {
         state.ready_probes.fetch_add(1, Ordering::SeqCst);
         json!({"status":"ready", "desktop":"ready", "boot_id":boot_id}).to_string()
+    } else if let Some(response) = state.controls.ownership(head, body) {
+        response.to_string()
     } else {
         assert!(head.starts_with("POST /runtime/control "));
         use layer3_adapter::wire::{RequestFrame, ResponseFrame};
         let frame = serde_json::from_slice(body).unwrap();
         let response = match frame {
+            RequestFrame::Browser(request) => state.controls.browser(head, request),
             RequestFrame::ListAgentFiles(request) => {
                 state.file_lists.fetch_add(1, Ordering::SeqCst);
                 files::list_marker(&request)

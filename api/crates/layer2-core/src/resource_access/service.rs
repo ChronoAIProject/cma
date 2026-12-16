@@ -218,6 +218,7 @@ impl ResourceAccessService {
         target: &ResourceTarget,
         capability: ResourceCapability,
         runtime: crate::RuntimeCapability,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
     ) -> Result<AuthorizedResource, ResourceAccessError> {
         self.authorize_initial(
             context,
@@ -227,7 +228,9 @@ impl ResourceAccessService {
             AccessPurpose::Read,
             OpeningAuthorization {
                 runtime: Some(runtime),
-                caller_standing_checked: false,
+                caller_standing_checked: opening.is_some_and(|proof| {
+                    self.accepts_opening_standing(proof, &context.caller.subject)
+                }),
                 allow_deferred_opening: false,
             },
         )

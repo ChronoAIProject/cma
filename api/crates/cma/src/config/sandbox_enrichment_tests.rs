@@ -9,7 +9,7 @@ fn concurrent_enrichment_is_independent_strict_and_default_off() {
         })
         .unwrap();
         assert_eq!(flags.concurrent_sandbox_detail_enrichment, expected);
-        assert!(!flags.access_snapshot_session);
+        assert!(flags.access_snapshot_session);
         assert!(!flags.sandbox_snapshot_reads);
         assert!(!flags.sandbox_batched_reads);
     }

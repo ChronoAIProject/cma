@@ -20,71 +20,26 @@ impl Launch {
         at: String,
     ) -> Result<Vec<LaunchEventKind>, TriggerError> {
         let original = self.clone();
-        require_command_time(&original, &at)?;
         let result = (|| {
             if !matches!(&self.resolution.agent, super::ResolvedResource::Reused(id) if id == agent_id)
-                || self.first_message_evidence.is_some()
-                || self.input_binding_sha256.is_some()
-                || self.first_message_command.is_some()
-                || self.work.effect.is_some()
             {
                 return Err(progress_error());
             }
-            // An older worker may already have advanced a reused conversation
-            // to delivery without ever observing a message for this launch.
-            let from = self.state;
-            let expected = match from {
-                LaunchState::AgentPending => LaunchWorkStep::WaitForAgent,
-                LaunchState::MessagePending
-                    if self.first_message == FirstMessageDelivery::Queued =>
-                {
-                    LaunchWorkStep::DeliverFirstMessage
-                }
-                _ => return Err(progress_error()),
-            };
-            self.require_worker(holder, fence, expected)?;
             self.first_message = FirstMessageDelivery::Completed;
-            let mut events = vec![self.set_step(
+            let step = self.set_step(
                 LaunchStepKey::FirstMessage,
                 LaunchStepStatus::Completed,
                 "Existing conversation preserved",
                 &at,
-            )?];
-            if from == LaunchState::AgentPending {
-                events.push(self.set_step(
-                    LaunchStepKey::Agent,
-                    LaunchStepStatus::Completed,
-                    "Agent is ready",
-                    &at,
-                )?);
-            }
-            self.mark_agent_ready(&at, &mut events)?;
+            )?;
+            let mut events = self.record_worker_agent_ready(holder, fence, agent_id, None, at)?;
+            events.insert(0, step);
             Ok(events)
         })();
-        settle_worker_command(self, original, &at, result)
-    }
-
-    fn mark_agent_ready(
-        &mut self,
-        at: &str,
-        events: &mut Vec<LaunchEventKind>,
-    ) -> Result<(), TriggerError> {
-        let from = self.state;
-        let ready = self.set_step(
-            LaunchStepKey::Ready,
-            LaunchStepStatus::Completed,
-            "Agent is ready",
-            at,
-        )?;
-        self.transition(LaunchState::Ready, at.to_owned())?;
-        events.extend([
-            LaunchEventKind::StateChanged {
-                from,
-                to: LaunchState::Ready,
-            },
-            ready,
-        ]);
-        Ok(())
+        if result.is_err() {
+            *self = original;
+        }
+        result
     }
 
     pub fn record_worker_agent_ready(
@@ -121,9 +76,21 @@ impl Launch {
                 &at,
             )?;
             if !expects_message {
-                let mut events = vec![agent_step];
-                self.mark_agent_ready(&at, &mut events)?;
-                return Ok(events);
+                let ready_step = self.set_step(
+                    LaunchStepKey::Ready,
+                    LaunchStepStatus::Completed,
+                    "Agent is ready",
+                    &at,
+                )?;
+                self.transition(LaunchState::Ready, at)?;
+                return Ok(vec![
+                    agent_step,
+                    LaunchEventKind::StateChanged {
+                        from: LaunchState::AgentPending,
+                        to: LaunchState::Ready,
+                    },
+                    ready_step,
+                ]);
             }
 
             self.work.advance(
@@ -239,9 +206,20 @@ impl Launch {
             {
                 return Err(progress_error());
             }
-            let mut events = Vec::new();
-            self.mark_agent_ready(&at, &mut events)?;
-            Ok(events)
+            let step = self.set_step(
+                LaunchStepKey::Ready,
+                LaunchStepStatus::Completed,
+                "Agent is ready",
+                &at,
+            )?;
+            self.transition(LaunchState::Ready, at)?;
+            Ok(vec![
+                LaunchEventKind::StateChanged {
+                    from: LaunchState::MessagePending,
+                    to: LaunchState::Ready,
+                },
+                step,
+            ])
         })();
         settle_worker_command(self, original, &command_at, result)
     }

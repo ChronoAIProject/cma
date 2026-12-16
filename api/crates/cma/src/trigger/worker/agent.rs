@@ -2,9 +2,7 @@ use std::time::SystemTime;
 
 use layer2_core::profiles::content_digest;
 use layer2_core::rfc3339_at;
-use layer2_core::sandbox::{
-    Agent, AgentOrigin, AgentStatus, CreateAgent, FirstMessageDelivery, FirstMessageRecord,
-};
+use layer2_core::sandbox::{Agent, AgentOrigin, AgentStatus, CreateAgent, FirstMessageRecord};
 use layer2_core::trigger_domain::{Launch, LaunchEffectKind, LaunchState, ResolvedResource};
 
 use super::driver::{LaunchResourceEffect, LaunchResourceError};
@@ -184,20 +182,22 @@ impl LaunchWorker {
         context: &FrozenLaunchContext,
         now: SystemTime,
     ) -> Result<(), LaunchWorkerError> {
-        let existing = matches!(launch.resolution.agent, ResolvedResource::Reused(_))
-            && launch.input_binding_sha256.is_none()
-            && launch.first_message_command.is_none();
-        let first_message = match expected_first_message(&launch, agent, context) {
-            _ if launch.first_message == FirstMessageDelivery::Completed && existing => None,
-            Ok(Some(record)) if previous_launch_message(&launch, agent, record) => None,
+        let first_message = match expected_first_message(agent, context) {
+            _ if launch.first_message == layer2_core::sandbox::FirstMessageDelivery::Completed
+                && matches!(launch.resolution.agent, ResolvedResource::Reused(_)) =>
+            {
+                None
+            }
             Ok(record) => record,
-            Err(_) if existing => None,
+            Err(_) if matches!(launch.resolution.agent, ResolvedResource::Reused(_)) => None,
             Err(failure) => return self.settle_resource_failure(launch, failure, now).await,
         };
         let expected = launch.revision;
         let fence = self.fence(&launch)?;
         let at = rfc3339_at(now);
-        let events = if first_message.is_none() && existing {
+        let events = if first_message.is_none()
+            && matches!(launch.resolution.agent, ResolvedResource::Reused(_))
+        {
             launch.record_worker_existing_conversation_ready(
                 &self.config.holder,
                 fence,
@@ -232,7 +232,7 @@ impl LaunchWorker {
         let Some(agent) = self.read_agent(&launch, &id, reused, context, now).await? else {
             return Ok(());
         };
-        let record = match expected_first_message(&launch, &agent, context) {
+        let record = match expected_first_message(&agent, context) {
             Ok(Some(record)) => record,
             Ok(None) | Err(_) => {
                 return self
@@ -243,40 +243,8 @@ impl LaunchWorker {
         let expected = launch.revision;
         let fence = self.fence(&launch)?;
         let at = rfc3339_at(now);
-        let events = if previous_launch_message(&launch, &agent, record) {
-            launch.record_worker_existing_conversation_ready(
-                &self.config.holder,
-                fence,
-                &agent.id,
-                at.clone(),
-            )
-        } else if launch.input_protocol.is_none()
-            && launch.first_message == FirstMessageDelivery::Queued
-            && record.state == FirstMessageDelivery::Failed
-            && record.attempt == 0
-        {
-            // Legacy launches have no durable cursor for a command refused
-            // before dispatch. Surface the failure without inventing a send.
-            let verified = record.common_binding.as_ref().is_some_and(|binding| {
-                binding.require_launch(&launch).is_ok() && binding.require_agent(&agent).is_ok()
-            });
-            tracing::warn!(
-                launch_id = %launch.id,
-                step = ?launch.work.step,
-                verified,
-                "Launch observed a first-message failure before dispatch"
-            );
-            let failure = if verified {
-                LaunchResourceError::terminal(
-                    "first_message_failed",
-                    "The first message could not be delivered",
-                )
-            } else {
-                invalid_first_message()
-            };
-            return self.settle_resource_failure(launch, failure, now).await;
-        } else {
-            launch.record_worker_first_message(
+        let events = launch
+            .record_worker_first_message(
                 &self.config.holder,
                 fence,
                 &agent.id,
@@ -284,8 +252,7 @@ impl LaunchWorker {
                 rfc3339_at(now + self.config.poll_delay),
                 at.clone(),
             )
-        }
-        .map_err(domain_error)?;
+            .map_err(domain_error)?;
         self.commit(expected, launch, at, events).await?;
         Ok(())
     }
@@ -463,57 +430,10 @@ pub(super) fn valid_creation_key(agent: &Agent) -> bool {
     expected.as_deref() == Some(agent.creation_key.as_str())
 }
 
-// An Agent selected during creation can be either a prepared Agent accepting
-// this launch's first message or a conversation carrying an earlier launch's.
-// Identical prompt text alone cannot distinguish them.
-fn previous_launch_message(launch: &Launch, agent: &Agent, record: &FirstMessageRecord) -> bool {
-    if !matches!(launch.resolution.agent, ResolvedResource::Reused(_))
-        || launch.first_message != FirstMessageDelivery::Queued
-        || launch.first_message_evidence.is_some()
-        || launch.input_binding_sha256.is_some()
-        || launch.first_message_command.is_some()
-    {
-        return false;
-    }
-    let previous = if let Some(binding) = &record.common_binding {
-        binding.launch_id().is_some_and(|id| id != &launch.id)
-            && binding.require_agent(agent).is_ok()
-    } else {
-        matches!(&agent.origin, AgentOrigin::Trigger { launch_id, .. } if launch_id != launch.id.as_str())
-    };
-    if previous {
-        tracing::info!(
-            launch_id = %launch.id,
-            step = ?launch.work.step,
-            delivery = ?record.state,
-            bound = record.common_binding.is_some(),
-            "Launch identified an earlier conversation's first message"
-        );
-    }
-    previous
-}
-
 fn expected_first_message<'a>(
-    launch: &Launch,
     agent: &'a Agent,
     context: &FrozenLaunchContext,
 ) -> Result<Option<&'a FirstMessageRecord>, LaunchResourceError> {
-    if let Some(command) = &launch.first_message_command {
-        let binding = agent
-            .conversation
-            .first_message
-            .as_ref()
-            .and_then(|record| record.common_binding.as_ref())
-            .ok_or_else(invalid_first_message)?;
-        let receipt = binding.receipt();
-        if binding.launch_id() != Some(&launch.id)
-            || command.agent_id != agent.id
-            || command.command_id != receipt.envelope.command_id
-            || Some(&command.response_id) != receipt.response_id.as_ref()
-        {
-            return Err(invalid_first_message());
-        }
-    }
     if context.revision.publisher_deleted {
         return match agent.conversation.first_message.as_ref() {
             None => Ok(None),

@@ -31,6 +31,23 @@ impl SandboxAdapter for Probe {
         .await;
         self.status.lock().unwrap().clone()
     }
+    async fn adopt_runtime(
+        &self,
+        request: &layer3_adapter::RuntimeAdoptionRequest,
+    ) -> Result<Option<layer3_adapter::RuntimeObservation>> {
+        Ok(Some(layer3_adapter::RuntimeObservation {
+            handle: request.handle.clone(),
+            sandbox_id: request.spec.sandbox_id.clone(),
+            generation: request.generation,
+            lifecycle: layer3_adapter::RuntimeLifecycle {
+                state: "running".into(),
+                reason: None,
+            },
+            image_sha256: "a".repeat(43),
+            spec_fingerprint: "b".repeat(43),
+            runtime_contract: "4".into(),
+        }))
+    }
     fn capabilities(&self) -> AdapterCapabilities {
         panic!("unexpected runtime effect")
     }

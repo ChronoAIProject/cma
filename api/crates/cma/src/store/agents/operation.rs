@@ -1,6 +1,56 @@
-use layer2_core::sandbox::lifecycle::ActiveOpLease;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{store::SandboxStoreError, Agent, AgentStatus};
 use mongodb::bson::{Bson, Document};
+
+/// Admit one child fence, or reuse the lease already installed for this Revive.
+/// Only rollback readmission may replace the abandoned Revive's live child lease.
+pub(in crate::store) fn revive_child_lease(
+    agent: &Agent,
+    revive: &ActiveOpLease,
+    abandoned: Option<&ActiveOpLease>,
+) -> Result<ActiveOpLease, SandboxStoreError> {
+    let conflict = SandboxStoreError::Conflict;
+    if revive.op_kind != MajorOpKind::ReviveSandbox || revive.phase != OpExecPhase::Executing {
+        return Err(conflict);
+    }
+    let live = agent.operation_lease();
+    if let Some(live) = live {
+        if live.op_kind != revive.op_kind
+            || live.phase != revive.phase
+            || live.op_fence != agent.operation_fence()
+        {
+            return Err(conflict);
+        }
+        if live.op_id == revive.op_id {
+            return Ok(live.clone());
+        }
+        if !abandoned.is_some_and(|old| old.op_kind == live.op_kind && old.op_id == live.op_id) {
+            return Err(conflict);
+        }
+    }
+    let duration = i64::try_from(revive.op_kind.hard_deadline().as_millis())
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    let admitted_at = revive
+        .deadline_at_ms
+        .checked_sub(duration)
+        .ok_or(SandboxStoreError::Conflict)?;
+    let mut child = ActiveOpLease::successor(
+        live,
+        revive.op_id.clone(),
+        revive.op_kind,
+        revive.owner_member.clone(),
+        admitted_at,
+    )
+    .ok_or(SandboxStoreError::Conflict)?;
+    if live.is_none() {
+        child.op_fence = agent
+            .operation_fence()
+            .checked_add(1)
+            .filter(|fence| i64::try_from(*fence).is_ok())
+            .ok_or(SandboxStoreError::Conflict)?;
+    }
+    Ok(child)
+}
 
 pub(super) fn hydrate(row: &Document, agent: &mut Agent) -> Result<(), SandboxStoreError> {
     let Some(value) = row.get("op_lease").filter(|value| **value != Bson::Null) else {

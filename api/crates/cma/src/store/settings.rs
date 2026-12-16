@@ -1,5 +1,6 @@
 //! MongoDB persistence for deployment-wide platform settings.
 
+use layer2_core::platform::ConcurrencySettings;
 use layer2_core::{
     PlatformSettingChanges, PlatformSettings, PlatformSettingsStore, StoreError,
     StoredPlatformSettings,
@@ -10,6 +11,7 @@ use mongodb::{
     Client, Collection,
 };
 use serde::{Deserialize, Serialize};
+use tokio::sync::watch;
 
 use super::{
     durability::majority_collection,
@@ -27,6 +29,10 @@ struct SettingsDoc {
     id: String,
     document_schema_version: i64,
     settings: PlatformSettings,
+    #[serde(default)]
+    concurrency: layer2_core::platform::ConcurrencySettings,
+    #[serde(default)]
+    agent_open_concurrency: Option<u16>,
     revision: i64,
     #[serde(default)]
     setting_changes: Option<Bson>,
@@ -49,8 +55,10 @@ pub(super) fn read_settings(document: Document) -> Result<StoredPlatformSettings
     Ok(stored)
 }
 
-fn from_doc(document: SettingsDoc) -> Result<StoredPlatformSettings, StoreError> {
+fn from_doc(mut document: SettingsDoc) -> Result<StoredPlatformSettings, StoreError> {
     schema::require_current(document.document_schema_version)?;
+    document.settings.concurrency = document.concurrency;
+    document.settings.concurrency.agent_open_concurrency = document.agent_open_concurrency;
     let revision = u64::try_from(document.revision).map_err(|_| {
         StoreError::Malformed("platform settings revision must not be negative".into())
     })?;
@@ -75,11 +83,16 @@ fn update_pipeline(
     settings: &PlatformSettings,
     changes: Option<(u64, &PlatformSettingChanges)>,
 ) -> Result<Vec<Document>, StoreError> {
+    let concurrency = mongodb::bson::serialize_to_bson(&settings.concurrency)
+        .map_err(|error| StoreError::Malformed(format!("platform concurrency: {error}")))?;
+    let agent_open_concurrency = settings.concurrency.agent_open_concurrency.map(i32::from);
     let settings = mongodb::bson::serialize_to_bson(settings)
         .map_err(|error| StoreError::Malformed(format!("platform settings: {error}")))?;
     let mut set = doc! {
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "settings": { "$literal": settings },
+        "concurrency": { "$literal": concurrency },
+        "agent_open_concurrency": { "$literal": agent_open_concurrency },
         "revision": { "$add": [{ "$ifNull": ["$revision", 0_i64] }, 1_i64] },
     };
     if let Some((revision, entries)) = changes {
@@ -98,6 +111,7 @@ pub struct MongoPlatformSettingsStore {
     initial_settings: super::settings_defaults::InitialSettings,
     client: Client,
     settings: Collection<SettingsDoc>,
+    concurrency: watch::Sender<(u64, ConcurrencySettings)>,
 }
 
 impl MongoPlatformSettingsStore {
@@ -147,7 +161,46 @@ impl MongoPlatformSettingsStore {
             initial_settings,
             client: database.client().clone(),
             settings: majority_collection(database, SETTINGS),
+            concurrency: watch::Sender::new((0, ConcurrencySettings::default())),
         }
+    }
+
+    pub(crate) fn concurrency(&self) -> watch::Receiver<(u64, ConcurrencySettings)> {
+        self.concurrency.subscribe()
+    }
+
+    fn observe(&self, stored: &StoredPlatformSettings) {
+        self.concurrency.send_if_modified(|snapshot| {
+            if stored.revision <= snapshot.0 {
+                return false;
+            }
+            let changed = snapshot.1 != stored.settings.concurrency;
+            *snapshot = (stored.revision, stored.settings.concurrency);
+            changed
+        });
+    }
+
+    pub(crate) fn refresh_concurrency(
+        self: std::sync::Arc<Self>,
+        stop: watch::Receiver<bool>,
+    ) -> tokio::task::JoinHandle<()> {
+        tokio::spawn(async move {
+            let stopped = crate::shutdown::signalled(stop);
+            tokio::pin!(stopped);
+            let mut ticks = crate::worker_supervision::idle_discovery_ticker();
+            loop {
+                tokio::select! {
+                    biased;
+                    () = &mut stopped => break,
+                    _ = ticks.tick() => {}
+                }
+                // Local writes publish immediately. Poll once per serving AM for peer writes.
+                match tokio::time::timeout(std::time::Duration::from_secs(1), self.read()).await {
+                    Ok(Ok(_)) => {}
+                    _ => metrics::counter!("cma_concurrency_refresh_failures_total").increment(1),
+                }
+            }
+        })
     }
 
     async fn current_revision(&self) -> Result<u64, StoreError> {
@@ -175,11 +228,13 @@ impl PlatformSettingsStore for MongoPlatformSettingsStore {
             .map(read_settings)
             .transpose()
             .map(|stored| {
-                stored.unwrap_or(StoredPlatformSettings {
+                let stored = stored.unwrap_or_else(|| StoredPlatformSettings {
                     revision: 0,
                     changes: Default::default(),
                     settings: self.initial_settings.platform(),
-                })
+                });
+                self.observe(&stored);
+                stored
             })
     }
 
@@ -237,11 +292,14 @@ impl MongoPlatformSettingsStore {
         )
         .await;
         match result {
-            Ok(Some(document)) => from_doc(
-                mongodb::bson::deserialize_from_document(document).map_err(|error| {
-                    StoreError::Malformed(format!("platform settings: {error}"))
-                })?,
-            ),
+            Ok(Some(document)) => {
+                let stored =
+                    from_doc(mongodb::bson::deserialize_from_document(document).map_err(
+                        |error| StoreError::Malformed(format!("platform settings: {error}")),
+                    )?)?;
+                self.observe(&stored);
+                Ok(stored)
+            }
             Ok(None) => Err(StoreError::RevisionConflict {
                 expected: expected_revision,
                 actual: self.current_revision().await?,
@@ -336,6 +394,8 @@ mod tests {
             document_schema_version: DOCUMENT_SCHEMA_VERSION,
             settings,
             revision: 1,
+            concurrency: Default::default(),
+            agent_open_concurrency: None,
             setting_changes: Some(metadata),
         };
         assert_eq!(from_doc(current.clone()).unwrap().changes, entries);
@@ -352,6 +412,8 @@ mod tests {
             id: SETTINGS_ID.into(),
             document_schema_version: DOCUMENT_SCHEMA_VERSION,
             settings: PlatformSettings::default(),
+            concurrency: Default::default(),
+            agent_open_concurrency: None,
             revision: -1,
             setting_changes: None,
         })
@@ -390,3 +452,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "settings/concurrency_tests.rs"]
+mod concurrency_tests;

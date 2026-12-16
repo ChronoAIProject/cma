@@ -75,14 +75,17 @@ async fn quarantined_session_emits_single_kill_releases_permit_and_withholds_lsi
         let initial_epoch = epoch.epoch();
         let raw_session = epoch.client().start_session().await.unwrap();
         let timed_out_lsid = raw_session.id().clone();
-        let unrelated = epoch.client().start_session().await.unwrap();
+        let mut unrelated = epoch.client().start_session().await.unwrap();
 
         let admission = if with_permit {
             let permit = admission_gate
                 .admit_member("member-quarantine", deadline, "startup_purge_reserve")
                 .await
                 .unwrap();
-            Some(super::AdmittedTransaction::new(permit, &raw_session))
+            Some(super::AdmittedTransaction::with_permits_for_test(
+                vec![permit],
+                raw_session.id().clone(),
+            ))
         } else {
             None
         };
@@ -106,17 +109,17 @@ async fn quarantined_session_emits_single_kill_releases_permit_and_withholds_lsi
                         // Dropping an inner per-command guard (commit_guarded /
                         // abort_guarded) inside QuarantineScope must not schedule a
                         // duplicate kill for the quarantined session.
-                        let inner_guard = super::KillOnDrop::arm(session.as_mut());
+                        let inner_guard = super::TerminalSession::borrow(session.as_mut()).await.unwrap();
                         assert!(
-                            inner_guard.armed.is_none(),
-                            "inner KillOnDrop must defer to the owning QuarantineScope"
+                            inner_guard.spare.is_none(),
+                            "inner cancellation must defer to the owning QuarantineScope"
                         );
                         drop(inner_guard);
                         assert_eq!(cleanups.lock().unwrap().len(), 0);
 
                         // A distinct session in the same task remains guarded normally.
-                        let other_guard = super::KillOnDrop::arm(&unrelated);
-                        assert!(other_guard.armed.is_some());
+                        let other_guard = super::TerminalSession::borrow(&mut unrelated).await.unwrap();
+                        assert!(other_guard.spare.is_some());
                         other_guard.disarm();
 
                         // Timeout path: quarantine spawns one kill holding the owned
@@ -221,7 +224,8 @@ async fn quarantined_session_outer_cancellation_emits_single_kill_and_retains_pe
         .admit_member("member-cancel", deadline, "startup_publish_failed")
         .await
         .unwrap();
-    let admission = super::AdmittedTransaction::new(permit, &raw_session);
+    let admission =
+        super::AdmittedTransaction::with_permits_for_test(vec![permit], raw_session.id().clone());
 
     super::TERMINAL_CLEANUP
         .scope(cleanups.clone(), async {
@@ -237,7 +241,9 @@ async fn quarantined_session_outer_cancellation_emits_single_kill_and_retains_pe
                     .run(async {
                         session.arm();
                         // Simulate being cancelled mid-commit_guarded with an inner guard.
-                        let _inner = super::KillOnDrop::arm(session.as_mut());
+                        let _inner = super::TerminalSession::borrow(session.as_mut())
+                            .await
+                            .unwrap();
                         let _ = entered_tx.send(());
                         std::future::pending::<()>().await;
                     })
@@ -628,7 +634,10 @@ async fn quarantine_capacity_bounds_retained_sessions_cleanup_tasks_and_recovers
             .admit_member("member-bounded", deadline, "bounded_quarantine")
             .await
             .unwrap();
-        let admitted = super::AdmittedTransaction::new(permit, &raw_session);
+        let admitted = super::AdmittedTransaction::with_permits_for_test(
+            vec![permit],
+            raw_session.id().clone(),
+        );
         super::TERMINAL_CLEANUP
             .scope(cleanups.clone(), async {
                 let (mut session, scope) = super::QuarantinedSession::with_admission(
@@ -840,6 +849,143 @@ impl Fixture {
     async fn cleanup(self) {
         self.admin.database(&self.name).drop().await.unwrap();
     }
+}
+
+#[tokio::test]
+#[ignore = "requires disposable replica set via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn delayed_cleanup_does_not_interrupt_a_later_write_on_the_same_client() {
+    let f = Fixture::new().await;
+    // Hold a row from an independent pool so the next writer is observable
+    // while a previously scheduled cleanup is still pending.
+    let mut blocker = f.admin.start_session().await.unwrap();
+    blocker.start_transaction().await.unwrap();
+    f.rows(&f.admin)
+        .update_one(doc! {"_id": "row"}, doc! {"$inc": {"value": 1_i32}})
+        .session(&mut blocker)
+        .await
+        .unwrap();
+    let mut cancelled = f.client.start_session().await.unwrap();
+    cancelled.start_transaction().await.unwrap();
+    f.rows(&f.client)
+        .insert_one(doc! {"_id":"cancelled"})
+        .session(&mut cancelled)
+        .await
+        .unwrap();
+    let cancelled_id = cancelled.id().clone();
+    let pause = std::sync::Arc::new(tokio::sync::Notify::new());
+    let pending = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    super::TERMINAL_CLEANUP
+        .scope(
+            pending.clone(),
+            super::PAUSE_CLEANUP.scope(pause.clone(), async {
+                f.cancel_mid_send("commitTransaction", cancelled.commit_guarded())
+                    .await;
+            }),
+        )
+        .await;
+    drop(cancelled);
+    tokio::time::sleep(Duration::from_millis(50)).await;
+
+    let rows = f.rows(&f.client);
+    let writer = tokio::spawn(async move {
+        rows.update_one(doc! {"_id": "row"}, doc! {"$inc": {"value": 1_i32}})
+            .await
+    });
+    let admin = f.admin.database("admin");
+    let writing = tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let reply = admin
+                .run_command(doc! {"currentOp": 1, "appName": &f.name, "op": "update"})
+                .await
+                .unwrap();
+            if let Some(row) = reply.get_array("inprog").unwrap().first() {
+                break row
+                    .as_document()
+                    .unwrap()
+                    .get_document("lsid")
+                    .unwrap()
+                    .clone();
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("second writer must be waiting on the independent row lock");
+    let tasks = std::mem::take(&mut *pending.lock().unwrap());
+    assert_eq!(tasks.len(), 1);
+    pause.notify_one();
+    for task in tasks {
+        task.await.unwrap();
+    }
+    blocker.abort_transaction().await.unwrap();
+    let result = writer.await.unwrap();
+    let value = f.value().await;
+    f.cleanup().await;
+    result.unwrap();
+    assert_ne!(writing.get("id"), cancelled_id.get("id"));
+    assert_eq!(value, 1);
+}
+
+#[tokio::test]
+#[ignore = "requires disposable replica set via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn cancelling_an_outer_guard_and_its_abort_schedules_only_one_cleanup() {
+    let f = Fixture::new().await;
+    let pending = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    super::TERMINAL_CLEANUP
+        .scope(pending.clone(), async {
+            let mut session = super::GuardedSession::new(f.locked_transaction().await, true);
+            f.cancel_mid_send("abortTransaction", session.abort_guarded())
+                .await;
+        })
+        .await;
+    let tasks = std::mem::take(&mut *pending.lock().unwrap());
+    assert_eq!(tasks.len(), 1);
+    for task in tasks {
+        task.await.unwrap();
+    }
+    f.row_is_free_promptly().await;
+    assert_eq!(f.value().await, 0);
+    f.cleanup().await;
+}
+
+#[tokio::test]
+#[ignore = "requires disposable replica set via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn admitted_session_stays_checked_out_until_cleanup_in_either_drop_order() {
+    use std::sync::{Arc, Mutex};
+    let f = Fixture::new().await;
+    for guard_first in [true, false] {
+        let session = super::GuardedSession::from(f.locked_transaction().await);
+        let id = session.id().clone();
+        let guard = super::AdmittedTransaction::with_permit(None, &session);
+        let pause = Arc::new(tokio::sync::Notify::new());
+        let pending = Arc::new(Mutex::new(Vec::new()));
+        super::TERMINAL_CLEANUP
+            .scope(
+                pending.clone(),
+                super::PAUSE_CLEANUP.scope(pause.clone(), async {
+                    if guard_first {
+                        drop(guard);
+                        drop(session);
+                    } else {
+                        drop(session);
+                        drop(guard);
+                    }
+                }),
+            )
+            .await;
+        let tasks = std::mem::take(&mut *pending.lock().unwrap());
+        assert_eq!(tasks.len(), 1);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let next = f.client.start_session().await.unwrap();
+        assert_ne!(next.id(), &id);
+        pause.notify_one();
+        for task in tasks {
+            task.await.unwrap();
+        }
+        f.row_is_free_promptly().await;
+        assert_eq!(f.value().await, 0);
+    }
+    f.cleanup().await;
 }
 
 #[tokio::test]

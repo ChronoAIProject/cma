@@ -44,10 +44,24 @@ pub trait PlatformSettingsStore: Send + Sync {
     }
 }
 
+/// Read-only admission limits of the serving process. Never persisted with user settings.
+#[derive(Debug, Clone, Copy)]
+pub struct RuntimeLimits {
+    pub streams: usize,
+    pub stream_reserve: usize,
+    pub requests: usize,
+    pub request_reserve: usize,
+    pub unpooled_request_reserve: usize,
+    pub connections: usize,
+    pub connection_reserve: usize,
+}
+
 pub struct PlatformSettingsService {
     store: Arc<dyn PlatformSettingsStore>,
     sandbox_quotas: Option<Arc<dyn SandboxQuotaStore>>,
     activity: Arc<ActivityService>,
+    ordinary_relay_default: u16,
+    runtime_limits: Option<RuntimeLimits>,
     model_budget_writes_enabled: bool,
     model_request_budget_writes_enabled: bool,
     platform_spend_writes_enabled: bool,
@@ -60,11 +74,31 @@ impl PlatformSettingsService {
             store,
             sandbox_quotas: None,
             activity,
+            ordinary_relay_default: crate::platform::DEFAULT_ORDINARY_RELAY_REQUESTS,
+            runtime_limits: None,
             model_budget_writes_enabled: false,
             model_request_budget_writes_enabled: false,
             platform_spend_writes_enabled: false,
             owner_day_timezone_catalog_enabled: false,
         }
+    }
+
+    pub fn with_ordinary_relay_default(mut self, limit: u16) -> Self {
+        self.ordinary_relay_default = limit;
+        self
+    }
+
+    pub fn ordinary_relay_default(&self) -> u16 {
+        self.ordinary_relay_default
+    }
+
+    pub fn with_runtime_limits(mut self, limits: RuntimeLimits) -> Self {
+        self.runtime_limits = Some(limits);
+        self
+    }
+
+    pub fn runtime_limits(&self) -> Option<RuntimeLimits> {
+        self.runtime_limits
     }
 
     /// Enable only after compatible serving and rollback readers are established.
@@ -134,6 +168,36 @@ impl PlatformSettingsService {
         settings: &PlatformSettings,
     ) -> Result<StoredPlatformSettings, CoreError> {
         caller.require(Capability::ConfigurePlatform)?;
+        self.check_budget_writes(settings)?;
+        let current = self.current().await?;
+        self.commit_settings(caller, expected_revision, current, settings.clone())
+            .await
+    }
+
+    /// Merge an operator edit against the same revision used for validation and attribution.
+    pub async fn edit_platform<E: From<CoreError>>(
+        &self,
+        caller: &Caller,
+        expected_revision: u64,
+        merge: impl FnOnce(&PlatformSettings) -> Result<PlatformSettings, E>,
+    ) -> Result<StoredPlatformSettings, E> {
+        caller.require(Capability::ConfigurePlatform)?;
+        let current = self.current().await?;
+        if current.revision != expected_revision {
+            return Err(store_failed(StoreError::RevisionConflict {
+                expected: expected_revision,
+                actual: current.revision,
+            })
+            .into());
+        }
+        let settings = merge(&current.settings)?;
+        self.check_budget_writes(&settings)?;
+        Ok(self
+            .commit_settings(caller, expected_revision, current, settings)
+            .await?)
+    }
+
+    fn check_budget_writes(&self, settings: &PlatformSettings) -> Result<(), CoreError> {
         if !self.model_budget_writes_enabled && !settings.model_budget.is_empty_disabled() {
             return Err(CoreError::ModelBudgetWritesUnavailable);
         }
@@ -151,13 +215,21 @@ impl PlatformSettingsService {
         {
             return Err(CoreError::ModelBudgetWritesUnavailable);
         }
-        let current = self.current().await?;
-        let mut effective = settings.clone();
+        Ok(())
+    }
+
+    async fn commit_settings(
+        &self,
+        caller: &Caller,
+        expected_revision: u64,
+        current: StoredPlatformSettings,
+        mut effective: PlatformSettings,
+    ) -> Result<StoredPlatformSettings, CoreError> {
         let policy_changed = current.settings.inactivity.auto_pause_enabled
-            != settings.inactivity.auto_pause_enabled
+            != effective.inactivity.auto_pause_enabled
             || current.settings.inactivity.pause_after_seconds
-                != settings.inactivity.pause_after_seconds;
-        if settings.inactivity.auto_pause_enabled {
+                != effective.inactivity.pause_after_seconds;
+        if effective.inactivity.auto_pause_enabled {
             effective.inactivity.grace_started_at =
                 if policy_changed || current.settings.inactivity.grace_started_at.is_none() {
                     Some(crate::now_rfc3339())

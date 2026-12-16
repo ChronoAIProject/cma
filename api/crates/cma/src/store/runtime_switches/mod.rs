@@ -19,7 +19,7 @@ use mongodb::{
 };
 use uuid::Uuid;
 
-use super::transaction_terminal::{kill_session, GuardedTerminal as _, KillOnDrop};
+use super::transaction_terminal::{kill_session, GuardedSession, GuardedTerminal as _};
 
 #[cfg_attr(
     not(test),
@@ -111,13 +111,13 @@ impl MongoRuntimeSwitchStore {
 
     async fn resolve_commit(
         &self,
-        session: &ClientSession,
+        session: ClientSession,
         id: ChangeId,
         digest: &str,
     ) -> Result<ChangeResult, SwitchFailure> {
         // The commit RPC's guard has already finished, but the server may
         // still hold transaction locks while this request polls for a receipt.
-        let cleanup = KillOnDrop::arm(session);
+        let session = GuardedSession::new(session, true);
         let outcome = self.confirm(id, digest).await;
         if matches!(outcome, Err(SwitchFailure::Unknown(_))) {
             // A commit request can fail before it reaches Mongo. End this
@@ -125,15 +125,18 @@ impl MongoRuntimeSwitchStore {
             // transaction. The outcome is still unknown to the caller.
             let client = session.client();
             let end_session = kill_session(&client, session.id());
-            match tokio::time::timeout(RECEIPT_CONFIRMATION_BUDGET, end_session).await {
-                Ok(Ok(())) => cleanup.disarm(),
+            let result = tokio::time::timeout(RECEIPT_CONFIRMATION_BUDGET, end_session).await;
+            match result {
+                Ok(Ok(())) => {
+                    session.disarm();
+                }
                 Ok(Err(error)) => {
                     unavailable("uncertain_session_cleanup", &error);
                 }
                 Err(_) => tracing::warn!("runtime switch uncertain transaction cleanup timed out"),
             }
         } else {
-            cleanup.disarm();
+            session.disarm();
         }
         outcome
     }
@@ -251,7 +254,7 @@ impl RuntimeSwitchStore for MongoRuntimeSwitchStore {
                         driver_code = super::member_write_diagnostics::driver_code(&error),
                         "runtime switch commit awaiting receipt confirmation"
                     );
-                    let mut confirmed = self.resolve_commit(&session, id, &digest).await?;
+                    let mut confirmed = self.resolve_commit(session, id, &digest).await?;
                     let observed_since = Instant::now();
                     match self
                         .read()

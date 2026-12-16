@@ -116,7 +116,7 @@ struct MongoConfirmDriver<'a> {
 
 impl ConfirmTransactionDriver for MongoConfirmDriver<'_> {
     type Session = (
-        ClientSession,
+        crate::store::transaction_terminal::GuardedSession,
         Option<crate::store::transaction_terminal::AdmittedTransaction>,
     );
 

@@ -147,6 +147,8 @@ fn updating_sandbox(
         .unwrap();
         if status == SandboxStatus::Paused {
             sb.lifecycle.suspended_runtime = sb.runtime.take().map(Box::new);
+        } else if status == SandboxStatus::Active {
+            sb.lifecycle.home_recovery = None;
         }
         sb.transition(status, ts(at), None).unwrap();
     }

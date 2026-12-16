@@ -25,11 +25,15 @@ struct Members {
     owners: Mutex<BTreeMap<SandboxId, SubjectId>>,
     fail_owners: AtomicBool,
     truncated: AtomicBool,
+    delay: Duration,
 }
 
 #[async_trait::async_trait]
 impl MembershipSource for Members {
     async fn list(&self) -> Result<MemberPage, BindingDiagnosticsError> {
+        if !self.delay.is_zero() {
+            tokio::time::sleep(self.delay).await;
+        }
         Ok(MemberPage {
             members: self.values.lock().unwrap().clone(),
             truncated: self.truncated.load(Ordering::Relaxed),
@@ -291,6 +295,34 @@ async fn transport_refuses_unsigned_and_oversize_replies_and_does_not_follow_red
     }
 }
 
+#[tokio::test(start_paused = true)]
+async fn different_operators_can_observe_without_reusing_another_principals_result() {
+    let members = Arc::new(Members {
+        delay: Duration::from_millis(250),
+        ..Default::default()
+    });
+    *members.values.lock().unwrap() = vec![member("a", "http://a.example.test/")];
+    let source = service("a", members, vec![]);
+    let started = tokio::time::Instant::now();
+    let observers = (0..100).map(|index| {
+        let source = &source;
+        async move {
+            source
+                .observe(&SubjectId(format!("operator-{index}")))
+                .await
+        }
+    });
+    let reports = futures_util::future::join_all(observers).await;
+    assert_eq!(reports.iter().filter(|report| report.is_ok()).count(), 100);
+    for report in reports {
+        let view = report.unwrap();
+        assert_eq!(view.registered_reporters, 1);
+        assert_eq!(view.unavailable_reporters, 0);
+        assert_eq!(view.reports.len(), 1);
+    }
+    assert!(started.elapsed() < BUDGET);
+}
+
 #[tokio::test]
 async fn limits_and_draining_members_do_not_become_complete_empty_success() {
     let members = Arc::new(Members::default());
@@ -302,10 +334,9 @@ async fn limits_and_draining_members_do_not_become_complete_empty_success() {
     let view = a.observe(&SubjectId("operator".into())).await.unwrap();
     assert!(view.truncated);
     assert_eq!(view.unavailable_reporters, 1);
-    let _one = a.slots.try_acquire().unwrap();
-    let _two = a.slots.try_acquire().unwrap();
+    let busy = a.waiters.try_acquire_many(128).unwrap();
     assert!(a.observe(&SubjectId("operator".into())).await.is_err());
-    drop((_one, _two));
+    drop(busy);
     *members.values.lock().unwrap() = (0..=MAX_REPORTERS)
         .map(|i| member(&format!("m{i}"), "http://a.example.test/"))
         .collect();

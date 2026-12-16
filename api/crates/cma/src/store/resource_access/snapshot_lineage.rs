@@ -1,7 +1,8 @@
 //! Fetch validated ancestry in one consistent snapshot without combining output rows.
+use layer2_core::ids::AgentCommandId;
 use layer2_core::resource_access::{
-    ResourceAccessStoreError, ResourceLineage, ResourcePolicyRecord, ResourceShare, ResourceTarget,
-    MAX_ACTIVE_RESOURCE_SHARES,
+    ResourceAccessSnapshot, ResourceAccessStoreError, ResourceLineage, ResourcePolicyRecord,
+    ResourceTarget, MAX_ACTIVE_RESOURCE_SHARES,
 };
 use layer2_core::sandbox::{store::SandboxStoreError, Sandbox};
 use mongodb::bson::{doc, Bson, Document};
@@ -95,17 +96,12 @@ pub(super) async fn read_initial_with_shares(
     snapshot_session: bool,
     observe_absence: bool,
     read_parent: SandboxReader,
-) -> Result<
-    (
-        ResourceLineage,
-        Option<ResourcePolicyRecord>,
-        Vec<ResourceShare>,
-    ),
-    ReadError,
-> {
-    let (collection, pipeline) = plan_with_shares(store, target);
+    command: Option<&AgentCommandId>,
+) -> Result<(ResourceAccessSnapshot, Option<Document>), ReadError> {
+    let (collection, pipeline) = plan_with_shares(store, target, command);
     let collection = super::super::snapshot_collection::collection(collection, snapshot_session);
-    let max_docs = FIELDS.len() + MAX_ACTIVE_RESOURCE_SHARES + 1;
+    let fixed = FIELDS.len() + usize::from(command.is_some());
+    let max_docs = fixed + MAX_ACTIVE_RESOURCE_SHARES + 1;
     let mut cursor = collection
         .aggregate(pipeline)
         .batch_size((max_docs + 1) as u32)
@@ -121,10 +117,13 @@ pub(super) async fn read_initial_with_shares(
     if documents.is_empty() {
         return Err(ResourceAccessStoreError::NotFound.into());
     }
-    if documents.len() < FIELDS.len() {
+    if documents.len() < fixed {
         return Err(ResourceAccessStoreError::Corrupt.into());
     }
-    let share_docs = documents.split_off(FIELDS.len());
+    let share_docs = documents.split_off(fixed);
+    let record = command
+        .and_then(|_| documents.pop())
+        .filter(|row| !row.is_empty());
     let (lineage, policy) = decode_initial(target, documents, observe_absence, read_parent)?;
     let sandbox_id = &lineage.sandbox.id;
     let mut shares = Vec::with_capacity(share_docs.len());
@@ -134,7 +133,13 @@ pub(super) async fn read_initial_with_shares(
             return Err(ResourceAccessStoreError::Capacity.into());
         }
     }
-    Ok((lineage, policy, shares))
+    let snapshot = ResourceAccessSnapshot {
+        lineage,
+        policy,
+        shares,
+    };
+    snapshot.scope(target)?;
+    Ok((snapshot, record))
 }
 
 pub(super) fn decode(
@@ -242,6 +247,7 @@ fn plan_from<'a>(
 fn plan_with_shares<'a>(
     store: &'a MongoSandboxStore,
     target: &ResourceTarget,
+    command: Option<&AgentCommandId>,
 ) -> (&'a Collection<Document>, Vec<Document>) {
     let (collection, mut pipeline) = plan_joins(store.into(), target);
     let share_limit = MAX_ACTIVE_RESOURCE_SHARES as i64 + 1;
@@ -260,48 +266,50 @@ fn plan_with_shares<'a>(
             ],
             "as": "shares",
         } },
-        ResourceTarget::Agent { agent_id } => doc! { "$lookup": {
-            "from": store.resource_shares.name(),
-            "localField": "sandbox._id",
-            "foreignField": "sandbox_id",
-            "let": { "sbx_id": "$sandbox._id" },
-            "pipeline": [
-                { "$match": {
-                    "sandbox_id": { "$ne": Bson::Null },
-                    "revoked": false,
-                    "$or": [
-                        { "selector_kind": "agent", "selector_id": agent_id.as_str() },
-                        { "selector_kind": "sandbox", "$expr": scalar_or_array_eq("$selector_id", "$$sbx_id") },
-                    ],
-                } },
-                { "$sort": { "_id": 1 } },
-                { "$limit": share_limit },
-            ],
-            "as": "shares",
-        } },
-        ResourceTarget::Workspace { .. } | ResourceTarget::Worktree { .. } => doc! { "$lookup": {
-            "from": store.resource_shares.name(),
-            "localField": "sandbox._id",
-            "foreignField": "sandbox_id",
-            "let": { "sbx_id": "$sandbox._id" },
-            "pipeline": [
-                { "$match": {
-                    "sandbox_id": { "$ne": Bson::Null },
-                    "revoked": false,
-                    "selector_kind": "sandbox",
-                    "$expr": scalar_or_array_eq("$selector_id", "$$sbx_id"),
-                } },
-                { "$sort": { "_id": 1 } },
-                { "$limit": share_limit },
-            ],
-            "as": "shares",
-        } },
+        ResourceTarget::Agent { .. }
+        | ResourceTarget::Workspace { .. }
+        | ResourceTarget::Worktree { .. } => {
+            let sandbox = doc! {
+                "selector_kind": "sandbox",
+                "$expr": scalar_or_array_eq("$selector_id", "$$sbx_id"),
+            };
+            let selector = if let ResourceTarget::Agent { agent_id } = target {
+                doc! { "$or": [sandbox, { "selector_kind": "agent", "selector_id": agent_id.as_str() }] }
+            } else {
+                sandbox
+            };
+            // Guard the joined parent. Filtering the foreign field with $ne:null
+            // would hide malformed [null, id] shares from the record decoder.
+            doc! { "$lookup": {
+                "from": store.resource_shares.name(),
+                "localField": "sandbox._id",
+                "foreignField": "sandbox_id",
+                "let": { "sbx_id": "$sandbox._id" },
+                "pipeline": [
+                    { "$match": { "revoked": false, "$expr": { "$eq": [{ "$type": "$$sbx_id" }, "string"] } } },
+                    { "$match": selector },
+                    { "$sort": { "_id": 1 } },
+                    { "$limit": share_limit },
+                ],
+                "as": "shares",
+            } }
+        }
     };
     pipeline.push(shares_lookup);
-    let documents: Vec<Document> = FIELDS
+    let mut documents: Vec<Document> = FIELDS
         .iter()
         .map(|field| doc! {"$ifNull":[format!("${field}"), {}]})
         .collect();
+    if let Some(command) = command {
+        // Keep the receipt in its own row: every original record may already
+        // approach the BSON size limit. A miss cannot shift the share rows.
+        pipeline.push(doc! {"$lookup": {
+            "from": store.agent_commands.name(),
+            "pipeline": [{"$match":{"_id":command.as_str()}}],
+            "as":"receipt",
+        }});
+        documents.push(doc! {"$ifNull": [{"$first": "$receipt"}, {}]});
+    }
     pipeline.extend([
         doc! {"$project":{"_id":0,"records":{"$concatArrays":[documents, {"$ifNull":["$shares", []]}]}}},
         doc! {"$unwind":"$records"},
