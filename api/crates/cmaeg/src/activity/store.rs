@@ -142,6 +142,7 @@ impl ActivityStore {
             retention_days: RETENTION_DAYS as u8,
             limit: LIMIT as u16,
             has_more,
+            history_available: Some(self.history.reader().is_ok()),
         })
     }
 
