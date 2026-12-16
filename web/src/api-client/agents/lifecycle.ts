@@ -68,7 +68,12 @@ export const agentLifecycleCreateReceipt = object({
 });
 const agentManagerCreateReceipt = object({
   id: nonemptyId,
-  status: enumeration('provisioning', 'queued'),
+  status: enumeration('provisioning', 'queued', 'running', 'waiting_for_connection'),
+});
+const readyCreateReceipt = object({
+  id: nonemptyId,
+  status: enumeration('ready'),
+  agent_id: nonemptyId,
 });
 /** Durable admission receipt. Poll the operation before opening its Agent. */
 export type AgentLifecycleCreateReceipt = Output<typeof agentLifecycleCreateReceipt>;
@@ -170,14 +175,25 @@ export function createAgentLifecycle(
   options: CommandOptions & AgentLifecycleOptions,
 ) {
   const path = options.agentManager ? '/api/agent-manager/v1/agents' : '/api/v1/agents';
-  const receipt = options.agentManager ? agentManagerCreateReceipt : agentLifecycleCreateReceipt;
-  return read(config, path, receipt, {
+  const request = {
     ...lifecycleOptions(options),
     ...command(options),
     method: 'POST',
     body: input(agentLifecycleCreateRequest, body),
-    expectedStatus: 202,
-  });
+  };
+  if (!options.agentManager)
+    return read(config, path, agentLifecycleCreateReceipt, { ...request, expectedStatus: 202 });
+  return requestDecoded(
+    config,
+    path,
+    { ...request, expectedStatus: [200, 202] },
+    async (response, signal) => {
+      const receipt = await readJsonBody(response, signal);
+      return response.status === 200
+        ? readyCreateReceipt(receipt)
+        : agentManagerCreateReceipt(receipt);
+    },
+  );
 }
 
 export function readAgentLifecycle(

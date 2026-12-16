@@ -13,10 +13,12 @@ import {
 import {
   draftReadError,
   emptyTaskDraft,
+  hasTaskDraftContent,
   keepTaskTemplate,
   matchesTaskDraft,
   openTaskDraftStore,
   remainingTaskDraft,
+  revisionForLegacyDraft,
   taskDraftStorageKey,
   type TaskDraft,
 } from './taskDraftStorage';
@@ -118,6 +120,7 @@ export function useTaskDraft(
   sandboxId?: string,
   allowV2 = false,
   initialText?: string,
+  automaticTitle = false,
 ) {
   const key = taskDraftStorageKey(owner, workspaceId, sandboxId);
   const prefill =
@@ -133,6 +136,7 @@ export function useTaskDraft(
   const [initial] = useState(() => readTaskDraft(owner, workspaceId, sandboxId));
   const [draft, setDraft] = useState(() => seedTaskDraft(initial, prefill) ?? initial.draft);
   const current = useRef(draft);
+  const legacyRevision = useRef<string>(undefined);
   if (prefill !== undefined && draft === emptyTaskDraft && !initial.error) {
     const seeded = seedTaskDraft(readTaskDraft(owner), prefill);
     if (seeded) setDraft(seeded);
@@ -143,18 +147,35 @@ export function useTaskDraft(
   const [error, setError] = useState(initial.error);
   const [recoverable, setRecoverable] = useState(initial.recoverable);
   useEffect(() => {
-    if (initial.error || !initial.store.needsSave) return;
-    try {
-      const draft = current.current;
-      const saved = initial.store.save(
-        draft === emptyTaskDraft || draft.revision ? draft : reviseTaskDraft(draft),
-      );
-      current.current = saved.draft;
-      setDraft(saved.draft);
-      setRecoverable(saved.recoverable);
-    } catch {
-      setError(saveError);
-    }
+    if (initial.error) return;
+    const draft = current.current;
+    const save = (value: TaskDraft) => {
+      try {
+        const saved = initial.store.save(value);
+        current.current = saved.draft;
+        setDraft(saved.draft);
+        setRecoverable(saved.recoverable);
+        setError(undefined);
+      } catch {
+        setError(saveError);
+      }
+    };
+    if (initial.store.needsSave) save(draft);
+    if (draft !== initial.draft || draft.revision || !hasTaskDraftContent(draft)) return;
+    let active = true;
+    void revisionForLegacyDraft(initial.store.key, draft).then(
+      (revision) => {
+        if (!active || current.current !== draft) return;
+        legacyRevision.current = revision;
+        save({ ...draft, revision });
+      },
+      () => {
+        if (active && current.current === draft) setError(saveError);
+      },
+    );
+    return () => {
+      active = false;
+    };
   }, [initial]);
   useEffect(() => {
     const notify = (
@@ -201,14 +222,18 @@ export function useTaskDraft(
     }
   };
   const change = (value: TaskDraft) => {
-    const edited = reviseTaskDraft(value);
+    const edited = revise(value);
     current.current = edited;
     setDraft(edited);
     persist(edited);
   };
-  const switchDraft = (value: TaskDraft) => Boolean(persist(reviseTaskDraft(value)));
+  const revise = (value: TaskDraft) =>
+    reviseTaskDraft({ ...value, titleMode: automaticTitle ? 'automatic' : undefined });
+  const switchDraft = (value: TaskDraft) => Boolean(persist(revise(value)));
   return {
     ...draft,
+    upgradingRevision:
+      draft === initial.draft && !draft.revision && hasTaskDraftContent(draft) && !error,
     recoverable,
     restoreSavedDraft: (id: string) => {
       if (initial.error) return false;
@@ -259,7 +284,13 @@ export function useTaskDraft(
     persist: (template = current.current.template) => {
       const currentDraft = current.current;
       const submittedDraft = template ? keepTaskTemplate(currentDraft, template) : currentDraft;
-      return persist(submittedDraft.revision ? submittedDraft : reviseTaskDraft(submittedDraft));
+      if (submittedDraft.revision) return persist(submittedDraft);
+      if (currentDraft === initial.draft && hasTaskDraftContent(currentDraft)) {
+        return legacyRevision.current
+          ? persist({ ...submittedDraft, revision: legacyRevision.current })
+          : undefined;
+      }
+      return persist(reviseTaskDraft(submittedDraft));
     },
     change: (text: string) => {
       change({ ...current.current, text });
