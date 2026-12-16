@@ -1,0 +1,114 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "triggers-embed-registered-iframe",
+      "operation": "GET /api/v1/triggers/public/{public_id}/button/{placement_id}",
+      "scenario": "trigger_button_review",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/triggers/public/pub_example/button/plc_readme",
+        "headers": {
+          "referer": "https://docs.example/",
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-mode": "navigate"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "cache-control": "private, no-store",
+          "content-security-policy": "default-src 'none'; base-uri 'none'; frame-ancestors https://docs.example; form-action 'self'; script-src 'sha256-o+OYO0zeVEBegSfNWuxvXAYNcfJ7m9eEZVBYFe6tqVM='; style-src 'sha256-BQpaw9/j9atraavOiuw7B0QfhQR0q18CokJgP6o3V34='; sandbox allow-forms allow-same-origin allow-scripts allow-top-navigation-by-user-activation",
+          "content-type": "text/html; charset=utf-8",
+          "referrer-policy": "strict-origin",
+          "x-content-type-options": "nosniff"
+        },
+        "body": "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>Open in CMA</title><style>:root{color-scheme:dark;--ink:#1b1a1f;--accent:#d3f56a}\nbody,form{margin:0;background:transparent}\nbutton{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;height:34px;box-sizing:border-box;padding:0 8px;color:var(--accent);background:var(--ink);border:1px solid currentColor;border-radius:7px;font:600 13px/1.2 system-ui,sans-serif;white-space:nowrap;cursor:pointer}\nbutton:enabled:hover{background:color-mix(in srgb,var(--accent) 10%,var(--ink))}\nbutton:enabled:active{background:color-mix(in srgb,var(--accent) 20%,var(--ink))}\nbutton:focus-visible{outline:2px solid currentColor;outline-offset:-4px}\nbutton:disabled{visibility:hidden}\nsvg{flex:none}</style></head><body><form method=\"post\" target=\"_top\" action=\"/api/v1/triggers/public/pub_example/open/plc_readme\" data-origin=\"https://docs.example\" data-placement=\"plc_readme\"><button type=\"button\" disabled><svg width=\"20\" height=\"20\" aria-hidden=\"true\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 40 40\" shape-rendering=\"crispEdges\"><path fill=\"#1b1a1f\" d=\"M10 4h19v4h-19zM6 8h28v3h-28zM3 11h34v1h-34zM2 12h36v19h-36zM5 31h7v1h-7zM17 31h7v4h-7zM28 31h7v1h-7zM6 32h6v3h-6zM29 32h5v3h-5z\"/><path fill=\"#d3f56a\" d=\"M11 8h18v3h-18zM10 11h19v1h-19zM6 12h28v3h-28zM6 15h11v6h-11zM20 15h6v6h-6zM29 15h5v6h-5zM6 21h28v7h-28zM6 28h6v3h-6zM18 28h6v3h-6zM29 28h5v3h-5z\"/></svg>Open in CMA</button></form><script>const button=document.querySelector(\"button\");\nconst form=button.form;\nconst targetOrigin=form.dataset.origin;\nif(window.top!==window&&window.parent===window.top&&document.referrer&&new URL(document.referrer).origin===targetOrigin&&navigator.userActivation){\n  form.addEventListener(\"submit\",event=>event.preventDefault());\n  button.addEventListener(\"click\",event=>{\n    if(event.isTrusted&&navigator.userActivation.isActive&&document.visibilityState===\"visible\")form.submit();\n  });\n  button.disabled=false;\n  window.parent.postMessage({type:\"cma:trigger-button-ready\",placementId:form.dataset.placement},targetOrigin);\n}</script></body></html>",
+        "bodyKind": "text"
+      },
+      "captures": {}
+    },
+    {
+      "id": "triggers-embed-wrong-origin",
+      "operation": "GET /api/v1/triggers/public/{public_id}/button/{placement_id}",
+      "scenario": "trigger_button_review",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/triggers/public/pub_example/button/plc_readme",
+        "headers": {
+          "referer": "https://other.example/",
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-mode": "navigate"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "referrer-policy": "strict-origin"
+        },
+        "body": null,
+        "bodyKind": "empty"
+      },
+      "captures": {}
+    },
+    {
+      "id": "triggers-open-form-with-review",
+      "operation": "POST /api/v1/triggers/public/{public_id}/open/{placement_id}",
+      "scenario": "trigger_button_review",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/triggers/public/pub_example/open/plc_readme",
+        "headers": {
+          "content-type": "application/x-www-form-urlencoded",
+          "origin": "https://cma.example",
+          "referer": "https://cma.example/",
+          "sec-fetch-dest": "document",
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-site": "same-origin"
+        }
+      },
+      "response": {
+        "status": 303,
+        "setCookies": [
+          "__Host-cma_entry_pub_example=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict; Secure"
+        ],
+        "headers": {
+          "cache-control": "private, no-store",
+          "location": "/t/pub_example/plc_readme",
+          "referrer-policy": "no-referrer"
+        },
+        "body": null,
+        "bodyKind": "empty"
+      },
+      "captures": {}
+    },
+    {
+      "id": "triggers-open-form-wrong-origin",
+      "operation": "POST /api/v1/triggers/public/{public_id}/open/{placement_id}",
+      "scenario": "trigger_button_review",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/triggers/public/pub_example/open/plc_readme",
+        "headers": {
+          "content-type": "application/x-www-form-urlencoded",
+          "origin": "https://other.example",
+          "referer": "https://cma.example/",
+          "sec-fetch-dest": "document",
+          "sec-fetch-mode": "navigate",
+          "sec-fetch-site": "same-origin"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "cache-control": "private, no-store",
+          "referrer-policy": "no-referrer"
+        },
+        "body": null,
+        "bodyKind": "empty"
+      },
+      "captures": {}
+    }
+  ]
+}

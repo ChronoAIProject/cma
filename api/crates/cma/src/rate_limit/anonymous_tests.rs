@@ -221,6 +221,7 @@ fn routes_match_exact_templates() {
         "/api/v1/triggers/public/pub_one",
         "/api/v1/triggers/public/pub_one/badge.svg",
         "/api/v1/triggers/public/pub_one/open/plc_one",
+        "/api/v1/triggers/public/pub_one/button/plc_one",
         "/api/v1/triggers/public/pub_one/entry-intent",
     ] {
         assert!(is_anonymous_public_route(path), "{path}");

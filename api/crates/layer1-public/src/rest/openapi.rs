@@ -76,6 +76,8 @@ use self::schemas::*;
         super::triggers::statistics,
         super::triggers::preview,
         super::trigger_entry::open,
+        super::trigger_button::read,
+        super::trigger_button::open,
         super::trigger_entry::consume,
         super::trigger_placements::create,
         super::trigger_placements::list,
