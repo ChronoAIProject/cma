@@ -27,6 +27,22 @@ async function geometry(page: Page) {
   }));
 }
 
+async function activityControls(page: Page) {
+  const label = activity(page).getByRole('status');
+  const [clock, toggle, phase] = await Promise.all([
+    activity(page).locator('.thinking__elapsed').boundingBox(),
+    disclosure(page).boundingBox(),
+    label.boundingBox(),
+  ]);
+  if (!clock || !toggle || !phase) throw new Error('Expected the complete activity row');
+  expect(clock.x + clock.width).toBeLessThan(toggle.x);
+  expect(toggle.x + toggle.width).toBeLessThan(phase.x);
+  expect(phase.y).toBeLessThan(toggle.y + toggle.height);
+  expect(phase.y + phase.height).toBeGreaterThan(toggle.y);
+  expect(await label.evaluate((element) => element.getClientRects().length)).toBe(1);
+  return { clock: { x: clock.x, y: clock.y }, toggle: { x: toggle.x, y: toggle.y } };
+}
+
 async function capture(page: Page, info: TestInfo, name: string) {
   await page.evaluate(() => document.fonts.ready.then(() => undefined));
   await page.screenshot({ path: info.outputPath(`${name}.png`) });
@@ -131,6 +147,7 @@ for (const viewport of [
       try {
         await expect(label).toHaveText('Running a tool');
         const before = await capture(page, info, '01-running');
+        const beforeControls = await activityControls(page);
         const captureStable = async (name: string, phase: string) => {
           await expect(label).toHaveText(phase);
           expect(await capture(page, info, name)).toEqual(before);
@@ -138,6 +155,7 @@ for (const viewport of [
         await page.clock.fastForward(1000);
         settle();
         await captureStable('02-waiting', waiting);
+        expect(await activityControls(page)).toEqual(beforeControls);
         await expect(header(page).getByText('Working', { exact: true })).toBeVisible();
         await expect(
           page.getByRole('button', { name: 'Stop response', exact: true }),

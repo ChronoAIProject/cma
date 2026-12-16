@@ -91,6 +91,7 @@ export function Thinking({
   const showElapsed = status === 'activity' && !stalled && seconds !== undefined;
   const admittedStop =
     stopPresentation && 'onCheckStatus' in stopPresentation ? stopPresentation : undefined;
+  const showCheckStatus = admittedStop !== undefined && admittedStop.phase !== 'waiting';
 
   useEffect(() => {
     const body = bodyRef.current;
@@ -100,10 +101,7 @@ export function Thinking({
   return (
     <section className={`thinking ${timeline.turn}`} aria-label="What the agent is working through">
       <div className="thinking__key">
-        <span
-          className={timeline.phase}
-          data-phase-width={showElapsed ? WAITING_FOR_MORE_ACTIVITY : undefined}
-        >
+        <span className={timeline.phase}>
           <AsyncStatus as="span" live="polite">
             {stopStatusText(stopPresentation, status === 'stopping') ?? label}
           </AsyncStatus>
@@ -111,7 +109,7 @@ export function Thinking({
             <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
           ) : null}
         </span>
-        {admittedStop && admittedStop.phase !== 'waiting' ? (
+        {showCheckStatus ? (
           <button
             type="button"
             className="thinking__activity-toggle"
@@ -121,14 +119,11 @@ export function Thinking({
           </button>
         ) : null}
         {showElapsed ? (
-          <>
-            <span aria-hidden="true">·</span>
-            <span className={`thinking__elapsed ${timeline.elapsed}`} aria-live="off">
-              {elapsedTime(seconds * 1000)}
-            </span>
-          </>
+          <span className={`thinking__elapsed ${timeline.elapsed}`} aria-live="off">
+            {elapsedTime(seconds * 1000)}
+          </span>
         ) : null}
-        <span aria-hidden="true">·</span>
+        {showCheckStatus || showElapsed ? <span aria-hidden="true">·</span> : null}
         <button
           type="button"
           className="thinking__activity-toggle"
@@ -138,6 +133,7 @@ export function Thinking({
         >
           View activity
         </button>
+        <span aria-hidden="true">·</span>
       </div>
       {open ? (
         <div id={bodyId} className={timeline.details}>
