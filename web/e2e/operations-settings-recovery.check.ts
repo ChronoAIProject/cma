@@ -1,4 +1,4 @@
-import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
+import { openSettingsSection, operationsAccessibilityTest as test } from './operations-a11y-matrix';
 import { expect, type Locator, type Page } from '@playwright/test';
 import type { PlatformSettings, StoredPlatformSettings } from '@cma/client';
 import { LocalStartup } from './agent-startup-fixtures';
@@ -178,10 +178,7 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
   const retentionInput = retentionCard.getByLabel('Agent log retention (days)');
   await retentionInput.fill('42');
 
-  const limits = page.getByRole('link', { name: 'Sandbox limits' });
-  const switches = page.getByRole('link', { name: 'Feature switches' });
-  const service = page.getByRole('link', { name: 'Service configuration and spend' });
-  await limits.press('Enter');
+  await openSettingsSection(page, 'Sandbox Limits');
   await autoPauseCard.getByRole('button', { name: 'Edit Automatic pause' }).click();
   await idleCard.getByRole('button', { name: 'Edit Idle threshold' }).click();
   const cancelAutoPause = autoPauseCard.getByRole('button', { name: 'Cancel Automatic pause' });
@@ -201,7 +198,7 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
   const minutes = idleCard.getByLabel('Pause after minutes');
   await minutes.fill('30');
 
-  await switches.press('Enter');
+  await openSettingsSection(page, 'Feature Switches');
   const editMeasured = measuredCard.getByRole('button', { name: 'Edit Measured usage' });
   await editMeasured.click();
   const cancelMeasured = measuredCard.getByRole('button', { name: 'Cancel Measured usage' });
@@ -215,7 +212,7 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
   await measured.click();
   await expect(measured).toBeChecked();
 
-  await limits.press('Enter');
+  await openSettingsSection(page, 'Sandbox Limits');
   await expect(minutes).toHaveValue('30');
   await minutes.press('Escape');
   const editIdle = idleCard.getByRole('button', { name: 'Edit Idle threshold' });
@@ -238,7 +235,7 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
   await cancelAutoPause.click();
   await expectFocusedControl(editAutoPause);
 
-  await switches.press('Enter');
+  await openSettingsSection(page, 'Feature Switches');
   await expect(measured).toBeChecked();
   await cancelMeasured.click();
   await expectFocusedControl(editMeasured);
@@ -248,7 +245,7 @@ test('LOCAL #4953 Scalar editors expose unique Cancel buttons in DOM and AXTree 
   await measured.press('Escape');
   await expectFocusedControl(editMeasured);
 
-  await service.press('Enter');
+  await openSettingsSection(page, 'Service Configuration and Spend');
   await expect(retentionInput).toHaveValue('42');
 
   // Zero writes happened during cancellations; saving commits ONLY the unrelated retention draft.
@@ -286,8 +283,7 @@ test('LOCAL #3408 Numeric settings expose validity, a live description and keybo
     ['Visitor Sandboxes', 'Visitor Sandboxes', 65535],
     ['Visitor launches per day', 'Visitor launches per day', 4294967295],
   ] as const) {
-    if (title === 'Sandboxes per user')
-      await page.getByRole('link', { name: 'Sandbox limits' }).press('Enter');
+    if (title === 'Sandboxes per user') await openSettingsSection(page, 'Sandbox Limits');
     const card = page.getByRole('region', { name: title, exact: true });
     const edit = card.getByRole('button', { name: `Edit ${title}` });
     await edit.press('Enter');

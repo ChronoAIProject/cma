@@ -54,7 +54,9 @@ it('keeps native Settings anchors and restores clean tabs through back/forward (
   );
   const entries = window.history.length;
   const overview = await screen.findByRole('navigation', { name: 'Settings overview' });
-  await actor.click(within(overview).getByRole('link', { name: 'Cloud Metering' }));
+  await actor.click(within(overview).getByRole('button', { name: 'Settings overview' }));
+  const index = await screen.findByRole('dialog', { name: 'Settings overview' });
+  await actor.click(within(index).getByRole('link', { name: 'Cloud Metering' }));
   await waitFor(() => expect(window.location.hash).toBe('#setting-cloud_metering'));
   expect(window.location.search).toBe('?tab=settings');
   expect(window.history.length).toBe(entries + 1);

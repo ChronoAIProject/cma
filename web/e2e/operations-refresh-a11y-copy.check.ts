@@ -1,4 +1,4 @@
-import { operationsAccessibilityTest as test } from './operations-a11y-matrix';
+import { openSettingsSection, operationsAccessibilityTest as test } from './operations-a11y-matrix';
 import { expect, type Page } from '@playwright/test';
 import { heldBindings } from '../src/operator/bindingHolds.test-support';
 import { LocalStartup } from './agent-startup-fixtures';
@@ -426,7 +426,7 @@ test('LOCAL #4930 #4955 #4956 Platform settings Check platform spend and Preview
     expect(axText).toContain('Platform period');
     expect(axText).toContain('Cloud metering');
   }
-  await page.getByRole('link', { name: 'Sandbox limits' }).click();
+  await openSettingsSection(page, 'Sandbox Limits');
   // Control 6 + #4956: Preview idle Sandboxes
   const idleSection = page.getByRole('region', { name: 'Idle Sandbox operations' });
   const previewButton = idleSection.getByRole('button', {

@@ -12,12 +12,15 @@ import { operatorFailure, type OperatorFailure } from './failure';
 import { FailureNotice } from './records';
 import { warmPoolSizeLabel } from './warmPoolLabels';
 import { validPoolNumber, WarmPoolNumber } from './WarmPoolFields';
+import { WarmPoolImage } from './WarmPoolImage';
+import styles from './WarmPools.module.css';
 
 type Runtime = NonNullable<ConfigureWarmPoolBody['runtime']>;
 interface RuntimeOption {
   readonly value: Runtime;
   readonly label: string;
   readonly image: string;
+  readonly version: string | undefined;
   readonly selected: WarmPoolView | null | undefined;
 }
 interface CreateProps {
@@ -33,7 +36,7 @@ export function WarmPoolCreate(props: CreateProps) {
   const known = props.runtimes.filter((item) => item.selected !== undefined);
   const active = known.find((item) => item.value === choice) ?? known[0];
   return (
-    <details className="warm-pool-create" hidden={!active}>
+    <details className={styles.disclosure} hidden={!active}>
       {active && <summary>Configure a warm pool</summary>}
       {props.runtimes.map((runtime) => (
         <CreateForm
@@ -99,8 +102,8 @@ function CreateForm({
     selected.image === image;
   const confirmLabel = selected
     ? matchesSize
-      ? `Configure pool ${selected.id}`
-      : `Create pool and disable ${selected.id}`
+      ? 'Configure pool'
+      : 'Create and replace pool'
     : 'Save pool target';
   async function save() {
     if (submitting.current || (!pending && (!valid || !image))) return;
@@ -148,18 +151,21 @@ function CreateForm({
       <p className="operator-notice">
         This pool sets the CPU and memory for new Agents on the selected runtime.
       </p>
-      <Picker
-        label="Runtime"
-        value={runtime.value}
-        options={runtimes}
-        onChange={onChoose}
-        disabled={busy || pending !== undefined}
-      />
-      <div className="warm-pool-image">
-        <span>System runtime image</span>
-        <code>{pending?.image || image || 'No runtime image configured'}</code>
+      <div className={styles.runtimeChoice}>
+        <Picker
+          label="Runtime"
+          value={runtime.value}
+          options={runtimes}
+          onChange={onChoose}
+          disabled={busy || pending !== undefined}
+        />
+        <WarmPoolImage
+          image={pending?.image || image}
+          version={pending && pending.image !== image ? undefined : runtime.version}
+          context="Configure a warm pool"
+        />
       </div>
-      <div className="operator-settings-grid">
+      <div className={styles.fields}>
         <WarmPoolNumber
           label="CPU (millicores)"
           value={cpu}
@@ -190,8 +196,9 @@ function CreateForm({
             ? 'Currently enabled pool'
             : matchesSize
               ? 'This size matches the current pool'
-              : 'Creating this pool disables'}{' '}
-          {selected.id} ({warmPoolSizeLabel(selected)}, target {selected.target_replicas}, Ready{' '}
+              : 'Creating this pool disables the current pool'}{' '}
+          {selected.id.length <= 16 ? selected.id : `…${selected.id.slice(-8)}`} (
+          {warmPoolSizeLabel(selected)}, target {selected.target_replicas}, Ready{' '}
           {(selected.observed ? selected.ready_replicas : null) ?? 'unknown'}).
           {!pending &&
             (matchesSize
