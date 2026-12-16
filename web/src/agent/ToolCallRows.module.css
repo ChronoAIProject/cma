@@ -6,9 +6,9 @@
 
 .group > .summaryPlacement {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) minmax(0, max-content);
+  grid-template-columns: auto minmax(0, 1fr) minmax(0, max-content) max-content;
+  grid-template-areas: 'chevron label timing result';
   align-items: center;
-  column-gap: var(--space-2);
   width: 100%;
   height: auto;
   min-height: 2.875rem;
@@ -16,7 +16,13 @@
 }
 
 .chevron {
+  grid-area: chevron;
   display: inline-flex;
+  margin-inline-end: var(--space-2);
+}
+
+.label {
+  grid-area: label;
 }
 
 .label,
@@ -34,6 +40,7 @@
 }
 
 .metadata {
+  grid-area: timing;
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
@@ -44,16 +51,30 @@
   margin-inline-start: var(--space-2);
 }
 
+.metadata:not(:empty),
+.summaryPlacement > .failure {
+  margin-inline-start: var(--space-2);
+}
+
+.summaryPlacement > .failure {
+  grid-area: result;
+  white-space: nowrap;
+}
+
 @container agent-conversation (max-width: 30rem) {
   .group > .summaryPlacement {
-    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-columns: auto minmax(0, max-content) max-content minmax(0, 1fr);
+    grid-template-areas:
+      'chevron label label label'
+      '. timing result .';
     grid-template-rows: repeat(2, 1.25rem);
     align-content: center;
     min-height: 3.875rem;
+    padding-inline: var(--space-2);
   }
 
-  .metadata {
-    grid-column: 2;
+  .metadata:not(:empty) {
+    margin-inline-start: 0;
   }
 }
 

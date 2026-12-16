@@ -295,6 +295,7 @@ test('LOCAL a recorded partial answer survives Stop and reload', async ({ page, 
       await expect(stop).toHaveCount(0);
       await expect(composer).toBeEditable();
       const copy = partialReply.getByRole('button', { name: 'Copy content', exact: true });
+      await answer.hover();
       await copy.click();
       await expect(copy).toHaveAttribute('title', 'Copied');
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(partial);
