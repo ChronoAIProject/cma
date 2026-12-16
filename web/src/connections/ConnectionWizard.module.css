@@ -1,23 +1,38 @@
-@media (min-height: 481px) {
-  .dialogPlacement {
-    block-size: 406px;
-  }
+.dialogPlacement.dialogPlacement {
+  max-block-size: calc(100dvh - 2 * var(--space-4));
+  overflow: hidden;
+}
 
-  .dialogPlacement > :has(.form) {
-    flex: 1;
-    overflow: hidden;
-  }
+.dialogPlacement > :has(> .bodyPlacement),
+.dialogPlacement .bodyPlacement {
+  flex: 0 1 auto;
+  overflow: hidden;
+}
 
-  .dialogPlacement :has(> .form) {
-    flex: 1;
-    overflow: auto;
-    scrollbar-gutter: stable;
-  }
+.form,
+.scroll {
+  min-block-size: 0;
 }
 
 .form {
-  flex: none;
-  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.scroll:focus-visible {
+  outline: 2px solid var(--dsw-alias-brand-primary);
+  outline-offset: -2px;
+}
+
+@media (max-width: 480px) {
+  .dialogPlacement .authorizationPlacement {
+    flex-basis: 100%;
+  }
 }
 
 .wizard {
@@ -82,6 +97,7 @@
 }
 
 .group {
+  container-type: inline-size;
   display: grid;
   gap: 8px;
   min-width: 0;

@@ -501,7 +501,7 @@ it('stops polling and hides dead actions on terminal connection_target_not_found
   await flush();
   const dialog = screen.getByRole('dialog', { name: 'Connect required services' });
   expect(dialog).toBeVisible();
-  expect(screen.getByText(/Connect the accounts this Sandbox needs\./)).toBeVisible();
+  expect(screen.getByText('CMA checks the required connections automatically.')).toBeVisible();
   expect(screen.queryByText(/Checking your connections/)).not.toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Required connections' })).toHaveAttribute(
     'aria-busy',

@@ -68,3 +68,20 @@
 .listRowStacked .listRowTrailing {
   max-width: none;
 }
+
+.listRowAdaptive {
+  composes: listRowFrame;
+}
+
+@container (max-width: 16rem) {
+  .listRowAdaptive {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 8px;
+  }
+
+  .listRowAdaptive .listRowTrailing {
+    max-width: 100%;
+    margin-inline-start: 22px;
+  }
+}
