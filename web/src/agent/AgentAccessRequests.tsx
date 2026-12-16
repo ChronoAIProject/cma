@@ -10,6 +10,7 @@ import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
 import { useTransientRead } from '../data/transientRead';
 import { Alert } from '../ui/Alert';
 import { AccessRequestDialog } from './AccessRequestDialog';
+import type { AccessApprovalResume } from './accessApprovalEnvironment';
 import { AccessOutcome, AccessReviewEntry } from './AccessRequestPresentation';
 import { useObservedAccessRequest } from './accessPresentation';
 import type { AccessConversationSequence } from './accessRequests';
@@ -55,6 +56,8 @@ export function AgentAccessRequests({
   granted,
   enabled,
   sandboxStatus,
+  sandboxId,
+  resume,
   running = false,
   eventRevision = '',
   render,
@@ -64,6 +67,8 @@ export function AgentAccessRequests({
   readonly granted: readonly string[];
   readonly enabled: boolean;
   readonly sandboxStatus?: SandboxStatus;
+  readonly sandboxId?: string;
+  readonly resume?: AccessApprovalResume;
   readonly running?: boolean;
   readonly eventRevision?: string | number;
   readonly render?: (access: {
@@ -79,6 +84,7 @@ export function AgentAccessRequests({
     eventRevision,
   );
   const [dismissed, setDismissed] = useState<readonly string[]>([]);
+  const [dismissedFailures, setDismissedFailures] = useState<readonly string[]>([]);
   const reviewButton = useRef<HTMLButtonElement>(null);
   const active = requests.find((item) =>
     ['pending', 'connecting', 'applying'].includes(item.status),
@@ -119,9 +125,9 @@ export function AgentAccessRequests({
   const outcome = requests.find((item) => item.id === observed);
   const request =
     active ??
-    (outcome?.status === 'failed' && !dismissed.includes(outcome.id) ? outcome : undefined) ??
-    requests.find((item) => item.status === 'failed' && !dismissed.includes(item.id));
-  const open = request !== undefined && !dismissed.includes(request.id);
+    (outcome?.status === 'failed' && !dismissedFailures.includes(outcome.id) ? outcome : undefined);
+  const open =
+    request !== undefined && (request.status === 'failed' || !dismissed.includes(request.id));
   const client = useCmaClient();
   const authority = useResourceAuthority();
   const requestId = open && request.status === 'pending' ? request.id : undefined;
@@ -201,7 +207,7 @@ export function AgentAccessRequests({
   const controls = (
     <>
       {error ? <Alert tone="warning">Service access could not be loaded.</Alert> : null}
-      {request && !open ? (
+      {request?.status === 'pending' && !open ? (
         <AccessReviewEntry
           buttonRef={reviewButton}
           onOpen={() => setDismissed((ids) => ids.filter((id) => id !== request.id))}
@@ -213,13 +219,18 @@ export function AgentAccessRequests({
           open={open}
           request={request}
           owner={owner}
+          sandboxId={sandboxId}
           granted={confirmedGrants ?? granted}
           confirmedGrants={confirmedGrants}
           verifyReach={verifyReach}
           sandboxStatus={sandboxStatus}
+          resume={resume}
           onUpdate={update}
           onRefresh={refresh}
-          onClose={() => setDismissed((ids) => [...ids, request.id])}
+          onClose={() => {
+            const dismiss = request.status === 'failed' ? setDismissedFailures : setDismissed;
+            dismiss((ids) => [...ids, request.id]);
+          }}
           getReturnFocus={() =>
             reviewButton.current ?? document.querySelector<HTMLElement>('main h1')
           }

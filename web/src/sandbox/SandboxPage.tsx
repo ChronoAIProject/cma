@@ -31,7 +31,7 @@ import { Button } from '../ui/Button';
 import { IconPauseOutline16, IconPlayOutline16 } from '../ui/icons';
 import { MoreActions } from '../ui/MoreActions';
 import { sandboxCreateReason, sandboxHeaderMenu } from './sandboxHeaderActions';
-import { sandboxLifecycleAction, sandboxTone } from './lifecycle';
+import { canResumeSandbox, sandboxLifecycleAction, sandboxTone } from './lifecycle';
 import { environmentActivityLabel } from '../vocabulary/sandboxProgress';
 import { Badge } from '../ui/Badge';
 import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
@@ -141,13 +141,11 @@ export function SandboxPage({
       viewerId !== undefined &&
       state.sandbox.owner !== undefined &&
       state.sandbox.owner !== viewerId);
-  const canResume =
-    !stale &&
-    !(owner === viewerId && funding?.blocked) &&
-    permissions.pauseSandbox &&
-    state.status === 'ready' &&
-    state.sandbox.status === 'paused' &&
-    state.sandbox.lifecycle?.revive.allowed === true;
+  const canResume = canResumeSandbox(state.status === 'ready' ? state.sandbox : undefined, {
+    stale,
+    permitted: permissions.pauseSandbox,
+    fundingBlocked: owner === viewerId && funding?.blocked === true,
+  });
   const [resumeCheck, setResumeCheck] = useState<{
     request: typeof request;
     controller: AbortController;
@@ -292,9 +290,7 @@ export function SandboxPage({
   const needsConnections = ownsSandbox && connectedFor !== pollScope;
   const lifecycleAction = sandboxLifecycleAction(sandbox, pollError);
   const lifecycleAllowed =
-    lifecycleAction.kind === 'revive_sandbox'
-      ? canResume && !ownerFunding?.blocked
-      : lifecycleAction.allowed;
+    lifecycleAction.kind === 'revive_sandbox' ? canResume : lifecycleAction.allowed;
   // An explicit attempt keeps the connection UI while the Paused page observes its outcome.
   const resumeOwnsConnections =
     canResume || (resumeCheck?.request === request && (sandbox.status === 'paused' || busy));

@@ -246,6 +246,7 @@ export function ConsoleContent({
         }}
         permissions={permissions}
         actionsBusy={actions.pending}
+        busySandboxIds={actions.busySandboxIds}
         onAgentAction={actions.select}
         onViewDeletionStatus={actions.viewDeletionStatus}
       />

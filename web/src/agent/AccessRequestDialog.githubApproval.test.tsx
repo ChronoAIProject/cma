@@ -150,8 +150,9 @@ it('requires the owner to choose a repo-capable connection and replays the exact
   ).toBeVisible();
   vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, status: 'applying' }]);
   await userEvent.click(retry);
-  expect(await screen.findByText(/Approved, waiting to apply · Repository access/)).toBeVisible();
-  expect(screen.getByText('The current GitHub connection could not be confirmed.')).toBeVisible();
+  const saved = await screen.findByRole('dialog', { name: 'Approval saved' });
+  expect(saved).toHaveTextContent('Service details unavailable.');
+  expect(saved).not.toHaveTextContent('Repository access');
   await waitFor(() => expect(decide).toHaveBeenCalledTimes(2));
   expect(decide.mock.calls[0]?.[6]).toEqual({
     sandbox_id: scope.sandbox_id,
@@ -340,13 +341,9 @@ it('preserves an exact retry for generic conflict until durable request state is
   expect(screen.getByRole('radio', { name: /Repository access/ })).toBeDisabled();
   expect(sessionStorage.length).toBe(1);
   await userEvent.click(screen.getByRole('button', { name: 'Retry access decision' }));
-  await screen.findByText(/Verifying the updated Agent key/, {}, { timeout: 5000 });
-  expect(
-    screen.queryByText(/Approved, waiting to apply · Repository access/),
-  ).not.toBeInTheDocument();
-  expect(
-    screen.getByText(/Waiting to confirm the access decision · Repository access/),
-  ).toBeVisible();
+  const saved = await screen.findByRole('dialog', { name: 'Approval saved' }, { timeout: 5000 });
+  expect(saved).toHaveTextContent('Service details unavailable.');
+  expect(saved).not.toHaveTextContent('Repository access');
   expect(writes).toHaveLength(2);
   expect(writes[1]).toBe(writes[0]);
   expect(screen.queryByRole('button', { name: 'Retry access decision' })).not.toBeInTheDocument();

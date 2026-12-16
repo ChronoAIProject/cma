@@ -52,3 +52,42 @@ it('sends an empty denial without connection details', async () => {
     }),
   );
 });
+
+it('never displays another Agent’s access request', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+    new Response(JSON.stringify({ items: [{ ...request, agent_id: 'someone-else' }] }), {
+      status: 200,
+    }),
+  );
+  await expect(accessRequests.list(request.agent_id, new AbortController().signal)).rejects.toThrow(
+    'invalid access request',
+  );
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it('rejects invalid service projections and approval bodies before network effects', async () => {
+  const fetch = vi.spyOn(globalThis, 'fetch');
+  for (const services of [
+    [],
+    ['github/read'],
+    ['x'.repeat(129)],
+    Array<string>(33).fill('service'),
+  ]) {
+    fetch.mockResolvedValue(new Response(JSON.stringify({ items: [{ ...request, services }] })));
+    await expect(
+      accessRequests.list(request.agent_id, new AbortController().signal),
+    ).rejects.toThrow('invalid access request');
+  }
+  fetch.mockClear();
+  await expect(
+    accessRequests.decide(
+      request.agent_id,
+      request.id,
+      'approve',
+      'key',
+      [],
+      new AbortController().signal,
+    ),
+  ).rejects.toThrow('Choose 1 to 32');
+  expect(fetch).not.toHaveBeenCalled();
+});

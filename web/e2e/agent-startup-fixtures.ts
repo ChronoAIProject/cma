@@ -18,6 +18,19 @@ export function recorded<T>(file: string, id: string): T {
 }
 
 export const localTime = '2026-09-05T00:00:00Z';
+
+export function routeAccessRequestCatalog(page: Page) {
+  return page.route('**/api/v1/profile-authoring/services?view=requestable', (route) =>
+    route.fulfill({
+      json: {
+        view: 'requestable',
+        complete: true,
+        items: [{ id: 'api-github', catalog_id: 'catalog-github', name: 'GitHub' }],
+      },
+    }),
+  );
+}
+
 export interface LocalEvent {
   seq: number;
   appended_at: string;
