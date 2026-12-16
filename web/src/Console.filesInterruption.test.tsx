@@ -1,5 +1,5 @@
 import { ApiError } from '@cma/client';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { fileBase64, type AgentFilesClient } from './api/agentFiles';
@@ -8,9 +8,107 @@ import type { AuthProvider, AuthState } from './auth/types';
 import { QueryIdentityProvider, ReadRuntimeProvider } from './data/QueryIdentityProvider';
 import { bindAuthRuntime, createReadRuntime } from './data/readRuntime';
 import { deferred } from './data/testing/deferred.test-support';
-import { consoleDraftFixture } from './test/consoleDraft.fixture';
+import { consoleDraftFixture, personalDraftAccess } from './test/consoleDraft.fixture';
 import { returnToVisiblePage } from './test/foreground';
 import { ToastRegion } from './ui/ToastRegion';
+
+it.each(['renewed', 'withdrawn'] as const)(
+  'holds an admitted Files save until personal Agent access is %s',
+  async (outcome) => {
+    const actor = userEvent.setup();
+    const id = 'agt_1';
+    const filename = 'draft.txt';
+    const receipt = deferred<void>();
+    const write = vi.fn<AgentFilesClient['write']>(async (_agent, { path }, options) => {
+      await receipt.promise;
+      options?.signal?.throwIfAborted();
+      return { path, size_bytes: 10, sha256: 'b'.repeat(64) };
+    });
+    const list = vi.fn<AgentFilesClient['list']>(async () => [
+      { path: filename, name: filename, kind: 'file', size_bytes: 5, hidden: false },
+    ]);
+    const f = consoleDraftFixture({
+      files: {
+        list,
+        read: async () => ({
+          path: filename,
+          size_bytes: 5,
+          sha256: 'a'.repeat(64),
+          content_base64: fileBase64(new TextEncoder().encode('hello')),
+        }),
+        download: vi.fn(),
+        write,
+        remove: vi.fn(),
+      },
+    });
+    const identity: AuthState = {
+      status: 'authenticated',
+      user: { id: 'owner', handle: 'Owner', visitor: false, capabilities: ['use_own_sandboxes'] },
+    };
+    const renewal = deferred<AuthState>();
+    const current = vi
+      .fn<AuthProvider['current']>()
+      .mockResolvedValueOnce(identity)
+      .mockReturnValueOnce(renewal.promise)
+      .mockResolvedValue(identity);
+    const provider = { current, signIn: vi.fn(), signOut: vi.fn() };
+    const runtime = createReadRuntime();
+    bindAuthRuntime(provider, runtime);
+    render(
+      <ReadRuntimeProvider runtime={runtime}>
+        <AuthContextProvider provider={provider}>
+          <QueryIdentityProvider epoch={0}>{f.show('owner', id)}</QueryIdentityProvider>
+        </AuthContextProvider>
+      </ReadRuntimeProvider>,
+    );
+    await actor.click(await screen.findByRole('button', { name: 'Show Agent files' }));
+    await actor.click(await screen.findByRole('button', { name: filename }));
+    const editor = await screen.findByRole('textbox', { name: `Contents of ${filename}` });
+    fireEvent.change(editor, { target: { value: 'saved edit' } });
+    await actor.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(write).toHaveBeenCalledOnce());
+    const signal = write.mock.calls[0]?.[2]?.signal;
+    const listsBeforeRenewal = list.mock.calls.length;
+    const reloadBlocked = () => !fireEvent(window, new Event('beforeunload', { cancelable: true }));
+
+    const proof = deferred<typeof personalDraftAccess>();
+    const readAccess = vi.fn(() => proof.promise);
+    const originalProof = f.readProof.getMockImplementation();
+    if (!originalProof) throw new Error('Missing access fixture');
+    f.readProof.mockImplementation((...args) =>
+      args[0] === 'agent' && args[1] === id ? readAccess() : originalProof(...args),
+    );
+    await returnToVisiblePage();
+    await waitFor(() => expect(current).toHaveBeenCalledTimes(2));
+    await act(async () => renewal.resolve(identity));
+    await waitFor(() => expect(readAccess).toHaveBeenCalled());
+    expect(screen.queryByRole('complementary', { name: 'Agent computer' })).toBeNull();
+    expect(signal?.aborted).toBe(false);
+    expect(reloadBlocked()).toBe(true);
+    expect(list).toHaveBeenCalledTimes(listsBeforeRenewal);
+
+    if (outcome === 'withdrawn') {
+      await act(async () => proof.reject(new ApiError(403, 'Access withdrawn')));
+      await waitFor(() => expect(signal?.aborted).toBe(true));
+      await act(async () => receipt.resolve());
+      expect(editor).not.toBeInTheDocument();
+      expect(reloadBlocked()).toBe(false);
+      expect(screen.queryByText('File saved.')).toBeNull();
+      return;
+    }
+
+    await act(async () => receipt.resolve());
+    expect(signal?.aborted).toBe(false);
+    expect(reloadBlocked()).toBe(false);
+    expect(list).toHaveBeenCalledTimes(listsBeforeRenewal);
+    await act(async () => proof.resolve(personalDraftAccess));
+    expect(await screen.findByText('File saved.')).toBeVisible();
+    expect(screen.getByRole('textbox', { name: `Contents of ${filename}` })).toHaveValue(
+      'saved edit',
+    );
+    expect(write).toHaveBeenCalledOnce();
+  },
+);
 
 it('keeps one dismissible Console notice for a Reader download interrupted by renewed access', async () => {
   const actor = userEvent.setup();

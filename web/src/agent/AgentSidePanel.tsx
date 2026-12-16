@@ -190,13 +190,13 @@ export function AgentSidePanel({
     runtime?: { incarnation: string; revision: number };
     listingAllowed?: boolean;
   }>();
-  const sameFileEnvironment =
+  const sameFileAgent =
     fileEnvironment?.client === client &&
     fileEnvironment.agentId === agentId &&
-    fileEnvironment.subject === subject &&
-    fileEnvironment.runtimeVersion === runtimeVersion;
+    fileEnvironment.subject === subject;
+  const sameFileEnvironment = sameFileAgent && fileEnvironment.runtimeVersion === runtimeVersion;
   const listingAllowed = sameFileEnvironment ? fileEnvironment.listingAllowed : undefined;
-  const previousRuntime = sameFileEnvironment ? fileEnvironment.runtime : undefined;
+  const previousRuntime = sameFileAgent ? fileEnvironment.runtime : undefined;
   const incarnation = features?.runtime_incarnation;
   const runtime =
     incarnation && incarnation !== previousRuntime?.incarnation

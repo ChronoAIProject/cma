@@ -190,9 +190,9 @@ test('LOCAL: a queued billing failure stays in the transcript across follow-up a
     await expect(page.getByText(reply, { exact: true })).toBeVisible();
     await checkTranscript();
 
-    const restored = page.waitForResponse('**' + commandPath);
+    const snapshotsBeforeReload = fixture.snapshots;
     await page.reload();
-    await (await restored).finished();
+    await expect.poll(() => fixture.snapshots).toBeGreaterThan(snapshotsBeforeReload);
     await expect(page.getByText(reply, { exact: true })).toBeVisible();
     await expect(page.getByText(followUp, { exact: true })).toHaveCount(1);
     await checkTranscript();
