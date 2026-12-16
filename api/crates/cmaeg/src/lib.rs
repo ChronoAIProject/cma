@@ -42,6 +42,7 @@ mod serve;
 mod serve_routed;
 mod serve_storage;
 mod service_auth;
+mod startup;
 pub mod telegram;
 pub mod telemetry;
 pub mod tools;
@@ -168,10 +169,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 pub async fn run_configured(
     capture: StartupConfiguration,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    capture.run(run_gateway()).await
+    capture.run(run_gateway()).await.map_err(Into::into)
 }
 
-async fn run_gateway() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+async fn run_gateway() -> Result<(), startup::Refusal> {
     let features = serve::ServeFeatureFlags {
         commonmark_relay: config::CommonmarkRelay::from_env()?,
         complete_replies: config::nyxid_complete_replies_from_env()?,
