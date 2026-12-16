@@ -60,6 +60,9 @@ pub struct SandboxLifecycleMetadata {
     /// Hydrated from the store's retained operation lease on reads.
     #[serde(skip)]
     pub op_lease: Option<super::lifecycle::ActiveOpLease>,
+    /// Read-only failure of the retained Revive at its terminal write fence.
+    #[serde(skip)]
+    pub committed_revive_failure: Option<(u64, &'static str)>,
     /// Hydrated from the store's retirement settlement marker.
     #[serde(skip)]
     pub owner_slot_released: bool,
@@ -122,6 +125,7 @@ impl Default for SandboxLifecycleMetadata {
             owner_slot_released: false,
             rollback_image: None,
             settled_rollback_update: false,
+            committed_revive_failure: None,
             runtime_image_origin: None,
             trigger_machine_image: None,
             retained_startup_policy: None,

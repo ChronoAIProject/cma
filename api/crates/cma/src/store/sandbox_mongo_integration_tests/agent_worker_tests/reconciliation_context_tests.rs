@@ -18,13 +18,19 @@ mod eligibility_tests;
 #[path = "failure_pacing_tests/mod.rs"]
 mod failure_pacing_tests;
 mod ownership_skip_tests;
-use ownership_skip_tests::manager;
+pub(super) use ownership_skip_tests::manager;
 mod transport_migration_tests;
 mod validation_reuse_tests;
 
 #[derive(Default)]
-struct ReconnectAdapter {
+pub(crate) struct ReconnectAdapter {
+    pub(crate) inputs: Arc<Mutex<Vec<layer3_adapter::ConversationInput>>>,
     streams: Mutex<Vec<tokio::sync::mpsc::Sender<layer3_adapter::ConversationUpdate>>>,
+    fail_once: Mutex<Option<(String, layer3_adapter::AdapterError)>>,
+    stalled_runtime: Option<String>,
+    replay_stream: Option<uuid::Uuid>,
+    replay_delay: Option<(String, std::time::Duration)>,
+    missing_status: Option<String>,
 }
 
 #[async_trait::async_trait]
@@ -65,7 +71,33 @@ impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
                     reason: None,
                 },
             },
-            status: None,
+            status: (self.missing_status.as_deref() != Some(request.handle.as_str())).then(|| {
+                layer3_adapter::RuntimeStatus {
+                    agent_browser: false,
+                    agent_filesystem: false,
+                    agent_attachment_upload: false,
+                    agent_skill_install: false,
+                    agent_skill_upgrade: false,
+                    agent_model_catalog: false,
+                    exact_github_credential_route: false,
+                    github_repository_scope: false,
+                    sandbox_id: request.spec.sandbox_id.clone(),
+                    generation: request.generation,
+                    home_identity: request
+                        .spec
+                        .home_volume
+                        .as_ref()
+                        .unwrap()
+                        .identity()
+                        .unwrap(),
+                    boot_id: "b".repeat(32),
+                    installation_ready: true,
+                    credential_ready: true,
+                    restore_pending: false,
+                    agent_processes: 1,
+                    owner_watermark: None,
+                }
+            }),
         }))
     }
 
@@ -84,9 +116,57 @@ impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
             request.resume_conversation.as_deref(),
             Some(conversation_id)
         );
+        if self.stalled_runtime.as_deref() == Some(handle.as_str()) {
+            return std::future::pending().await;
+        }
+        if let Some(stream) = self.replay_stream {
+            use layer3_adapter::{ContentBlock, ContentChunk, ConversationUpdate, SessionUpdate};
+            let (acknowledge, mut acknowledged) = tokio::sync::mpsc::channel(1);
+            let source = layer3_adapter::RuntimeOutputSource {
+                stream_id: stream.to_string(),
+                cursor: 1,
+                native_conversation_id: conversation_id.into(),
+                payload_sha256: "a".repeat(64),
+            };
+            let history = ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+                ContentChunk::new(ContentBlock::from("already recorded reply")),
+            ));
+            updates
+                .send(ConversationUpdate::RuntimeOutput {
+                    receipt: layer3_adapter::RuntimeOutputReceipt::new(source.clone(), acknowledge),
+                    update: Some(layer3_adapter::RuntimeOutputUpdate::new(
+                        ConversationUpdate::WithoutPromptEvidence(Box::new(history)),
+                        true,
+                    )),
+                })
+                .await
+                .unwrap();
+            // A full retained journal cannot append a handshake reply until
+            // AM commits and acknowledges an earlier receipt.
+            assert_eq!(acknowledged.recv().await, Some(source));
+        }
+        if let Some((_, delay)) = self
+            .replay_delay
+            .as_ref()
+            .filter(|(id, _)| id == handle.as_str())
+        {
+            tokio::time::sleep(*delay).await;
+        }
+        if let Some((_, error)) = self
+            .fail_once
+            .lock()
+            .unwrap()
+            .take_if(|(runtime, _)| runtime.as_str() == handle.as_str())
+        {
+            return Err(error);
+        }
         self.streams.lock().unwrap().push(updates);
+        let inputs = self.inputs.clone();
         Ok(layer3_adapter::ConversationChannel {
-            input: ConversationInputSender::spawn(1, |_| async { Ok(()) }),
+            input: ConversationInputSender::spawn(1, move |input| {
+                inputs.lock().unwrap().push(input);
+                async { Ok(()) }
+            }),
             conversation_id: Some(conversation_id.into()),
         })
     }
@@ -103,7 +183,7 @@ impl layer3_adapter::SandboxAdapter for ReconnectAdapter {
     }
 }
 
-async fn retained_connection_agent(
+pub(crate) async fn retained_connection_agent(
     store: &MongoSandboxStore,
     suffix: &str,
     status: AgentStatus,
@@ -112,6 +192,9 @@ async fn retained_connection_agent(
         active_sandbox, insert_agent, ready_agent,
     };
     let mut parent = active_sandbox(&format!("sbx_agent_work_{suffix}"));
+    parent.lifecycle.home = Some(Box::new(
+        crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home(&parent.id),
+    ));
     let runtime = parent.runtime.as_mut().unwrap();
     runtime.boot_id = Some("b".repeat(32));
     let binding = runtime.clone();

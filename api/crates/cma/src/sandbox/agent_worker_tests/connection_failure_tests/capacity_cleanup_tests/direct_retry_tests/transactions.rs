@@ -24,15 +24,7 @@ async fn selected_retry_retries_a_transaction_conflict_without_double_counting_w
         .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
         .await
         .unwrap();
-    assert!(outcome.is_err(), "the injected authority update aborted");
-    assert_eq!(
-        f.scope.harness.stored(&current.agent.id).await,
-        current.agent
-    );
-    assert_eq!(
-        f.retry(&f.scope.harness.store, &current).await.unwrap(),
-        TransitionOutcome::Applied
-    );
+    assert_eq!(outcome.unwrap(), TransitionOutcome::Applied);
     assert_eq!(f.scans(), 2, "each transaction validates one snapshot");
     assert_retry(
         &current.agent,

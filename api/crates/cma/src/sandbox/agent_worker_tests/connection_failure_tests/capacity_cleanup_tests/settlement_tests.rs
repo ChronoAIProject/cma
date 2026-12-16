@@ -1,6 +1,9 @@
 use super::direct_retry_tests::{make_retry_due, pending_stop};
 use super::*;
+use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::agent_worker::ScheduleOutcome;
+use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFixture;
+use crate::sandbox::agent_worker_tests::connection_contention_tests::with_heartbeat;
 use crate::sandbox::agent_worker_tests::connection_recovery_cases::RetainedConnectionFixture;
 use crate::sandbox::agent_worker_tests::ledger_hold_tests::{self as hold, ReceiverEffect};
 use crate::sandbox::agent_worker_tests::{
@@ -19,10 +22,12 @@ async fn full_history_working_reconnect_preserves_dispatched_input_and_active_tu
     let fixture = RetainedConnectionFixture::from_scope(scope);
     let scope = &fixture.scope;
     let h = &scope.harness;
+    h.backend.record_receiver_observations();
     let (agent, command) = pending_startup_command(scope, "capacity-working").await;
     let candidate = scope.candidate(&agent.id).await;
     assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert_eq!(fixture.reconcile().await.unwrap(), 0);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
     let authority = scope
         .coordinator
         .acquire_target(&AgentPlacementTarget {
@@ -41,10 +46,10 @@ async fn full_history_working_reconnect_preserves_dispatched_input_and_active_tu
     let current = h.stored(&agent.id).await;
     assert_eq!(current.status, AgentStatus::Working);
     assert!(current.conversation.active_turn.is_some());
-    assert_eq!(
-        current.conversation.first_message.as_ref().unwrap().attempt,
-        1
-    );
+    let dispatched = h.store.get_command(&command).await.unwrap().unwrap();
+    assert!(dispatched.work.lease.is_none());
+    assert!(dispatched.work.dispatch.is_some());
+    assert_eq!(h.backend.prompt_acceptances().len(), 1);
     let full = crate::store::fill_agent_capacity_fixture(&h.store, current, false).await;
     let fence = fixture.settled_fence(&agent.id).await;
     let target = Harness::target(&full);
@@ -61,6 +66,10 @@ async fn full_history_working_reconnect_preserves_dispatched_input_and_active_tu
     assert_eq!(fixture.settled_fence(&agent.id).await, fence);
     let reopened = reopen(scope.database.name()).await;
     assert_eq!(reopened.get_agent(&agent.id).await.unwrap(), Some(full));
+    assert_eq!(
+        reopened.get_command(&command).await.unwrap(),
+        Some(dispatched)
+    );
     scope.database.drop().await.unwrap();
 }
 
@@ -92,10 +101,12 @@ async fn full_history_startup_settles_without_discarding_effect_intent_or_sendin
         let pending = h.stored(&full.id).await;
         assert_eq!(pending.status, AgentStatus::Starting);
         assert_eq!(pending.conversation, full.conversation);
-        assert_eq!(
-            pending.conversation.first_message.as_ref().unwrap().attempt,
-            0
-        );
+        let commands = scope.database.collection::<Document>("agent_commands");
+        assert!(commands
+            .find_one(doc! {"_id":command.as_str(),"status":"pending_startup"})
+            .await
+            .unwrap()
+            .is_some());
         assert!(pending.stopped_at.is_none());
         assert!(pending.deleted_at.is_none());
         assert!(h.backend.prompt_acceptances().is_empty());
@@ -131,6 +142,7 @@ async fn reconnect_case(bytes: bool) {
     let fixture = RetainedConnectionFixture::from_scope(scope);
     let scope = &fixture.scope;
     let h = &scope.harness;
+    h.backend.record_receiver_observations();
     let (agent, command) = pending_startup_command(scope, "capacity-reconnect").await;
     let candidate = scope.candidate(&agent.id).await;
     assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
@@ -138,6 +150,10 @@ async fn reconnect_case(bytes: bool) {
     let full = crate::store::fill_agent_capacity_fixture(&h.store, ready, bytes).await;
     let target = Harness::target(&full);
     let fence = fixture.settled_fence(&agent.id).await;
+    let attachment = h.registry.published_attachment(&target).unwrap();
+    h.registry.connection_ended(attachment.identity()).await;
+    assert!(h.registry.resolve(&target).is_none());
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
     let before = receiver.mutations().len();
     let started = std::time::Instant::now();
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
@@ -146,12 +162,10 @@ async fn reconnect_case(bytes: bool) {
     assert_eq!(h.stored(&agent.id).await, full);
     assert_eq!(fixture.settled_fence(&agent.id).await, fence);
     assert!(full.operation_lease().is_none());
-    let first = full.conversation.first_message.as_ref().unwrap();
-    assert_eq!(first.state, FirstMessageDelivery::Queued);
-    assert_eq!(first.attempt, 0);
-    assert!(first.failure.is_none());
+    let queued = h.store.get_command(&command).await.unwrap().unwrap();
+    assert_eq!(queued.status, AgentResponseStatus::Queued);
     assert!(h.backend.prompt_acceptances().is_empty());
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
     assert_eq!(receiver.mutations().len(), before);
     let snapshot = h.backend.snapshot(&h.runtime).await.unwrap();
     assert!(snapshot
@@ -162,7 +176,7 @@ async fn reconnect_case(bytes: bool) {
         reopened.get_agent(&agent.id).await.unwrap(),
         Some(full.clone())
     );
-    assert!(reopened.get_command(&command).await.unwrap().is_some());
+    assert_eq!(reopened.get_command(&command).await.unwrap(), Some(queued));
     let tail = reopened
         .agent_log(&agent.id, full.conversation.last_seq - 1, 20)
         .await
@@ -179,8 +193,13 @@ async fn reconnect_case(bytes: bool) {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn full_history_close_failure_releases_lease_and_retries_original_effect() {
     let (scope, receiver) = hold::scoped_receiver().await;
+    with_heartbeat(&scope.coordinator, retry_close(&scope, &receiver)).await;
+    scope.database.drop().await.unwrap();
+}
+
+async fn retry_close(scope: &ScopedDeleteFixture, receiver: &hold::ReceiverBackend) {
     let h = &scope.harness;
-    let stopping = pending_stop(&scope, "capacity-close-retry").await;
+    let stopping = pending_stop(scope, "capacity-close-retry").await;
     let full = crate::store::fill_agent_capacity_fixture(&h.store, stopping, false).await;
     let candidate = scope.candidate(&full.id).await;
     let original = scope.lease(&full.id).await;
@@ -191,12 +210,30 @@ async fn full_history_close_failure_releases_lease_and_retries_original_effect()
     let retry = h.stored(&full.id).await;
     assert_eq!(retry.status, AgentStatus::Stopping);
     assert_eq!(retry.work.attempts, 1);
-    assert_eq!(retry.conversation, full.conversation);
+    assert_capacity_retry(&full, &retry);
+    assert_capacity_marker(&h.store, &retry).await;
     assert!(!h.store.has_owner_stop_receipt(&retry).await.unwrap());
     assert!(retry.stopped_at.is_none());
-    assert!(hold::due(&retry).duration_since(SystemTime::now()).unwrap() < Duration::from_secs(60));
-    assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Idle);
-    make_retry_due(&scope, &full.id).await;
+    // A full-log audit may finish after the one-second retry becomes due.
+    let updated = mongodb::bson::DateTime::parse_rfc3339_str(&retry.updated_at)
+        .unwrap()
+        .to_system_time();
+    assert_eq!(hold::due(&retry), updated + Duration::from_secs(1));
+    let snapshot = DispatchRouting::fixture()
+        .snapshot(tokio::time::Instant::now())
+        .unwrap();
+    let early = h
+        .store
+        .due_scoped_agent_controls(
+            &snapshot.work_scope().unwrap(),
+            updated,
+            8,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+    assert!(early.iter().all(|row| row.id != retry.id));
+    make_retry_due(scope, &full.id).await;
     assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
     let stopped = h.stored(&full.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
@@ -226,7 +263,6 @@ async fn full_history_close_failure_releases_lease_and_retries_original_effect()
             .count(),
         1
     );
-    scope.database.drop().await.unwrap();
 }
 
 async fn reopen(database: &str) -> MongoSandboxStore {

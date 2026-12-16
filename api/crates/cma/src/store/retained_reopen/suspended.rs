@@ -316,6 +316,7 @@ async fn apply_transaction(
     let loss = SandboxRuntimeLossRequest {
         sandbox_id: parent.id.clone(),
         expected_revision: parent.revision,
+        expected_lease: parent.operation_lease().cloned(),
         expected_runtime: parent.runtime.clone(),
         retain_runtime: true,
         interruption_cause: SandboxInterruptionCause::RuntimeUnavailable,

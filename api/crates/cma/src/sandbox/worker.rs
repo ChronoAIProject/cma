@@ -34,7 +34,6 @@ pub(crate) mod execution;
 #[path = "fenced_timeout.rs"]
 pub(crate) mod fenced_timeout;
 mod home;
-pub(super) use home::HomeTxnBarrier;
 mod initial_runtime;
 #[cfg(test)]
 mod install_failure;
@@ -101,8 +100,8 @@ pub(crate) trait ProfileWorkspaceProvisioner: Send + Sync {
 
 #[async_trait::async_trait]
 pub(crate) trait SandboxReceiverCustody: Send + Sync {
-    /// Return the exact receiver or prove that a cold Create has no dispatch
-    /// under the already committed claim.
+    /// Return the exact receiver after proving this live claim again following
+    /// the acknowledgement, or prove that a cold Create has no dispatch.
     async fn confirm_operation(
         &self,
         scope: &WorkScope<'_>,

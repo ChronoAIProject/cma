@@ -131,12 +131,14 @@ impl DesktopService {
             .reads
             .session_store()
             .map_err(|_| DesktopError::AuthorityUnavailable)?;
-        tokio::time::timeout(
-            Duration::from_secs(3),
-            self.hydrate_runtime(caller, id, &sandbox, &runtime),
-        )
-        .await
-        .map_err(|_| DesktopError::RuntimeUnavailable)??;
+        if self.runtime_hydrator.is_some() {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                self.hydrate_runtime(&sandbox, &runtime).await?;
+                self.recheck_runtime(caller, id, &sandbox, &runtime).await
+            })
+            .await
+            .map_err(|_| DesktopError::RuntimeUnavailable)??;
+        }
         let request = DesktopSessionRequest {
             sandbox_id,
             runtime,

@@ -487,3 +487,6 @@ async fn failed_retirement_revocation_is_durable_debt_and_retried() {
     );
     fixture.database.drop().await.unwrap();
 }
+
+#[path = "home_quota.rs"]
+mod home_quota;

@@ -175,6 +175,7 @@ mod pending_approvals;
 mod provision;
 mod queued_message;
 mod restored_connection;
+mod retained_admission;
 mod retained_recovery;
 mod retained_reopen;
 mod retained_reopen_service;

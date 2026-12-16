@@ -89,10 +89,6 @@ pub(in crate::store) async fn finish_seal_with_claim(
         .len()
         .checked_add(removed_workspace_ids.len())
         .ok_or_else(|| corrupt("retirement event count overflow"))?;
-    let event_count = child_event_count
-        .checked_add(1)
-        .and_then(|count| i64::try_from(count).ok())
-        .ok_or_else(|| corrupt("retirement event count overflow"))?;
 
     let mut kinds = Vec::with_capacity(child_event_count + 1);
     for agent_id in deleted_agent_ids {
@@ -101,10 +97,13 @@ pub(in crate::store) async fn finish_seal_with_claim(
     for workspace_id in removed_workspace_ids {
         kinds.push(SandboxEventKind::WorkspaceRemoved { workspace_id });
     }
-    kinds.push(SandboxEventKind::StatusChanged {
-        from: previous_status,
-        to: layer2_core::sandbox::SandboxStatus::Retiring,
-    });
+    if previous_status != SandboxStatus::Retiring {
+        kinds.push(SandboxEventKind::StatusChanged {
+            from: previous_status,
+            to: SandboxStatus::Retiring,
+        });
+    }
+    let event_count = i64::try_from(kinds.len()).map_err(corrupt)?;
     let folded_claim = folded_claim.map(|folded| FoldedClaim {
         claim: folded.claim,
         encode_outcome: folded.encode_outcome,

@@ -248,7 +248,15 @@ impl MongoSandboxStore {
                 let permit = bson::deserialize_from_bson::<RuntimeTransitionPermit>(value.clone())
                     .map_err(|error| corrupt(error.to_string()))?;
                 validate(&permit)?;
-                return Ok(Confirmed::Replayed(Some(permit)));
+                // The original forward mutation is immutable. After it is
+                // fenced, rollback may observe a newer status version of
+                // the same running successor. Validate both identities.
+                if matches!(purpose, RetainedPermit::Forward)
+                    || proposed.is_none_or(|next| next == &permit)
+                {
+                    return Ok(Confirmed::Replayed(Some(permit)));
+                }
+                predicate.insert(field, value.clone());
             }
             let Some(permit) = proposed else {
                 return Ok(Confirmed::Replayed(None));

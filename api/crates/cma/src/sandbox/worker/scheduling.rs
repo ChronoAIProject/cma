@@ -426,18 +426,12 @@ impl SandboxWorker {
         let rows = {
             let mut cursor = retirements.cursor.lock().await;
             let after = cursor.as_ref().filter(|after| scope.accepts_cursor(after));
-            let rows = retirements
+            let page = retirements
                 .store
                 .due_sealed_retirements(scope, after, super::WORK_BATCH_SIZE)
                 .await?;
-            *cursor = rows
-                .last()
-                .filter(|_| rows.len() == usize::from(super::WORK_BATCH_SIZE))
-                .map(|row| ScopedCursor {
-                    placement_revision: scope.placement_revision,
-                    after: row.sandbox_id.clone(),
-                });
-            rows
+            *cursor = page.next;
+            page.rows
         };
         if rows.is_empty() {
             return Ok(0);
@@ -464,14 +458,23 @@ impl SandboxWorker {
             let Some(_slot) = self.scoped_inflight.reserve(&candidate.id) else {
                 continue;
             };
-            // The seal already fenced receiver effects and released the owner
-            // slot. Only the exact current seal and settled debt can publish.
+            // Reconcile the original admission before checking its cleanup debts.
             let target = RetireTarget {
                 sandbox_id: &candidate.sandbox_id,
                 owner: &row.owner,
                 op_id: &row.op_lease.op_id,
                 write_fence: row.op_lease.op_fence,
             };
+            if row.needs_operator_seal {
+                if let Err(error) = retirements
+                    .store
+                    .seal_operator_retirement(&target, now_ms)
+                    .await
+                {
+                    first_error.get_or_insert(error);
+                    continue;
+                }
+            }
             match super::retirement::resume_retirement(
                 &retirements.store,
                 &target,
@@ -481,11 +484,7 @@ impl SandboxWorker {
             .await
             {
                 Ok(RetirementPublication::Retired { .. }) => completed += 1,
-                Ok(
-                    RetirementPublication::Pending
-                    | RetirementPublication::StaleFence
-                    | RetirementPublication::Superseded,
-                ) => {}
+                Ok(_) => {}
                 Err(error) => {
                     first_error.get_or_insert(error);
                 }

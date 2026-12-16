@@ -9,7 +9,7 @@ use crate::sandbox::worker::execution::SandboxOperationEffects;
 use crate::sandbox::worker::fenced_timeout::RollbackCause;
 use crate::store::{LostIssuance, OwnedLeaseRenewal};
 
-fn renews_operation(persisted: &OperationContext, expected: &OperationContext) -> bool {
+pub(super) fn renews_operation(persisted: &OperationContext, expected: &OperationContext) -> bool {
     persisted.lease.renews(&expected.lease)
         && *persisted
             == OperationContext {
@@ -83,9 +83,10 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         if candidate.id != candidate.sandbox_id || !scope.accepts(candidate) {
             return Ok(None);
         }
-        let Some(incumbent) = self
+        let sampled_at = Instant::now();
+        let Some((incumbent, now_ms)) = self
             .store
-            .read_admitted_sandbox_operation(&candidate.id, candidate.shard_id)
+            .admitted_sandbox_operation_with_clock(&candidate.id, candidate.shard_id)
             .await?
         else {
             return Ok(None);
@@ -98,8 +99,6 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
         }
         let status = persisted_sandbox_status(incumbent.lease.op_kind)?.as_str();
         let phases = self.store.sandbox_phases(status);
-        let sampled_at = Instant::now();
-        let now_ms = phases.server_time_ms().await?;
         let available = incumbent.lease.lease_until_ms <= now_ms;
         let current_member = incumbent.lease.owner_member == scope.member_instance_id;
         if !placement_accepts(routing, candidate) {
@@ -279,7 +278,8 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
             None
         };
         let stopped = if let Some(until) = provider_until.filter(|_| !unpublished) {
-            match self.effects.prove_stopped_source(claim).await {
+            let current = || placement_accepts(routing, candidate) && Instant::now() < until;
+            match self.effects.prove_stopped_source(claim, &current).await {
                 Ok(proof) => proof.map(|proof| (until, proof)),
                 Err(
                     PhaseBError::CustodyLost
@@ -383,22 +383,25 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                         }
                     }
                 }
+                if attempted_refresh {
+                    clock = None;
+                }
                 if refreshed {
-                    let Some(persisted) = self
+                    let sampled_at = Instant::now();
+                    let Some((persisted, now, held)) = self
                         .store
-                        .read_admitted_sandbox_operation(&claim.sandbox_id, candidate.shard_id)
+                        .receiver_operation_observation(claim)
                         .await?
-                        .filter(|persisted| renews_operation(persisted, claim))
+                        .filter(|(persisted, _, _)| renews_operation(persisted, claim))
                     else {
                         return Ok(None);
                     };
-                    *claim = persisted;
-                    if !matches!(
-                        phases.confirm_claim(claim).await?,
-                        Confirmed::Applied(()) | Confirmed::Replayed(())
-                    ) {
+                    if held.is_none() {
+                        phases.confirm_claim(&persisted).await?;
                         return Ok(None);
                     }
+                    *claim = persisted;
+                    clock = Some((now, sampled_at));
                 }
                 // Recheck the committed grant across all three bounds immediately
                 // before challenging so a <= 1,000 ms grant never reaches takeover.
@@ -410,14 +413,9 @@ impl<E: SandboxOperationEffects> RegisteredSandboxOperations<E> {
                 }) {
                     return Ok(None);
                 }
-                let check_now_ms = if refreshed || attempted_refresh {
-                    clock = None;
-                    resolve_server_clock(&self.store, status, &mut clock)
-                        .await?
-                        .0
-                } else {
-                    advance_server_time_ms(server_now_ms, server_sampled_at)
-                };
+                let (current_ms, sampled_at) =
+                    resolve_server_clock(&self.store, status, &mut clock).await?;
+                let check_now_ms = advance_server_time_ms(current_ms, sampled_at);
                 let committed_op_ms = claim.lease.lease_until_ms.saturating_sub(check_now_ms);
                 let committed_hard_ms = if claim.lease.phase == OpExecPhase::Executing {
                     claim.lease.deadline_at_ms.saturating_sub(check_now_ms)

@@ -16,6 +16,29 @@ impl Sandbox {
         agents: &[Agent],
     ) -> Result<u64, SandboxModelError> {
         self.validate()?;
+        if request.sandbox_id != self.id
+            || request.owner != self.owner
+            || request.expected_revision != self.revision
+            || self.status != SandboxStatus::Paused
+            || self.revive_eligibility().is_err()
+            || !self.supports_retained_runtime_update()
+            || self.in_flight_operation().is_some()
+            || self.lifecycle.unpublished_recovery.is_some()
+            || self.open_runtime_update_request().is_some()
+            || !runtime_update_agents_are_idle(agents)
+            || agents.iter().any(|agent| agent.owner != self.owner)
+        {
+            return Err(invalid());
+        }
+        self.validate_retained_source(request)?;
+        SandboxRotationIdentity::capture(self, agents)?;
+        next_replacement_runtime_generation(self.lifecycle.runtime_generation_high_water, agents)
+    }
+
+    pub(super) fn validate_retained_source(
+        &self,
+        request: &RetainedRuntimeTransitionRequest,
+    ) -> Result<(), SandboxModelError> {
         let binding = self
             .lifecycle
             .suspended_runtime
@@ -28,19 +51,8 @@ impl Sandbox {
             .and_then(|home| home.attachment())
             .ok_or_else(invalid)?;
         let predecessor = &request.predecessor;
-        if request.sandbox_id != self.id
-            || request.owner != self.owner
-            || request.expected_revision != self.revision
-            || request.policy_revision == 0
+        if request.policy_revision == 0
             || !crate::operation::valid_idempotency_key(request.grant_id.as_bytes())
-            || self.status != SandboxStatus::Paused
-            || self.revive_eligibility().is_err()
-            || !self.supports_retained_runtime_update()
-            || self.in_flight_operation().is_some()
-            || self.lifecycle.unpublished_recovery.is_some()
-            || self.open_runtime_update_request().is_some()
-            || !runtime_update_agents_are_idle(agents)
-            || agents.iter().any(|agent| agent.owner != self.owner)
             || home
                 .receipt
                 .native_authority
@@ -64,8 +76,7 @@ impl Sandbox {
             return Err(invalid());
         }
 
-        SandboxRotationIdentity::capture(self, agents)?;
-        next_replacement_runtime_generation(self.lifecycle.runtime_generation_high_water, agents)
+        Ok(())
     }
 
     /// The store must validate and consume the scoped grant and fence the complete

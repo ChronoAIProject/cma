@@ -145,7 +145,7 @@ async fn cleanup_retry_refuses_replaced_or_expired_custody_and_mismatched_histor
 }
 
 #[tokio::test]
-async fn cleanup_claim_refresh_accepts_only_display_and_log_metadata() {
+async fn cleanup_claim_refresh_accepts_metadata_and_forward_renewal_only() {
     use super::super::agent_worker::same_cleanup_claim;
     let (_h, claimed, now) = claimed_cleanup().await;
     let mut metadata = claimed.clone();
@@ -154,13 +154,32 @@ async fn cleanup_claim_refresh_accepts_only_display_and_log_metadata() {
     metadata.title = Some("Renamed".into());
     metadata.updated_at = rfc3339_at(now + Duration::from_secs(1));
     assert!(same_cleanup_claim(&claimed, &metadata, "agent-worker", now));
+    let mut renewed = metadata.operation_lease().unwrap().clone();
+    renewed.lease_until_ms += 1000;
+    metadata.hydrate_operation_lease(Some(renewed));
+    assert!(same_cleanup_claim(&claimed, &metadata, "agent-worker", now));
     for changed in [
-        "fence", "holder", "kind", "phase", "status", "runtime", "stop", "profile", "parent",
-        "input", "attempts",
+        "deadline",
+        "expiry",
+        "operation",
+        "fence",
+        "holder",
+        "kind",
+        "phase",
+        "status",
+        "runtime",
+        "stop",
+        "profile",
+        "parent",
+        "input",
+        "attempts",
     ] {
         let mut candidate = metadata.clone();
         let mut lease = candidate.operation_lease().unwrap().clone();
         match changed {
+            "deadline" => lease.deadline_at_ms += 1,
+            "expiry" => lease.lease_until_ms -= 1001,
+            "operation" => lease.op_id.push('x'),
             "fence" => lease.op_fence += 1,
             "holder" => lease.owner_member = "replacement".into(),
             "kind" => lease.op_kind = MajorOpKind::StopAgent,

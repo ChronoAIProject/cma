@@ -1,7 +1,6 @@
 //! Every worker mutation is conditional on its current, unexpired claim.
-use super::super::creation_outcomes::publication::{claim_fence, live_claim};
+use super::super::creation_outcomes::publication::live_claim;
 use super::*;
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck, GuardedWriteError};
 use mongodb::{
     bson::Document,
     options::{ReturnDocument, UpdateModifications},
@@ -110,38 +109,10 @@ impl MongoAgentLifecycleStore {
         filter: Document,
         update: impl Into<UpdateModifications>,
     ) -> Result<bool, StoreError> {
-        let (Ok(id), Ok(token)) = (filter.get_str("_id"), filter.get_str("lease_token")) else {
-            return Err(StoreError::Malformed(
-                "lifecycle mutation has no claim".into(),
-            ));
-        };
-        let Some(fence) = claim_fence(token) else {
-            return Ok(false);
-        };
-        let operations = self.operations.clone_with_type::<Document>();
-        let mut session = self
-            .operations
-            .client()
-            .start_session()
-            .await
-            .map_err(driver)?;
-        let current = check_fence(&operations, &mut session, id, fence)
-            .await
-            .map_err(|error| match error {
-                GuardedWriteError::Mongo(error) => driver(error),
-                GuardedWriteError::Invalid(error) => StoreError::Malformed(error),
-            })?;
-        if current != FenceCheck::Current {
-            return Ok(false);
-        }
-        // Include the observed fence in the CAS even if custody changes between
-        // the guard read and the write. The caller's predicate checks server-time expiry.
-        operations
-            .update_one(
-                doc! { "$and": [filter, doc! { "op_lease.op_fence": fence as i64 }] },
-                update,
-            )
-            .session(&mut session)
+        // The live claim checks custody and expiry at the write, including
+        // when a new worker acquired it while the command was queued.
+        self.operations
+            .update_one(filter, update)
             .await
             .map(|result| result.matched_count == 1)
             .map_err(driver)

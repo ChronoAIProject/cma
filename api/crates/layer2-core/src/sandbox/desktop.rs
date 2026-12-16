@@ -156,8 +156,6 @@ impl DesktopService {
 
     async fn hydrate_runtime(
         &self,
-        caller: &Caller,
-        id: &AgentId,
         sandbox: &super::Sandbox,
         runtime: &RuntimeBinding,
     ) -> Result<(), DesktopError> {
@@ -166,13 +164,23 @@ impl DesktopService {
                 .hydrate(sandbox, runtime)
                 .await
                 .map_err(DesktopError::adapter)?;
-            let (current, binding) = self.authorize_sandbox(caller, id).await?;
-            if current.id != sandbox.id
-                || binding != *runtime
-                || current.lifecycle.home != sandbox.lifecycle.home
-            {
-                return Err(DesktopError::RuntimeUnavailable);
-            }
+        }
+        Ok(())
+    }
+
+    async fn recheck_runtime(
+        &self,
+        caller: &Caller,
+        id: &AgentId,
+        sandbox: &super::Sandbox,
+        runtime: &RuntimeBinding,
+    ) -> Result<(), DesktopError> {
+        let (current, binding) = self.authorize_sandbox(caller, id).await?;
+        if current.id != sandbox.id
+            || binding != *runtime
+            || current.lifecycle.home != sandbox.lifecycle.home
+        {
+            return Err(DesktopError::RuntimeUnavailable);
         }
         Ok(())
     }
@@ -264,20 +272,29 @@ impl DesktopService {
             })
         });
         tokio::time::timeout(Duration::from_secs(3), async {
-            self.hydrate_runtime(caller, id, &sandbox, &runtime).await?;
-            let readiness = receiver
-                .check_readiness(
+            // Discovery does not claim the desktop. One fresh check after both
+            // reads fences the descriptor against a moved home, boot or owner.
+            timing::observe(
+                "descriptor_hydrate",
+                self.hydrate_runtime(&sandbox, &runtime),
+            )
+            .await?;
+            let readiness = timing::observe(
+                "descriptor_readiness",
+                receiver.check_readiness(
                     &handle,
                     &sandbox_id.0,
                     runtime.boot_id.as_deref(),
                     status_request.as_ref(),
-                )
-                .await;
-            if !matches!(self.authorize(caller, id).await, Ok((id, binding))
-                if &id == sandbox_id && binding == runtime)
-            {
-                return Err(DesktopError::RuntimeUnavailable);
-            }
+                ),
+            )
+            .await;
+            timing::observe(
+                "descriptor_recheck",
+                self.recheck_runtime(caller, id, &sandbox, &runtime),
+            )
+            .await
+            .map_err(|_| DesktopError::RuntimeUnavailable)?;
             readiness.map_err(DesktopError::adapter)
         })
         .await

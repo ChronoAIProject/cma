@@ -106,6 +106,46 @@ async fn adopted_conversation_unknown_commit_uses_original_receipt_and_never_rep
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
+async fn checkpoint_write_refused_before_commit_is_definitely_unpublished() {
+    let (admin, name, _, current, _) = working("checkpoint_before_commit").await;
+    let (client, app, committed) = observed_client_for("checkpoint_write").await;
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let before = snapshot(&admin, &name).await;
+    let next = partial(&current, "unpublished prefix");
+    committed.lock().unwrap().take();
+    admin
+        .database("admin")
+        .run_command(doc! {
+            "configureFailPoint":"failCommand", "mode":{"times":1},
+            "data":{"failCommands":["update"],"appName":app,"errorCode":13},
+        })
+        .await
+        .unwrap();
+    let refused = store
+        .commit_agent_message_update(current.clone(), None, next.clone(), None)
+        .await;
+    clear(&admin).await;
+    assert!(committed.lock().unwrap().is_none());
+    assert_eq!(snapshot(&admin, &name).await, before);
+    assert!(
+        matches!(
+            refused,
+            Err(SandboxStoreError::AgentMessageUpdateUnpublished(_))
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        store
+            .commit_agent_message_update(current, None, next.clone(), None)
+            .await
+            .unwrap(),
+        next.outcome
+    );
+    admin.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a disposable replica set"]
 async fn adopted_checkpoint_unknown_quiet_and_boundary_replay_exactly_after_restart() {
     let (admin, name, _, current, _) = working("v2_unknown_checkpoint").await;
     let (client, app) = client_for("checkpoint").await;
@@ -131,7 +171,7 @@ async fn adopted_checkpoint_unknown_quiet_and_boundary_replay_exactly_after_rest
     clear(&admin).await;
     assert_eq!(result.unwrap(), next.outcome);
     let reopened = MongoSandboxStore::open(&admin, &name).await.unwrap();
-    let before = snapshot(&admin, &name).await;
+    let mut before = snapshot(&admin, &name).await;
     assert_eq!(
         reopened
             .commit_agent_message_update(
@@ -144,6 +184,15 @@ async fn adopted_checkpoint_unknown_quiet_and_boundary_replay_exactly_after_rest
             .unwrap(),
         next.outcome
     );
+    // A replay serializes its acknowledgement with preemption by fencing
+    // exactly this Agent once. The log and all durable output stay identical.
+    let row = before
+        .get_mut("agents")
+        .unwrap()
+        .iter_mut()
+        .find(|row| row.get_str("_id").ok() == Some(current.id.as_str()))
+        .unwrap();
+    assert!(row.insert("agent_message_replay_fence", 1_i64).is_none());
     assert_eq!(snapshot(&admin, &name).await, before);
     let mut foreign = next.clone();
     foreign.update_fingerprint = "b".repeat(64);

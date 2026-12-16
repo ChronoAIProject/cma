@@ -8,7 +8,9 @@ mod b1_mongo_contracts {
     mod credential_fixtures;
     mod known_abort;
 
-    use super::super::harness::fenced_mongo::{allocation_proof, Fixture, LeaseTiming::*};
+    use super::super::harness::fenced_mongo::{
+        allocation_proof, Fixture, LeaseTiming, LeaseTiming::*,
+    };
     use super::super::lifecycle_failure_clock_tests::assert_delayed_effect_retry_preserves_the_admission_clock;
     use super::super::runtime_attachment_tests::cold_dispatch;
     use super::super::runtime_attachment_tests::fenced_rollback;
@@ -1131,17 +1133,20 @@ mod b1_mongo_contracts {
                 .await
                 .unwrap();
             let row = fixture.rows.find_one(key).await.unwrap().unwrap();
-            let marker = row.get_document("operator_retirement_admission").unwrap();
-            let observed = marker.get_document("predecessor").unwrap();
-            assert_eq!(observed.get_str("status").unwrap(), "failed");
+            assert!(!row.contains_key("operator_retirement_admission"));
+            let receipt = row
+                .get_document("retirement_seal")
+                .unwrap()
+                .get_document("receipt")
+                .unwrap();
             assert_eq!(
-                observed.get("op_lease"),
-                Some(&if numbered {
-                    bson::Bson::Document(encoded)
-                } else {
-                    bson::Bson::Null
-                })
+                receipt.get_str("op_id").unwrap(),
+                layer2_core::sandbox::store::operator_retirement_operation_id(&expected)
             );
+            let fence = expected
+                .operation_lease()
+                .map_or(1, |lease| lease.op_fence + 1);
+            assert_eq!(receipt.get_i64("op_fence").unwrap(), fence as i64);
             let origin = if numbered {
                 doc! { "op_id": "failed-create", "op_fence": 1_i64 }
             } else {
@@ -1310,7 +1315,17 @@ mod b1_mongo_contracts {
                 );
                 assert_eq!(fresh.get_sandbox(&parent.id).await.unwrap(), Some(retired));
                 assert_eq!(events.len(), before_events.len() + 1);
-                assert_eq!(debts.find_one(debt_key).await.unwrap(), Some(original));
+                let settled = debts.find_one(debt_key).await.unwrap().unwrap();
+                assert_eq!(settled.get_str("status").unwrap(), "settled");
+                assert_eq!(settled.get("payload"), original.get("payload"));
+                assert_eq!(
+                    settled
+                        .get_document("guard_resolution")
+                        .unwrap()
+                        .get_str("kind")
+                        .unwrap(),
+                    "dispatch_never_reserved"
+                );
             } else {
                 assert!(
                     matches!(admission, Err(SandboxStoreError::Conflict)),
@@ -1392,10 +1407,58 @@ mod b1_mongo_contracts {
         super::super::lifecycle_failure_clock_tests::assert_sealed_retirement_retries().await;
     }
 
+    async fn observed_revive(
+        timing: LeaseTiming,
+    ) -> (Fixture, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use mongodb::event::{command::CommandEvent, EventHandler};
+        use std::sync::{Arc, Mutex};
+
+        let commands = Arc::new(Mutex::new(Vec::new()));
+        let captured = commands.clone();
+        let events = EventHandler::callback(move |event| {
+            if let CommandEvent::Started(event) = event {
+                captured.lock().unwrap().push(event.command_name);
+            }
+        });
+        let fixture = Fixture::open_observed("CHRONO_TEST_MONGODB_URI", timing, Some(events)).await;
+        commands.lock().unwrap().clear();
+        (fixture, commands)
+    }
+
+    #[tokio::test]
+    #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+    async fn expired_revive_reads_the_fence_once_before_conditional_takeover() {
+        let (fixture, commands) = observed_revive(ExpiredLease).await;
+        let phases = fixture.store.sandbox_phases("reviving");
+        let claim = phases
+            .claim_expired_operation(&fixture.ctx, "fixture-owner-b", 2)
+            .await
+            .unwrap();
+        assert!(matches!(claim, Confirmed::Applied(_)));
+        assert_eq!(
+            commands
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|name| *name == "find")
+                .count(),
+            1
+        );
+        assert_eq!(
+            phases
+                .claim_expired_operation(&fixture.ctx, "fixture-owner-c", 3)
+                .await
+                .unwrap(),
+            Confirmed::StaleFence,
+        );
+        assert_eq!(fixture.read_lease().await.owner_member, "fixture-owner-b");
+        fixture.drop_database().await;
+    }
+
     #[tokio::test]
     #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
     async fn terminal_receipt_binds_generation_change_and_same_session_companions() {
-        let fixture = Fixture::open("CHRONO_TEST_MONGODB_URI", ActiveBudget).await;
+        let (fixture, commands) = observed_revive(ActiveBudget).await;
         let phases = fixture.store.sandbox_phases("reviving");
         let companion = fixture
             .client
@@ -1417,6 +1480,7 @@ mod b1_mongo_contracts {
         let mut session = fixture.client.start_session().await.unwrap();
         for commit in [false, true] {
             session.start_transaction().await.unwrap();
+            commands.lock().unwrap().clear();
             assert_eq!(
                 phases
                     .publish_terminal_in_session(&intended, &mut session)
@@ -1424,6 +1488,9 @@ mod b1_mongo_contracts {
                     .unwrap(),
                 Confirmed::Applied(()),
             );
+            // Starting with a separate read would let a concurrent lease renewal
+            // invalidate the transaction snapshot before its conditional write.
+            assert_eq!(commands.lock().unwrap().as_slice(), ["update"]);
             companion
                 .insert_one(doc! { "_id": "fixture-companion", "payload": "first" })
                 .session(&mut session)

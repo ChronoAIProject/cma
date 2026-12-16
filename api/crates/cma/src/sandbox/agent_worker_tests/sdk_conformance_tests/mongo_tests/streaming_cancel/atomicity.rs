@@ -57,7 +57,11 @@ pub(super) async fn record(
         ),
         update: Some(
             Box::new(ConversationUpdate::TurnEnded(PromptResponse::new(
-                TurnStopReason::Cancelled,
+                if mode.finished() {
+                    TurnStopReason::EndTurn
+                } else {
+                    TurnStopReason::Cancelled
+                },
             )))
             .into(),
         ),

@@ -1,4 +1,5 @@
 //! Actual adopted roots: runtime assembly, publication and command settlement.
+use super::super::command_ledger_tests::work_tests::with_legacy_command_rows;
 use super::admission_contexts::support::{claim_request, live_request, message_mutation, record};
 use super::*;
 use crate::store::agent_conversation_store as conversation;
@@ -98,6 +99,15 @@ async fn adopted_agent_publishes_runtime_output_after_restart_and_settles_comman
         })
         .collect();
     assert_eq!(answers, ["prefix suffix"]);
+    assert_eq!(
+        reopened
+            .get_command(&command.receipt.envelope.command_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        AgentResponseStatus::Completed
+    );
     let settled = crate::store::agent_log_telemetry::isolated_test(async {
         let settled = reopened
             .reconcile_command(&command.receipt.envelope.command_id)

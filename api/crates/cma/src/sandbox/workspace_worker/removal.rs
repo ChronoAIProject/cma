@@ -311,6 +311,12 @@ impl WorkspaceWorker {
             None
         };
         let Some(children) = children else {
+            // Child Stop and Delete each need a separate worker pass.
+            if parent.status == SandboxStatus::Active {
+                return self
+                    .reschedule(workspace, now + self.config.pending_delay())
+                    .await;
+            }
             return self
                 .handle_failure(
                     workspace,

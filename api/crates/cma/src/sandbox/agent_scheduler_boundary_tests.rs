@@ -16,7 +16,7 @@ impl AgentScheduleWork for BoundaryWork {
         _: SystemTime,
         _: u16,
         _: &WorkScope<'_>,
-    ) -> Result<Vec<Candidate>, SandboxStoreError> {
+    ) -> Result<(Vec<Candidate>, bool), SandboxStoreError> {
         if self.deadline {
             std::future::pending::<()>().await;
         }

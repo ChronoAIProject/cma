@@ -49,6 +49,7 @@ pub(super) mod mongo {
         use crate::sandbox::worker::fenced_timeout::{
             Confirmed, FencedTimeoutGuard, Outcome, RollbackCause, TimeoutPersistence,
         };
+        use crate::sandbox::worker_tests::native_suspension_tests::runtime_image;
         use crate::store::{DefaultProfileSpec, MongoProfileStore, MongoSandboxStore};
         use layer2_core::profiles::ThinkingEffort;
         use layer2_core::sandbox::store::{
@@ -127,8 +128,10 @@ pub(super) mod mongo {
             .await
             .unwrap();
 
+        let mut spec = CodexSandboxSpec::default();
+        spec.deployment.image.uri = runtime_image();
         let adapter: Arc<dyn SandboxAdapter> = Arc::new(
-            CodexAdapter::with_backend(h.backend.clone(), CodexSandboxSpec::default())
+            CodexAdapter::with_backend(h.backend.clone(), spec)
                 .with_home_volumes(Arc::new(FundingHome(attachment))),
         );
         let funding = Arc::new(Funding {
@@ -235,11 +238,24 @@ pub(super) mod mongo {
                 events.iter().any(|event| matches!(&event.kind,
                 SandboxEventKind::Failed { failure } if failure.class == "sandbox_create_refused"))
             );
-            assert_eq!(count("credential_revoke", "pending").await.unwrap(), 1);
+            assert!(credentials.mint_requests().is_empty());
+            assert_eq!(count("credential_revoke", "settled").await.unwrap(), 1);
+            assert_eq!(
+                debts
+                    .count_documents(doc! {
+                        "sandbox_id": id.as_str(),
+                        "guard_resolution.kind": "dispatch_never_reserved",
+                        "mint_dispatched_at_ms": {"$exists": false},
+                    })
+                    .await
+                    .unwrap(),
+                1
+            );
             assert_eq!(count("home_storage_release", "pending").await.unwrap(), 1);
             assert_eq!(debts.count_documents(origin).await.unwrap(), 2);
         } else {
             assert_eq!(outcome, Outcome::Published);
+            assert_eq!(credentials.mint_requests().len(), 1);
             assert_eq!(stored.status, SandboxStatus::Active);
             assert!(stored.runtime.is_some());
             assert!(stored.failure.is_none());

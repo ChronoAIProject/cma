@@ -28,6 +28,7 @@ use crate::store::schema::DOCUMENT_SCHEMA_VERSION;
 pub(super) struct DeferredParentWrite {
     pub owner: SubjectId,
     pub previous_status: SandboxStatus,
+    pub admission_guard: Document,
     pub current_fence: Option<u64>,
     pub previous_seq: i64,
     pub set_fields: Document,
@@ -111,14 +112,16 @@ pub(super) async fn finish_merged_seal(
         "retirement_no_effect_proofs",
         mongodb::bson::serialize_to_bson(&no_effect).map_err(corrupt)?,
     );
+    let mut guard = deferred.admission_guard;
+    guard.extend(doc! {
+        "document_schema_version": DOCUMENT_SCHEMA_VERSION,
+        "last_seq": { "$eq": deferred.previous_seq, "$type": ["int", "long"] },
+    });
     let parent_filter = lifecycle_admission_filter(
         receipt.sandbox_id.as_str(),
         deferred.current_fence,
         deferred.previous_status.as_str(),
-        crate::store::work_schema::query(doc! {
-            "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-            "last_seq": { "$eq": deferred.previous_seq, "$type": ["int", "long"] },
-        }),
+        crate::store::work_schema::query(guard),
     )
     .map_err(guard_error)?;
     let parent_mutation = doc! {

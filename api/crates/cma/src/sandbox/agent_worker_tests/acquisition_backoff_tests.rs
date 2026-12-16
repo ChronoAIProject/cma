@@ -331,6 +331,50 @@ async fn a_fresh_stop_bypasses_background_backoff_and_retries_at_the_control_cap
 }
 
 #[tokio::test(start_paused = true)]
+async fn discovery_dispatches_ready_controls_before_slow_startups() {
+    let h = live_clock_harness().await;
+    let control = h.admit("ready-stop", vec![]).await;
+    let startup = h.admit("slow-startup", vec![]).await;
+    h.store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&control),
+            reason: AgentStopReason::Owner,
+            requested_at: rfc3339_at(h.now),
+        })
+        .await
+        .unwrap();
+    let store = fixture::Store::new(h.store.clone());
+    store.delay_read("due_agent_work", 1, Duration::from_secs(6));
+    let (worker, coordinator, _) = fault(
+        &h,
+        store.clone(),
+        std::slice::from_ref(&control),
+        Some(&startup),
+    )
+    .await;
+    let view = routing(&coordinator).snapshot(Instant::now()).unwrap();
+    let scope = view.work_scope().unwrap();
+    let started = Instant::now();
+    let due = crate::worker_supervision::discover(
+        None,
+        worker.due_work_in(SystemTime::now(), MAX_PAGE_SIZE, &scope),
+        SandboxStoreError::Unavailable("discovery deadline".into()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(Instant::now(), started);
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].id, control.id);
+
+    let due = worker
+        .due_work_in(SystemTime::now(), 1, &scope)
+        .await
+        .unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(due[0].id, startup.id);
+}
+
+#[tokio::test(start_paused = true)]
 async fn scheduler_skips_a_full_cooled_page_and_runs_healthy_work_and_fresh_control() {
     let h = live_clock_harness().await;
     let cooled = admit_cooled_page(&h).await;

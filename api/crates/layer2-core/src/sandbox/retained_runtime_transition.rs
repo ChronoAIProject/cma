@@ -52,14 +52,22 @@ impl RetainedRuntimeTransition {
         {
             return Err(invalid());
         }
-        if update.completed_at.is_none()
-            && sandbox.status == SandboxStatus::Reviving
-            && (sandbox.in_flight_operation().is_none_or(|lease| {
-                lease.op_id != self.operation_id || lease.op_kind != MajorOpKind::ReviveSandbox
-            }) || sandbox.pending_followup_update() != Some(self.request.target_image.as_str())
-                || self.successor_generation != sandbox.lifecycle.runtime_generation_high_water)
-        {
-            return Err(invalid());
+        if update.completed_at.is_none() && sandbox.status == SandboxStatus::Reviving {
+            let lease = sandbox.in_flight_operation().ok_or_else(invalid)?;
+            if lease.op_id != self.operation_id
+                || lease.op_kind != MajorOpKind::ReviveSandbox
+                || sandbox.pending_followup_update() != Some(self.request.target_image.as_str())
+                || self.successor_generation != sandbox.lifecycle.runtime_generation_high_water
+            {
+                return Err(invalid());
+            }
+            // A persisted first leg still names the suspended predecessor.
+            // Binding the successor consumes that predecessor.
+            if lease.phase == OpExecPhase::Executing
+                && sandbox.lifecycle.suspended_runtime.is_some()
+            {
+                sandbox.validate_retained_source(&self.request)?;
+            }
         }
         Ok(())
     }
@@ -365,12 +373,33 @@ mod tests {
     #[test]
     fn retained_transition_refuses_stale_or_foreign_predecessors() {
         let (sandbox, request) = candidate();
+        let lease = successor(&sandbox, MajorOpKind::ReviveSandbox);
+        let mut accepted = sandbox.clone();
+        let admitted = accepted
+            .begin_retained_runtime_transition(request.clone(), &[], NOW.into(), lease.clone())
+            .unwrap();
+        let record = serde_json::to_vec(&accepted).unwrap();
+        let mut loaded: Sandbox = serde_json::from_slice(&record).unwrap();
+        loaded.hydrate_operation_lease(Some(lease));
+        loaded
+            .hydrate_pending_followup_update(Some(admitted.request.target_image.clone()))
+            .unwrap();
+        loaded.validate().unwrap();
+        assert_eq!(
+            loaded.admitted_retained_runtime_transition(),
+            Some(&admitted)
+        );
+
         for change in [
             "owner",
             "home",
             "revision",
             "generation",
             "member",
+            "image",
+            "version",
+            "target",
+            "policy",
             "no_change",
         ] {
             let mut next = sandbox.clone();
@@ -381,16 +410,31 @@ mod tests {
                 "revision" => request.expected_revision -= 1,
                 "generation" => request.predecessor.generation += 1,
                 "member" => request.predecessor.uid = "other".into(),
+                "image" => {
+                    request.predecessor.image =
+                        crate::sandbox::runtime_update_lifecycle_tests::image('d')
+                }
+                "version" => request.predecessor.resource_version.clear(),
+                "target" => request.target_config_digest.clear(),
+                "policy" => request.policy_revision = 0,
                 "no_change" => request.journal_recovery = false,
                 _ => unreachable!(),
             }
             let lease = successor(&sandbox, MajorOpKind::ReviveSandbox);
             assert!(
-                next.begin_retained_runtime_transition(request, &[], NOW.into(), lease)
+                next.begin_retained_runtime_transition(request.clone(), &[], NOW.into(), lease)
                     .is_err(),
                 "{change}"
             );
             assert_eq!(next, sandbox);
+            // Admission consumes the expected revision. A later read can only
+            // check the frozen predecessor and its original home.
+            if change != "revision" {
+                let update = loaded.lifecycle.runtime_update.as_mut().unwrap();
+                let entry = update.request.as_mut().unwrap();
+                entry.retained_transition.as_mut().unwrap().request = request;
+                assert!(loaded.validate().is_err(), "{change}");
+            }
         }
     }
 }

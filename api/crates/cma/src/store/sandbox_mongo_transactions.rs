@@ -1,7 +1,7 @@
 //! Agent Manager transaction isolation, publication fencing and terminal commands.
 use crate::store::member_write_diagnostics::{driver_code, CommandTiming};
 use crate::store::transaction_terminal::GuardedTerminal as _;
-use crate::store::transaction_terminal::KillOnDrop;
+use crate::store::transaction_terminal::TerminalSession;
 use cma_am_mongo_primitives::transactions::{
     commit_with, CommitFailure, CommitOperation, CommitResolution,
 };
@@ -58,7 +58,7 @@ pub(crate) async fn start_transaction(session: &mut ClientSession) -> Result<(),
 
 /// Start a snapshot transaction whose very first command is read-only.
 /// Skips the extra `aggregate: 1` barrier RTT when no scoped work-publication
-/// write precedes caller reads. Callers must arm `KillOnDrop` across the first
+/// write precedes caller reads. Callers must arm `GuardedSession` across the first
 /// command until the transaction aborts or commits.
 pub(in crate::store) async fn start_read_first_transaction(
     session: &mut ClientSession,
@@ -211,12 +211,13 @@ pub(in crate::store) async fn abort_with_acknowledgment(
 ) -> Result<(), Error> {
     // The driver's convenience abort suppresses command failures. Observe the
     // reply on the same session and pinned route, then close local driver state.
-    let guard = KillOnDrop::arm(session);
-    let reply = session
+    let guard = TerminalSession::borrow(session).await?;
+    let reply = guard
+        .session
         .client()
         .database("admin")
         .run_command(mongodb::bson::doc! {"abortTransaction":1_i32})
-        .session(&mut *session)
+        .session(&mut *guard.session)
         .await;
     guard.disarm();
     let _ = session.abort_guarded().await;

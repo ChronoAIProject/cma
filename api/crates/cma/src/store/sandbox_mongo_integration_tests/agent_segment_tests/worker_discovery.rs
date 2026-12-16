@@ -1,7 +1,6 @@
 //! Actual gated adoption must not hide an Agent from restart discovery.
-use super::retained_assessment::{fixture, ready_source};
+use super::retained_assessment::{adopt, fixture, ready_source};
 use super::*;
-use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 
 use layer2_core::agent_ownership::{
     Member, OwnershipCoordinator, ScopedCandidate, WorkScope, PROTOCOL_VERSION,
@@ -145,74 +144,35 @@ pub(super) async fn publish_adopted_startup(store: &MongoSandboxStore, agent: &A
     store.get_agent(&agent.id).await.unwrap().unwrap()
 }
 
-pub(super) async fn finish_legacy_connection(store: &MongoSandboxStore, agent: Agent) -> Agent {
-    let collection = &store.agents;
-    let row = collection
-        .find_one(
-            doc! {"_id": agent.id.as_str(), "revision": i64::try_from(agent.revision).unwrap()},
-        )
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn live_discovery_pages_legacy_and_adopted_agents_without_rewriting_them() {
+    let (client, name) = database("discovery_adopted").await;
+    segments::schema::migrate(&client.database(&name))
         .await
-        .unwrap()
         .unwrap();
-    let current = crate::store::agents::read_agent(&row).unwrap();
-    assert_eq!(current.status, AgentStatus::Ready);
-    let lease = current.operation_lease().unwrap();
-    assert_eq!(lease.op_kind, MajorOpKind::StartAgent);
-    assert_eq!(lease.phase, OpExecPhase::Executing);
-    assert_eq!(lease.op_fence, current.operation_fence());
-    assert!(!current.work.is_settled());
-    assert!(current.work.ready_at.as_str() <= NOW);
-
-    let mut agent = current.clone();
-    agent.work.settle(NOW.into());
-    agent.updated_at = NOW.into();
-    agent.revision += 1;
-    let mut finished = crate::store::agents::agent_replacement_fields(&agent).unwrap();
-    crate::store::agent_log_integrity::carry_integrity_for_revision(
-        &row,
-        &current,
-        &agent,
-        &mut finished,
-    )
-    .unwrap();
-    finished.insert(
-        "op_lease",
-        doc! {"op_fence": i64::try_from(lease.op_fence).unwrap()},
-    );
-    // The retained fixture already has the open evidence. Settle its exact
-    // startup envelope without adding another ConversationOpened event.
-    let result = collection
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let legacy = ready_source(&store, "discovery_legacy").await;
+    let claim = claim_startup_fixture(&store, "discovery_adopted").await;
+    let lease = claim.lease.clone();
+    let ready = publish_ready_fixture(&store, claim, "discovery_adopted").await;
+    let adopted = adopt(&store, &ready, AgentLogKind::ConversationGap { frames: 1 }).await;
+    // Reproduce a retained open with its original startup still executing.
+    let result = store
+        .agents
         .update_one(
+            doc! {"_id": adopted.id.as_str(), "agent_settled_operation.operation_id": &lease.op_id},
             doc! {
-                "_id": agent.id.as_str(),
-                "revision": i64::try_from(current.revision).unwrap(),
-                "op_lease": row.get_document("op_lease").unwrap(),
+                "$set": {"agent_command_admission_fence": 17_i64,
+                    "op_lease": crate::store::sandbox_mongo::record_bson(&lease).unwrap()},
+                "$unset": {"agent_settled_operation": "", "startup_ready_receipt": ""},
             },
-            doc! {"$set": finished},
         )
         .await
         .unwrap();
     assert_eq!(result.modified_count, 1);
-    let ready = store.get_agent(&agent.id).await.unwrap().unwrap();
-    assert_eq!(ready, agent);
-    assert!(ready.work.is_settled());
-    ready
-}
-
-#[tokio::test]
-#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn live_discovery_pages_legacy_and_adopted_agents_without_rewriting_them() {
-    let (client, name, store, adopted) = fixture("discovery_adopted").await;
-    let legacy =
-        finish_legacy_connection(&store, ready_source(&store, "discovery_legacy").await).await;
-    store
-        .agents
-        .update_one(
-            doc! {"_id": adopted.id.as_str()},
-            doc! {"$set": {"agent_command_admission_fence": 17_i64}},
-        )
-        .await
-        .unwrap();
+    let adopted = store.get_agent(&adopted.id).await.unwrap().unwrap();
+    assert_eq!(adopted.operation_lease(), Some(&lease));
     let original = store
         .agents
         .find_one(doc! {"_id": adopted.id.as_str()})

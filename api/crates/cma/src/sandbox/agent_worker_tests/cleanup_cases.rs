@@ -4,7 +4,92 @@ use super::*;
 use tokio::sync::oneshot;
 
 mod control_fixture_backend;
-use control_fixture_backend::{ControlFixtureBackend, HeldRestartReply};
+use control_fixture_backend::{ControlFixtureBackend, HeldInspection, HeldRestartReply};
+
+fn maintain_owner(
+    fixture: &super::cleanup_scheduling_tests::ScopedDeleteFixture,
+) -> tokio::task::JoinHandle<()> {
+    let coordinator = fixture.coordinator.clone();
+    tokio::spawn(async move {
+        let period = Duration::from_millis(layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS);
+        let mut interval = tokio::time::interval(period);
+        loop {
+            interval.tick().await;
+            coordinator.maintain().await.unwrap();
+        }
+    })
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn owner_stop_survives_renewed_lease_during_runtime_inspection() {
+    use super::cleanup_scheduling_tests::ScopedDeleteFixture;
+    use crate::sandbox::agent_worker::ScheduleOutcome;
+    use layer2_core::sandbox::store::AgentStopRequest;
+
+    let inspection = Arc::new(Mutex::new(None));
+    let arm = inspection.clone();
+    let fixture = ScopedDeleteFixture::with_runtime(Some(Box::new(move |inner| {
+        Arc::new(ControlFixtureBackend {
+            inner,
+            inspection,
+            hold: Mutex::new(None),
+            refuse_open: false,
+        })
+    })))
+    .await;
+    let maintenance = maintain_owner(&fixture);
+    let harness = &fixture.harness;
+    let agent = harness.admit("stop-renewal", vec![]).await;
+    let candidate = fixture.candidate(&agent.id).await;
+    assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
+    let ready = harness.stored(&agent.id).await;
+    harness
+        .store
+        .schedule_agent_stop(AgentStopRequest {
+            target: AgentControlTarget::from(&ready),
+            reason: AgentStopReason::Owner,
+            requested_at: layer2_core::now_rfc3339(),
+        })
+        .await
+        .unwrap();
+    let (observed, inspecting) = oneshot::channel();
+    let (resume, release) = oneshot::channel();
+    *arm.lock().unwrap() = Some(HeldInspection { observed, release });
+    let first = fixture.run(&candidate);
+    tokio::pin!(first);
+    tokio::select! {
+        observed = inspecting => observed.unwrap(),
+        outcome = &mut first => panic!("Stop ended before inspection: {outcome:?}"),
+        _ = tokio::time::sleep(Duration::from_secs(10)) => panic!("Stop did not inspect runtime"),
+    }
+    let before = fixture.lease(&agent.id).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    fixture
+        .coordinator
+        .renew_tracked_lifecycle_leases()
+        .await
+        .unwrap();
+    let after = fixture.lease(&agent.id).await;
+    assert!(after.renews(&before));
+    assert!(after.lease_until_ms > before.lease_until_ms);
+    let now = mongodb::bson::DateTime::now().timestamp_millis();
+    let remaining = u64::try_from(before.lease_until_ms.saturating_sub(now)).unwrap_or_default();
+    tokio::time::sleep(Duration::from_millis(remaining + 10)).await;
+    let now = mongodb::bson::DateTime::now().timestamp_millis();
+    assert!(before.lease_until_ms < now && now < after.lease_until_ms);
+    resume.send(()).unwrap();
+    assert_eq!(first.await, ScheduleOutcome::Completed);
+    let stopped = harness.stored(&agent.id).await;
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.operation_fence(), before.op_fence);
+    assert_eq!(
+        stopped.conversation.last_seq,
+        ready.conversation.last_seq + 1
+    );
+    maintenance.abort();
+    fixture.database.drop().await.unwrap();
+}
 
 pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
     use super::cleanup_scheduling_tests::ScopedDeleteFixture;
@@ -17,9 +102,12 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
     let (observed, committed) = oneshot::channel();
     let (release, resume) = oneshot::channel();
     let (delivered, late_delivery) = oneshot::channel();
+    let inspection = Arc::new(Mutex::new(None));
+    let arm_inspection = inspection.clone();
     let fixture = ScopedDeleteFixture::with_runtime(Some(Box::new(move |inner| {
         Arc::new(ControlFixtureBackend {
             inner,
+            inspection,
             hold: Mutex::new(Some(HeldRestartReply {
                 observed,
                 release: resume,
@@ -29,14 +117,7 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
         })
     })))
     .await;
-    let coordinator = fixture.coordinator.clone();
-    let maintenance = tokio::spawn(async move {
-        let mut interval = tokio::time::interval(Duration::from_secs(1));
-        loop {
-            interval.tick().await;
-            coordinator.maintain().await.unwrap();
-        }
-    });
+    let maintenance = maintain_owner(&fixture);
     let harness = &fixture.harness;
     let agent = harness.admit("restart-timeout", vec![]).await;
     let candidate = fixture.candidate(&agent.id).await;
@@ -75,8 +156,36 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
         u64::try_from(lease.deadline_at_ms).unwrap(),
         accepted_ms + 45_000
     );
+    let (observed, inspecting) = oneshot::channel();
+    let (resume, release_inspection) = oneshot::channel();
+    *arm_inspection.lock().unwrap() = Some(HeldInspection {
+        observed,
+        release: release_inspection,
+    });
     let first = fixture.run(&candidate);
     tokio::pin!(first);
+    tokio::select! {
+        result = inspecting => result.unwrap(),
+        outcome = &mut first => panic!("restart ended before inspection: {outcome:?}"),
+        _ = tokio::time::sleep(Duration::from_secs(10)) => panic!("restart did not inspect runtime"),
+    }
+    let before = fixture.lease(&agent.id).await;
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    fixture
+        .coordinator
+        .renew_tracked_lifecycle_leases()
+        .await
+        .unwrap();
+    let renewed = fixture.lease(&agent.id).await;
+    assert!(renewed.lease_until_ms > before.lease_until_ms);
+    assert_eq!(renewed.op_fence, before.op_fence);
+    assert_eq!(renewed.deadline_at_ms, before.deadline_at_ms);
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    let remaining = u64::try_from(before.lease_until_ms.saturating_sub(now_ms)).unwrap_or_default();
+    tokio::time::sleep(Duration::from_millis(remaining + 1)).await;
+    let now_ms = mongodb::bson::DateTime::now().timestamp_millis();
+    assert!(before.lease_until_ms < now_ms && now_ms < renewed.lease_until_ms);
+    resume.send(()).unwrap();
     let reply = tokio::time::timeout(Duration::from_secs(10), async {
         tokio::select! {
             reply = committed => reply.unwrap(),
@@ -99,6 +208,7 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
     let remaining = u64::try_from(lease.deadline_at_ms.saturating_sub(now_ms)).unwrap_or_default();
     tokio::time::sleep(Duration::from_millis(remaining)).await;
     let rolling_back_base = harness.stored(&agent.id).await;
+    let rollback_at_ms = mongodb::bson::DateTime::now().timestamp_millis();
     assert_eq!(fixture.run(&candidate).await, ScheduleOutcome::Completed);
     let stopped = harness.stored(&agent.id).await;
     assert_eq!(stopped.status, AgentStatus::Stopped);
@@ -113,8 +223,9 @@ pub(super) async fn exercise_c5_restart_45s_late_open_cannot_publish() {
         reservation.get_i64("authority_fence").unwrap()
             > i64::try_from(reply.authority_fence).unwrap()
     );
+    // Replay the fence with the rollback attempt's lease, not one already expired at dispatch.
     let mut rollback_lease = pending
-        .reacquire_expired(pending.lease_until_ms)
+        .reacquire_expired(rollback_at_ms)
         .expect("reacquired rollback lease");
     rollback_lease.phase = OpExecPhase::FencingRollback;
     assert_eq!(
@@ -157,6 +268,7 @@ async fn refused_open_fixture() -> super::cleanup_scheduling_tests::ScopedDelete
         Arc::new(ControlFixtureBackend {
             inner,
             hold: Mutex::new(None),
+            inspection: Arc::default(),
             refuse_open: true,
         })
     })))

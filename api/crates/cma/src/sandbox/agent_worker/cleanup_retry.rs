@@ -39,9 +39,14 @@ pub(in crate::sandbox) fn same_cleanup_claim(
     {
         return false;
     }
-    // Adopt concurrent display/log metadata only. Work, stop authority,
+    // Adopt display/log metadata and forward lease renewal. Work, stop authority,
     // settings, parent bindings, runtime and admitted input must stay exact.
     let mut normalized = current.clone();
+    if let (Some(initial), Some(live)) = (claimed.operation_lease(), current.operation_lease()) {
+        if live.renews(initial) {
+            normalized.hydrate_operation_lease(Some(initial.clone()));
+        }
+    }
     normalized.revision = claimed.revision;
     normalized.updated_at = claimed.updated_at.clone();
     normalized.title = claimed.title.clone();
