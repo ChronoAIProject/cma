@@ -10,10 +10,10 @@ use layer3_adapter::{
 };
 
 mod adopted_workspace_removal;
-
 mod adoption_tests;
 mod adoption_worker_stack_tests;
 mod agent_replay_tests;
+pub(in crate::store) mod billing_fixture;
 mod claim_race_tests;
 mod fresh_machine_origin_tests;
 mod guidance_revision_tests;
@@ -94,6 +94,7 @@ fn actual_profiles(
 
 fn ready(mut record: Record) -> Record {
     let warm = &mut record.payload;
+    let profile = &record.plan.warm.profile.content;
     let mut home = SandboxHome::reserve(&warm.id, record.plan.home_policy.clone()).unwrap();
     home.request.scope = Some(
         HomeVolumeScope::from_authority(
@@ -115,8 +116,8 @@ fn ready(mut record: Record) -> Record {
                         ("dev.chrono.cma.home-layout".into(), "2".into()),
                     ]),
                 },
-                cpu_millis: 1000,
-                memory_mib: 2048,
+                cpu_millis: profile.cpu_millis,
+                memory_mib: profile.memory_mib,
                 home: record.plan.home_policy.clone(),
             },
             pod_policy: NativePoolPodPolicy {

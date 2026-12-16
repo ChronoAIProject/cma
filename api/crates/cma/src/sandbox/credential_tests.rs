@@ -231,6 +231,26 @@ impl RoutedCredentialProvider {
     }
 }
 
+impl crate::store::MongoSandboxStore {
+    pub(crate) async fn issue_prepared_billing_fixture_credential(
+        &self,
+        parent: &Sandbox,
+        operation: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    ) -> (
+        Arc<crate::store::MongoSandboxCredentialStore>,
+        SandboxCredentialAuthority,
+    ) {
+        let custody = Arc::new(self.create_credential_custody_fixture().await);
+        let provider = RoutedCredentialProvider::new(custody.clone()).await;
+        let material = provider
+            .controller
+            .issue_for_create(&custody, parent, operation, SystemTime::now())
+            .await
+            .unwrap();
+        (custody, material.authority)
+    }
+}
+
 impl Drop for RoutedCredentialProvider {
     fn drop(&mut self) {
         self.server.abort();

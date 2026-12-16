@@ -16,6 +16,8 @@ use serde_json::Value;
 mod continuity;
 #[path = "retirement_continuity.rs"]
 mod retirement;
+#[path = "warm_pool_lifecycle.rs"]
+mod warm_pool_lifecycle;
 
 const FIXTURE_OWNER: &str = "c4769f04-e513-4ad6-b7d1-fac36c595697";
 const THREE_MINUTES: &str = "2026-09-05T00:03:00Z";
