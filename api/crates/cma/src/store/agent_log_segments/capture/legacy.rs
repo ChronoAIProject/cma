@@ -133,6 +133,8 @@ pub(super) async fn read(
     })
 }
 
+mod tail;
+
 const MAX_PREVIEW_ROWS: u64 = 128;
 
 pub(super) async fn preview(
@@ -143,17 +145,15 @@ pub(super) async fn preview(
     budget: &mut preview_budget::PreviewBudget,
 ) -> Result<AgentReplyPreview, TransactionLogError> {
     let through = agent.conversation.last_seq;
-    if through > MAX_PREVIEW_ROWS {
-        tracing::debug!(
-            reason = "legacy_row_limit",
-            "Agent reply preview unavailable"
-        );
-        return Ok(AgentReplyPreview::Unavailable);
-    }
+    let before_proof = budget.reads;
     crate::store::agent_log_integrity::read::preview_legacy_proof(
         store, agent, row, session, budget,
     )
     .await?;
+    if through > MAX_PREVIEW_ROWS {
+        let proof_reads = budget.reads - before_proof;
+        return tail::preview(store, agent, session, budget, proof_reads).await;
+    }
     let filter = doc! {"agent_id": agent.id.as_str()};
     let mut fold = BoundedAgentLogFold::default();
     let mut reply = None;

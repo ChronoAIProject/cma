@@ -183,7 +183,7 @@ impl AgentTranscriptFold {
         Ok(())
     }
 
-    pub fn finish(mut self, agent: &Agent) -> Result<AgentTranscript, String> {
+    pub fn finish(self, agent: &Agent) -> Result<AgentTranscript, String> {
         if !self.saw_creation || self.pending_steering.is_some() {
             return Err("agent transcript projection is incomplete".into());
         }
@@ -215,17 +215,25 @@ impl AgentTranscriptFold {
             return Err("agent active turn disagrees with its projection".into());
         }
         self.transcript.validate_queued_messages(agent)?;
+        self.finish_prefix(agent, agent.conversation.last_seq)
+    }
+
+    pub(super) fn finish_prefix(
+        mut self,
+        agent: &Agent,
+        through: u64,
+    ) -> Result<AgentTranscript, String> {
         self.transcript.finish_active()?;
         Ok(AgentTranscript {
             agent_id: agent.id.clone(),
-            through_seq: agent.conversation.last_seq,
+            through_seq: through,
             turns: self.transcript.turns,
         })
     }
 }
 
 /// A bounded source page may split a turn. Merge messages by durable sequence;
-/// scalar turn metadata repeats, and a changed high-water mark refuses continuation.
+/// scalar turn metadata repeats as observed through the original high-water mark.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AgentTranscriptPageRequest {

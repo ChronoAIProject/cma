@@ -14,7 +14,6 @@ use crate::store::{
     agents::{agent_replacement_fields, read_agent},
     sandbox_mongo::MongoSandboxStore,
 };
-use futures_util::future::BoxFuture;
 use layer2_core::sandbox::{
     store::{
         AgentConversationCapacitySettlement, AgentConversationMutation, AgentMessageCheckpoint,
@@ -22,16 +21,17 @@ use layer2_core::sandbox::{
     },
     Agent, AgentLogEntry, AgentStatus,
 };
-use mongodb::bson::doc;
+use mongodb::bson::{doc, Document};
 
 pub(in crate::store) mod adoption;
 pub(in crate::store) mod checkpoint;
 mod retirement;
 pub(in crate::store) use retirement::{plan_retirement, RetirementPublication};
 
-pub(in crate::store) enum PublicationSource {
+pub(in crate::store) enum PublicationSource<'a> {
     Conversation,
     Checkpoint,
+    Live(&'a mut Document),
     StaleTurn,
     TurnPolicy,
 }
@@ -53,57 +53,43 @@ pub(in crate::store) async fn fence_checkpoint_writer(
         .await
 }
 
-pub(in crate::store) async fn fence_checkpoint_replay(
+pub(in crate::store) async fn read_and_fence_checkpoint(
     store: &MongoSandboxStore,
-    authority: domain::publication::ReplayAuthority<'_>,
+    id: &layer2_core::AgentId,
+    authority: Option<domain::publication::ReplayAuthority<'_>>,
     next: &AgentMessageCheckpoint,
     scope: &mut TransactionScope<'_>,
-) -> Result<(), ApplyError> {
+) -> Result<(Document, Agent, Option<AgentMessageCheckpoint>), ApplyError> {
     let row = scope
-        .find_one(&store.agents, doc! {"_id": authority.expected.id.as_str()})
+        .find_one(&store.agents, doc! {"_id": id.as_str()})
         .await
         .map_err(ApplyError::Driver)?
         .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    let saved = domain::checkpoint::read(&row).map_err(ApplyError::Domain)?;
-    let Some(saved) = saved.filter(|receipt| receipt.update_id == next.update_id) else {
-        return Ok(());
-    };
+    let checkpoint = domain::checkpoint::read(&row).map_err(ApplyError::Domain)?;
     let actual = read_agent(&row).map_err(ApplyError::Domain)?;
-    domain::publication::require_checkpoint_replay(authority, &actual, &row, &saved, next)
-        .map_err(ApplyError::Domain)?;
-    // Write the observed Agent row so preemption and replay cannot both win.
-    domain::checkpoint::write_metadata(
-        store,
-        &actual,
-        &row,
-        doc! {"$inc": {"agent_message_replay_fence": 1_i64}},
-        scope.session(),
-    )
-    .await
-}
-
-fn apply_legacy_boxed<'a>(
-    caller: ScanCaller,
-    store: &'a MongoSandboxStore,
-    mutation: &'a AgentConversationMutation,
-    session: &'a mut mongodb::ClientSession,
-    capacity: Option<&'a AgentConversationCapacitySettlement>,
-    exact_checkpoint: Option<&'a AgentMessageCheckpoint>,
-    full_checkpoint: bool,
-) -> BoxFuture<'a, Result<ConversationReceipt, ApplyError>> {
-    Box::pin(domain::publication::apply_mutation_with_capacity(
-        caller,
-        store,
-        mutation,
-        session,
-        capacity,
-        exact_checkpoint,
-        full_checkpoint,
-    ))
+    if let (Some(authority), Some(saved)) = (
+        authority,
+        checkpoint
+            .as_ref()
+            .filter(|receipt| receipt.update_id == next.update_id),
+    ) {
+        domain::publication::require_checkpoint_replay(authority, &actual, &row, saved, next)
+            .map_err(ApplyError::Domain)?;
+        // A write to this Agent serializes a replay acknowledgement with preemption.
+        domain::checkpoint::write_metadata(
+            store,
+            &actual,
+            &row,
+            doc! {"$inc": {"agent_message_replay_fence": 1_i64}},
+            scope.session(),
+        )
+        .await?;
+    }
+    Ok((row, actual, checkpoint))
 }
 
 pub(in crate::store) async fn apply(
-    source: PublicationSource,
+    mut source: PublicationSource<'_>,
     store: &MongoSandboxStore,
     mutation: &AgentConversationMutation,
     capacity: Option<&AgentConversationCapacitySettlement>,
@@ -116,12 +102,22 @@ pub(in crate::store) async fn apply(
             .await
             .map_err(ApplyError::Driver)?;
     }
-    let row = scope
-        .find_one(&store.agents, doc! {"_id":mutation.agent.id.as_str()})
-        .await
-        .map_err(ApplyError::Driver)?
-        .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+    let row = match &mut source {
+        // Read and validated by the live recorder in this same transaction.
+        PublicationSource::Live(row) => std::mem::take(*row),
+        _ => scope
+            .find_one(&store.agents, doc! {"_id":mutation.agent.id.as_str()})
+            .await
+            .map_err(ApplyError::Driver)?
+            .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?,
+    };
     let current = read_agent(&row).map_err(ApplyError::Domain)?;
+    let sequenced = if matches!(source, PublicationSource::Conversation) {
+        crate::store::cancel_output_revisions::sequence_interrupt(&row, &current, mutation)
+    } else {
+        None
+    };
+    let mutation = sequenced.as_deref().unwrap_or(mutation);
     if !matches!(source, PublicationSource::Checkpoint) && current.status == AgentStatus::Restarting
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
@@ -130,32 +126,32 @@ pub(in crate::store) async fn apply(
         layer2_core::sandbox::turn_timeout::validate_ordinary_publication(&current, mutation)
             .map_err(ApplyError::Domain)?;
     }
-    // Only stale-turn and timeout publication install their checkpoint in
-    // this transaction step. Every supplied checkpoint owns its log batch.
-    let exact_checkpoint = if matches!(
-        source,
-        PublicationSource::StaleTurn | PublicationSource::TurnPolicy
-    ) {
-        Some(checkpoint.ok_or(ApplyError::Domain(SandboxStoreError::Conflict))?)
-    } else {
-        None
+    let required = || checkpoint.ok_or(ApplyError::Domain(SandboxStoreError::Conflict));
+    let exact_checkpoint = match source {
+        PublicationSource::Live(_) => Some(domain::checkpoint::Publication::Live(required()?)),
+        PublicationSource::StaleTurn | PublicationSource::TurnPolicy => {
+            Some(domain::checkpoint::Publication::Settlement(required()?))
+        }
+        _ => None,
     };
     if read_format(&row).map_err(ApplyError::Domain)?.is_none() && adoption.is_none() {
         let caller = match source {
             PublicationSource::Conversation => ScanCaller::ConversationPublication,
             PublicationSource::Checkpoint
+            | PublicationSource::Live(_)
             | PublicationSource::StaleTurn
             | PublicationSource::TurnPolicy => ScanCaller::Checkpoint,
         };
-        return apply_legacy_boxed(
+        return Box::pin(domain::publication::apply_mutation_with_capacity(
             caller,
             store,
+            (current, row),
             mutation,
             scope.session(),
             capacity,
             exact_checkpoint,
             checkpoint.is_none(),
-        )
+        ))
         .await;
     }
     Box::pin(apply_segmented(
@@ -165,7 +161,7 @@ pub(in crate::store) async fn apply(
         checkpoint,
         adoption,
         scope,
-        (row, exact_checkpoint),
+        (row, current, exact_checkpoint),
     ))
     .await
 }
@@ -179,11 +175,17 @@ async fn apply_segmented(
     checkpoint: Option<&AgentMessageCheckpoint>,
     adoption: Option<&adoption::Prepared>,
     scope: &mut TransactionScope<'_>,
-    source: (mongodb::bson::Document, Option<&AgentMessageCheckpoint>),
+    source: (Document, Agent, Option<domain::checkpoint::Publication<'_>>),
 ) -> Result<ConversationReceipt, ApplyError> {
-    let (row, exact_checkpoint) = source;
-    let current = read_agent(&row).map_err(ApplyError::Domain)?;
-    let captured = Box::pin(capture::capture_transaction(store, &current, scope)).await?;
+    let (row, current, exact_checkpoint) = source;
+    let captured = Box::pin(capture::capture_transaction_row(
+        store,
+        &current,
+        &row,
+        scope,
+        ScanCaller::Other,
+    ))
+    .await?;
     domain::publication::before(store, &current, mutation, scope.session()).await?;
     if let Some(proof) = capacity {
         proof
@@ -227,7 +229,9 @@ async fn apply_segmented(
         &mut fields,
     );
     if let Some(value) = exact_checkpoint {
-        domain::checkpoint::set_field(&mut fields, value).map_err(ApplyError::Domain)?;
+        value
+            .install(&row, &mut fields)
+            .map_err(ApplyError::Domain)?;
     } else {
         domain::carry_checkpoint_fields(&row, &current, &effective.agent, &mut fields)
             .map_err(ApplyError::Domain)?;

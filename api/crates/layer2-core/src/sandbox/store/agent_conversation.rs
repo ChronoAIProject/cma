@@ -28,6 +28,66 @@ pub struct AgentConversationMutation {
 }
 
 impl AgentConversationMutation {
+    /// Proposed retirement of the writer for an ended turn. The commit
+    /// transaction must verify the exact expired dispatch and terminal log.
+    pub fn ended_interrupt(current: &Agent, at: String) -> Option<Self> {
+        use crate::sandbox::{AgentOperationFailure, AgentOperationKind, AgentStatus};
+        let operation = current.conversation.operation.as_ref()?;
+        if current.status != AgentStatus::Ready
+            || current.requested_stop_reason.is_some()
+            || current.conversation.active_turn.is_some()
+            || current.conversation.runtime_generation != Some(operation.runtime_generation)
+            || operation.intent.kind() != AgentOperationKind::Interrupt
+            || !operation.blocks_dispatch()
+        {
+            return None;
+        }
+        let mut agent = current.clone();
+        let retired = agent.conversation.operation.as_mut()?;
+        retired
+            .retire_lost_runtime(
+                AgentOperationFailure::new(
+                    "interrupt_target_ended",
+                    "The turn ended before interrupt delivery could be confirmed.",
+                    at.clone(),
+                )
+                .ok()?,
+            )
+            .ok()?;
+        let delivery = AgentLogKind::OperationDeliveryChanged {
+            operation_sequence: operation.sequence,
+            operation: AgentOperationKind::Interrupt,
+            state: retired.state,
+        };
+        agent.updated_at = at.clone();
+        agent.revision = current.revision.checked_add(1)?;
+        agent.conversation.last_seq = current.conversation.last_seq.checked_add(1)?;
+        Some(Self {
+            settings_fence: None,
+            command_claim: None,
+            execution_fence: None,
+            trigger_execution_fence: None,
+            admission_guard: None,
+            expected_agent_revision: current.revision,
+            expected_last_seq: current.conversation.last_seq,
+            runtime_generation: operation.runtime_generation,
+            agent,
+            appended_at: at,
+            agent_logs: vec![delivery],
+        })
+    }
+
+    pub fn retires_ended_interrupt(&self) -> bool {
+        self.agent.conversation.operation.as_ref().is_some_and(|op| {
+            op.failure.as_ref().is_some_and(|f| f.code == "interrupt_target_ended")
+                && matches!(self.agent_logs.as_slice(), [AgentLogKind::OperationDeliveryChanged {
+                    operation_sequence,
+                    operation: crate::sandbox::AgentOperationKind::Interrupt,
+                    state: crate::sandbox::AgentOperationDelivery::RuntimeLost
+                }] if *operation_sequence == op.sequence)
+        })
+    }
+
     pub fn is_managed_context_admission(&self) -> bool {
         self.admission_guard.is_some()
             && self

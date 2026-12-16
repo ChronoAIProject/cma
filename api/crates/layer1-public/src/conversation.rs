@@ -7,7 +7,8 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use layer2_core::sandbox::{
-    agent_io::AgentCommandService, AgentContextError, AgentContextService, AgentLiveSubscription,
+    agent_io::AgentCommandService, AgentContextError, AgentContextService,
+    AgentEventStreamAuthorization, AgentLiveFragmentKind, AgentLiveSubscription,
     AgentOperationService, AgentReadError, AgentReadService, AgentUpdateRecorder,
 };
 
@@ -116,6 +117,24 @@ impl AgentConversationState {
     pub(crate) fn has_live_updates(&self) -> bool {
         self.updates.is_some()
     }
+}
+
+pub(crate) enum LiveAudience<'a> {
+    Resource(&'a AgentEventStreamAuthorization),
+    /// Only after the existing personal read has established ownership.
+    VerifiedPersonalRead,
+}
+
+// Thought is private to the personal owner even when history can be shared.
+pub(crate) fn may_release_live_event(
+    audience: LiveAudience<'_>,
+    kind: Option<AgentLiveFragmentKind>,
+) -> bool {
+    kind != Some(AgentLiveFragmentKind::Thought)
+        || match audience {
+            LiveAudience::Resource(authorization) => authorization.is_personal_owner(),
+            LiveAudience::VerifiedPersonalRead => true,
+        }
 }
 
 pub(crate) fn failure(status: StatusCode, code: &str, detail: &str) -> Response {

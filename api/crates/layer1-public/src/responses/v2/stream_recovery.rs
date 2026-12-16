@@ -1,18 +1,16 @@
 use super::{
-    super::read_cycle::{acquire_durable_permit, custody, read_category},
+    super::read_cycle::{custody, read_category},
     Open,
 };
 use layer2_core::sandbox::{agent_observation::AgentObservationSubscription, AgentReadError};
 
 impl Open {
-    pub(super) fn resume_from_durable_permit(&mut self) -> bool {
-        let Some(permit) =
-            acquire_durable_permit(&self.state.durable_recovery_slots, &mut self.authorization)
-        else {
+    pub(super) fn resume_from_durable(&mut self) -> bool {
+        if !self.authorization.use_personal_durable_reads() {
             return false;
-        };
+        }
         self.observation = None;
-        self.durable_recovery = Some(permit);
+        self.durable_recovery = true;
         // Rebuild unreleased frames from current durable history. The next
         // sequence is the first frame this connection has not yet released.
         self.pending.clear();
@@ -29,7 +27,7 @@ impl Open {
                 .observation
                 .as_ref()
                 .is_some_and(AgentObservationSubscription::custody_lost)
-            && self.resume_from_durable_permit()
+            && self.resume_from_durable()
     }
 
     pub(super) fn recover_after(

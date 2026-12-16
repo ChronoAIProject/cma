@@ -177,7 +177,8 @@ async fn assert_unavailable(response: reqwest::Response) {
 
 #[tokio::test]
 #[ignore = "requires the disposable Mongo replica-set runner"]
-async fn response_submit_trace_links_both_post_routes_without_logging_request_content() {
+async fn personal_response_posts_verify_once_and_survive_a_stalled_observer_without_logging_input()
+{
     let output = Output::default();
     let dispatch = tracing::Dispatch::new(
         tracing_subscriber::fmt()
@@ -266,26 +267,12 @@ async fn response_submit_trace_links_both_post_routes_without_logging_request_co
             .unwrap();
         let request_id = uuid::Uuid::new_v4();
         let key = uuid::Uuid::new_v4();
+        let calls = peer.introspections.load(Ordering::SeqCst);
         owner.stall.store(true, Ordering::SeqCst);
-        assert_unavailable(post(&path, uuid::Uuid::new_v4(), key).await.unwrap()).await;
+        let interrupted = post(&path, uuid::Uuid::new_v4(), key).await.unwrap();
+        drop(assert_submit_ok(interrupted).await);
+        assert_eq!(peer.introspections.load(Ordering::SeqCst), calls + 1);
         owner.stall.store(false, Ordering::SeqCst);
-        let receipt = post(&receipt_path, uuid::Uuid::new_v4(), key)
-            .await
-            .unwrap();
-        assert_eq!(receipt.status(), reqwest::StatusCode::OK);
-        assert!(receipt.json::<Value>().await.unwrap().is_null());
-        assert_eq!(
-            f.store
-                .agent_commands
-                .count_documents(doc! {})
-                .await
-                .unwrap(),
-            prior
-        );
-
-        owner.drop_submit_head.store(true, Ordering::SeqCst);
-        assert_unavailable(post(&path, uuid::Uuid::new_v4(), key).await.unwrap()).await;
-        owner.drop_submit_head.store(false, Ordering::SeqCst);
         let receipt = post(&receipt_path, uuid::Uuid::new_v4(), key)
             .await
             .unwrap();
@@ -293,8 +280,12 @@ async fn response_submit_trace_links_both_post_routes_without_logging_request_co
         let receipt = receipt.json::<Value>().await.unwrap();
         let response_id = receipt["receipt"]["response_id"].as_str().unwrap();
 
+        owner.drop_submit_head.store(true, Ordering::SeqCst);
+        let calls = peer.introspections.load(Ordering::SeqCst);
         let response = post(&path, request_id, key).await.unwrap();
         let response = assert_submit_ok(response).await;
+        assert_eq!(peer.introspections.load(Ordering::SeqCst), calls + 1);
+        owner.drop_submit_head.store(false, Ordering::SeqCst);
         let command_id = receipt["receipt"]["command_id"].as_str().unwrap();
         assert_eq!(response.headers()["x-cma-command-id"], command_id);
         assert_eq!(response.headers()["x-cma-response-id"], response_id);
@@ -341,20 +332,12 @@ async fn response_submit_trace_links_both_post_routes_without_logging_request_co
             .into_iter()
             .filter(|row| row["request_sha256"] == hash)
             .collect();
-        assert!(
-            rows.iter().any(|row| {
-                row["branch"] == "public_handler_returned"
-                    && row["hop"] == "receiving_peer"
-                    && row["peer_verified"] == true
-            }),
-            "{rows:?}"
-        );
-        assert!(rows
-            .iter()
-            .any(|row| { row["branch"] == "peer_public_response" && row["hop"] == "ingress" }));
-        assert!(rows.iter().all(|row| {
-            row["route"] == "response_submit" && row["read_epoch"].as_u64() == Some(token.epoch)
-        }));
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0]["branch"], "public_handler_returned");
+        assert_eq!(rows[0]["hop"], "ingress");
+        assert_eq!(rows[0]["route"], "response_submit");
+        assert_eq!(rows[0]["peer_verified"], false);
+        assert!(rows[0]["read_epoch"].is_null());
         let emitted = String::from_utf8(output.0.lock().unwrap().clone()).unwrap();
         for private in [
             request_id.to_string(),

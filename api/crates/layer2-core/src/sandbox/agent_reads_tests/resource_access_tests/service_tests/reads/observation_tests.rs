@@ -97,6 +97,13 @@ fn observer(
     )
 }
 
+pub(super) fn with_unsubscribed_observation(
+    reads: &Arc<AgentReadService>,
+    store: Arc<InMemorySandboxStore>,
+) -> Arc<AgentReadService> {
+    observer(reads, store).0
+}
+
 #[tokio::test]
 async fn observation_cache_never_shares_authority_or_private_fields_and_revocation_closes_before_release(
 ) {
@@ -376,8 +383,7 @@ async fn observation_subscriber_capacity_and_oversized_loads_remain_bounded() {
             .unwrap()
     })
     .await;
-    // An oversized uncached result holds the same single-flight guard through
-    // its separately bounded visitor path; concurrent loads wait for its drop.
+    // Concurrent source loads wait until the previous page guard drops.
     let first = observation
         .source_page(&agent, (0, 1, 1, true), || async { Ok(None) })
         .await
@@ -468,6 +474,41 @@ async fn observation_commit_hints_wake_before_the_periodic_slot_and_cancel_clean
     drop(watch);
     assert!(reads.validate_event_stream(&owner).await.is_err());
     assert!(updates.notify_owned_head(&agent.id, &native));
+}
+
+#[tokio::test]
+async fn observation_release_rechecks_epoch_while_periodic_refresh_is_blocked() {
+    let (store, _, access, _) = setup(Reply::Missing).await;
+    let agent = history(&store).await;
+    let reads = service(store.clone()).with_resource_access(Arc::new(access));
+    let (reads, _, facts) = observer(&reads, store);
+    let mut owner = reads
+        .authorize_event_stream(&context("owner"), None, &agent.id)
+        .await
+        .unwrap();
+    let watch = observation_scope(custody(&agent, 1), async {
+        reads.observe_event_stream(&mut owner).unwrap().unwrap()
+    })
+    .await;
+    let entered = Arc::new(tokio::sync::Notify::new());
+    let resume = Arc::new(tokio::sync::Notify::new());
+    *facts.refresh_gate.lock().await = Some((entered.clone(), resume.clone()));
+    tokio::time::pause();
+    entered.notified().await;
+    let release =
+        || tokio::time::timeout(OBSERVATION_INTERVAL, reads.validate_event_stream(&owner));
+    release()
+        .await
+        .expect("release waited on a periodic refresh")
+        .unwrap();
+    assert!(watch.current());
+    facts.epoch.store(2, Ordering::SeqCst);
+    assert!(matches!(
+        release().await,
+        Ok(Err(AgentReadError::Unavailable(_)))
+    ));
+    assert!(!watch.current());
+    resume.notify_one();
 }
 
 #[tokio::test]

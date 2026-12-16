@@ -142,7 +142,8 @@ pub async fn durable_read_scope<F: std::future::Future>(future: F) -> F::Output 
     DURABLE_READ_FALLBACK.scope((), future).await
 }
 
-pub(super) fn durable_read_fallback() -> bool {
+/// A stream can outlive the request scope that selected durable reads.
+pub fn durable_read_fallback() -> bool {
     DURABLE_READ_FALLBACK.try_with(|_| ()).is_ok()
 }
 

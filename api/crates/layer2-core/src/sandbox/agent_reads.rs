@@ -437,7 +437,9 @@ fn require(caller: &Caller) -> Result<(), AgentReadError> {
         .ok_or(AgentReadError::Forbidden)
 }
 
+#[track_caller]
 fn corrupt(detail: &'static str) -> AgentReadError {
+    crate::dependency_diagnostics::response_integrity::Branch::LogRead.record();
     AgentReadError::Corrupt(detail.into())
 }
 

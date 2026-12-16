@@ -52,6 +52,21 @@ async fn live_skills_routes_require_owner_key_and_supported_runtime_then_replay_
         json_response(&router, request(Method::GET, path, OWNER, None, None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(before["can_install"], true);
+    let retained = |subject| {
+        let mut req = request(Method::GET, path, subject, None, None);
+        req.extensions_mut()
+            .insert(crate::rest::RetainedSkillStatus);
+        req
+    };
+    let (status, view) = json_response(&router, retained(OWNER)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(view["items"], before["items"]);
+    assert_eq!(view["can_install"], false);
+    assert_eq!(view["pending"], false);
+    assert_eq!(
+        json_response(&router, retained(OTHER)).await.0,
+        StatusCode::NOT_FOUND
+    );
     let (status, _) = json_response(
         &router,
         request(Method::POST, path, OWNER, None, Some(body.clone())),
@@ -86,6 +101,10 @@ async fn live_skills_routes_require_owner_key_and_supported_runtime_then_replay_
         json_response(&router, request(Method::GET, path, OWNER, None, None)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(read, first);
+    assert_eq!(
+        json_response(&router, retained(OWNER)).await,
+        (StatusCode::OK, first)
+    );
     assert_eq!(
         fixture
             .store

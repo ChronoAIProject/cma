@@ -13,6 +13,9 @@ use std::sync::Arc;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 
+// Parallel contract runners use independent stores but the immutable corpus names one Sandbox.
+static MIGRATION_SEED: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 pub(super) async fn scenario(name: &str) -> Option<Scenario> {
     let (activity, mode) = if let Some(mode) = name.strip_prefix("admin_runtime_activity_") {
         (true, mode)
@@ -44,6 +47,7 @@ pub(super) async fn scenario(name: &str) -> Option<Scenario> {
         let identity = RuntimeMigrationIdentity::capture(&original).unwrap();
         f.sandboxes.create_sandbox(original).await.unwrap();
         if mode != "closed" {
+            let _seed = MIGRATION_SEED.lock().await;
             let now = runtime_migration_now_ms().unwrap();
             // This test's server-owned basis enters the supported atomic store
             // port. Generic create/save never installs custom migration authority.
@@ -169,4 +173,18 @@ fn unavailable_verifier() -> Arc<RuntimeActivityVerifier> {
         }),
         vec![SandboxId("sbx_route".into())],
     ))
+}
+
+#[tokio::test]
+async fn independent_contract_replays_wait_for_the_same_migration_seed() {
+    let first = MIGRATION_SEED.lock().await;
+    let same_sandbox =
+        layer2_core::sandbox::try_acquire_runtime_migration_guard(&SandboxId("sbx_route".into()))
+            .unwrap();
+    let second = scenario("admin_runtime_migration_operator");
+    tokio::pin!(second);
+    assert!(futures_util::poll!(&mut second).is_pending());
+    drop(same_sandbox);
+    drop(first);
+    assert!(second.await.is_some());
 }

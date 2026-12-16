@@ -361,13 +361,39 @@ async fn bounded_event_windows_stop_fetching_before_large_rows_fill_the_requeste
         .await
         .unwrap();
     assert_eq!(page.entries.len(), 3);
-    let calls = probe.calls.lock().unwrap();
     assert_eq!(
-        calls.len(),
+        probe.calls.lock().unwrap().len(),
         0,
         "the range read and tail check avoid point scans"
     );
     assert_eq!(probe.range_calls.load(Ordering::SeqCst), 1);
+
+    let observed = super::observation::with_unsubscribed_observation(&reads, probe.inner.clone());
+    let next = observed
+        .event_stream_window(&held, agent.conversation.last_seq, None, 200)
+        .await
+        .unwrap();
+    assert_eq!(next.header, page.header);
+    assert_eq!(next.through, page.through);
+    assert_eq!(next.entries.len(), page.entries.len());
+    for (actual, expected) in next.entries.iter().zip(&page.entries) {
+        assert_eq!(actual.sequence, expected.sequence);
+        assert_eq!(actual.kind, expected.kind);
+    }
+    assert!(probe.calls.lock().unwrap().is_empty());
+    assert_eq!(
+        probe.range_calls.load(Ordering::SeqCst),
+        2,
+        "each page reads its source once"
+    );
+
+    let mut damaged = probe.inner.agent_log(&agent.id, 0, 200).await.unwrap();
+    damaged.pop().unwrap();
+    probe.inner.replace_agent_log_for_test(&agent.id, damaged);
+    let result = observed
+        .event_stream_window(&held, agent.conversation.last_seq, None, 200)
+        .await;
+    assert!(matches!(result, Err(AgentReadError::Corrupt(_))));
 }
 
 #[tokio::test]

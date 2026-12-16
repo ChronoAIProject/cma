@@ -141,3 +141,68 @@ pub(super) async fn complete_turn(
     assert_eq!(terminal.len(), 1, "{evidence:?}");
     assert_eq!(terminal[0]["response"]["id"], response_id);
 }
+
+#[tokio::test]
+#[ignore = "requires the disposable Mongo replica-set runner"]
+async fn receipt_only_agent_post_through_peer_preserves_one_input_and_independent_observation() {
+    let (f, _, _) = submission_fixture().await;
+    let replicas = servers(&f).await;
+    let owner = replicas[0]
+        .observation
+        .destination(&f.agent.id, &f.agent.created_at)
+        .await
+        .unwrap();
+    let peer = replicas
+        .iter()
+        .find(|r| r.coordinator.instance_id != owner.authority.token.instance_id)
+        .unwrap();
+    let path = format!("/api/v2/agents/{}/responses", f.agent.id);
+    let client = client();
+    let post = |suffix: &str| {
+        client
+            .post(format!("{}{path}{suffix}", peer.address))
+            .bearer_auth(format!("observer:{}", f.agent.owner))
+            .header("idempotency-key", "original-input")
+            .json(&serde_json::json!({"stream":true,"input":"synthetic successor"}))
+    };
+    let accepted = post("")
+        .header("prefer", "return=minimal")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(accepted.status(), reqwest::StatusCode::NO_CONTENT);
+    assert_eq!(accepted.headers()["preference-applied"], "return=minimal");
+    let ids = accepted.headers().clone();
+    assert!(accepted.bytes().await.unwrap().is_empty());
+    let lookup = post("/receipt").send().await.unwrap();
+    assert_eq!(lookup.status(), reqwest::StatusCode::OK);
+    let saved = lookup.json::<Value>().await.unwrap();
+    for (name, field) in [
+        ("x-cma-command-id", "command_id"),
+        ("x-cma-response-id", "response_id"),
+    ] {
+        assert_eq!(saved["receipt"][field], ids[name].to_str().unwrap());
+    }
+    let events = format!(
+        "/api/v2/responses/{}/events",
+        ids["x-cma-response-id"].to_str().unwrap()
+    );
+    let observed = request(&client, &f, peer, &events).send().await.unwrap();
+    assert_eq!(observed.status(), reqwest::StatusCode::OK);
+    assert_eq!(observed.headers()["content-type"], "text/event-stream");
+    assert_eq!(
+        observed.headers()["x-cma-command-id"],
+        ids["x-cma-command-id"]
+    );
+    drop(observed);
+    assert_eq!(
+        f.store
+            .agent_commands
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        1
+    );
+    drop(replicas);
+    f.close().await;
+}

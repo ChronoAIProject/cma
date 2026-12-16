@@ -45,6 +45,7 @@ type ListQueryResult = Result<Query<ListQuery>, axum::extract::rejection::QueryR
 pub(super) async fn list(
     State(state): State<ResponsesV2State>,
     auth: Auth,
+    opening: super::routes::Opening,
     Path(agent_id): Path<String>,
     query: ListQueryResult,
 ) -> Response {
@@ -70,6 +71,7 @@ pub(super) async fn list(
                 .as_ref()
                 .map(|credential| credential.value()),
             &AgentId(agent_id.clone()),
+            opening.as_deref(),
         )
         .await
     {

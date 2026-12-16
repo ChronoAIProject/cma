@@ -88,6 +88,55 @@ async fn admitted_response(f: &Fixture) -> String {
 }
 
 #[tokio::test]
+async fn response_and_queue_reuse_only_the_callers_opening_check_and_keep_release_fences() {
+    use layer2_core::account_deletion::OpeningAccountStanding;
+    use std::sync::atomic::AtomicUsize;
+    #[derive(Default)]
+    struct Counts(AtomicUsize);
+    #[async_trait]
+    impl AccountStanding for Counts {
+        async fn erasing(&self, _: &SubjectId) -> Result<bool, AccountDeletionError> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Ok(false)
+        }
+    }
+    let counts = Arc::new(Counts::default());
+    let standing: Arc<dyn AccountStanding> = counts.clone();
+    let other: Arc<dyn AccountStanding> = Arc::new(AvailableAccounts);
+    let f = fixture_with_standing(standing.clone()).await;
+    let id = admitted_response(&f).await;
+    for (path, saved) in [
+        (format!("/api/v2/responses/{id}"), 3),
+        (
+            format!("/api/v2/agents/agt_fixture/responses/{id}/controls"),
+            1,
+        ),
+        ("/api/v2/agents/agt_fixture/queued-inputs".to_owned(), 1),
+    ] {
+        let mut reads = Vec::new();
+        for (source, subject) in [
+            (&standing, "owner-a"),
+            (&standing, "other"),
+            (&other, "owner-a"),
+        ] {
+            let proof = OpeningAccountStanding::check(source, &SubjectId::new(subject))
+                .await
+                .unwrap()
+                .unwrap();
+            let mut req = request(Method::GET, &path, "owner-a", None, None);
+            req.extensions_mut().insert(proof);
+            counts.0.store(0, Ordering::SeqCst);
+            let response = f.router.clone().oneshot(req).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{path}");
+            reads.push(counts.0.load(Ordering::SeqCst));
+        }
+        assert!(reads[0] > 0, "missing release fence for {path}");
+        assert_eq!(reads[1], reads[0] + saved, "{path}: {reads:?}");
+        assert_eq!(reads[2], reads[1], "{path}: {reads:?}");
+    }
+}
+
+#[tokio::test]
 async fn response_read_concealment_matches_the_complete_public_error() {
     for shared in [false, true] {
         let standing = Arc::new(Standing::default());

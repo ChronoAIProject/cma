@@ -1,4 +1,5 @@
 use super::*;
+use crate::conversation::{may_release_live_event, LiveAudience};
 use crate::stream_telemetry::{CloseReason, Contract, ContractKind};
 use layer2_core::{
     account_deletion::OpeningAccountStanding,
@@ -376,6 +377,15 @@ pub(super) fn response(open: Following) -> Response {
                         // backpressure. Discard once, then catch up before the gap.
                         open.discarded_fragments += 1 + open.pending.len() as u64;
                         open.pending.clear();
+                        continue;
+                    }
+                    let audience = open
+                        .authorization
+                        .as_ref()
+                        .map_or(LiveAudience::VerifiedPersonalRead, LiveAudience::Resource);
+                    let kind = (event.kind == "REASONING_MESSAGE_CONTENT")
+                        .then_some(AgentLiveFragmentKind::Thought);
+                    if !may_release_live_event(audience, kind) {
                         continue;
                     }
                     if matches!(event.kind, "RUN_FINISHED" | "RUN_ERROR") {

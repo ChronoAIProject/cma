@@ -27,7 +27,8 @@ pub(crate) fn retain() -> Option<Arc<OwnedSemaphorePermit>> {
     REQUEST.try_with(Arc::clone).ok()
 }
 
-pub(crate) fn drain() -> Option<watch::Receiver<bool>> {
+/// Capture the current generation's drain signal before handing off a stream.
+pub fn drain() -> Option<watch::Receiver<bool>> {
     DRAIN.try_with(Clone::clone).ok()
 }
 

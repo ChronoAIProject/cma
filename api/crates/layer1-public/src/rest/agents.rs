@@ -244,6 +244,7 @@ pub(crate) async fn list(
                 &page,
             )
             .await?;
+        let _span = tracing::debug_span!(target: "cma.agent_inventory", "serialize").entered();
         return Ok(Json(AccessibleAgentPageView {
             items: stored
                 .items

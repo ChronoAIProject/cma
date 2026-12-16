@@ -224,6 +224,11 @@ impl AgentReadService {
         opening: Option<&crate::account_deletion::OpeningAccountStanding>,
     ) -> Result<ResourceAccessSnapshot, AgentReadError> {
         if authorization.observing.is_some() {
+            // The cohort checks recipient standing, but personal ownership
+            // only proves identity. Check it before the final custody fence.
+            if authorization.is_personal_owner() {
+                self.validate_event_stream_standing(authorization).await?;
+            }
             return self
                 .observation
                 .as_ref()

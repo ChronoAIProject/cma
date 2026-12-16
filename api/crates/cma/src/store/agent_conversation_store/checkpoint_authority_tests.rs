@@ -195,7 +195,15 @@ async fn fence_capacity_replay(
 ) -> Result<(), ApplyError> {
     let mut session = store.client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
-    let result = scoped::fence_checkpoint_replay(store, authority, checkpoint, &mut scope).await;
+    let result = scoped::read_and_fence_checkpoint(
+        store,
+        &authority.expected.id,
+        Some(authority),
+        checkpoint,
+        &mut scope,
+    )
+    .await
+    .map(|_| ());
     scope.release().abort_transaction().await.unwrap();
     result
 }

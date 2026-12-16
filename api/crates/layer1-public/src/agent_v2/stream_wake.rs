@@ -80,12 +80,15 @@ impl Following {
     ) -> Result<(), Error> {
         let current = match observed {
             Some(value) => value,
-            None => {
+            None => crate::durable_recovery::read(
+                self.durable_recovery,
+                self.authorization.read_deadline(),
                 self.state
                     .reads
-                    .current_event_stream_header(&self.authorization)
-                    .await?
-            }
+                    .current_event_stream_header(&self.authorization),
+            )
+            .await
+            .ok_or(Error::Unavailable)??,
         };
         if cursor::incarnation(&current) != self.identity {
             return Err(Error::Incarnation);

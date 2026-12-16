@@ -142,13 +142,14 @@ async fn legacy_refresh(
     }
     let deadline = authorization.read_deadline();
     let grant_deadline = authorization.revalidation_deadline();
-    read_cycle(
-        &mut Context {
-            state,
-            authorization,
-            receipt,
-            failures,
-        },
+    let mut context = Context {
+        state,
+        authorization,
+        receipt,
+        failures,
+    };
+    let cycle = read_cycle(
+        &mut context,
         deadline,
         grant_deadline,
         |context| {
@@ -175,8 +176,8 @@ async fn legacy_refresh(
             );
             retry
         },
-    )
-    .await
+    );
+    layer2_core::dependency_diagnostics::response_integrity::scope(cycle).await
 }
 
 struct PreparedLegacy {
