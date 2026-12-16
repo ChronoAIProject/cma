@@ -107,6 +107,19 @@ describe('Agent admission transport', () => {
   });
 
   it.each([
+    [409, { error: 'Environment unavailable' }],
+    [429, { failure: { code: 'sandbox_limit_reached', limit: 2, live: 2 } }],
+  ] as const)('retains a terminal failure receipt returned as HTTP %i', async (http, details) => {
+    const test = restTransport();
+    const client = createRestWebClient(test.sdk);
+    const receipt = { id: 'original-operation', status: 'failed' };
+    test.reply({ ...receipt, ...details }, http);
+    await expect(client.createAgentLifecycle!({ name: 'New task' }, options)).resolves.toEqual(
+      receipt,
+    );
+  });
+
+  it.each([
     [202, { id: 'operation-1', status: 'ready', agent_id: 'agent-1' }],
     [200, { id: 'operation-1', status: 'ready' }],
     [200, { id: 'operation-1', status: 'queued' }],

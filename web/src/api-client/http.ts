@@ -84,16 +84,22 @@ export async function request(
   });
 }
 
-/** Decode a successful response while the request deadline still covers its body. */
+/** Decode response bodies within the request deadline, including optional failure receipts. */
 export function requestDecoded<T>(
   config: ResolvedConfig,
   path: string,
   options: RequestOptions,
   decode: (response: Response, signal: AbortSignal) => Promise<T>,
+  decodeReceipt?: (status: number, body: unknown) => T | undefined,
 ): Promise<T> {
   return withDeadline(config, options, async (signal, requestId) => {
     const { response, metadata } = await send(config, path, options, signal, requestId);
     if (!response.ok && options.decodeFailure) throw await options.decodeFailure(response, signal);
+    if (!response.ok && decodeReceipt) {
+      const outcome = await errorFromResponse(response, signal, metadata.requestId, decodeReceipt);
+      if (outcome instanceof Error) throw outcome;
+      return outcome;
+    }
     await requireSuccess(response, options.expectedStatus, signal, metadata.requestId);
     return decode(response, signal);
   });
@@ -295,11 +301,12 @@ export async function requireSuccess(
 }
 
 /** Decode one RFC 9457-style failure without inferring types from prose. */
-export async function errorFromResponse(
+export async function errorFromResponse<T = never>(
   response: Response,
   signal?: AbortSignal,
   requestId = responseRequestId(response),
-): Promise<ApiError | ProtocolError> {
+  decodeReceipt?: (status: number, body: unknown) => T | undefined,
+): Promise<ApiError | ProtocolError | T> {
   const text = await readText(response, signal);
   let raw: unknown;
   try {
@@ -313,8 +320,9 @@ export async function errorFromResponse(
     }
     return new ProtocolError(message);
   }
-  const error = errorFromBody(response, raw, requestId);
-  if (error instanceof SandboxFundingError) {
+  const receipt = decodeReceipt?.(response.status, raw);
+  const outcome = receipt === undefined ? errorFromBody(response, raw, requestId) : receipt;
+  if (receipt !== undefined || outcome instanceof SandboxFundingError) {
     try {
       rejectDuplicateJsonKeys(text);
     } catch (cause) {
@@ -322,7 +330,7 @@ export async function errorFromResponse(
       throw cause;
     }
   }
-  return error;
+  return outcome;
 }
 
 function messageOf(cause: unknown): string {
