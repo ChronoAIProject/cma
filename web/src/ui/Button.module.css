@@ -82,6 +82,9 @@
 
 .button--primary:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--dsw-alias-button-primary-hover);
+}
+
+.button--primary:hover:not(:disabled, [aria-disabled='true'], :focus-visible) {
   box-shadow: var(--dsw-shadow-accent-hover);
 }
 

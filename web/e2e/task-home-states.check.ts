@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import {
+  compactModelGap,
   expectRepositoryTooltip,
   expectTaskToolbarFits,
   expectTaskToolbarFocusClearance,
@@ -202,7 +203,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect(start!.y).toBe(cloud!.y);
         expect(start!.width).toBe(44);
         expect(start!.height).toBe(44);
-        expect(start!.y - (model!.y + model!.height)).toBe(8);
+        expect(start!.y - (model!.y + model!.height)).toBe(compactModelGap);
         await expect(composer.getByRole('textbox', { name: 'Your task' })).toHaveAttribute(
           'aria-keyshortcuts',
           /^(Meta|Control)\+Enter$/,
@@ -297,7 +298,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.evaluate(() => sessionStorage.clear());
       await page.goto('/sandboxes/sbx_route');
       await page
-        .locator('.sandbox-page')
+        .getByRole('main')
         .getByRole('button', { name: 'More actions', exact: true })
         .click();
       await page.getByRole('menuitem', { name: 'New agent', exact: true }).click();
@@ -364,14 +365,12 @@ for (const theme of ['light', 'dark'] as const) {
         await page.screenshot({ path: info.outputPath(`${theme}-${width}-${state}.png`) });
         await expect(task).toHaveValue(draft);
         await expect(start).toBeEnabled();
-        return [geometry.composer, geometry.model, geometry.help].map(
-          ({ x, y, width, height }) => ({
-            x,
-            y: y + geometry.scrollTop,
-            width,
-            height,
-          }),
-        );
+        return [geometry.composer, geometry.model].map(({ x, y, width, height }) => ({
+          x,
+          y: y + geometry.scrollTop,
+          width,
+          height,
+        }));
       };
       const before = await fits('without-repository');
       await task.focus();
