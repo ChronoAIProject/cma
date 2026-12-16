@@ -1,15 +1,29 @@
-import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, expect, it, vi } from 'vitest';
+import type { AuthorizedRead } from '../data/authorizedTypes';
+import type { AgentAccessValue } from '../resources/agentAccess';
+import { useDraftAccess } from './useDraftAccess';
 import { requestNavigation } from '../routing/navigationGuard';
 import {
+  agentDraftKey,
   clearAgentDrafts,
   draftCountLimit,
   queuedDraftKey,
+  readAgentDraft,
   readQueuedDrafts,
   saveAgentDraft,
   writeQueuedDraft,
 } from '../state/agentDrafts';
+import { readLegacyDrafts } from '../state/legacyDrafts';
 import { clearSignedOutTab } from '../auth/tabRecovery';
 import { splitAttachmentMessage } from './attachments';
 import { QueuedMessages } from './QueuedMessages';
@@ -58,9 +72,15 @@ it('keeps both edits of the same queued message after remount and dismisses only
   expect(screen.getAllByRole('region', { name: 'Retained message draft' })).toHaveLength(1);
 });
 
-it('keeps the draft copyable and guards navigation when the shared store is full', async () => {
+it('keeps the draft copyable and guards navigation when the queued draft budget is full', async () => {
+  const other = { ...scope, agentId: 'agt_other' };
   for (let index = 0; index < draftCountLimit; index++)
-    saveAgentDraft(scope.owner, `agt_${index}`, draft('Existing draft'));
+    writeQueuedDraft(
+      other,
+      queuedDraftKey(other, item.responseId, item.commandId),
+      undefined,
+      draft('Existing draft'),
+    );
   render(draw());
   await typeEdit('Keep this text');
   const field = screen.getByRole('textbox', { name: 'Queued message' });
@@ -149,4 +169,86 @@ it('copies existing and completed attachments after reload and identifies unfini
     existing,
     { name: file.name, path: file.path, media_type: file.mediaType, size_bytes: file.size },
   ]);
+});
+
+it('reserves the composer budget when six queued edits are kept', () => {
+  for (let index = 0; index < draftCountLimit; index++) {
+    const key = queuedDraftKey(scope, item.responseId, item.commandId);
+    writeQueuedDraft(scope, key, undefined, draft('Keep this edit'));
+  }
+  saveAgentDraft(scope.owner, scope.agentId, draft('Keep the composer too'));
+  expect(readAgentDraft(scope.owner, scope.agentId).content).toBe('Keep the composer too');
+  expect(readQueuedDrafts(scope).drafts).toHaveLength(draftCountLimit);
+});
+
+it('hides both draft types until access-loss cleanup succeeds', async () => {
+  const { owner, agentId } = scope;
+  const storageKey = agentDraftKey(owner, agentId);
+  const key = queuedDraftKey(scope, item.responseId, item.commandId);
+  const other = { ...scope, agentId: 'agt_other' };
+  saveAgentDraft(owner, agentId, draft('Private composer'));
+  writeQueuedDraft(scope, key, undefined, draft('Private edit'));
+  saveAgentDraft(owner, other.agentId, draft('Other composer'));
+  writeQueuedDraft(
+    other,
+    queuedDraftKey(other, item.responseId, item.commandId),
+    undefined,
+    draft('Other edit'),
+  );
+  const remove = Storage.prototype.removeItem;
+  const failure = vi.spyOn(Storage.prototype, 'removeItem').mockImplementation(function (
+    this: Storage,
+    name,
+  ) {
+    if (name === storageKey) throw new Error('Unavailable');
+    remove.call(this, name);
+  });
+  const denied = { status: 'error', message: 'Access lost' } as const;
+  const granted = {
+    status: 'ready',
+    value: { detail: { id: agentId } as AgentAccessValue['detail'] },
+  } as const;
+  try {
+    const access = renderHook(({ read }) => useDraftAccess(owner, agentId, read, false), {
+      initialProps: { read: denied as AuthorizedRead<AgentAccessValue> },
+    });
+    access.rerender({ read: granted });
+    expect(sessionStorage.getItem(storageKey)).not.toBeNull();
+    expect(readAgentDraft(owner, agentId).content).toBe('');
+    expect(readQueuedDrafts(scope).drafts).toEqual([]);
+    expect(readLegacyDrafts(owner, sessionStorage)[storageKey]).toBeUndefined();
+    await act(async () => render(draw(vi.fn(), [])));
+    expect(screen.queryByText('Private edit')).toBeNull();
+    failure.mockRestore();
+    const remaining = await waitFor(() => {
+      expect(sessionStorage.getItem(storageKey)).toBeNull();
+      return readQueuedDrafts(scope).drafts;
+    });
+    expect(remaining).toEqual([]);
+    expect(readAgentDraft(owner, agentId).content).toBe('');
+    expect(readAgentDraft(owner, other.agentId).content).toBe('Other composer');
+    expect(readQueuedDrafts(other).drafts).toHaveLength(1);
+  } finally {
+    failure.mockRestore();
+  }
+});
+
+it('removes the previously saved edit when the user empties it after a refused write', async () => {
+  const view = render(draw());
+  await typeEdit('Saved edit');
+  const field = screen.getByRole('textbox', { name: 'Queued message' });
+  const refuse = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new Error('Storage full');
+  });
+  try {
+    fireEvent.change(field, { target: { value: 'Unsaved replacement' } });
+    await screen.findByText('Draft not saved');
+    fireEvent.change(field, { target: { value: '' } });
+  } finally {
+    refuse.mockRestore();
+  }
+  view.unmount();
+  render(draw());
+  expect(readQueuedDrafts(scope).drafts).toEqual([]);
+  expect(screen.queryByText('Saved edit')).toBeNull();
 });

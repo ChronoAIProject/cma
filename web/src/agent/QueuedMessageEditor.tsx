@@ -28,6 +28,7 @@ import { useComposerAttachments } from './useComposerAttachments';
 import sizing from '../ui/AutosizeTextarea.module.css';
 import styles from './QueuedMessageEditor.module.css';
 import {
+  subscribeDrafts,
   writeQueuedDraft,
   type QueuedDraftScope,
   type QueuedDraftValue,
@@ -59,7 +60,7 @@ export function QueuedMessageEditor({
   readonly restored?: QueuedDraftValue;
   readonly draftScope?: QueuedDraftScope & { readonly canUse: () => boolean };
   readonly draftKey?: string;
-  readonly onSave?: (input: string, clearDraft: () => void) => Promise<void>;
+  readonly onSave?: (input: string, clearDraft: () => void, revision?: string) => Promise<void>;
   readonly onCancel: () => void;
 }) {
   const [original] = useState(() =>
@@ -72,7 +73,9 @@ export function QueuedMessageEditor({
   const [files, setFiles] = useState<readonly DraftAttachment[]>(restored?.attachments ?? []);
   const mutation = useQueuedMessageMutation(async (input: string) => {
     const revision = written.current?.revision;
-    await onSave?.(input, () => clear(revision));
+    const clearDraft = () => clear(revision);
+    if (revision && written.current === snapshot) await onSave?.(input, clearDraft, revision);
+    else await onSave?.(input, clearDraft);
   });
   const saving = mutation.isPending;
   const [error, setError] = useState<string>();
@@ -103,9 +106,10 @@ export function QueuedMessageEditor({
     !locked,
   );
   const changed =
-    text !== (original?.text ?? input) ||
-    existing.length !== (original?.files.length ?? 0) ||
-    files.length > 0;
+    (text !== '' || existing.length + files.length > 0) &&
+    (text !== (original?.text ?? input) ||
+      existing.length !== (original?.files.length ?? 0) ||
+      files.length > 0);
   const snapshot = useMemo(
     () => ({
       revision: crypto.randomUUID(),
@@ -140,6 +144,22 @@ export function QueuedMessageEditor({
       report(true);
     }
   }, [changed, draftKey, draftScope, exiting, snapshot]);
+
+  useLayoutEffect(
+    () =>
+      subscribeDrafts((owner, agent, revision) => {
+        if (
+          draftScope?.owner === owner &&
+          draftScope.agentId === agent &&
+          revision === snapshot.revision &&
+          written.current === snapshot
+        ) {
+          written.current = undefined;
+          onCancel();
+        }
+      }),
+    [draftScope, onCancel, snapshot],
+  );
 
   function clear(revision: string | undefined) {
     if (!draftKey || revision === undefined) return;

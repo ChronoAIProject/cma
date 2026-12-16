@@ -29,9 +29,13 @@ export interface QueuedInputsControl {
   readonly confirmedEdits?: ReadonlyMap<string, ConfirmedQueuedEdit>;
   readonly managedCommandIds: ReadonlySet<string>;
   readonly error?: string;
-  readonly edit: (item: QueuedInputRow, input: string) => Promise<boolean | void>;
+  readonly edit: (
+    item: QueuedInputRow,
+    input: string,
+    draftRevision?: string,
+  ) => Promise<boolean | void>;
   readonly remove: (item: QueuedInputRow) => Promise<void>;
-  readonly recover: (item: QueuedInputRow) => Promise<void>;
+  readonly recover: (item: QueuedInputRow) => Promise<boolean | void>;
   readonly unappliedEdits?: readonly { key: string; text: string }[];
   readonly dismissUnappliedEdit?: (key: string) => void;
   readonly refresh: () => void;
@@ -332,6 +336,7 @@ export function useQueuedInputs(
     item: QueuedInputRow,
     kind: 'edit' | 'remove' | 'recover',
     text?: string,
+    draftRevision?: string,
   ) => {
     if (!session || !tracker || !enabled || actions.current.has(item.responseId) || storageError)
       throw new Error('This queued message cannot be changed right now.');
@@ -359,7 +364,7 @@ export function useQueuedInputs(
         request.signal.throwIfAborted();
         tracker.finishMutation(item, result ? { response: result } : undefined, retryingRemoval);
         publish();
-        return;
+        return result !== undefined;
       }
       const previous = session.journal.queuedInputs
         .read()
@@ -376,7 +381,7 @@ export function useQueuedInputs(
               revision: item.revision,
               original: item.input,
               action: kind,
-              ...(kind === 'edit' ? { text } : {}),
+              ...(kind === 'edit' ? { text, draftRevision } : {}),
             });
       if (!intent) throw new Error('There is no pending request for this message.');
       retryingRemoval =
@@ -386,7 +391,7 @@ export function useQueuedInputs(
       tracker.finishMutation(item, result, retryingRemoval);
       publish();
       confirmed = result !== undefined && kind !== 'recover';
-      return result?.row !== undefined;
+      return intent.action === 'remove' ? result !== undefined : result?.row !== undefined;
     } catch (error) {
       if (!request.signal.aborted) tracker.finishMutation(item, undefined, retryingRemoval);
       if (!request.signal.aborted && !onIdentityChange(error))
@@ -455,13 +460,11 @@ export function useQueuedInputs(
       bump();
     },
     error: enabled ? (storageError ?? current?.error) : undefined,
-    edit: (item, input) => mutate(item, 'edit', input),
+    edit: (item, input, draftRevision) => mutate(item, 'edit', input, draftRevision),
     remove: async (item) => {
       await mutate(item, 'remove');
     },
-    recover: async (item) => {
-      await mutate(item, 'recover');
-    },
+    recover: (item) => mutate(item, 'recover'),
     refresh: refreshStatus,
   };
 }

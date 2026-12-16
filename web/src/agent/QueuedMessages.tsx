@@ -12,6 +12,7 @@ import { IconCloseOutline16 } from '../ui/icons';
 import { QueuedMessageEditor } from './QueuedMessageEditor';
 import { UserMessage } from './UserMessage';
 import { queuedInputFeedback } from './transport/queuedInputs';
+import type { QueuedInputsControl } from './transport/queuedInputsStatus';
 import styles from './QueuedMessageEditor.module.css';
 import './QueuedMessages.css';
 import timeline from './TurnLayout.module.css';
@@ -37,9 +38,9 @@ export interface QueuedMessageItem {
 }
 interface QueueActions {
   readonly disabled?: boolean;
-  readonly onEdit: (item: QueuedMessageItem, input: string) => Promise<boolean | void>;
-  readonly onRemove: (item: QueuedMessageItem) => Promise<void>;
-  readonly onRecover?: (item: QueuedMessageItem) => Promise<void>;
+  readonly onEdit: QueuedInputsControl['edit'];
+  readonly onRemove: QueuedInputsControl['remove'];
+  readonly onRecover?: QueuedInputsControl['recover'];
   readonly uploadAttachment?: UploadAttachment;
   readonly user?: MessageUser;
   readonly draftScope?: DraftScope;
@@ -86,12 +87,15 @@ export function QueuedMessages({
   useEffect(
     () =>
       subscribeDrafts((owner, agent, revision) => {
-        if (revision === undefined)
-          setSaved((current) =>
-            current?.owner === owner && (!agent || agent === current.agentId)
-              ? { ...current, drafts: [], unreadable: false }
-              : current,
-          );
+        setSaved((current) => {
+          if (!current || current.owner !== owner || (agent && agent !== current.agentId))
+            return current;
+          if (revision === undefined) return { ...current, drafts: [], unreadable: false };
+          return {
+            ...current,
+            drafts: current.drafts.filter(({ value }) => value.revision !== revision),
+          };
+        });
       }),
     [],
   );
@@ -239,9 +243,7 @@ function QueueRow({
     keys: editing ? ['editor'] : [],
     fallbackRef: editing ? row : opener,
   });
-  const working = useQueuedMessageMutation(async (action: NonNullable<typeof onRemove>) =>
-    action(item),
-  );
+  const working = useQueuedMessageMutation((action: NonNullable<typeof onRecover>) => action(item));
   const busy = disabled || (!unavailable && item.busy === true) || working.isPending;
   const locked = busy || item.needsRecovery === true || unavailable;
   const close = () => {
@@ -280,8 +282,8 @@ function QueueRow({
     active.current = true;
     setError(undefined);
     try {
-      await working.mutateAsync(action);
-      if (kind === 'recover' && available.current) close();
+      const confirmed = await working.mutateAsync(action);
+      if (kind === 'recover' && confirmed !== false && available.current) close();
     } catch {
       setError(kind === 'remove' ? queuedInputFeedback.remove.uncertain : recovery.uncertain);
     } finally {
@@ -333,10 +335,12 @@ function QueueRow({
                 draftScope={draftScope}
                 draftKey={editKey}
                 onCancel={unavailable ? closeUnavailable : close}
-                onSave={async (input, clearDraft) => {
+                onSave={async (input, clearDraft, revision) => {
                   if (unavailable) throw new Error('This message is no longer queued.');
                   try {
-                    const confirmed = await onEdit(editing, input);
+                    const confirmed = revision
+                      ? await onEdit(editing, input, revision)
+                      : await onEdit(editing, input);
                     if (confirmed === false) throw new Error(queuedInputFeedback.edit.uncertain);
                     if (available.current) {
                       clearDraft();

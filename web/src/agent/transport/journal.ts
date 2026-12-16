@@ -9,6 +9,7 @@ import { LegacySuggestionJournal } from './legacySuggestionJournal';
 import { inputRefusalJournal } from './inputRefusal';
 import { bindDraftCommand, DraftBindingError } from '../draftDelivery';
 import { acceptDraftCommand, clearOwnerDrafts } from '../draftStorage';
+import { clearConfirmedQueuedDraft } from '../../state/agentDrafts';
 import {
   promptIntentJournal,
   settingsIntentJournal,
@@ -138,6 +139,14 @@ export class AgentTransportJournal {
         if (this.current()?.transport !== 'responses_v2')
           throw new Error('This Agent has not selected the Responses transport.');
       },
+      ({ responseId, commandId }, revision) =>
+        clearConfirmedQueuedDraft(
+          { owner: identity.user, agentId: agent },
+          responseId,
+          commandId,
+          revision,
+          storage,
+        ),
     );
     this.queuedCancellation = new QueuedCancellationJournal(
       storage,

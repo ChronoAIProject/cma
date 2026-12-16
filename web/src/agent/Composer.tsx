@@ -26,6 +26,7 @@ import { ComposerSuggestionEditor } from './ComposerSuggestionEditor';
 import type { ComposerProps } from './ComposerProps';
 import { useComposerResize } from './useComposerResize';
 import { AccessConversation } from './AgentAccessRequests';
+import { useUnsavedFormNavigation } from '../ui/forms/useUnsavedFormNavigation';
 
 export function Composer(props: ComposerProps) {
   const accessProgress = useContext(AccessConversation)?.progress;
@@ -59,6 +60,11 @@ export function Composer(props: ComposerProps) {
     onStop,
     stopping = false,
   } = props;
+  const { navigationPrompt } = useUnsavedFormNavigation(draft?.unsaved === true, {
+    title: 'Leave this draft?',
+    description: 'Browser storage could not save this draft. Stay to copy it before leaving.',
+    leaveLabel: 'Leave without draft',
+  });
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
   const [localContent, setLocalContent] = useState('');
   const content = draft?.content ?? localContent;
@@ -291,6 +297,7 @@ export function Composer(props: ComposerProps) {
         </Button>
       ) : null}
       <ComposerDraftNotice draft={draft} />
+      {navigationPrompt}
       {firstTextSend?.pending && <FirstTextSendNotice onCancel={firstTextSend.cancel} />}
       <Presence>
         {commandError ? (

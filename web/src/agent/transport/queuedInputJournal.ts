@@ -99,6 +99,7 @@ export interface QueuedInputIntent {
   readonly original: string;
   readonly action: 'edit' | 'remove';
   readonly text?: string;
+  readonly draftRevision?: string;
 }
 
 export interface ConfirmedQueuedEdit {
@@ -176,9 +177,19 @@ function parse(value: unknown): QueuedInputIntent {
     !text(row.original) ||
     !['edit', 'remove'].includes(String(row.action)) ||
     (row.action === 'edit' ? !text(row.text) : row.text !== undefined) ||
+    (row.draftRevision !== undefined && (row.action !== 'edit' || !id(row.draftRevision))) ||
     Object.keys(row).some(
       (key) =>
-        !['key', 'responseId', 'commandId', 'revision', 'original', 'action', 'text'].includes(key),
+        ![
+          'key',
+          'responseId',
+          'commandId',
+          'revision',
+          'original',
+          'action',
+          'text',
+          'draftRevision',
+        ].includes(key),
     )
   )
     throw new Error('Your queued request could not be recovered.');
@@ -191,6 +202,7 @@ export class QueuedInputJournal {
     private readonly storage: Pick<Storage, 'getItem' | 'setItem'>,
     private readonly key: string,
     private readonly current: () => void,
+    private readonly clearDraft: (edit: ConfirmedQueuedEdit, revision: string) => void,
   ) {}
 
   managedCommands(): ReadonlySet<string> {
@@ -365,6 +377,7 @@ export class QueuedInputJournal {
       const edits = this.confirmedEdits();
       keepLatestConfirmedEdit(edits, edit);
       this.saveConfirmedEdits(edits);
+      if (previous.draftRevision) this.clearDraft(edit, previous.draftRevision);
     }
     this.storage.setItem(
       this.key,

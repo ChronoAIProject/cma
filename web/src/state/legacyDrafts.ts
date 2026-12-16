@@ -1,5 +1,5 @@
 import { storeAttachments } from '../agent/draftAttachments';
-import { agentDraftPrefix, parseAgentDraft } from '../agent/draftStorage';
+import { agentDraftCleanupPending, agentDraftPrefix, parseAgentDraft } from './agentDrafts';
 import { parseLegacyTaskDraft, parseTaskDraftRecord } from '../create/taskDraftStorage';
 import { preparationDraftPrefix } from './preparationDraftIdentity';
 import { parsePreparationDraft } from './preparationDraftStorage';
@@ -94,7 +94,12 @@ export function readLegacyDrafts(owner: string, storage: Storage): Record<string
       invalidEntry = true;
     }
     if (!scope) continue;
-    if (prefix === agentDraftPrefix && scope[3] === 'queued') continue;
+    if (
+      prefix === agentDraftPrefix &&
+      (scope.length !== 3 ||
+        (identifier(scope[2]) && agentDraftCleanupPending(owner, scope[2], storage)))
+    )
+      continue;
     const raw = storage.getItem(key);
     if (raw === null) continue;
     try {

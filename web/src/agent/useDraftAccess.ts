@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { AgentAccessValue } from '../resources/agentAccess';
 import type { AuthorizedRead } from '../data/authorizedTypes';
-import { clearAgentDrafts } from './draftStorage';
+import { agentDraftCleanupPending, clearAgentDrafts } from '../state/agentDrafts';
 
 export function useDraftAccess(
   owner: string,
@@ -13,6 +13,7 @@ export function useDraftAccess(
   useEffect(() => {
     if (cleared.current.owner !== owner) cleared.current = { owner, agents: new Set() };
     if (!agentId) return;
+    const id = agentId;
     const detail = access.status === 'ready' ? access.value.detail : undefined;
     if (detail && detail.id !== agentId) return;
     const unavailable = deleted || detail?.status === 'deleted';
@@ -20,16 +21,20 @@ export function useDraftAccess(
       unavailable ||
       (access.status === 'error' && !access.transient) ||
       detail?.access === 'shared';
-    if (!lost) {
-      if (detail) cleared.current.agents.delete(agentId);
-      return;
-    }
+    if (!lost && detail) cleared.current.agents.delete(agentId);
     if (cleared.current.agents.has(agentId)) return;
-    cleared.current.agents.add(agentId);
-    try {
-      clearAgentDrafts(owner, agentId);
-    } catch {
-      // A storage failure cannot grant access to the draft.
-    }
+    let retry: number | undefined;
+    const clean = () => {
+      try {
+        if (lost || agentDraftCleanupPending(owner, id)) {
+          clearAgentDrafts(owner, id);
+          if (lost) cleared.current.agents.add(id);
+        }
+      } catch {
+        retry = window.setTimeout(clean, 500);
+      }
+    };
+    clean();
+    return () => window.clearTimeout(retry);
   }, [owner, agentId, access, deleted]);
 }

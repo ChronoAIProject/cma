@@ -46,6 +46,8 @@ export const draftWriteError =
   'Your draft was not saved to this browser. Copy your text, then restore session storage or free space in your other Agent drafts and retry saving.';
 type DraftListener = (owner: string, agentId?: string, revision?: string, error?: string) => void;
 const listeners = new Set<DraftListener>();
+const pendingAgentCleanup = new Set<string>();
+const cleanupSuffix = ',"cleanup",true]';
 
 export function subscribeDrafts(listener: DraftListener) {
   listeners.add(listener);
@@ -88,9 +90,20 @@ function queuedPrefix({ owner, agentId }: QueuedDraftScope) {
   return agentDraftKey(owner, agentId).slice(0, -1) + ',"queued",';
 }
 
+function cleanupKey(owner: string, agentId: string) {
+  return agentDraftKey(owner, agentId).slice(0, -1) + cleanupSuffix;
+}
+
+export function agentDraftCleanupPending(owner: string, agentId: string, storage?: DraftStorage) {
+  const key = cleanupKey(owner, agentId);
+  return pendingAgentCleanup.has(key) || (storage ?? tabStorage()).getItem(key) !== null;
+}
+
 export function readQueuedDrafts(scope: QueuedDraftScope) {
   requireDraftIdentity();
   const storage = tabStorage();
+  if (agentDraftCleanupPending(scope.owner, scope.agentId, storage))
+    return { drafts: [], unreadable: false };
   const prefix = queuedPrefix(scope);
   const drafts: { key: string; value: QueuedDraftValue }[] = [];
   let unreadable = false;
@@ -120,15 +133,44 @@ export function writeQueuedDraft(
   if (!key.startsWith(queuedPrefix(scope))) throw new Error(draftWriteError);
   const { owner, agentId } = scope;
   const storage = tabStorage();
+  if (agentDraftCleanupPending(owner, agentId, storage)) throw new Error(draftWriteError);
   const previous = storage.getItem(key);
+  if (previous === null && value === undefined) return;
   if (
     (previous === null ? undefined : parseAgentDraft(previous, owner, agentId).revision) !==
     revision
   )
     throw new Error(draftWriteError);
   if (value) saveDraft(owner, agentId, key, value, storage, value.keptFiles);
-  else if (previous !== null) storage.removeItem(key);
+  else storage.removeItem(key);
 }
+export function clearConfirmedQueuedDraft(
+  scope: QueuedDraftScope,
+  responseId: string,
+  commandId: string,
+  revision: string,
+  storage: DraftStorage,
+) {
+  const { owner, agentId } = scope;
+  if (agentDraftCleanupPending(owner, agentId, storage)) return;
+  const target = queuedPrefix(scope) + JSON.stringify([responseId, commandId]).slice(1, -1) + ',';
+  for (const key of scopedKeys(scope, storage)) {
+    if (!key.startsWith(target)) continue;
+    const raw = storage.getItem(key);
+    if (raw === null) continue;
+    let savedRevision: string;
+    try {
+      savedRevision = parseAgentDraft(raw, owner, agentId).revision;
+    } catch {
+      continue;
+    }
+    if (savedRevision !== revision) continue;
+    storage.removeItem(key);
+    for (const notify of listeners) notify(owner, agentId, revision);
+    return;
+  }
+}
+
 export function parseAgentDraft(raw: string, owner: string, agentId: string): DraftValue {
   if (bytes(raw) > draftStorageLimit) throw new Error(draftReadError);
   const row = JSON.parse(raw) as StoredDraft | null;
@@ -158,6 +200,7 @@ export function readAgentDraft(
   agentId: string,
   storage: DraftStorage = tabStorage(),
 ): DraftValue {
+  if (agentDraftCleanupPending(owner, agentId, storage)) return emptyDraft;
   const raw = storage.getItem(agentDraftKey(owner, agentId));
   return raw === null ? emptyDraft : parseAgentDraft(raw, owner, agentId);
 }
@@ -167,6 +210,7 @@ export function saveAgentDraft(
   value: DraftValue,
   storage: DraftStorage = tabStorage(),
 ) {
+  if (agentDraftCleanupPending(owner, agentId, storage)) throw new Error(draftWriteError);
   const key = agentDraftKey(owner, agentId);
   if (value.content === '' && value.attachments.length === 0) {
     storage.removeItem(key);
@@ -196,7 +240,12 @@ function saveDraft(
   };
   const raw = JSON.stringify(record);
   parseAgentDraft(raw, owner, agentId);
-  const other = keys(storage).filter((entry) => entry !== key);
+  // The Composer and kept edits each have a budget in the same tab store.
+  const queued = keptFiles !== undefined;
+  const other = keys(storage).filter(
+    (entry) =>
+      entry !== key && !entry.endsWith(cleanupSuffix) && entry.includes(',"queued",') === queued,
+  );
   const total = other.reduce(
     (size, entry) => size + bytes(entry) + bytes(storage.getItem(entry) ?? ''),
     bytes(key) + bytes(raw),
@@ -210,6 +259,7 @@ export function removeAgentDraft(
   agentId: string,
   storage: DraftStorage = tabStorage(),
 ) {
+  if (agentDraftCleanupPending(owner, agentId, storage)) throw new Error(draftWriteError);
   storage.removeItem(agentDraftKey(owner, agentId));
 }
 
@@ -254,9 +304,25 @@ export function clearOwnerDrafts(owner: string, storage: DraftStorage = tabStora
 }
 
 export function clearAgentDrafts(owner: string, agentId: string) {
-  for (const notify of listeners) notify(owner, agentId);
+  const marker = cleanupKey(owner, agentId);
+  const firstAttempt = !pendingAgentCleanup.has(marker);
+  pendingAgentCleanup.add(marker);
+  if (firstAttempt) {
+    for (const notify of listeners) notify(owner, agentId);
+  }
+
   const storage = tabStorage();
-  for (const key of scopedKeys({ owner, agentId }, storage)) storage.removeItem(key);
+  try {
+    for (const key of scopedKeys({ owner, agentId }, storage)) {
+      if (key !== marker) storage.removeItem(key);
+    }
+    if (storage.getItem(marker) !== null) storage.removeItem(marker);
+  } catch (error) {
+    // Keep a tombstone across reloads even if deletion is temporarily unavailable.
+    storage.setItem(marker, '1');
+    throw error;
+  }
+  pendingAgentCleanup.delete(marker);
 }
 export function acceptDraftCommand(
   owner: string,
@@ -321,6 +387,7 @@ export function retainAgentDraftOwner(owner?: string) {
         storage.removeItem(key);
     }
     if (owner) storage.setItem(marker, owner);
+    if (cleanupRequired) pendingAgentCleanup.clear();
     isolated = true;
     cleanupRequired = false;
   } catch {
