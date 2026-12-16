@@ -196,7 +196,7 @@
 }
 .workspaceRows > *,
 .workspaceEntry > :first-child {
-  min-block-size: var(--workspace-row-height);
+  min-block-size: var(--workspace-row-height, 64px);
 }
 .workspaceRows > :not(.workspaceEntry),
 .workspaceEntry > :first-child {

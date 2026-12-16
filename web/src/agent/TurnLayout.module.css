@@ -63,7 +63,7 @@
 @media (height > 440px) {
   .composerDraft {
     --composer-draft-height: 72px;
-    height: clamp(72px, var(--composer-draft-height), min(240px, 32vh));
+    height: clamp(72px, var(--composer-draft-height, 72px), min(240px, 32vh));
   }
 
   .viewport:has(> .activity) + .inputStack .composerBox {

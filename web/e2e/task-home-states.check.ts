@@ -1,6 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 import {
+  compactModelGap,
   expectRepositoryTooltip,
   expectTaskToolbarFits,
   expectTaskToolbarFocusClearance,
@@ -36,6 +37,47 @@ async function admitTasks(page: Page, desktop: boolean) {
     }),
   );
 }
+
+test('LOCAL the New Task composer keeps its 16px top inset at 390px', async ({ page, baseURL }) => {
+  await setAppearance(page, 390, 844, 'light');
+  await new LocalStartup().route(page, baseURL!);
+  await admitTasks(page, false);
+  await page.goto('/');
+
+  const composer = page
+    .locator('.task-home__composer')
+    .filter({ has: page.getByLabel('Your task') });
+  await expect(composer).toHaveCSS('padding-top', '16px');
+});
+
+test('LOCAL repository tooltip stays closed while the task menu has focus', async ({
+  page,
+  baseURL,
+}) => {
+  await setAppearance(page, 1440, 900, 'light');
+  await new LocalStartup().route(page, baseURL!);
+  await admitTasks(page, false);
+  await page.goto('/');
+
+  await page.getByRole('button', { name: 'Add git repo' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add git repo' });
+  await dialog.getByLabel('GitHub repository').fill('owner/example');
+  await dialog.getByLabel('Repository ref').fill('feature/example');
+  await dialog.getByLabel('Repository ref').press('Enter');
+  await expect(dialog).toBeHidden();
+  const repository = page.getByRole('button', { name: 'owner/example', exact: true });
+  const tooltip = page.getByRole('tooltip').filter({ hasText: 'feature/example' });
+  await repository.hover();
+  await expect(tooltip).toBeVisible();
+
+  await page.getByRole('button', { name: /^Cloud computer/ }).press('Enter');
+  await expect(page.getByRole('menuitemradio', { name: 'Cloud computer' })).toBeFocused();
+  await expect(tooltip).toBeHidden();
+
+  await page.mouse.move(0, 0);
+  await repository.hover();
+  await expect(tooltip).toBeHidden();
+});
 
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [1440, 390]) {
@@ -161,7 +203,7 @@ for (const theme of ['light', 'dark'] as const) {
         expect(start!.y).toBe(cloud!.y);
         expect(start!.width).toBe(44);
         expect(start!.height).toBe(44);
-        expect(start!.y - (model!.y + model!.height)).toBe(8);
+        expect(start!.y - (model!.y + model!.height)).toBe(compactModelGap);
         await expect(composer.getByRole('textbox', { name: 'Your task' })).toHaveAttribute(
           'aria-keyshortcuts',
           /^(Meta|Control)\+Enter$/,
@@ -256,7 +298,7 @@ for (const theme of ['light', 'dark'] as const) {
       await page.evaluate(() => sessionStorage.clear());
       await page.goto('/sandboxes/sbx_route');
       await page
-        .locator('.sandbox-page')
+        .getByRole('main')
         .getByRole('button', { name: 'More actions', exact: true })
         .click();
       await page.getByRole('menuitem', { name: 'New agent', exact: true }).click();
@@ -323,14 +365,12 @@ for (const theme of ['light', 'dark'] as const) {
         await page.screenshot({ path: info.outputPath(`${theme}-${width}-${state}.png`) });
         await expect(task).toHaveValue(draft);
         await expect(start).toBeEnabled();
-        return [geometry.composer, geometry.model, geometry.help].map(
-          ({ x, y, width, height }) => ({
-            x,
-            y: y + geometry.scrollTop,
-            width,
-            height,
-          }),
-        );
+        return [geometry.composer, geometry.model].map(({ x, y, width, height }) => ({
+          x,
+          y: y + geometry.scrollTop,
+          width,
+          height,
+        }));
       };
       const before = await fits('without-repository');
       await task.focus();
