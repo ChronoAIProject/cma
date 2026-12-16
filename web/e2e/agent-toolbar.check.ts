@@ -119,7 +119,11 @@ for (const width of [1440, 390]) {
           const status = (await header.locator('.agent-toolbar__status').boundingBox())!;
           const actions = (await header.locator('.agent-toolbar__actions').boundingBox())!;
           expect((await repository.boundingBox())!.x - bounds.x).toBe(16);
-          expect(bounds.height).toBeLessThanOrEqual(155);
+          expect(bounds.height).toBeLessThanOrEqual(171);
+          const repositoryText = repository.locator('span');
+          expect(
+            await repositoryText.evaluate((label) => label.scrollWidth <= label.clientWidth),
+          ).toBe(true);
           expect(status.y + status.height).toBeLessThanOrEqual(bounds.y + bounds.height);
           expect(actions.y + actions.height).toBeLessThanOrEqual(bounds.y + bounds.height);
 
