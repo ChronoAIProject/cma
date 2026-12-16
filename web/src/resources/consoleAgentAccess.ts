@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
+import { useFileSaveOwner } from '../data/agentFiles/save';
 import type { CmaWebClient } from '../api/client';
 import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
@@ -109,6 +110,14 @@ export function useConsoleAgentAccess(
     session.subject === viewerId &&
     session.epoch === authEpoch &&
     (shared !== undefined || (agentAccess.state.status === 'error' && agentAccess.state.transient));
+  const withdrawSave = useFileSaveOwner()?.withdraw;
+  const personalSaveAccessWithdrawn =
+    !identityUncertain &&
+    ((agentAccess.state.status === 'error' && !agentAccess.state.transient) || shared !== undefined);
+  useLayoutEffect(() => {
+    if (personalSaveAccessWithdrawn && agentId && client.files)
+      withdrawSave?.({ client: client.files, agentId, viewerId, shared: false }, 'withdrawn');
+  }, [agentId, client.files, personalSaveAccessWithdrawn, viewerId, withdrawSave]);
   const fileDownload = {
     notice: showDownloadNotice ? notice : undefined,
     sidePanel: { beginFileDownload: beginDownload, onAccessChanged: onFileAccessChanged },

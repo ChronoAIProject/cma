@@ -108,7 +108,8 @@ it.each(['renewed', 'withdrawn'] as const)(
     expect(reloadBlocked()).toBe(false);
     expect(list).toHaveBeenCalledTimes(listsBeforeRenewal);
     await act(async () => proof.resolve(personalDraftAccess));
-    expect(await screen.findByText('File saved.')).toBeVisible();
+    const notifications = await screen.findByRole('list', { name: 'Current notifications' });
+    expect(within(notifications).getByText('File saved.')).toBeVisible();
     expect(screen.getByRole('textbox', { name: `Contents of ${filename}` })).toHaveValue(
       'saved edit',
     );
