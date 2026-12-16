@@ -34,8 +34,8 @@ export function useAgentFileReads(
       const authority =
         session && intent ? AbortSignal.any([intent, session]) : (session ?? intent);
       authority?.throwIfAborted();
-      // Each preview can supersede an earlier request for the same path.
-      const requestId = kind === 'preview' ? ++serial.current : resourceScopeId(intent);
+      // A listing or preview may supersede a pending read of the same path.
+      const requestId = kind === 'download' ? resourceScopeId(intent) : ++serial.current;
       const queryKey = [...scope, kind, path, requestId];
       const forget = () => client.removeQueries({ queryKey, exact: true });
       authority?.addEventListener('abort', forget, { once: true });

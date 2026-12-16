@@ -34,6 +34,7 @@ import { FileRail } from './FileRail';
 import { canPreviewFile, FilePreview, imageType, textContent } from './FilePreview';
 import { useFileCreation } from './useFileCreation';
 import { useFileDeletePermission } from './useFileDeletePermission';
+import { useFileDirectoryListings } from './useFileDirectoryListings';
 import { useFileDownload } from './useFileDownload';
 import { useInitialFileListing } from './useInitialFileListing';
 import { useFileRename } from './useFileRename';
@@ -162,24 +163,12 @@ export function FileWorkspace({
     largeImage ??
     (imageMime && content ? `data:${imageMime};base64,${content.content_base64}` : undefined);
   const closeImage = () => setImageView('returned');
-  const load = useCallback(
-    async (path: string, signal?: AbortSignal, reason?: 'rename') => {
-      if (signal?.aborted) return false;
-      try {
-        const entries = await reads.list(path, signal);
-        if (!signal?.aborted) {
-          setDirectories((value) => new Map(value).set(path, entries));
-          markListingSuccess(path);
-        }
-        return !signal?.aborted;
-      } catch (cause) {
-        if (!signal?.aborted && !(cause instanceof DOMException && cause.name === 'AbortError'))
-          markListingFailure(path, cause, reason === 'rename');
-        return false;
-      }
-    },
-    [reads, markListingFailure, markListingSuccess],
-  );
+  const { load, removeDirectory } = useFileDirectoryListings({
+    reads,
+    setDirectories,
+    markListingSuccess,
+    markListingFailure,
+  });
   useInitialFileListing(
     active,
     preserveListing,
@@ -299,10 +288,7 @@ export function FileWorkspace({
       const parent = path.split('/').slice(0, -1).join('/');
       if (folder) {
         setDirectory(parent);
-        setDirectories(
-          (current) =>
-            new Map([...current].filter(([k]) => k !== path && !k.startsWith(`${path}/`))),
-        );
+        removeDirectory(path);
       }
       setNotice('Deleted.');
       await load(parent, signal);

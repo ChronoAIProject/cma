@@ -149,7 +149,7 @@ it('guards reload and navigation while a closed Files save is pending or fails',
   );
 });
 
-it('releases the leave warning on a confirmed write while the directory is refreshing', async () => {
+it('ends the save warning on receipt and discards a listing superseded by a delete', async () => {
   const { files } = fixture();
   const receipt = deferred<Awaited<ReturnType<AgentFilesClient['write']>>>();
   const listing = deferred<Awaited<ReturnType<AgentFilesClient['list']>>>();
@@ -162,7 +162,7 @@ it('releases the leave warning on a confirmed write while the directory is refre
   const reloadBlocked = () => !fireEvent(window, new Event('beforeunload', { cancelable: true }));
   expect(reloadBlocked()).toBe(true);
   const listCount = vi.mocked(files.list).mock.calls.length;
-  vi.mocked(files.list).mockReturnValue(listing.promise);
+  vi.mocked(files.list).mockReturnValueOnce(listing.promise).mockResolvedValueOnce([]);
   await act(async () =>
     receipt.resolve({ path: 'draft.txt', size_bytes: 10, sha256: 'b'.repeat(64) }),
   );
@@ -173,7 +173,20 @@ it('releases the leave warning on a confirmed write while the directory is refre
   act(() => requestNavigation({ url: '/agents/agent-two', state: null }, proceed));
   expect(proceed).toHaveBeenCalledOnce();
   expect(screen.queryByRole('dialog')).toBeNull();
-  await act(async () => listing.resolve([]));
+  await userEvent.click(screen.getByRole('button', { name: 'Delete file' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Confirm' }));
+  await screen.findByText('Deleted.');
+  await vi.waitFor(() => {
+    expect(files.remove).toHaveBeenCalledOnce();
+    expect(files.list).toHaveBeenCalledTimes(listCount + 2);
+    expect(screen.queryByRole('button', { name: 'draft.txt' })).toBeNull();
+  });
+  await act(async () =>
+    listing.resolve([
+      { path: 'draft.txt', name: 'draft.txt', kind: 'file', size_bytes: 10, hidden: false },
+    ]),
+  );
+  expect(screen.queryByRole('button', { name: 'draft.txt' })).toBeNull();
 });
 
 it('cancels a hidden save when the Agent changes', async () => {
