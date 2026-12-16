@@ -242,7 +242,8 @@ for (const theme of ['light', 'dark']) {
       await page.getByRole('button', { name: 'Start task' }).click();
       await expect(page.getByRole('button', { name: 'Recover original task' })).toBeEnabled();
       await showFeedback();
-      await expect(page.getByRole('alert')).toHaveText(
+      const preparation = page.getByRole('region', { name: 'Task preparation' });
+      await expect(preparation.getByRole('alert')).toHaveText(
         "We couldn't confirm your task was received. Use Recover original task to resend the same request.",
       );
       await capture('uncertain');
@@ -262,7 +263,9 @@ for (const theme of ['light', 'dark']) {
       await page
         .getByLabel('Your task')
         .evaluate((node: HTMLTextAreaElement) => node.form!.requestSubmit());
-      await expect(page.getByRole('alert')).toHaveText('Describe a task before starting.');
+      await expect(page.locator('.task-home').getByRole('alert')).toHaveText(
+        'Describe a task before starting.',
+      );
       await showFeedback();
       await capture('validation');
       await page.evaluate(() => sessionStorage.clear());
@@ -360,7 +363,8 @@ for (const theme of ['light', 'dark'] as const) {
       await expect(task).toBeFocused();
       await page.keyboard.press('Tab');
       await cloud.press('Enter');
-      await expect(page.getByRole('menu', { name: 'Run this task on' })).toBeVisible();
+      const menu = page.getByRole('menu', { name: 'Run this task on' });
+      await expect(menu.getByRole('menuitemradio', { name: 'Cloud computer' })).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(cloud).toBeFocused();
       await page.keyboard.press('Tab');

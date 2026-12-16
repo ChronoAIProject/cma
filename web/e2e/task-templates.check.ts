@@ -104,6 +104,7 @@ for (const { theme, narrow, templates } of [
       await page.addInitScript((theme) => localStorage.setItem('cma:appearance', theme), theme);
       await page.goto('/');
       await settle(page);
+      await expect(page.getByRole('group', { name: 'Task templates' })).toBeVisible();
       await selectHomeTemplate(page, item.name);
       const first = page.getByLabel(item.fields[0][0], { exact: true });
       await expect(first).toBeFocused();
