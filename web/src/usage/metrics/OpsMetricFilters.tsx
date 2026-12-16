@@ -32,6 +32,8 @@ export function OpsMetricFilters({
     fromInput,
     toInput,
     changed,
+    invalidSubmit,
+    rejectSubmit,
     update: updateDraft,
     clearError,
   } = useMetricFilterDraft(selection, true);
@@ -98,6 +100,7 @@ export function OpsMetricFilters({
   const extraCount = [draft.status, draft.runtime, draft.sandbox].filter(Boolean).length;
   return (
     <Form
+      invalidSubmit={invalidSubmit}
       className={`usage-metric-filters ${styles.filters}`}
       data-range={draft.range}
       data-admin="true"
@@ -105,7 +108,7 @@ export function OpsMetricFilters({
       aria-label="Usage filters"
       onSubmit={(event) => {
         event.preventDefault();
-        if (error) (draft.from ? toInput : fromInput).current?.focus();
+        if (error || !complete) rejectSubmit();
       }}
     >
       <FilterOptionPicker

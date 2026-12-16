@@ -258,34 +258,26 @@ function MetricsDashboardContent({
       focusIntentRef.current = null;
       return;
     }
-    if (settledCount === intent.baselineSettled) {
-      if (intent.kind === 'retry' && !usageBusy && focusLostToDocument()) {
-        focusTarget(refreshButtonRef.current, { preventScroll: true });
-      }
-      return;
-    }
-    focusIntentRef.current = null;
-    if (currentFailure) {
-      if (currentFailure.signInRequired) {
-        if (focusLostToDocument()) focusTarget(signInLinkRef.current, { preventScroll: true });
-        return;
-      }
+    const lost = focusLostToDocument();
+    const settled = settledCount !== intent.baselineSettled;
+    if (settled) focusIntentRef.current = null;
+    else if (intent.kind !== 'retry' || usageBusy) return;
+    let target: HTMLElement | null = lost ? refreshButtonRef.current : null;
+    if (settled && currentFailure?.signInRequired) {
+      target = lost ? signInLinkRef.current : null;
+    } else if (settled && currentFailure) {
       const retryButton = retryButtonRef.current;
       const refreshButton = refreshButtonRef.current;
       if (
         intent.kind === 'retry' &&
         retryButton &&
         !retryButton.disabled &&
-        (focusLostToDocument() || document.activeElement === refreshButton)
-      ) {
-        focusTarget(retryButton, { preventScroll: true });
-        return;
-      }
-      if (!refreshButton || refreshButton.disabled) return;
+        (lost || document.activeElement === refreshButton)
+      )
+        target = retryButton;
+      else if (refreshButton?.disabled) return;
     }
-    if (focusLostToDocument()) {
-      focusTarget(refreshButtonRef.current, { preventScroll: true });
-    }
+    if (target) focusTarget(target, { preventScroll: true });
   }, [currentFailure, detailScope, settledCount, usageBusy]);
   if (state.error?.signInRequired)
     return (

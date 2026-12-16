@@ -1,6 +1,7 @@
-import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useQueryClient } from '@tanstack/react-query';
 import type { Administration, OwnerSandboxQuota } from '@cma/client';
-import { useLayoutEffect, useRef } from 'react';
+import { useLayoutEffect, useMemo, useRef } from 'react';
+import { useConcurrentCommands } from './command';
 import { useDomainQuery } from './readScope';
 
 type OwnerClient = {
@@ -45,42 +46,20 @@ export function useOwnerQuota(client: OwnerClient, owner: string) {
     readOptions,
   );
   const { authority, queryKey } = query;
-  const active = useRef<AbortController | null>(null);
+  const start = useConcurrentCommands(cache);
+  const active = useRef<{ cancel: () => void } | null>(null);
+  const scope = useMemo(() => ({ authority, client, owner }), [authority, client, owner]);
+  const current = useRef<typeof scope | null>(null);
   useLayoutEffect(() => {
-    const controller = new AbortController();
-    active.current = controller;
+    current.current = scope;
     return () => {
-      controller.abort();
+      current.current = null;
+      active.current?.cancel();
       active.current = null;
     };
-  }, [authority, client, owner]);
+  }, [scope]);
   const filter = { mutationKey: queryKey, exact: true };
   const saving = useIsMutating(filter) > 0;
-  const { mutateAsync } = useMutation({
-    mutationKey: queryKey,
-    mutationFn: async (input: { revision: number; limit: number | null }) => {
-      const controller = active.current;
-      if (!controller || !authority.canRead()) throw new DOMException('Inactive', 'AbortError');
-      const signal = authority.sessionSignal
-        ? AbortSignal.any([controller.signal, authority.sessionSignal])
-        : controller.signal;
-      const result = await client.admin.changeOwnerSandboxQuota(
-        { owner_id: owner, expected_revision: input.revision, limit: input.limit },
-        { signal },
-      );
-      signal.throwIfAborted();
-      if (!authority.canRead()) throw new DOMException('Inactive', 'AbortError');
-      await cache.cancelQueries({ queryKey, exact: true });
-      signal.throwIfAborted();
-      cache.setQueryData<OwnerSandboxQuota>(queryKey, (old) =>
-        old && old.revision > result.revision ? old : result,
-      );
-      return result;
-    },
-    retry: false,
-    networkMode: 'always',
-    gcTime: 0,
-  });
   return {
     data: query.isSuccess ? query.data : undefined,
     loading: query.isFetching,
@@ -92,8 +71,35 @@ export function useOwnerQuota(client: OwnerClient, owner: string) {
       return result.isSuccess && authority.canRead() ? result.data : undefined;
     },
     async change(revision: number, limit: number | null) {
-      if (!authority.canRead() || cache.isMutating(filter) || query.isFetching) return;
-      return mutateAsync({ revision, limit });
+      if (
+        current.current !== scope ||
+        !authority.canRead() ||
+        cache.isMutating(filter) ||
+        query.isFetching
+      )
+        return;
+      const request = start(async (signal) => {
+        if (!authority.canRead()) throw new DOMException('Inactive', 'AbortError');
+        const result = await client.admin.changeOwnerSandboxQuota(
+          { owner_id: owner, expected_revision: revision, limit },
+          { signal },
+        );
+        signal.throwIfAborted();
+        if (!authority.canRead()) throw new DOMException('Inactive', 'AbortError');
+        await cache.cancelQueries({ queryKey, exact: true });
+        signal.throwIfAborted();
+        if (!authority.canRead()) throw new DOMException('Inactive', 'AbortError');
+        cache.setQueryData<OwnerSandboxQuota>(queryKey, (old) =>
+          old && old.revision > result.revision ? old : result,
+        );
+        return result;
+      }, queryKey);
+      active.current = request;
+      try {
+        return await request.result;
+      } finally {
+        if (active.current === request) active.current = null;
+      }
     },
   };
 }
