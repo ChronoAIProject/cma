@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { act, renderHook } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import {
   useTaskDraft,
@@ -22,6 +22,36 @@ const documentSubject = (template?: TaskTemplate) =>
 afterEach(() => {
   vi.restoreAllMocks();
   sessionStorage.clear();
+});
+
+it('persists the same revision in both copies of a saved draft from before revisions', async () => {
+  const key = taskDraftStorageKey('owner');
+  const old = JSON.stringify({
+    version: 3,
+    text: 'Saved task',
+    legacyObserved: null,
+    recoverable: [],
+  });
+  const openCopy = () => {
+    sessionStorage.setItem(key, old);
+    return renderHook(() => useTaskDraft('owner'));
+  };
+  const first = openCopy();
+  await waitFor(() => expect(first.result.current.revision).toEqual(expect.any(String)));
+  const revision = first.result.current.revision;
+  expect(JSON.parse(sessionStorage.getItem(key) ?? '{}')).toMatchObject({
+    revision,
+    text: 'Saved task',
+  });
+  first.unmount();
+
+  const second = openCopy();
+  await waitFor(() => expect(second.result.current.revision).toBe(revision));
+  act(() => expect(second.result.current.persist()).toBe(revision));
+  expect(JSON.parse(sessionStorage.getItem(key) ?? '{}')).toMatchObject({
+    revision,
+    text: 'Saved task',
+  });
 });
 
 it('pins the actual draft implementation from develop 4dea9b327', () => {

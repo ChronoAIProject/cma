@@ -1,5 +1,4 @@
 import type { KeyboardEvent } from 'react';
-import type { TaskTemplateAvailability } from './TaskTemplateFields';
 import { validRepository, validRepositoryRef } from './repository';
 import { spreadsheetLinkIssue } from './spreadsheetLinkValidation';
 import {
@@ -11,14 +10,7 @@ import {
 
 export function taskTemplateForSubmission(
   template: TaskTemplate | undefined,
-  availability: TaskTemplateAvailability,
 ): TaskTemplate | undefined {
-  if (
-    (template?.id === 'research' || template?.id === 'code') &&
-    template.version === 1 &&
-    (availability === 'checking' || availability === 'supported')
-  )
-    return { ...template, version: 2 };
   return template && editableTaskTemplate(template);
 }
 

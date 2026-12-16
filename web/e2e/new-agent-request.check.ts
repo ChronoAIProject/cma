@@ -64,29 +64,34 @@ test('LOCAL duplicated task draft starts once and retains its key after a capaci
           },
         });
       }
-      let receipt = admitted.get(key);
-      if (!receipt) {
-        const id = `draft-operation-${admitted.size + 1}`;
-        const agentId = `agt_draft_${admitted.size + 1}`;
-        receipt = { id, agentId };
-        admitted.set(key, receipt);
-        boundary.otherAgents = [
-          ...boundary.otherAgents,
-          {
-            ...boundary.agent,
-            id: agentId,
-            status: 'starting',
-            sandbox: { ...boundary.agent.sandbox, status: 'active' },
-            worktree: { ...boundary.agent.worktree, id: `wkt_draft_${admitted.size}` },
-            bootstrap: {
-              operation_id: id,
-              sandbox_id: boundary.sandbox.id,
-              workspace_id: boundary.workspace.id,
-            },
-          },
-        ];
+      const original = admitted.get(key);
+      if (original) {
+        return completed
+          ? route.fulfill({
+              status: 200,
+              json: { id: original.id, status: 'ready', agent_id: original.agentId },
+            })
+          : route.fulfill({ status: 202, json: { id: original.id, status: 'running' } });
       }
-      return route.fulfill({ status: 202, json: { id: receipt.id, status: 'queued' } });
+      const id = `draft-operation-${admitted.size + 1}`;
+      const agentId = `agt_draft_${admitted.size + 1}`;
+      admitted.set(key, { id, agentId });
+      boundary.otherAgents = [
+        ...boundary.otherAgents,
+        {
+          ...boundary.agent,
+          id: agentId,
+          status: 'starting',
+          sandbox: { ...boundary.agent.sandbox, status: 'active' },
+          worktree: { ...boundary.agent.worktree, id: `wkt_draft_${admitted.size}` },
+          bootstrap: {
+            operation_id: id,
+            sandbox_id: boundary.sandbox.id,
+            workspace_id: boundary.workspace.id,
+          },
+        },
+      ];
+      return route.fulfill({ status: 202, json: { id, status: 'queued' } });
     });
     await tab.route('**/api/agent-manager/v1/agent-lifecycle/draft-operation-*', (route) => {
       const id = new URL(route.request().url()).pathname.split('/').at(-1);
@@ -122,6 +127,7 @@ test('LOCAL duplicated task draft starts once and retains its key after a capaci
   await page.goto('/agent-manager');
   await task(page).fill(text);
   const copy = await duplicate();
+  const lateCopy = await duplicate();
   await expect(task(copy)).toHaveValue(text);
   await Promise.all([start(page).click(), start(copy).click()]);
   await expect(page.getByText(/The Sandbox environment limit is now reached/)).toBeVisible();
@@ -164,6 +170,10 @@ test('LOCAL duplicated task draft starts once and retains its key after a capaci
       queued_at: '2026-11-22T05:58:00Z',
     },
   }));
+  await start(lateCopy).click();
+  await expect(lateCopy).toHaveURL(/\/agents\/agt_draft_1$/);
+  expect(attempts[4]).toEqual(attempts[0]);
+  expect(admitted.size).toBe(2);
   await page.reload();
   await expect
     .poll(() =>
@@ -180,9 +190,9 @@ test('LOCAL duplicated task draft starts once and retains its key after a capaci
   await task(page).fill(text);
   await start(page).click();
   await expect(page).toHaveURL(/\/agents\/agt_draft_3$/);
-  expect(attempts[4]!.key).not.toBe(attempts[0]!.key);
-  expect(attempts[4]!.body).toEqual(attempts[0]!.body);
-  expect(attempts).toHaveLength(5);
+  expect(attempts[5]!.key).not.toBe(attempts[0]!.key);
+  expect(attempts[5]!.body).toEqual(attempts[0]!.body);
+  expect(attempts).toHaveLength(6);
   expect(admitted.size).toBe(3);
   noEffects(boundary);
 });
