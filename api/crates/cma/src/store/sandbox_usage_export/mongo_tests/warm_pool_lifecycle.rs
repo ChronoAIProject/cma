@@ -3,11 +3,14 @@ use crate::sandbox::native_retire::{
     RetireRequest, RetireTarget, RetirementOutcome, RetirementPublication,
 };
 use crate::sandbox::worker::fenced_timeout::{constructed, Confirmed};
+use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::native_prepared::tests::billing_fixture::BillingAdoption;
 use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, DebtPayload, WriteDisposition};
-use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+use crate::store::sandbox_controls::atomic_pause_revive::{
+    RetainedPause, RetainedPauseCause, SameImageRevive,
+};
 use layer2_core::sandbox::store::{SandboxTransaction, SandboxTransactionStore};
-use layer2_core::sandbox::SandboxCheckpointRef;
+use layer2_core::sandbox::{SandboxCheckpointRef, SandboxReviveCause};
 use layer2_core::sandbox_usage::{timestamp, UsageEventKind};
 use std::time::Duration;
 
@@ -137,40 +140,7 @@ async fn verify_lifecycle(disk_seconds: u64, milli_credits: u64, case: &str) {
         .any(|event| event.kind == UsageEventKind::Checkpoint
             && event.quantity == quantities(60, 60)));
 
-    transition(
-        &fixture,
-        &mut parent,
-        SandboxStatus::Pausing,
-        MINUTE,
-        |_| {},
-    )
-    .await;
-    transition(
-        &fixture,
-        &mut parent,
-        SandboxStatus::Paused,
-        MINUTE,
-        |next| {
-            next.runtime = None;
-            next.credential.current = None;
-            next.credential.delivered = false;
-            next.lifecycle.home_recovery = None;
-            next.lifecycle.checkpoints.latest = Some(
-                SandboxCheckpointRef::seal(
-                    &layer3_adapter::CheckpointReceipt {
-                        epoch: 1,
-                        object_reference: "fixture/usage-checkpoint".into(),
-                        sha256: "b".repeat(64),
-                        writers: layer3_adapter::WriterState::Held,
-                    },
-                    &[],
-                    MINUTE,
-                )
-                .unwrap(),
-            );
-        },
-    )
-    .await;
+    parent = constructed(|| pause(&fixture, &parent)).await;
     checkpoint(&fixture, &parent, TWO_MINUTES).await;
     let paused = assert_chain(&fixture, &parent).await;
     let paused_minute = paused
@@ -184,28 +154,7 @@ async fn verify_lifecycle(disk_seconds: u64, milli_credits: u64, case: &str) {
     assert_eq!(paused_minute.allocation.cpu_millis, 0);
     assert_eq!(paused_minute.allocation.memory_mib, 0);
 
-    transition(
-        &fixture,
-        &mut parent,
-        SandboxStatus::Reviving,
-        TWO_MINUTES,
-        |_| {},
-    )
-    .await;
-    transition(
-        &fixture,
-        &mut parent,
-        SandboxStatus::Active,
-        TWO_MINUTES,
-        |next| {
-            next.lifecycle.home_recovery = None;
-            next.runtime = Some(RuntimeBinding {
-                bound_at: TWO_MINUTES.into(),
-                ..runtime
-            });
-        },
-    )
-    .await;
+    parent = constructed(|| revive(&fixture, &parent, runtime)).await;
     let before_retire = assert_chain(&fixture, &parent).await;
     assert!(before_retire
         .iter()
@@ -375,46 +324,145 @@ async fn settle_home(store: &MongoSandboxStore, parent: &Sandbox, disk_seconds: 
         .unwrap());
 }
 
-async fn transition(
-    fixture: &Fixture,
-    current: &mut Sandbox,
-    status: SandboxStatus,
-    at: &str,
-    change: impl FnOnce(&mut Sandbox),
-) {
-    let mut next = current.clone();
-    change(&mut next);
-    if matches!(status, SandboxStatus::Pausing | SandboxStatus::Reviving) {
-        let kind = if status == SandboxStatus::Pausing {
-            MajorOpKind::PauseSandbox
-        } else {
-            MajorOpKind::ReviveSandbox
-        };
-        let lease = ActiveOpLease::successor(
-            current.operation_lease(),
-            format!("fixture-{}", status.as_str()),
-            kind,
-            "fixture-billing-retirement".into(),
-            i64::try_from(timestamp(at).unwrap() * 1_000).unwrap(),
-        )
+async fn owner_epoch(fixture: &Fixture, current: &Sandbox) -> u64 {
+    let row = fixture
+        .store
+        .sandboxes
+        .find_one(doc! {"_id": current.id.as_str()})
+        .projection(doc! {"owner_epoch": 1})
+        .await
+        .unwrap()
         .unwrap();
-        if status == SandboxStatus::Pausing {
-            next.begin_pause(at.into(), None, lease).unwrap();
-        } else {
-            next.begin_revive(at.into(), lease).unwrap();
-        }
-    } else {
-        next.transition(status, at.into(), None).unwrap();
-    }
+    u64::try_from(row.get_i64("owner_epoch").unwrap()).unwrap()
+}
+
+async fn pause(fixture: &Fixture, current: &Sandbox) -> Sandbox {
+    let owner_epoch = owner_epoch(fixture, current).await;
+    let owner_member = &current.operation_lease().unwrap().owner_member;
+    let mut session = fixture.client.start_session().await.unwrap();
+    let scope = TransactionScope::start(&mut session).await.unwrap();
+    let (session, _, _) = fixture
+        .store
+        .stage_retained_pause_with_agents(
+            scope,
+            current,
+            RetainedPause {
+                operation_id: "fixture-pause",
+                owner_member,
+                owner_epoch,
+                at: MINUTE,
+                cause: RetainedPauseCause::Manual,
+                notice: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        commit_transaction(session).await,
+        CommitOutcome::Committed
+    ));
+    let pausing = fixture
+        .store
+        .get_sandbox(&current.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_chain(fixture, &pausing).await;
+    let context = fixture
+        .store
+        .read_admitted_sandbox_operation(
+            &current.id,
+            layer2_core::sandbox_shard_id(current.id.as_str()),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        fixture
+            .store
+            .publish_retained_pause(&context, &"b".repeat(64), |current| {
+                let mut next = current.clone();
+                next.lifecycle.checkpoints.latest = Some(
+                    SandboxCheckpointRef::seal(
+                        &layer3_adapter::CheckpointReceipt {
+                            epoch: 1,
+                            object_reference: "fixture/usage-checkpoint".into(),
+                            sha256: "b".repeat(64),
+                            writers: layer3_adapter::WriterState::Held,
+                        },
+                        &[],
+                        MINUTE,
+                    )
+                    .unwrap(),
+                );
+                next.complete_lifecycle_runtime_suspension(
+                    owner_member,
+                    context.lease.op_fence,
+                    MINUTE.into(),
+                )
+                .unwrap();
+                Ok(next)
+            })
+            .await
+            .unwrap(),
+        Confirmed::Applied(())
+    );
+    let paused = fixture
+        .store
+        .get_sandbox(&current.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_chain(fixture, &paused).await;
+    paused
+}
+
+async fn revive(fixture: &Fixture, current: &Sandbox, runtime: RuntimeBinding) -> Sandbox {
+    let owner_epoch = owner_epoch(fixture, current).await;
+    let owner_member = &current.operation_lease().unwrap().owner_member;
+    let mut session = fixture.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    let (current, _) = fixture
+        .store
+        .admit_same_image_revive(
+            &mut session,
+            current,
+            SameImageRevive {
+                operation_id: "fixture-revive",
+                owner_member,
+                owner_epoch,
+                cause: SandboxReviveCause::ExplicitRequest,
+                at: TWO_MINUTES,
+                pending_followup_update: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+    assert_chain(fixture, &current).await;
+    let mut next = current.clone();
+    next.lifecycle.home_recovery = None;
+    next.lifecycle.suspended_runtime = None;
+    next.runtime = Some(RuntimeBinding {
+        bound_at: TWO_MINUTES.into(),
+        boot_id: Some("c".repeat(32)),
+        provision_generation: Some(next.lifecycle.runtime_generation_high_water),
+        ..runtime
+    });
+    next.transition(SandboxStatus::Active, TWO_MINUTES.into(), None)
+        .unwrap();
     constructed(|| {
         fixture
             .store
             .commit(SandboxTransaction::SaveSandboxAndAppend {
                 expected_revision: current.revision,
-                event_at: at.into(),
+                event_at: TWO_MINUTES.into(),
                 event: SandboxEventKind::StatusChanged {
                     from: current.status,
-                    to: status,
+                    to: SandboxStatus::Active,
                 },
                 sandbox: Box::new(next.clone()),
                 command_revival: None,
@@ -423,9 +471,10 @@ async fn transition(
     })
     .await
     .unwrap();
-    *current = fixture.store.get_sandbox(&next.id).await.unwrap().unwrap();
-    assert_eq!(current.revision, next.revision);
-    assert_chain(fixture, current).await;
+    let ready = fixture.store.get_sandbox(&next.id).await.unwrap().unwrap();
+    assert_eq!(ready.revision, next.revision);
+    assert_chain(fixture, &ready).await;
+    ready
 }
 
 async fn checkpoint(fixture: &Fixture, parent: &Sandbox, at: &str) {
