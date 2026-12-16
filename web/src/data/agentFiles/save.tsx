@@ -130,7 +130,6 @@ interface FileSaves {
   readonly clear: (scope: FileSaveScope, path: string, id: string) => void;
   readonly withdraw: (scope: FileSaveScope, availability: FileSaveAvailability) => void;
   readonly clearAgent: (agentId: string) => void;
-  readonly selectAgent: (agentId: string) => void;
   readonly observe: (scope: FileSaveScope, path: string, readyForFeedback: boolean) => () => void;
   readonly isPending: (scope: FileSaveScope) => boolean;
 }
@@ -260,13 +259,6 @@ export function FileSaveProvider({
     },
     [clear],
   );
-  const selectAgent = useCallback(
-    (agentId: string) => {
-      for (const record of current.current.values())
-        if (record.scope.agentId !== agentId) clear(record.scope, record.input.path, record.id);
-    },
-    [clear],
-  );
 
   const isPending = useCallback(
     (scope: FileSaveScope) => pendingSave(current.current, scope) !== undefined,
@@ -313,8 +305,8 @@ export function FileSaveProvider({
   }, [enabled, epoch, records, saveRecord, subject]);
 
   const value = useMemo(
-    () => ({ records, read, start, clear, withdraw, clearAgent, selectAgent, observe, isPending }),
-    [records, read, start, clear, withdraw, clearAgent, selectAgent, observe, isPending],
+    () => ({ records, read, start, clear, withdraw, clearAgent, observe, isPending }),
+    [records, read, start, clear, withdraw, clearAgent, observe, isPending],
   );
   return <FileSaveContext value={value}>{children}</FileSaveContext>;
 }
@@ -339,10 +331,7 @@ export function useFileSaveAvailability(
   }: Omit<FileSaveScope, 'client'> & { readonly client?: AgentFilesClient },
   availability: FileSaveAvailability,
 ) {
-  const owner = useFileSaveOwner();
-  const withdraw = owner?.withdraw;
-  const selectAgent = owner?.selectAgent;
-  useLayoutEffect(() => selectAgent?.(agentId), [agentId, selectAgent]);
+  const withdraw = useFileSaveOwner()?.withdraw;
   useLayoutEffect(() => {
     if (client)
       withdraw?.({ client, agentId, viewerId, shared, runtimeVersion, incarnation }, availability);
@@ -365,7 +354,7 @@ export function useFileSaveRecord(
   }, [observe, scope, path, readyForFeedback, enabled, matchesViewer]);
   return {
     owner,
-    record: matchesViewer && record && sameRuntime(record.scope, scope, true) ? record : undefined,
+    record: matchesViewer && record && sameRuntime(record.scope, scope) ? record : undefined,
     pendingPath: pending?.input.path,
     enabled,
   };

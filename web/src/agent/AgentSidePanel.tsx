@@ -46,7 +46,6 @@ export function AgentSidePanel({
   agentId,
   shared,
   sharedAccess,
-  accessChecking = false,
   detail,
   panel: requested,
   onClose,
@@ -70,7 +69,6 @@ export function AgentSidePanel({
   readonly resourceAvailability?: SandboxResourceAvailability;
   readonly agentId: string;
   readonly shared: boolean;
-  readonly accessChecking?: boolean;
   readonly sharedAccess?: ReturnType<typeof useAgentAccess>;
   readonly detail?: AgentDetail;
   readonly panel: AgentPanel;
@@ -106,8 +104,25 @@ export function AgentSidePanel({
     visitedScope.agentId === agentId &&
     visitedScope.subject === subject;
   const lifecycleHeld = resourceAvailability !== undefined && resourceAvailability.state !== 'live';
-  const runtimeVersion =
+  const [fileEnvironment, setFileEnvironment] = useState<{
+    client: typeof client;
+    agentId: string;
+    subject?: string;
+    runtimeVersion?: string;
+    runtime?: { incarnation: string; revision: number };
+    listingAllowed?: boolean;
+    writablePolicy?: number;
+  }>();
+  const sameFileAgent =
+    fileEnvironment?.client === client &&
+    fileEnvironment.agentId === agentId &&
+    fileEnvironment.subject === subject;
+  const liveRuntimeVersion =
     resourceAvailability?.state === 'live' ? resourceAvailability.runtimeVersion : undefined;
+  const runtimeVersion =
+    resourceAvailability?.state === 'checking' && sameFileAgent
+      ? fileEnvironment.runtimeVersion
+      : liveRuntimeVersion;
   const environment = useAgentEnvironment(
     client.files,
     agentId,
@@ -187,19 +202,6 @@ export function AgentSidePanel({
     },
     [reloadAccess, onAccessChanged],
   );
-  const [fileEnvironment, setFileEnvironment] = useState<{
-    client: typeof client;
-    agentId: string;
-    subject?: string;
-    runtimeVersion?: string;
-    runtime?: { incarnation: string; revision: number };
-    listingAllowed?: boolean;
-    writablePolicy?: number;
-  }>();
-  const sameFileAgent =
-    fileEnvironment?.client === client &&
-    fileEnvironment.agentId === agentId &&
-    fileEnvironment.subject === subject;
   const sameFileEnvironment = sameFileAgent && fileEnvironment.runtimeVersion === runtimeVersion;
   const listingAllowed = sameFileEnvironment ? fileEnvironment.listingAllowed : undefined;
   const previousRuntime = sameFileAgent ? fileEnvironment.runtime : undefined;
@@ -256,7 +258,6 @@ export function AgentSidePanel({
     setVisitedScope({ client, agentId, subject, generation: (visitedScope?.generation ?? 0) + 1 });
   const { mayWrite, saveAccessWithdrawn, saveAvailability } = filePanelSaveAccess({
     access,
-    accessChecking,
     environment,
     reportsEnvironment: !!client.files?.environment,
     lifecycleHeld,
@@ -464,11 +465,7 @@ export function AgentSidePanel({
               active={panel === 'browser'}
               environment={environment}
               lifecycleHeld={lifecycleHeld}
-              runtimeVersion={
-                resourceAvailability?.state === 'live'
-                  ? resourceAvailability.runtimeVersion
-                  : undefined
-              }
+              runtimeVersion={liveRuntimeVersion}
               subject={subject}
               lastScreen={lastScreen}
               connectionRevision={connectionRevision}

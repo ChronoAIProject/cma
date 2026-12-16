@@ -8,7 +8,7 @@ import { canOpenOperations } from './operator/capabilities';
 import { AgentViewPositions } from './agent/viewPosition';
 import { useAgentDraft } from './agent/draft';
 import { AgentSidePanel } from './agent/AgentSidePanel';
-import { prepareComputerReview, useConsoleComputer } from './ConsoleComputer';
+import { computerAvailability, prepareComputerReview, useConsoleComputer } from './ConsoleComputer';
 import { affectsCurrentAgent, affectsCurrentDetail } from './agent/resourceChange';
 import { useAgentController } from './agent/controller';
 import type { ConsoleProps } from './ConsoleTypes';
@@ -347,7 +347,6 @@ export function ConsoleContent({
               viewerId={user.id}
               shared={access.sharedPanel}
               sharedAccess={access.sharedPanel ? agentAccess : undefined}
-              accessChecking={accessUncertain}
               detail={panelDetail}
               onStopForControl={agent.interruptForControl}
               onPrepareComputerReview={prepareComputerReview(
@@ -356,7 +355,7 @@ export function ConsoleContent({
                 personalAgentId,
                 !accessUncertain,
               )}
-              resourceAvailability={access.sharedPanel ? undefined : agent.resourceAvailability}
+              resourceAvailability={computerAvailability(access, agent.resourceAvailability)}
               canManageSandbox={permissions.pauseSandbox}
               panel={panel}
               onSelect={setPanel}

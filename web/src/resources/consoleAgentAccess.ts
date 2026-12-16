@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
@@ -36,15 +36,27 @@ export function useConsoleAgentAccess(
   const denied = gate.state === 'forbidden' || gate.reason === 'missing';
   const identityUncertain = useIdentityUncertain();
   const mayRedirect = visible && !identityUncertain;
-  const clearAgentSaves = useFileSaveOwner()?.clearAgent;
-  useEffect(() => {
-    if (
-      agentId !== undefined &&
-      agentAccess.state.status === 'error' &&
-      !agentAccess.state.transient
-    )
-      clearAgentSaves?.(agentId);
-  }, [agentAccess.state, agentId, clearAgentSaves]);
+  const fileSaves = useFileSaveOwner();
+  const clearAgentSaves = fileSaves?.clearAgent;
+  const withdrawAgentSaves = fileSaves?.withdraw;
+  const accessRefused = agentAccess.state.status === 'error' && !agentAccess.state.transient;
+  const accessShared =
+    agentAccess.state.status === 'ready' && agentAccess.state.value.detail.access === 'shared';
+  useLayoutEffect(() => {
+    if (identityUncertain || agentId === undefined) return;
+    if (accessRefused) clearAgentSaves?.(agentId);
+    else if (accessShared && client.files)
+      withdrawAgentSaves?.({ client: client.files, agentId, viewerId, shared: false }, 'withdrawn');
+  }, [
+    accessRefused,
+    accessShared,
+    agentId,
+    clearAgentSaves,
+    client.files,
+    identityUncertain,
+    viewerId,
+    withdrawAgentSaves,
+  ]);
 
   useEffect(() => {
     if (import.meta.env.VITE_DENIED_AGENT_HOME_ENABLED !== 'true' || !mayRedirect || !denied)

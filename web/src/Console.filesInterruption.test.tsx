@@ -205,8 +205,9 @@ it.each([
     expect(signal?.aborted).toBe(false);
     expect(reloadBlocked()).toBe(false);
     expect(list).toHaveBeenCalledTimes(listsBeforeRenewal);
-    expect(await screen.findByText('File saved.', { selector: 'li *' })).toBeVisible();
     await act(async () => proof.resolve(grant));
+    const notifications = await screen.findByRole('list', { name: 'Current notifications' });
+    expect(await within(notifications).findByText('File saved.')).toBeVisible();
     expect(await screen.findByRole('textbox', { name: `Contents of ${filename}` })).toHaveValue(
       'saved edit',
     );
