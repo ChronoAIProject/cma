@@ -1,6 +1,6 @@
 import type { useAgentAccess } from '../data/agentAccess';
 import type { AppRouter } from '../routing/routes';
-import { SkeletonRows } from '../ui/Skeleton';
+import { AgentOpening } from './AgentOpening';
 import { AgentDetailFailure } from './AgentDetailFailure';
 import { buttonClassName } from '../ui/Button';
 import { PageHeader } from '../ui/PageHeader';
@@ -30,12 +30,7 @@ export function AgentAccessPending({
         retryAt={state.retryAt}
       />
     );
-  return (
-    <section className="console__empty" aria-busy="true">
-      <h1>Opening Agent</h1>
-      <SkeletonRows rows={3} label="Opening Agent" />
-    </section>
-  );
+  return <AgentOpening />;
 }
 
 function UnavailableTask({ onNavigate }: { readonly onNavigate: AppRouter['navigate'] }) {
