@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type RefObject } from 'react';
+import { useCallback, useContext, useEffect, useRef, useState, type RefObject } from 'react';
 import { AgentFileError, type AgentFileContent } from '../../api/agentFiles';
 import {
   fileSaveConflict,
+  fileSaveRecoveryReason,
   isFileSaveDenial,
   unconfirmedFileSave,
   useFileSaveRecord,
@@ -10,9 +11,13 @@ import {
 import type { useAgentFileReads } from '../../data/agentFiles/reads';
 import { useFileSaveReadAccess } from './useFileSaveReadAccess';
 import { textContent } from './FilePreview';
+import { useHiddenFileSave } from './useHiddenFileSave';
+import type { AgentComputerObservation } from '../environment/observation';
+import { DeliverablePreviewContext } from '../previewSelection';
 
 export function useFileWorkspaceSave({
   scope,
+  observation,
   policyRevision,
   active,
   visible,
@@ -31,6 +36,7 @@ export function useFileWorkspaceSave({
   listing: { directory, load, lifetime },
 }: {
   readonly scope: FileSaveScope;
+  readonly observation?: AgentComputerObservation;
   readonly policyRevision?: number;
   readonly active: boolean;
   readonly visible: boolean;
@@ -53,10 +59,24 @@ export function useFileWorkspaceSave({
   };
 }) {
   const hasEditor = path !== undefined && content?.path === path && draft !== undefined;
+  const previewOpen = useContext(DeliverablePreviewContext)?.selected !== undefined;
+  const shown = visible && active && !previewOpen;
+  const recoveryAvailable =
+    !!observation && retainable && hasEditor && draft !== textContent(content);
   const { owner, record, enabled, pendingPath } = useFileSaveRecord(
     scope,
     path,
-    visible && active && hasEditor,
+    shown && hasEditor ? 'inline' : recoveryAvailable ? 'recovery' : 'background',
+  );
+  const recovery =
+    enabled && recoveryAvailable && record?.kind === 'settled' && record.feedback === 'recovery'
+      ? fileSaveRecoveryReason(record.outcome)
+      : undefined;
+  const editor = useHiddenFileSave(
+    observation,
+    recovery,
+    recovery !== undefined ? record?.id : undefined,
+    shown,
   );
   const refusal = refusedWrite(record);
   const readAccess = useFileSaveReadAccess({
@@ -216,6 +236,7 @@ export function useFileWorkspaceSave({
   }
 
   return {
+    editor,
     save,
     applyTextRead,
     discard,

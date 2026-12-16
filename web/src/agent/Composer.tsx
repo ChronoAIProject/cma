@@ -25,7 +25,9 @@ import { ResponseStop, useResponseStop } from './ResponseStop';
 import { ComposerSuggestionEditor } from './ComposerSuggestionEditor';
 import type { ComposerProps } from './ComposerProps';
 import { useComposerResize } from './useComposerResize';
+import { FileSaveRecoveryNotice } from './files/FileSaveRecoveryNotice';
 export function Composer({
+  showFileSaveRecovery,
   editorRef,
   fundingBlocked = false,
   suggestionScope,
@@ -327,6 +329,7 @@ export function Composer({
         ) : null}
       </Presence>
       <ComposerStatusNotice id={noticeId} notice={notice} />
+      <FileSaveRecoveryNotice enabled={showFileSaveRecovery} />
       <form
         className="agent-composer__form"
         aria-label="Message Agent"

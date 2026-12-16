@@ -37,8 +37,8 @@ import { ArtifactButton } from './ArtifactButton';
 import type { ArtifactPublicationScope } from './artifactRecovery';
 import { ChannelUsage } from './ChannelUsage';
 import { ResourceAccessDetails } from './ResourceAccessSummary';
+import { FileSaveRecoveryNotice } from '../agent/files/FileSaveRecoveryNotice';
 import './AgentShareLinks.css';
-
 interface Props {
   readonly authEpoch?: number;
   readonly viewerId?: string;
@@ -488,6 +488,7 @@ export function SharedAgent({
       ) : (
         <div className={`agent-surface__input ${timeline.inputStack}`}>
           <div className={`agent-composer ${timeline.composer}`}>
+            <FileSaveRecoveryNotice />
             <p className="agent-composer__notice">
               You can view this Agent. Your current access does not allow interaction.
             </p>

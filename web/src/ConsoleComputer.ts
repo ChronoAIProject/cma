@@ -14,10 +14,13 @@ export function useConsoleComputer(
   const { setPanel, openOperations, ...panel } = useAgentPanel(subject, agentId, surface, desktop);
   const computerObservation = useMemo(
     () =>
-      new AgentComputerObservation({ client, subject, agentId, authEpoch }, openOperations, () =>
-        setPanel(undefined),
+      new AgentComputerObservation(
+        { client, subject, agentId, authEpoch },
+        openOperations,
+        () => setPanel(undefined),
+        panel.openFiles,
       ),
-    [client, subject, agentId, authEpoch, openOperations, setPanel],
+    [client, subject, agentId, authEpoch, openOperations, setPanel, panel.openFiles],
   );
   return {
     ...panel,

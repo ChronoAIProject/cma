@@ -6,6 +6,7 @@ import {
   type ComponentProps,
   type MouseEventHandler,
   type Ref,
+  type RefObject,
 } from 'react';
 import {
   PREVIEW_BYTES,
@@ -77,6 +78,7 @@ export function useFileImagePreview(file?: AgentFileEntry, content?: AgentFileCo
 
 export function FilePreview({
   file,
+  editorRef,
   content,
   draft,
   loading,
@@ -97,6 +99,7 @@ export function FilePreview({
   selectedNameRef,
 }: {
   readonly file?: AgentFileEntry;
+  readonly editorRef?: RefObject<HTMLTextAreaElement | null>;
   readonly content?: AgentFileContent;
   readonly draft?: string;
   readonly loading: boolean;
@@ -116,7 +119,8 @@ export function FilePreview({
   readonly renameForm?: ComponentProps<typeof FileCreateForm>;
   readonly selectedNameRef?: Ref<HTMLElement>;
 }) {
-  const editor = useRef<HTMLTextAreaElement>(null);
+  const localEditor = useRef<HTMLTextAreaElement>(null);
+  const editor = editorRef ?? localEditor;
   const original = content && draft !== undefined ? textContent(content) : undefined;
   const dirty = draft !== undefined && draft !== original;
   const hiddenForDeliverable = !!useContext(DeliverablePreviewContext)?.selected;

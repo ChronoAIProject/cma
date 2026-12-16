@@ -4,10 +4,12 @@ import { useAgentFileReads } from '../../data/agentFiles/reads';
 import type { FileChange } from '../fileChanges';
 import type { FileNavigationMemory } from './useFileNavigation';
 import { FileWorkspace } from './FileWorkspace';
+import type { AgentComputerObservation } from '../environment/observation';
 
 export interface FileExplorerProps {
   readonly initialDirectory?: string;
   readonly navigationMemory?: FileNavigationMemory;
+  readonly observation?: AgentComputerObservation;
   readonly changes?: ReadonlyMap<string, FileChange>;
   readonly panel?: boolean;
   readonly embedded?: boolean;

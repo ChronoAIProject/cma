@@ -67,6 +67,10 @@ export function useAgentPanel(
     (opener?: HTMLButtonElement) => openComputerView('activity', opener),
     [openComputerView],
   );
+  const openFiles = useCallback(
+    (opener: HTMLButtonElement) => openComputerView('files', opener),
+    [openComputerView],
+  );
   const setComputerExpanded = useCallback(
     (expanded: boolean) =>
       setSelection((current) =>
@@ -112,7 +116,7 @@ export function useAgentPanel(
     panel,
     setPanel,
     openOperations,
-    openFiles: (opener: HTMLButtonElement) => openComputerView('files', opener),
+    openFiles,
     setScreenOpen: desktop ? setScreenOpen : undefined,
     computerExpanded,
     setComputerExpanded,

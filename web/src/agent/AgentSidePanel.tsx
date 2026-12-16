@@ -364,6 +364,7 @@ export function AgentSidePanel({
             <FileExplorer
               initialDirectory={homeFilePath(workingDirectory ?? '')}
               navigationMemory={currentObservation?.fileNavigation}
+              observation={currentObservation}
               changes={changedFiles(operations?.toolCalls, workingDirectory)}
               key={`${agentId}:${shared}:${subject}:${currentObservation?.scope.authEpoch}:${visitedScope?.generation}:${runtime?.revision ?? 0}`}
               panel

@@ -41,7 +41,10 @@ export interface FileSaveInput {
 type Outcome =
   | { readonly kind: 'saved'; readonly content: AgentFileContent }
   | { readonly kind: 'rejected'; readonly error: AgentFileError }
-  | { readonly kind: 'uncertain' };
+  | { readonly kind: 'uncertain'; readonly reason?: 'unavailable' };
+
+type ObserverFeedback = 'inline' | 'recovery' | 'background';
+export type FileSaveFailure = 'conflict' | 'unavailable';
 
 type SaveRecord = {
   readonly id: string;
@@ -52,7 +55,7 @@ type SaveRecord = {
   | {
       readonly kind: 'settled';
       readonly outcome: Outcome;
-      readonly feedback: 'waiting' | 'inline' | 'toast';
+      readonly feedback: 'waiting' | 'inline' | 'toast' | 'recovery';
     }
 );
 
@@ -85,6 +88,16 @@ function safeRejection(cause: unknown): AgentFileError | undefined {
   if (status >= 400 && status < 500 && status !== 408)
     return new AgentFileError('The file could not be saved.', status, code, problem);
   return undefined;
+}
+
+export function fileSaveRecoveryReason(outcome: Outcome): FileSaveFailure | undefined {
+  if (
+    outcome.kind === 'rejected' &&
+    outcome.error.status === 409 &&
+    !isFileSaveDenial(outcome.error)
+  )
+    return 'conflict';
+  if (outcome.kind === 'uncertain') return outcome.reason;
 }
 
 async function writeFile(
@@ -135,7 +148,7 @@ interface FileSaves {
     policyRevision?: number,
   ) => void;
   readonly clearAgent: (agentId: string) => void;
-  readonly observe: (scope: FileSaveScope, path: string, readyForFeedback: boolean) => () => void;
+  readonly observe: (scope: FileSaveScope, path: string, feedback: ObserverFeedback) => () => void;
   readonly isPending: (scope: FileSaveScope) => boolean;
 }
 
@@ -174,7 +187,9 @@ export function FileSaveProvider({
   const records = state.authority === authority ? state.records : emptyRecords;
   const current = useRef(records);
   const currentAuthority = useRef<typeof authority | undefined>(undefined);
-  const observers = useRef(new Set<{ key: string; readyForFeedback: boolean }>());
+  const observers = useRef(
+    new Set<{ scope: FileSaveScope; key: string; feedback: ObserverFeedback }>(),
+  );
   const saveRecord = useCallback(
     (key: string, record?: SaveRecord) => {
       const next = new Map(current.current);
@@ -246,7 +261,10 @@ export function FileSaveProvider({
       };
       void command.result.then(finish, (cause: unknown) => {
         const error = safeRejection(cause);
-        finish(error ? { kind: 'rejected', error } : { kind: 'uncertain' });
+        if (error) finish({ kind: 'rejected', error });
+        else if (cause instanceof AgentFileError && cause.status === 503)
+          finish({ kind: 'uncertain', reason: 'unavailable' });
+        else finish({ kind: 'uncertain' });
       });
       return true;
     },
@@ -296,8 +314,8 @@ export function FileSaveProvider({
     (scope: FileSaveScope) => pendingSave(current.current, scope) !== undefined,
     [],
   );
-  const observe = useCallback((scope: FileSaveScope, path: string, readyForFeedback: boolean) => {
-    const observer = { key: saveKey(scope, path), readyForFeedback };
+  const observe = useCallback<FileSaves['observe']>((scope, path, feedback) => {
+    const observer = { scope, key: saveKey(scope, path), feedback };
     observers.current.add(observer);
     return () => {
       observers.current.delete(observer);
@@ -308,16 +326,22 @@ export function FileSaveProvider({
     if (!enabled) return;
     for (const [key, record] of current.current) {
       if (record.kind !== 'settled' || record.feedback !== 'waiting') continue;
-      const matching = [...observers.current].filter((observer) => observer.key === key);
-      const inline = matching.some((observer) => observer.readyForFeedback);
-      if (!inline) {
+      const matching = [...observers.current].filter(
+        (observer) => observer.key === key && sameRuntime(observer.scope, record.scope),
+      );
+      const { outcome } = record;
+      const inline = matching.some((observer) => observer.feedback === 'inline');
+      const recovery =
+        !inline &&
+        fileSaveRecoveryReason(outcome) !== undefined &&
+        matching.some((observer) => observer.feedback === 'recovery');
+      if (!inline && !recovery) {
         const scope = {
           viewerId: subject ?? record.scope.viewerId ?? null,
           authEpoch: epoch,
           resource: toastResource,
           stateRevision: record.id,
         };
-        const { outcome } = record;
         setToastScope(scope);
         publishToast({
           id: toastResource,
@@ -332,7 +356,11 @@ export function FileSaveProvider({
         });
       }
       if (matching.length === 0 && record.outcome.kind === 'saved') saveRecord(key);
-      else saveRecord(key, { ...record, feedback: inline ? 'inline' : 'toast' });
+      else
+        saveRecord(key, {
+          ...record,
+          feedback: inline ? 'inline' : recovery ? 'recovery' : 'toast',
+        });
     }
   }, [enabled, epoch, records, saveRecord, subject]);
 
@@ -391,7 +419,7 @@ export function useFileSaveAvailability(
 export function useFileSaveRecord(
   scope: FileSaveScope,
   path: string | undefined,
-  readyForFeedback: boolean,
+  feedback: ObserverFeedback,
 ) {
   const owner = useFileSaveOwner();
   const { subject, enabled } = useResourceAuthority();
@@ -400,8 +428,8 @@ export function useFileSaveRecord(
   const pending = owner && matchesViewer ? pendingSave(owner.records, scope) : undefined;
   const observe = owner?.observe;
   useLayoutEffect(() => {
-    if (observe && enabled && matchesViewer && path) return observe(scope, path, readyForFeedback);
-  }, [observe, scope, path, readyForFeedback, enabled, matchesViewer]);
+    if (observe && enabled && matchesViewer && path) return observe(scope, path, feedback);
+  }, [observe, scope, path, feedback, enabled, matchesViewer]);
   return {
     owner,
     record: matchesViewer && record && sameRuntime(record.scope, scope) ? record : undefined,

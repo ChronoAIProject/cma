@@ -401,6 +401,7 @@ export function ActiveAgentSurface(
             user={user}
           />
           <Composer
+            showFileSaveRecovery={!accessUncertain}
             fundingBlocked={ownerFunding?.blocked}
             onRestart={
               readOnly || ownerFunding?.blocked || !detail.restartAvailable

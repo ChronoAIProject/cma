@@ -65,6 +65,7 @@ export function FileWorkspace({
   preserveListing = false,
   initialDirectory: suppliedDirectory,
   navigationMemory,
+  observation,
   changes,
   reads,
 }: FileExplorerProps & {
@@ -164,6 +165,7 @@ export function FileWorkspace({
   });
   const saving = useFileWorkspaceSave({
     scope: saveScope,
+    observation,
     policyRevision,
     active,
     visible: filesVisible,
@@ -456,6 +458,7 @@ export function FileWorkspace({
         />
         <FilePreview
           file={selected}
+          editorRef={saving.editor}
           content={content}
           draft={draft}
           loading={reading}
