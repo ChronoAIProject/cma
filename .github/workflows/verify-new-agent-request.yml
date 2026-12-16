@@ -3,6 +3,7 @@ on:
   pull_request:
     branches: [tl/integrate/web-account-draft-retry-1216]
     paths: [.github/workflows/verify-new-agent-request.yml]
+    types: [opened, synchronize, reopened]
 permissions:
   contents: read
 jobs:
@@ -21,11 +22,11 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: d23f803dd4ada75b7f30dc77d9f7bc251508457e
+          ref: cbe93528634facd802697680de5740937fc41bc8
           persist-credentials: false
       - name: Verify source revision
         run: |
-          test "$(git rev-parse HEAD)" = d23f803dd4ada75b7f30dc77d9f7bc251508457e
+          test "$(git rev-parse HEAD)" = cbe93528634facd802697680de5740937fc41bc8
           git rev-parse HEAD
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -34,8 +35,8 @@ jobs:
       - run: npm ci
       - name: Build compiled preview
         env:
-          CHRONO_BUILD_SHA: d23f803dd4ada75b7f30dc77d9f7bc251508457e
-          CHRONO_BUILD: git-d23f803dd4ad
+          CHRONO_BUILD_SHA: cbe93528634facd802697680de5740937fc41bc8
+          CHRONO_BUILD: git-cbe93528634f
           CHRONO_BUILD_ARTIFACT: local
           NODE_OPTIONS: --max-old-space-size=4608
         run: npm run build
