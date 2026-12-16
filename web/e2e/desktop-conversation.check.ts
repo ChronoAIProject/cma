@@ -339,9 +339,17 @@ test('LOCAL Workspace tabs and the 1180px sidebar threshold respect keyboard and
     await expect(sidebar).toHaveClass(/sidebar--collapsed/);
     const conversation = page.locator('.agent-surface');
     expect((await conversation.boundingBox())!.width).toBeGreaterThanOrEqual(420);
+    const heading = page.locator('.agent-toolbar__heading');
+    const title = heading.locator('.agent-toolbar__title');
+    await expect(title).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect((await heading.boundingBox())!.width).toBeGreaterThanOrEqual(94);
     expect(
-      (await page.locator('.agent-toolbar__heading').boundingBox())!.width,
-    ).toBeGreaterThanOrEqual(96);
+      await title.evaluate(
+        (label) =>
+          label.scrollWidth <= label.clientWidth && label.scrollHeight <= label.clientHeight,
+      ),
+    ).toBe(true);
     await computer.getByRole('button', { name: 'Close computer' }).click();
     await page.getByRole('button', { name: 'Show Agent computer' }).click();
     await expect(screen).toHaveAttribute('aria-selected', 'true');
