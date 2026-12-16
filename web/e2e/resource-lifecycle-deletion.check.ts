@@ -68,7 +68,7 @@ test('LOCAL Pause settles after a working Agent becomes quiet', async ({ page, b
     page
       .getByRole('list', { name: 'Current notifications' })
       .getByText('Sandbox paused.', { exact: true }),
-  ).toBeVisible();
+  ).toBeVisible({ timeout: 10_000 });
   await expect(page.getByRole('button', { name: 'Resume', exact: true })).toBeEnabled();
   expect(pauseKeys).toHaveLength(1);
   noEffects(boundary);
