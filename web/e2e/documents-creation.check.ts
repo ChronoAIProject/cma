@@ -57,7 +57,12 @@ test('LOCAL document quota reflects recovery after deleting an owned document', 
       refusalKey = request.headers()['idempotency-key'];
       await route.fulfill({
         status: 429,
-        json: { code: 'document_capacity', limit_reasons: ['document_count'] },
+        contentType: 'application/problem+json',
+        json: {
+          code: 'document_capacity',
+          detail: 'Document capacity reached',
+          limit_reasons: ['document_count'],
+        },
       });
       return;
     }

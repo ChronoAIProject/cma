@@ -7,6 +7,7 @@ import {
   documentCapacityAppearance,
   routeDocumentCapacity,
 } from './documents-capacity.fixture';
+import { emulateHidden } from './fe-auth-reads.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { registerDocumentCommentDraftCases } from './documents-comment-drafts.cases';
 import { registerDocumentRedesignCases } from './redesign-document.cases';
@@ -144,7 +145,11 @@ test('LOCAL oversized save request keeps the draft and offers a size-specific re
   await fixture.route(page, baseURL!);
   await page.route(`**/api/v1/documents/${documentId}`, async (route) => {
     if (route.request().method() !== 'PATCH') return route.fallback();
-    await route.fulfill({ status: 413, body: 'Request body too large' });
+    await route.fulfill({
+      status: 413,
+      contentType: 'application/problem+json',
+      json: { code: 'invalid_json', detail: 'Request body too large' },
+    });
   });
   await page.goto(`/artifacts/${documentId}`);
   const editor = editorOf(page);
@@ -312,11 +317,12 @@ test('LOCAL unsaved document survives Usage and same-owner session renewal witho
     await recheck;
     await route.fallback();
   });
+  await emulateHidden(page, true);
   const renewal = page.waitForResponse(
     (response) => new URL(response.url()).pathname === '/auth/session',
   );
   try {
-    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await emulateHidden(page, false);
     await expect(editorOf(page)).toHaveCount(0);
     expect(await editor.evaluate((node) => node.isConnected)).toBe(true);
   } finally {
@@ -348,8 +354,9 @@ test('LOCAL a session renewal discards the old editor after document access is r
   const fixture = await openDocument(page, baseURL!);
   const editor = await editorOf(page).elementHandle();
   assert.ok(editor);
+  await emulateHidden(page, true);
   fixture.exists = false;
-  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await emulateHidden(page, false);
   await expect(page.getByRole('heading', { name: 'Document unavailable' })).toBeVisible();
   await expect(editorOf(page)).toHaveCount(0);
   expect(await editor.evaluate((node) => node.isConnected)).toBe(false);
