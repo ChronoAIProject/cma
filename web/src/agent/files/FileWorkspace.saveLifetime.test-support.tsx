@@ -1,6 +1,6 @@
 import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, type ComponentProps } from 'react';
 import { expect, vi } from 'vitest';
 import { fileBase64, type AgentFilesClient } from '../../api/agentFiles';
 import { unavailableClient } from '../../api/client';
@@ -41,6 +41,7 @@ export const select = async () =>
 export async function fixture(
   availability?: SandboxResourceAvailability,
   readEnvironment?: AgentFilesClient['environment'],
+  readSharedAccess?: () => ComponentProps<typeof AgentSidePanel>['sharedAccess'],
 ) {
   const pending = deferred<Awaited<ReturnType<AgentFilesClient['write']>>>();
   const read = vi.fn<AgentFilesClient['read']>(async () => content('original', digest));
@@ -83,7 +84,8 @@ export async function fixture(
               <AgentSidePanel
                 agentId="agent-one"
                 viewerId={viewerId}
-                shared={false}
+                shared={readSharedAccess !== undefined}
+                sharedAccess={readSharedAccess?.()}
                 panel={panel}
                 resourceAvailability={resourceAvailability}
                 onClose={() => {}}
