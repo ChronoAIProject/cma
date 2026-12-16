@@ -89,7 +89,7 @@ it.each(['account', 'sign-in epoch', 'capability'])(
     expect(screen.queryByRole('button', { name: 'Private Alice Sandbox' })).not.toBeInTheDocument();
     if (transition === 'sign-in epoch') {
       identity = alice();
-      fireEvent.click(await screen.findByRole('button', { name: 'Get Started', exact: true }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Get Started' }));
       await screen.findByRole('tab', { name: 'Sandboxes & Usage' });
     }
     await act(async () =>
