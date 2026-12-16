@@ -43,6 +43,7 @@ export type AgentPanel = 'files' | 'activity' | 'browser' | undefined;
 export function AgentSidePanel({
   agentId,
   shared,
+  sharedAccess,
   detail,
   panel: requested,
   onClose,
@@ -66,6 +67,7 @@ export function AgentSidePanel({
   readonly resourceAvailability?: SandboxResourceAvailability;
   readonly agentId: string;
   readonly shared: boolean;
+  readonly sharedAccess?: ReturnType<typeof useAgentAccess>;
   readonly detail?: AgentDetail;
   readonly panel: AgentPanel;
   readonly onClose: () => void;
@@ -166,17 +168,17 @@ export function AgentSidePanel({
   const controlsReady = controlReady ?? historyLoaded;
   const running =
     operations?.activeRunId !== undefined || (!controlsReady && detail?.status === 'working');
-  // Shared file access is independently renewed and never inferred from a visible toolbar.
-  const access = useAgentAccess(
+  const ownAccess = useAgentAccess(
     client.resourceViews,
-    shared && (visited || computerOpen || observation) ? agentId : undefined,
+    shared && !sharedAccess && (visited || computerOpen || observation) ? agentId : undefined,
     subject,
   );
+  const access = sharedAccess ?? ownAccess;
   const authorized = access.state.status === 'ready' ? access.state.value.access : undefined;
-  const reloadAccess = access.reload;
+  const reloadAccess = sharedAccess ? undefined : ownAccess.reload;
   const accessChanged = useCallback(
     (downloadMessage?: string) => {
-      reloadAccess();
+      reloadAccess?.();
       onAccessChanged(downloadMessage);
     },
     [reloadAccess, onAccessChanged],
@@ -188,6 +190,7 @@ export function AgentSidePanel({
     runtimeVersion?: string;
     runtime?: { incarnation: string; revision: number };
     listingAllowed?: boolean;
+    writable?: boolean;
   }>();
   const sameFileAgent =
     fileEnvironment?.client === client &&
@@ -195,6 +198,9 @@ export function AgentSidePanel({
     fileEnvironment.subject === subject;
   const sameFileEnvironment = sameFileAgent && fileEnvironment.runtimeVersion === runtimeVersion;
   const listingAllowed = sameFileEnvironment ? fileEnvironment.listingAllowed : undefined;
+  const previousWritable = sameFileAgent ? fileEnvironment.writable : undefined;
+  const writable =
+    features?.files.state === 'available' ? features.files.writable : previousWritable;
   const previousRuntime = sameFileAgent ? fileEnvironment.runtime : undefined;
   const incarnation = features?.runtime_incarnation;
   const runtime =
@@ -209,7 +215,12 @@ export function AgentSidePanel({
   const nextListingAllowed = environmentReady
     ? environmentAllowsListing
     : recheckingEnvironment && listingAllowed;
-  if (!sameFileEnvironment || listingAllowed !== nextListingAllowed || runtime !== previousRuntime)
+  if (
+    !sameFileEnvironment ||
+    listingAllowed !== nextListingAllowed ||
+    runtime !== previousRuntime ||
+    writable !== previousWritable
+  )
     setFileEnvironment({
       client,
       agentId,
@@ -217,6 +228,7 @@ export function AgentSidePanel({
       runtimeVersion,
       runtime,
       listingAllowed: nextListingAllowed,
+      writable,
     });
   const hasFileAccess =
     computerOpen &&
@@ -340,7 +352,7 @@ export function AgentSidePanel({
               initialDirectory={homeFilePath(workingDirectory ?? '')}
               navigationMemory={currentObservation?.fileNavigation}
               changes={changedFiles(operations?.toolCalls, workingDirectory)}
-              key={`${agentId}:${shared}:${subject}:${currentObservation?.scope.authEpoch}:${visitedScope?.generation}:${runtime?.revision ?? 0}`}
+              key={`${agentId}:${shared}:${subject}:${currentObservation?.scope.authEpoch}:${visitedScope?.generation}:${runtime?.revision ?? 0}:${writable === false}`}
               panel
               embedded
               active={mayRead}

@@ -11,6 +11,8 @@ import { useQuerySession } from '../data/queryIdentity';
 import { usePageFocused } from '../data/pageFocus';
 import { useFileDownloadNotice } from './useFileDownloadNotice';
 
+type SharedFilesMode = 'reader' | 'writer';
+
 /** Keep personal routing and retained origin data inside the same access boundary. */
 export function useConsoleAgentAccess(
   client: CmaWebClient,
@@ -68,7 +70,6 @@ export function useConsoleAgentAccess(
   });
   if (opening.scope !== downloadScope)
     setOpening({ scope: downloadScope, retained: agentAccess.personalReady });
-  const accessUncertain = !visible || identityUncertain || agentAccess.personalReadOnly;
   useEffect(() => {
     if (
       agentId !== undefined &&
@@ -82,6 +83,30 @@ export function useConsoleAgentAccess(
     agentAccess.state.status === 'ready' && agentAccess.state.value.detail.access === 'shared'
       ? agentAccess.state.value.detail
       : undefined;
+  const [previousSharedFiles, setPreviousSharedFiles] = useState<{
+    readonly scope: typeof downloadScope;
+    readonly mode: SharedFilesMode;
+  }>();
+  const capabilities =
+    agentAccess.state.status === 'ready' ? agentAccess.state.value.access?.capabilities : undefined;
+  const checking =
+    agentAccess.state.status === 'loading' ||
+    (agentAccess.state.status === 'error' && agentAccess.state.transient);
+  const writer = capabilities?.includes('view_files') && capabilities.includes('operate_agent');
+  const sharedFiles = shared
+    ? writer
+      ? 'writer'
+      : 'reader'
+    : checking && previousSharedFiles?.scope === downloadScope
+      ? previousSharedFiles.mode
+      : undefined;
+  if (
+    sharedFiles !== previousSharedFiles?.mode ||
+    (sharedFiles !== undefined && previousSharedFiles?.scope !== downloadScope)
+  )
+    setPreviousSharedFiles(sharedFiles && { scope: downloadScope, mode: sharedFiles });
+  const accessUncertain =
+    !visible || identityUncertain || agentAccess.personalReadOnly || (!shared && !!sharedFiles);
   const personalAgentId =
     client.resourceViews === undefined || agentAccess.personalReady ? agentId : undefined;
   const detail = agentAccess.state.status === 'ready' ? agentAccess.state.value.detail : undefined;
@@ -124,6 +149,7 @@ export function useConsoleAgentAccess(
       agentAccess.personalReadOnly &&
       agentAccess.state.status === 'loading',
     shared,
+    sharedFiles,
     personalAgentId,
     fileDownload,
     selectedAgent: agentId,

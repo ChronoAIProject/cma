@@ -189,6 +189,29 @@ it('ends the save warning on receipt and discards a listing superseded by a dele
   expect(screen.queryByRole('button', { name: 'draft.txt' })).toBeNull();
 });
 
+it('cancels an admitted save when the renewed runtime explicitly removes write access', async () => {
+  const allowed = { ...environment, agent_id: 'agent-one', files: available };
+  const check = vi.fn(async () => allowed);
+  const { files, view, rerender } = fixture(check);
+  const receipt = deferred<Awaited<ReturnType<AgentFilesClient['write']>>>();
+  const write = vi.mocked(files.write).mockReturnValue(receipt.promise);
+  await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
+  const editor = await screen.findByRole('textbox', { name: 'Contents of draft.txt' });
+  fireEvent.change(editor, { target: { value: 'saved edit' } });
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const signal = write.mock.calls[0]?.[2]?.signal;
+  rerender(view(false));
+  expect(signal?.aborted).toBe(false);
+  check.mockResolvedValue({ ...allowed, files: { ...available, writable: false } });
+  rerender(view());
+  await vi.waitFor(() => expect(signal?.aborted).toBe(true));
+  await act(async () =>
+    receipt.resolve({ path: 'draft.txt', size_bytes: 10, sha256: 'b'.repeat(64) }),
+  );
+  expect(editor).not.toBeInTheDocument();
+  expect(screen.queryByText('File saved.')).toBeNull();
+});
+
 it('cancels a hidden save when the Agent changes', async () => {
   const { files, view, rerender } = fixture();
   const receipt = deferred<void>();

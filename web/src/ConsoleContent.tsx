@@ -168,7 +168,7 @@ export function ConsoleContent({
   const canOpenTriggers = !user.visitor && user.capabilities.includes('publish_triggers');
   const [commandsOpen, setCommandsOpen] = useState(false);
   const newAgent = useCallback(() => onCreate?.({ kind: 'new_agent' }), [onCreate]);
-  const hasAgentPanel = !agent.retained && Boolean(personalAgentId ?? (!accessUncertain && shared));
+  const hasAgentPanel = !agent.retained && Boolean(personalAgentId ?? access.sharedFiles);
   useConsoleTitle(route, (personalAgentId ?? shared) !== undefined);
   const taskPreparation = useTaskPreparationHandoff(
     { client, viewerId: user.id, authEpoch, agentId: selectedAgent },
@@ -342,10 +342,11 @@ export function ConsoleContent({
         details={
           route.kind === 'agent' && hasAgentPanel ? (
             <AgentSidePanel
-              key={`${route.agentId}:${authEpoch}`}
+              key={`${route.agentId}:${authEpoch}:${access.sharedFiles ?? 'personal'}`}
               agentId={route.agentId}
               viewerId={user.id}
-              shared={shared !== undefined}
+              shared={access.sharedFiles !== undefined}
+              sharedAccess={access.sharedFiles ? agentAccess : undefined}
               detail={panelDetail}
               onStopForControl={agent.interruptForControl}
               onPrepareComputerReview={prepareComputerReview(
@@ -354,7 +355,7 @@ export function ConsoleContent({
                 personalAgentId,
                 !accessUncertain,
               )}
-              resourceAvailability={shared === undefined ? agent.resourceAvailability : undefined}
+              resourceAvailability={access.sharedFiles ? undefined : agent.resourceAvailability}
               canManageSandbox={permissions.pauseSandbox}
               panel={panel}
               onSelect={setPanel}
@@ -366,9 +367,7 @@ export function ConsoleContent({
               historyLoading={historyIncomplete}
               controlReady={agent.controlBaselineReady}
               onOpenSandbox={
-                ready === undefined
-                  ? undefined
-                  : () => onNavigate({ kind: 'sandbox', sandboxId: ready.detail.sandbox.id })
+                ready && (() => onNavigate({ kind: 'sandbox', sandboxId: ready.detail.sandbox.id }))
               }
             />
           ) : undefined

@@ -3,18 +3,25 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { fileBase64, type AgentFilesClient } from './api/agentFiles';
-import { AuthContextProvider } from './auth/context';
+import { AuthContextProvider, useAuthenticatedSubject } from './auth/context';
 import type { AuthProvider, AuthState } from './auth/types';
 import { QueryIdentityProvider, ReadRuntimeProvider } from './data/QueryIdentityProvider';
 import { bindAuthRuntime, createReadRuntime } from './data/readRuntime';
 import { deferred } from './data/testing/deferred.test-support';
-import { consoleDraftFixture, personalDraftAccess } from './test/consoleDraft.fixture';
+import { consoleDraftFixture } from './test/consoleDraft.fixture';
 import { returnToVisiblePage } from './test/foreground';
 import { ToastRegion } from './ui/ToastRegion';
 
-it.each(['renewed', 'withdrawn'] as const)(
-  'holds an admitted Files save until personal Agent access is %s',
-  async (outcome) => {
+it.each([
+  { sharing: 'personal', outcome: 'renewed' },
+  { sharing: 'personal', outcome: 'withdrawn' },
+  { sharing: 'shared', outcome: 'renewed' },
+  { sharing: 'shared', outcome: 'withdrawn' },
+  { sharing: 'shared', outcome: 'downgraded to read only' },
+  { sharing: 'shared', outcome: 'replaced by another account' },
+] as const)(
+  'holds an admitted Files save until $sharing Agent access is $outcome',
+  async ({ sharing, outcome }) => {
     const actor = userEvent.setup();
     const id = 'agt_1';
     const filename = 'draft.txt';
@@ -41,6 +48,20 @@ it.each(['renewed', 'withdrawn'] as const)(
         remove: vi.fn(),
       },
     });
+    if (sharing === 'shared') await f.share(id);
+    const originalProof = f.readProof.getMockImplementation();
+    if (!originalProof) throw new Error('Missing access fixture');
+    const admitted = await originalProof('agent', id);
+    const grant = {
+      ...admitted,
+      capabilities:
+        sharing === 'shared'
+          ? [...admitted.capabilities, 'view_files', 'operate_agent']
+          : admitted.capabilities,
+    };
+    f.readProof.mockImplementation((...args) =>
+      args[0] === 'agent' && args[1] === id ? Promise.resolve(grant) : originalProof(...args),
+    );
     const identity: AuthState = {
       status: 'authenticated',
       user: { id: 'owner', handle: 'Owner', visitor: false, capabilities: ['use_own_sandboxes'] },
@@ -54,10 +75,16 @@ it.each(['renewed', 'withdrawn'] as const)(
     const provider = { current, signIn: vi.fn(), signOut: vi.fn() };
     const runtime = createReadRuntime();
     bindAuthRuntime(provider, runtime);
+    function AccountConsole() {
+      const subject = useAuthenticatedSubject();
+      return subject ? f.show(subject, id) : null;
+    }
     render(
       <ReadRuntimeProvider runtime={runtime}>
         <AuthContextProvider provider={provider}>
-          <QueryIdentityProvider epoch={0}>{f.show('owner', id)}</QueryIdentityProvider>
+          <QueryIdentityProvider epoch={0}>
+            <AccountConsole />
+          </QueryIdentityProvider>
         </AuthContextProvider>
       </ReadRuntimeProvider>,
     );
@@ -71,15 +98,30 @@ it.each(['renewed', 'withdrawn'] as const)(
     const listsBeforeRenewal = list.mock.calls.length;
     const reloadBlocked = () => !fireEvent(window, new Event('beforeunload', { cancelable: true }));
 
-    const proof = deferred<typeof personalDraftAccess>();
+    const proof = deferred<typeof grant>();
     const readAccess = vi.fn(() => proof.promise);
-    const originalProof = f.readProof.getMockImplementation();
-    if (!originalProof) throw new Error('Missing access fixture');
     f.readProof.mockImplementation((...args) =>
       args[0] === 'agent' && args[1] === id ? readAccess() : originalProof(...args),
     );
     await returnToVisiblePage();
     await waitFor(() => expect(current).toHaveBeenCalledTimes(2));
+    expect(screen.queryByRole('complementary', { name: 'Agent computer' })).toBeNull();
+    expect(signal?.aborted).toBe(false);
+    expect(reloadBlocked()).toBe(true);
+    if (outcome === 'replaced by another account') {
+      await act(async () =>
+        renewal.resolve({ ...identity, user: { ...identity.user, id: 'other-account' } }),
+      );
+      await waitFor(() => expect(signal?.aborted).toBe(true));
+      await act(async () => {
+        receipt.resolve();
+        proof.resolve(grant);
+      });
+      expect(editor).not.toBeInTheDocument();
+      expect(screen.queryByText('File saved.')).toBeNull();
+      expect(reloadBlocked()).toBe(false);
+      return;
+    }
     await act(async () => renewal.resolve(identity));
     await waitFor(() => expect(readAccess).toHaveBeenCalled());
     expect(screen.queryByRole('complementary', { name: 'Agent computer' })).toBeNull();
@@ -87,8 +129,12 @@ it.each(['renewed', 'withdrawn'] as const)(
     expect(reloadBlocked()).toBe(true);
     expect(list).toHaveBeenCalledTimes(listsBeforeRenewal);
 
-    if (outcome === 'withdrawn') {
-      await act(async () => proof.reject(new ApiError(403, 'Access withdrawn')));
+    if (outcome === 'withdrawn' || outcome === 'downgraded to read only') {
+      await act(async () => {
+        if (outcome === 'withdrawn') proof.reject(new ApiError(403, 'Access withdrawn'));
+        else
+          proof.resolve({ ...grant, capabilities: ['view_details', 'view_history', 'view_files'] });
+      });
       await waitFor(() => expect(signal?.aborted).toBe(true));
       await act(async () => receipt.resolve());
       expect(editor).not.toBeInTheDocument();
@@ -101,7 +147,7 @@ it.each(['renewed', 'withdrawn'] as const)(
     expect(signal?.aborted).toBe(false);
     expect(reloadBlocked()).toBe(false);
     expect(list).toHaveBeenCalledTimes(listsBeforeRenewal);
-    await act(async () => proof.resolve(personalDraftAccess));
+    await act(async () => proof.resolve(grant));
     expect(await screen.findByText('File saved.')).toBeVisible();
     expect(screen.getByRole('textbox', { name: `Contents of ${filename}` })).toHaveValue(
       'saved edit',
