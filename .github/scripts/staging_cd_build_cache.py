@@ -88,7 +88,7 @@ class BuildCache:
             tool = bridge()
             manifest = tool.validate_bundle(self.accepted, self.key.prefix, family=self.key.family,
                                             max_archive=MAX_BUNDLE_BYTES, max_content=MAX_EXPANDED_BYTES)
-            exact = manifest["prefix"] == self.key.prefix
+            exact = manifest["prefix"] == self.key.prefix and manifest.get("interrupted") is not True
             # A different graph must let Cargo resolve and verify its own registry.
             tool.transfer("inject" if exact else "inject-target", self.accepted, namespace=self.namespace,
                           timeout=TRANSFER_SECONDS, max_content=MAX_EXPANDED_BYTES)
@@ -124,6 +124,12 @@ class BuildCache:
                     # The ordinary build can continue with its available reads.
                     pass
         if self.key is not None:
+            # The build subprocess can be killed before it produces any outputs.
+            # Persist its actual mount and graph before passing them to BuildKit.
+            with suppress(OSError):
+                (self.root / "building.json").write_text(json.dumps({
+                    "namespace": self.namespace, "prefix": self.key.prefix, "family": self.key.family,
+                }))
             args += ["--build-arg", "BUILDKIT_CACHE_MOUNT_NS=" + self.namespace]
         return args
 

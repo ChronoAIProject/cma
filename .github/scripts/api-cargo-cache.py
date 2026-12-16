@@ -149,6 +149,7 @@ def validate_bundle(directory, prefix, *, family=None, max_archive=None, max_con
     require(not manifest_path.is_symlink() and manifest_path.stat().st_size < 4096, "invalid cache manifest")
     manifest = json.loads(manifest_path.read_text())
     require(isinstance(manifest, dict), "cache manifest must be an object")
+    require(family is not None or "interrupted" not in manifest, "incompatible cache bundle")
     stored = manifest.get("prefix")
     if stored != prefix:
         # A graph fallback may seed rustc incremental sessions, never final
@@ -159,11 +160,11 @@ def validate_bundle(directory, prefix, *, family=None, max_archive=None, max_con
     require(manifest.get("format") == FORMAT, "incompatible cache format")
     archives = manifest.get("archives")
     require(isinstance(archives, dict) and set(archives) == set(MOUNTS), "missing cache mount")
-    inspect_mounts(directory, family, max_archive, max_content, expected=archives)
+    inspect_mounts(directory, family, max_archive, max_content, expected=archives, interrupted=manifest.get("interrupted") is True)
     return manifest
 
 
-def inspect_mounts(directory, family, max_archive, max_content, *, expected=None):
+def inspect_mounts(directory, family, max_archive, max_content, *, expected=None, interrupted=False):
     checksums = {}
     size = sum((directory / f"{name}.tar.gz").lstat().st_size for name in MOUNTS)
     # The Actions cache path keeps MAX_ARCHIVE_BYTES; staging run artifacts pass their own bound.
@@ -199,7 +200,7 @@ def inspect_mounts(directory, family, max_archive, max_content, *, expected=None
                 if member.islnk():
                     archive_path(member.linkname)
         require(target_links <= regular_members, "cache hard link target is absent")
-        require(files > 0, "empty mount cannot replace a warm cache")
+        require(files > 0 or (interrupted and name == "registry"), "empty mount cannot replace a warm cache")
     return checksums
 
 
@@ -218,13 +219,13 @@ def dockerfile(operation, max_content=None, *, compact_registry=False, max_archi
         commands = "; ".join(f"tar -xzpf /restore/{name}.tar.gz -C /cache/{name}" for name in names)
         return (header + f"RUN --network=none {mounts} {archives} "
                 + f'set -eu; test -n "$CMA_CACHE_TRANSFER"; {commands}\n')
-    require(operation == "extract", "unknown cache transfer")
+    require(operation in ("extract", "extract-interrupted"), "unknown cache transfer")
     bound_kib = (MAX_CONTENT_BYTES if max_content is None else max_content) // 1024
     if compact_registry:
         script = export_script(
             MAX_CONTENT_BYTES if max_content is None else max_content,
             MAX_ARCHIVE_BYTES if max_archive is None else max_archive,
-            MAX_MEMBERS,
+            MAX_MEMBERS, interrupted=operation == "extract-interrupted",
         )
         return (header + f"RUN --network=none {mounts} <<'CACHE_EXPORT'\n"
                 + 'set -eu\nset -- /cache/registry /cache/target /out\n'
@@ -276,7 +277,7 @@ def start_extract(directory, context, *, namespace, max_content, max_archive):
                             stderr=subprocess.DEVNULL, start_new_session=True)
 
 
-def seal(directory, prefix, *, family=None, max_archive=None, max_content=None):
+def seal(directory, prefix, *, family=None, max_archive=None, max_content=None, interrupted=False):
     require(not (directory / "oversize").exists(), "expanded cache exceeds its bound")
     require(not (directory / "oversize-compressed").exists(), "compressed cache exceeds its bound")
     require(not (directory / "empty").exists(), "empty mount cannot replace a warm cache")
@@ -286,8 +287,11 @@ def seal(directory, prefix, *, family=None, max_archive=None, max_content=None):
     manifest_path = directory / "manifest.json"
     require(not manifest_path.is_symlink() and (not manifest_path.exists() or manifest_path.is_file()),
             "invalid cache manifest")
-    archives = inspect_mounts(directory, family, max_archive, max_content)
-    document = json.dumps({"format": FORMAT, "prefix": prefix, "archives": archives})
+    archives = inspect_mounts(directory, family, max_archive, max_content, interrupted=interrupted)
+    metadata = {"format": FORMAT, "prefix": prefix, "archives": archives}
+    if interrupted:
+        metadata["interrupted"] = True
+    document = json.dumps(metadata)
     require(len(document) < 4096, "invalid cache manifest")
     manifest_path.write_text(document)
 

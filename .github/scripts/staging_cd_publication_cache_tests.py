@@ -372,6 +372,21 @@ class CacheTests(unittest.TestCase):
         transfer.assert_not_called()
         self.assertEqual(cache.restore_result, "miss")
 
+    def test_interrupted_matching_graph_only_injects_target_and_corruption_is_a_miss(self):
+        import staging_cd_build_cache as module
+
+        cache = self.cache()
+        self.populate(cache.accepted)
+        tool = bridge()
+        tool.seal(cache.accepted, cache.key.prefix, family=cache.key.family, interrupted=True)
+        with patch.object(module, "bridge", return_value=tool), patch.object(tool, "transfer") as transfer:
+            self.assertTrue(cache.restore())
+            self.assertEqual((cache.restore_result, transfer.call_args.args[0]), ("partial", "inject-target"))
+            (cache.accepted / "target.tar.gz").write_bytes(b"damaged")
+            self.assertFalse(cache.restore())
+            self.assertEqual(cache.restore_result, "miss")
+            transfer.assert_called_once()
+
     def test_partial_restore_seeds_current_graph_only_after_qualification(self):
         cache = self.cache()
         self.populate(cache.accepted)
@@ -591,7 +606,7 @@ class CacheTests(unittest.TestCase):
         config.write_text('[build]\ntarget = "synthetic-target"\n')
         self.assertNotEqual(base.family, identity(fake, 'eg').family)
 
-    def test_workflow_persists_cargo_only_after_success_and_uses_pinned_runtime(self):
+    def test_complete_cargo_upload_requires_success_and_ci_only_reads_layer_caches(self):
         workflow = (ROOT / '.github/workflows/staging-release.yml').read_text()
         self.assertGreater(workflow.index('Retain accepted Cargo mounts'),
                            workflow.index('Build once, scan every layer, and publish exact bytes'))
@@ -612,7 +627,7 @@ class CacheTests(unittest.TestCase):
         ci = yaml.safe_load((ROOT / '.github/workflows/ci-images.yml').read_text())
         builds = [step['with'] for step in ci['jobs']['images']['steps']
                   if step.get('uses', '').startswith('docker/build-push-action@')]
-        self.assertEqual(len(builds), 2)
+        self.assertEqual(len(builds), 1)  # CI has one image build per matrix entry.
         for build in builds:
             for scope in ('cma-am', 'cma-eg', 'cma-web'):
                 self.assertIn(scope, build['cache-from'])
