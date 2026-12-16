@@ -35,6 +35,7 @@ import { useFileDeletePermission } from './useFileDeletePermission';
 import { useInitialFileListing } from './useInitialFileListing';
 import { useFileRename } from './useFileRename';
 import { useFileUpload } from './useFileUpload';
+import { useFileDraftNavigation } from './useFileDraftNavigation';
 import { useFileWorkspaceSave } from './useFileWorkspaceSave';
 import './AgentFiles.css';
 
@@ -191,6 +192,7 @@ export function FileWorkspace({
     failure,
     listing: { directory, load, lifetime },
   });
+  const { navigationPrompt } = useFileDraftNavigation(dirty, saving.pending);
   const busy = command.isPending || saving.pending;
   const readActive = active && (filesVisible || !saving.retainEditor);
   const downloading = command.isPending && command.input?.download === true;
@@ -360,7 +362,10 @@ export function FileWorkspace({
   };
   if (!active && !saving.retainEditor)
     return (
-      <AsyncStatus kind="loading" message="Checking file access. Your unsaved changes are kept." />
+      <>
+        {navigationPrompt}
+        <AsyncStatus kind="loading" message="Checking file access. Your unsaved changes are kept." />
+      </>
     );
   return (
     <FileExplorerFrame
@@ -375,6 +380,7 @@ export function FileWorkspace({
           : undefined
       }
     >
+      {navigationPrompt}
       <FileRoots directory={knownDirectory} />
       <ChangedFiles
         changes={changes}
