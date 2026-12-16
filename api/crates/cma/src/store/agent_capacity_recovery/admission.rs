@@ -28,6 +28,7 @@ pub(in crate::store) struct AdmissionRequest<'a> {
     pub request: &'a RecoveryRequest,
     pub admission: &'a Admission,
     pub bootstrap: Option<&'a BootstrapPlan>,
+    pub checkpoint_digest: Option<[u8; 32]>,
     pub now: &'a str,
 }
 
@@ -55,14 +56,11 @@ pub(in crate::store) async fn persist_admission(
         )
         .into());
     }
-    let failures =
-        capture::points_transaction(store, &captured, &[input.request.failure_seq], scope).await?;
-    let [failure] = failures.as_slice() else {
+    let (plan, checkpoint_digest) =
+        source::recovery_plan(store, &context, &captured, input.request, scope).await?;
+    if checkpoint_digest != input.checkpoint_digest {
         return Err(SandboxStoreError::Conflict.into());
-    };
-    let plan = context
-        .plan(failure, &input.request.requested_at)
-        .map_err(|_| SandboxStoreError::Conflict)?;
+    }
     let work = RecoveryWork::prepare(input.request.clone(), &plan, &context)
         .map_err(|_| SandboxStoreError::Conflict)?;
     let next = plan

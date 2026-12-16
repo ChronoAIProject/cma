@@ -267,7 +267,7 @@ async fn persist(
         .request
         .key()
         .map_err(|_| SandboxStoreError::Conflict)?;
-    let prior = records::read(store, &key, scope)
+    let prior = records::read(store, &key, context.agent, scope)
         .await?
         .ok_or(SandboxStoreError::Conflict)?;
     if prior.work != *work {

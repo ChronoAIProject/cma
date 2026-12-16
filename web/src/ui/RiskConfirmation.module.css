@@ -1,0 +1,9 @@
+.reservedStatus {
+  min-block-size: 1lh;
+}
+
+@media (max-width: 480px) {
+  .retainActions > button {
+    scroll-margin-block: var(--space-2);
+  }
+}

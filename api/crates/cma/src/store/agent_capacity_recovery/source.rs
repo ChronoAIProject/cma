@@ -1,11 +1,19 @@
 //! Keep the legacy path explicit while segmented consumers require S1 proof.
-use layer2_core::sandbox::{store::SandboxStoreError, Agent};
+use layer2_core::sandbox::{
+    agent_capacity_recovery::{
+        state::RecoveryRequest, CapacityRecoveryContext, CapacityRecoveryPlan,
+    },
+    store::SandboxStoreError,
+    Agent, AgentLogKind, AgentStatus,
+};
 use mongodb::{
     bson::{doc, Document},
     ClientSession,
 };
+use sha2::{Digest, Sha256};
 
 use crate::store::{
+    agent_conversation_store::checkpoint,
     agent_log_integrity::TransactionLogError,
     agent_log_segments::{
         capture::{self, CapturedLog},
@@ -15,6 +23,66 @@ use crate::store::{
     agents::read_agent,
     sandbox_mongo::{signed, MongoSandboxStore},
 };
+
+/// Both the preflight and final publication must prove the source from their
+/// own transaction. A status transition alone carries no failure identity.
+pub(super) async fn recovery_plan(
+    store: &MongoSandboxStore,
+    context: &CapacityRecoveryContext<'_>,
+    captured: &CapturedLog,
+    request: &RecoveryRequest,
+    scope: &mut TransactionScope<'_>,
+) -> Result<(CapacityRecoveryPlan, Option<[u8; 32]>), TransactionLogError> {
+    let anchors =
+        capture::points_transaction(store, captured, &[request.failure_seq], scope).await?;
+    let [anchor] = anchors.as_slice() else {
+        return Err(SandboxStoreError::Conflict.into());
+    };
+    if !matches!(
+        anchor.kind,
+        AgentLogKind::StatusChanged {
+            to: AgentStatus::Failed,
+            ..
+        }
+    ) {
+        let plan = context
+            .plan(anchor, &request.requested_at)
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        return Ok((plan, None));
+    }
+
+    let row = current_row_scoped(store, context.agent, scope).await?;
+    let receipt = checkpoint::read(&row)?.ok_or(SandboxStoreError::Conflict)?;
+    let [prefix @ .., failed, status] = receipt.outcome.appended.as_slice() else {
+        return Err(SandboxStoreError::Conflict.into());
+    };
+    let AgentLogKind::TurnFailed { turn_sequence, .. } = failed.kind else {
+        return Err(SandboxStoreError::Conflict.into());
+    };
+    if status != anchor
+        || !receipt.matches(context.agent)
+        || turn_sequence == 0
+        || turn_sequence >= receipt.outcome.appended[0].seq
+    {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    let sequences: Vec<_> = std::iter::once(turn_sequence)
+        .chain(prefix.iter().map(|entry| entry.seq))
+        .chain(std::iter::once(failed.seq))
+        .collect();
+    let mut entries = Vec::with_capacity(sequences.len() + 1);
+    for batch in sequences.chunks(32) {
+        entries.extend(capture::points_transaction(store, captured, batch, scope).await?);
+    }
+    entries.push(anchor.clone());
+    let plan = context
+        .plan_conversation(anchor, &receipt, &entries, &request.requested_at)
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    // A checkpoint can change without advancing the public Agent head.
+    // Keep only its digest across bootstrap, never its private contents.
+    let bytes = serde_json::to_vec(&receipt).map_err(|_| SandboxStoreError::Conflict)?;
+    Ok((plan, Some(Sha256::digest(bytes).into())))
+}
 
 /// Dispatch hint only. The selected transaction still validates every envelope;
 /// concurrent adoption makes the legacy path refuse, never read a v2 lifetime.

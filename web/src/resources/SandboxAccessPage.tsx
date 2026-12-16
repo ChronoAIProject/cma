@@ -1,7 +1,15 @@
 import pageStyles from '../sandbox/SandboxPage.module.css';
 import { ResourceAccessDetails } from './ResourceAccessSummary';
 import { SkeletonRows } from '../ui/Skeleton';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { useOwnerViews } from './retainedOwnerViews';
 import type { ResourceViewsClient } from './client';
 import { routePath, type AppRoute } from '../routing/routes';
@@ -24,6 +32,7 @@ import { useSignIn } from '../auth/context';
 import { useSandboxControl } from './useSandboxControl';
 import { useResourceAuthority } from '../data/resourceQuery';
 import { RuntimeDisclosure, SandboxRuntimeAccess } from '../sandbox/SandboxRuntimeDisclosure';
+import { SandboxActionsAnchor } from '../sandbox/SandboxActionsAnchor';
 import { SandboxControls } from './SandboxControls';
 import { ResourceAccessRetry } from './ResourceAccessRetry';
 import './SharedHierarchy.css';
@@ -42,6 +51,7 @@ export function SandboxAccessPage({
   readonly onNavigate: (route: AppRoute) => void;
 }) {
   const views = useOwnerViews();
+  const actionsAnchor = useRef<HTMLButtonElement>(null);
   const signIn = useSignIn();
   const scope = useMemo(() => ({ client, id, views }), [client, id, views]);
   const { subject, epoch, session, enabled } = useResourceAuthority();
@@ -107,14 +117,16 @@ export function SandboxAccessPage({
   useDocumentTitle(sharedName, showPersonal ? 'inherit' : 'task');
   if (showPersonal)
     return (
-      <SandboxRuntimeAccess value={{ disclosure, revision }}>
-        {typeof personal === 'function'
-          ? personal(
-              client !== undefined && current.personal !== 'fresh',
-              gate.state === 'error' ? retry : undefined,
-            )
-          : personal}
-      </SandboxRuntimeAccess>
+      <SandboxActionsAnchor value={actionsAnchor}>
+        <SandboxRuntimeAccess value={{ disclosure, revision }}>
+          {typeof personal === 'function'
+            ? personal(
+                client !== undefined && current.personal !== 'fresh',
+                gate.state === 'error' ? retry : undefined,
+              )
+            : personal}
+        </SandboxRuntimeAccess>
+      </SandboxActionsAnchor>
     );
   if (current.state.status !== 'ready' || !shared) {
     const pending = gate.state === 'checking' || current.retrying;

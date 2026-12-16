@@ -12,8 +12,7 @@ import { desktopResumeRefresh } from './agent/DesktopWorkspace';
 import { computerAvailability, prepareComputerReview, useConsoleComputer } from './ConsoleComputer';
 import { affectsCurrentAgent, affectsCurrentDetail } from './agent/resourceChange';
 import { useAgentController } from './agent/controller';
-import type { ConsoleProps } from './ConsoleTypes';
-import { ProfileMenu } from './profile/ProfileMenu';
+import type { ConsoleContentProps } from './ConsoleTypes';
 import { LegacyProfileNotice } from './profile/LegacyProfileNotice';
 import { RouteBoundary } from './routing/RouteBoundary';
 import { RouteNavigationContext } from './routing/RouteNavigation';
@@ -29,6 +28,7 @@ import { useResourceActions } from './ResourceActions';
 import { consoleLinks, navigateFromSidebar } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
 import {
+  consoleAccount,
   consoleManagesTitle,
   ConsoleDownloadInterruption,
   ConsolePublisherView,
@@ -50,7 +50,6 @@ import { SandboxAccessPage } from './resources/SandboxAccessPage';
 import { WorkspaceAccessPage } from './resources/WorkspaceAccessPage';
 import { useNavigationScope } from './resources/NavigationScope';
 import { useConsoleScope } from './resources/useConsoleScope';
-import type { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
 import { DocsPage } from './services/DocsPage';
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { OperationsRoute } from './operator/OperationsRoute';
@@ -70,10 +69,7 @@ export function ConsoleContent({
   sidebarCollapsed: sharedCollapsed,
   onSidebarCollapsedChange,
   onServiceNavigate,
-}: ConsoleProps & { readonly retirementPending?: boolean } & Pick<
-    ReturnType<typeof useDeletionNoticeReconciliation>,
-    'settlements' | 'selectedRetired'
-  >) {
+}: ConsoleContentProps) {
   const surfaceRef = useViewArrival(routePath(route), true, false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const selectedAgent = route.kind === 'agent' ? route.agentId : undefined;
@@ -396,7 +392,7 @@ export function ConsoleContent({
             />
           ) : undefined
         }
-        overlay={accessUncertain ? undefined : actions.overlay}
+        overlay={visible ? actions.overlay : undefined}
         sidebarCollapsed={sharedCollapsed ?? sidebarCollapsed}
         onSidebarCollapsedChange={onSidebarCollapsedChange ?? setSidebarCollapsed}
         sidebar={({ collapsed, onToggle, onNavigate: onSidebarNavigate }) => (
@@ -454,14 +450,7 @@ export function ConsoleContent({
                 onAction={actions.select}
               />
             }
-            account={
-              <ProfileMenu
-                user={user}
-                collapsed={collapsed}
-                onSignOut={onSignOut}
-                onNavigate={navigateFromSidebar(onNavigate, onSidebarNavigate)}
-              />
-            }
+            account={consoleAccount(user, collapsed, onSignOut, onNavigate, onSidebarNavigate)}
           />
         )}
         center={

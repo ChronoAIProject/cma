@@ -19,6 +19,7 @@ mod recovery_faults;
 mod recovery_races;
 mod recovery_restart;
 mod recovery_store;
+mod startup;
 
 #[derive(Clone)]
 struct Fixture {
