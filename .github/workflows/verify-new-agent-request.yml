@@ -1,0 +1,61 @@
+name: Verify New Agent request shards
+on:
+  pull_request:
+    branches: [tl/integrate/web-account-draft-retry-1216]
+    paths: [.github/workflows/verify-new-agent-request.yml]
+permissions:
+  contents: read
+jobs:
+  browser:
+    name: New Agent request (${{ matrix.shard }}/2)
+    if: github.event.pull_request.head.ref == 'tl/verify/two-tab-new-agent-1216' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: d23f803dd4ada75b7f30dc77d9f7bc251508457e
+          persist-credentials: false
+      - name: Verify source revision
+        run: |
+          test "$(git rev-parse HEAD)" = d23f803dd4ada75b7f30dc77d9f7bc251508457e
+          git rev-parse HEAD
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: '24.15.0'
+          package-manager-cache: false
+      - run: npm ci
+      - name: Build compiled preview
+        env:
+          CHRONO_BUILD_SHA: d23f803dd4ada75b7f30dc77d9f7bc251508457e
+          CHRONO_BUILD: git-d23f803dd4ad
+          CHRONO_BUILD_ARTIFACT: local
+          NODE_OPTIONS: --max-old-space-size=4608
+        run: npm run build
+      - name: Install pinned Chromium
+        run: node scripts/ci-pinned-browser.mjs chromium --install
+      - name: Run New Agent request shard ${{ matrix.shard }} of 2
+        env:
+          CMA_NEW_AGENT_REQUEST_EVIDENCE_DIR: ${{ runner.temp }}/new-agent-request
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ runner.temp }}/new-agent-results.json
+          WEB_SHARD: ${{ matrix.shard }}
+        run: |
+          node node_modules/playwright/cli.js test --config e2e/new-agent-request.config.ts \
+            --shard="$WEB_SHARD/2" --workers=1 --reporter=list,json
+      - name: Upload browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: new-agent-request-${{ matrix.shard }}
+          path: |
+            ${{ runner.temp }}/new-agent-results.json
+            ${{ runner.temp }}/new-agent-request
+          if-no-files-found: warn
+          retention-days: 1
