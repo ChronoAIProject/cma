@@ -28,6 +28,7 @@ test('starts, approves and stops a conversation, then reloads and copies', async
   const header = page.locator('[data-agent-toolbar]');
   const video = page.video();
   const pageErrors: string[] = [];
+  const telemetry: string[] = [];
   page.on('pageerror', (error) => pageErrors.push(error.message));
 
   const frames: Record<string, number> = {};
@@ -69,6 +70,21 @@ test('starts, approves and stops a conversation, then reloads and copies', async
       }),
     );
     await fixture.route(page, baseURL);
+    await page.route('**/api/v1/telemetry/browser', (route) => {
+      const request = route.request();
+      if (request.method() !== 'POST') return route.fallback();
+      telemetry.push(request.postData() ?? '');
+      return route.fulfill({ status: 204 });
+    });
+    await page.addInitScript(() => {
+      const observe = (message: string) => {
+        const key = 'conversation-capture-errors';
+        const prior = JSON.parse(sessionStorage.getItem(key) ?? '[]') as string[];
+        sessionStorage.setItem(key, JSON.stringify([...prior, message]));
+      };
+      window.addEventListener('error', (event) => observe(event.message));
+      window.addEventListener('unhandledrejection', (event) => observe(String(event.reason)));
+    });
     await page.route(/\/api\/v1\/(sandboxes|agents)(\?.*)?$/, (route) => {
       if (route.request().method() === 'GET' && creations.length === 0) {
         return route.fulfill({ json: { items: [] } });
@@ -245,6 +261,10 @@ test('starts, approves and stops a conversation, then reloads and copies', async
     throw cause;
   } finally {
     await writeFile(info.outputPath('frames.json'), JSON.stringify(frames, null, 2));
+    const windowErrors = await page
+      .evaluate(() => sessionStorage.getItem('conversation-capture-errors'))
+      .catch(() => null);
+    await writeFile(info.outputPath('telemetry.json'), JSON.stringify({ telemetry, windowErrors }));
     await fixture.close(page);
     await video?.saveAs(info.outputPath('conversation.webm'));
     await writeFile(info.outputPath('page-errors.json'), JSON.stringify(pageErrors));
