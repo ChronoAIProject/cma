@@ -86,6 +86,7 @@ export function TaskHomeContent({
   );
   const template = taskTemplateForSubmission(draft.template, templateV2Availability);
   const input = useRef<HTMLTextAreaElement>(null);
+  const focusInput = () => requestAnimationFrame(() => input.current?.focus());
   const [validation, setValidation] = useState<TemplateIssue>();
   const templateAvailability = {
     1: templateV1Availability,
@@ -366,7 +367,7 @@ export function TaskHomeContent({
                 connections.cancel();
                 connections.clearError();
                 setValidation(undefined);
-                requestAnimationFrame(() => input.current?.focus());
+                focusInput();
               }
             : undefined
         }
@@ -437,7 +438,7 @@ export function TaskHomeContent({
           variant="outline"
           placement="task-home__action"
           onClick={() => {
-            if (lifecycle.clear()) input.current?.focus();
+            if (lifecycle.clear()) focusInput();
           }}
         >
           Start another task

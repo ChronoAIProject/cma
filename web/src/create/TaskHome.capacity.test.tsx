@@ -210,6 +210,7 @@ it('retains an accepted quota failure until the owner deliberately starts anothe
   fireEvent.click(screen.getByRole('button', { name: 'Start another task' }));
   expect(sessionStorage.getItem(lifecycleStorageKey('owner'))).toBeNull();
   expect(screen.getByLabelText('Your task')).toHaveValue('Keep my accepted task');
+  await waitFor(() => expect(screen.getByLabelText('Your task')).toHaveFocus());
   expect(create).toHaveBeenCalledTimes(1);
 });
 
