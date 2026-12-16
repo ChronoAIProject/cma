@@ -195,7 +195,8 @@ it('shares the authorized conversation observation with the computer and clears 
     replayAgent,
   });
   test.show();
-  await userEvent.click(await screen.findByRole('button', { name: /Ran 1 command/i }));
+  await userEvent.click(await screen.findByRole('button', { name: 'View activity' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Command 1 Completed' }));
   await userEvent.click(await screen.findByRole('button', { name: 'View in Operations' }));
   expect(await screen.findByText('shared-proof', { exact: true })).toBeInTheDocument();
   expect(screen.queryByRole('tab', { name: 'Screen' })).toBeNull();

@@ -47,7 +47,7 @@
   min-height: var(--space-16);
 }
 
-/* Leave room for a wrapped tool control as well as the fixed activity row. */
+/* Keep room to read messages above the fixed activity row. */
 .viewport:has(> .activity) {
   min-height: 144px;
 }
@@ -148,7 +148,7 @@
   padding: 4px var(--agent-reading-gutter);
 }
 
-/* Budget for a wrapped tool control and a two-line activity row at short heights. */
+/* Budget for the activity row and transcript at short heights. */
 @media (max-height: 440px) {
   .viewport:has(> .activity) {
     --compact-history-height: 80px;
@@ -181,17 +181,9 @@
     min-block-size: calc(var(--space-16) + var(--space-2));
   }
 
-  /* A bound reply can expose command controls in the transcript. Leave room to tab through them. */
-  .viewport[data-response-bound]:has(> .history [data-outcome='running']):has(> .activity) {
+  .viewport[data-response-bound]:has(> .activity) {
     --compact-history-height: calc(var(--space-16) + var(--space-4));
-    min-block-size: calc(
-      var(--compact-history-height, calc(var(--space-16) + var(--space-4))) + var(--space-16)
-    );
-  }
-
-  .history [data-outcome='running'] button[aria-expanded] > [role='img'] {
-    max-inline-size: none;
-    white-space: nowrap;
+    min-block-size: calc(var(--compact-history-height, 80px) + 44px + 2 * var(--space-1));
   }
 
   /* The active summary needs this space while the preceding feedback slot is empty. */
@@ -201,29 +193,8 @@
 
   .viewport > .activity {
     max-block-size: calc(100% - var(--compact-history-height, var(--space-3)));
-    padding: var(--space-1) var(--space-2);
-  }
-
-  /* Keep the collapsed summary and its focus ring above the composer as it loads. */
-  .viewport > .activity:not(:has(.details)) {
     min-block-size: min-content;
-  }
-
-  .activity .turn > :has(> .phase) {
-    column-gap: var(--space-1);
-    line-height: 1.2;
-  }
-
-  .activity :is(.phase, .elapsed) {
-    min-inline-size: 0;
-  }
-
-  .activity .elapsed {
-    white-space: nowrap;
-  }
-
-  .activity .turn > :has(> .phase) > [aria-hidden='true']:has(+ button[aria-expanded]) {
-    display: none;
+    padding: var(--space-1) var(--space-2);
   }
 
   .composer.composer .composerBox {
@@ -283,10 +254,6 @@
   }
 }
 
-.turn {
-  min-height: 0;
-}
-
 .incompleteReply {
   display: flex;
   align-items: center;
@@ -318,23 +285,9 @@
   }
 }
 
-.details {
-  order: -1;
-  min-height: 0;
-  overflow: auto;
-  overflow-wrap: anywhere;
-  scrollbar-gutter: stable;
-}
-
-.phase {
-  min-inline-size: 0;
-}
-
-@container agent-conversation (max-width: 16rem) {
-  @media (max-height: 440px) {
-    .conversation:has(.activity) .activePhase[data-tone='active'] {
-      display: none;
-    }
+@media (max-width: 256px) and (max-height: 440px) {
+  .conversation:has(.activity) .activePhase[data-tone='active'] {
+    display: none;
   }
 }
 

@@ -30,12 +30,12 @@ async function geometry(page: Page) {
 async function activityControls(page: Page) {
   const label = activity(page).getByRole('status');
   const [clock, toggle, phase] = await Promise.all([
-    activity(page).locator('.thinking__elapsed').boundingBox(),
+    header(page).locator('[data-tone=active] time').boundingBox(),
     disclosure(page).boundingBox(),
     label.boundingBox(),
   ]);
   if (!clock || !toggle || !phase) throw new Error('Expected the complete activity row');
-  expect(clock.x + clock.width).toBeLessThan(toggle.x);
+  expect(clock.y + clock.height).toBeLessThan(toggle.y);
   expect(toggle.x + toggle.width).toBeLessThan(phase.x);
   expect(phase.y).toBeLessThan(toggle.y + toggle.height);
   expect(phase.y + phase.height).toBeGreaterThan(toggle.y);
@@ -163,10 +163,10 @@ for (const viewport of [
 
         await disclosure(page).focus();
         await page.keyboard.press('Enter');
-        await expect(disclosure(page)).toHaveAttribute('aria-expanded', 'true');
-        await expect(activity(page).getByText(waiting, { exact: true })).toHaveCount(2);
+        const panel = page.getByRole('dialog', { name: 'Activity' });
+        await expect(panel.getByText(waiting, { exact: true })).toBeVisible();
         await capture(page, info, '03-expanded');
-        await page.keyboard.press('Space');
+        await page.keyboard.press('Escape');
         await expect(disclosure(page)).toBeFocused();
         await expect(disclosure(page)).toHaveAttribute('aria-expanded', 'false');
 

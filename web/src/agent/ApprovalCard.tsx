@@ -5,6 +5,7 @@ import { AgentMascot } from '../brand/AgentMascot';
 import { ExternalApprovalCard } from './ExternalApprovalCard';
 import type { ExternalApprovalReviewPolicy } from './externalApproval';
 import './ApprovalCard.css';
+import activityStyles from './Thinking.module.css';
 
 /**
  * What each answer does, from how the runtime maps it: Allow selects the
@@ -27,6 +28,7 @@ const CHOICES: readonly {
 
 export function ApprovalCard({
   approval,
+  reviewId,
   busy,
   readOnly,
   onApproval,
@@ -34,6 +36,7 @@ export function ApprovalCard({
   reviewPolicy,
   hideCharacter,
 }: {
+  readonly reviewId?: string;
   readonly approval: ApprovalRequest;
   readonly busy: boolean;
   readonly readOnly: boolean;
@@ -46,13 +49,14 @@ export function ApprovalCard({
     return (
       <ExternalApprovalCard
         approval={approval}
+        reviewId={reviewId}
         policy={reviewPolicy}
         active={active}
         readOnly={readOnly}
         hideCharacter={hideCharacter}
       />
     );
-  const heading = `approval-${approval.id}`;
+  const heading = reviewId ?? `approval-${approval.id}`;
   return (
     <section className="approval" aria-labelledby={heading}>
       <div className="approval__head">
@@ -65,7 +69,13 @@ export function ApprovalCard({
         ) : null}
         <div className="approval__request">
           <span className="approval__eyebrow">Approval</span>
-          <h2 id={heading}>{approval.reason}</h2>
+          <h2
+            className={reviewId ? activityStyles.reviewTarget : undefined}
+            id={heading}
+            tabIndex={reviewId ? -1 : undefined}
+          >
+            {approval.reason}
+          </h2>
           {approval.message === undefined ? null : (
             <p className="approval__detail">{approval.message}</p>
           )}

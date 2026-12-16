@@ -291,8 +291,8 @@ test('a follow-up after a finished turn stays above an early tool before and aft
     fixture.append({ type: 'tool_updated', call_id: 'read', status: 'completed', title: null });
 
     const input = page.getByText(nextInput, { exact: true });
-    const toolRow = page.getByRole('article', { name: `Tool call: ${tool}`, exact: true });
-    const toolSummary = page.getByRole('button', { name: /^Read 1 file\b/ });
+    const panel = page.getByRole('dialog', { name: 'Activity' });
+    const toolSummary = page.getByRole('button', { name: 'View activity' });
     const assertOrder = async () => {
       await expect(input).toHaveCount(1);
       await expect(toolSummary).toBeVisible();
@@ -305,8 +305,10 @@ test('a follow-up after a finished turn stays above an early tool before and aft
         );
       }, nextInput);
       expect(location).toBe(true);
-      if ((await toolSummary.getAttribute('aria-expanded')) === 'false') await toolSummary.click();
-      await expect(toolRow).toBeVisible();
+      await toolSummary.click();
+      await panel.getByRole('button', { name: 'Step 1 Completed' }).click();
+      await expect(panel.getByText(tool, { exact: true })).toBeVisible();
+      await page.keyboard.press('Escape');
     };
     await assertOrder();
     const priorSnapshots = fixture.snapshots;

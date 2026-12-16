@@ -1,83 +1,57 @@
+import type { FocusEvent, ReactNode } from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useEffect, useId, useRef, useState } from 'react';
-import { elapsedTime } from './workspaceTime';
-import {
-  THINKING_NO_PROGRESS_THRESHOLD_MS,
-  WAITING_FOR_MORE_ACTIVITY,
-  type recordedTurnActivity,
-} from './ThinkingProgress';
-import { relativeMessageTime } from './relativeTime';
+import { PressButton } from '../ui/Button';
+import { THINKING_NO_PROGRESS_THRESHOLD_MS, type recordedTurnActivity } from './ThinkingProgress';
 import type { TurnStatus } from './turnPresentation';
-import { stopStatusText, type StopDisplay } from './transport/stopPresentation';
-import './Thinking.css';
-import timeline from './TurnLayout.module.css';
+import { stopNeedsAttention, stopStatusText, type StopDisplay } from './transport/stopPresentation';
+import styles from './Thinking.module.css';
 
-export interface ThinkingActivityBody {
-  readonly text: string;
-  readonly truncated: boolean;
+export function ActivityTrigger({
+  id,
+  open,
+  onOpen,
+  onFocus,
+  onBlur,
+}: {
+  readonly id?: string;
+  readonly open: boolean;
+  readonly onOpen: () => void;
+  readonly onFocus?: () => void;
+  readonly onBlur?: (event: FocusEvent) => void;
+}) {
+  return (
+    <PressButton
+      id={id}
+      size="sm"
+      placement={styles.togglePlacement}
+      aria-haspopup="dialog"
+      aria-expanded={open}
+      onPress={onOpen}
+      onFocus={onFocus}
+      onBlur={onBlur}
+    >
+      View activity
+    </PressButton>
+  );
 }
 
-/** A currently pending tool call, removed from this disclosure when it settles. */
-export interface ThinkingActivity {
-  readonly id: string;
-  readonly kind: string;
-  readonly target: string;
-  readonly status: string;
-  readonly durationMs?: number | null;
-  readonly arguments?: ThinkingActivityBody | null;
-  readonly result?: ThinkingActivityBody | null;
-  readonly detail?: ThinkingActivityBody;
-}
-
-interface ThinkingProps {
-  readonly status?: TurnStatus;
-  readonly stopPresentation?: StopDisplay;
-  readonly now: number;
-  readonly observationAge: number;
-  readonly text?: string;
-  readonly activities?: readonly ThinkingActivity[];
-  readonly startedAt?: string;
-  readonly recordedActivity?: ReturnType<typeof recordedTurnActivity>;
-}
-
-export function activityDuration(activity: ThinkingActivity): string {
-  const duration = activity.durationMs;
-  if (duration === undefined || duration === null) {
-    return ['started', 'pending', 'running', 'in_progress'].includes(activity.status.toLowerCase())
-      ? 'ongoing'
-      : 'not reported';
-  }
-  if (duration < 1000) return `${String(duration)}ms`;
-  const seconds = duration / 1000;
-  return `${Number.isInteger(seconds) ? String(seconds) : seconds.toFixed(1)}s`;
-}
-
-export function activitySummary(activity: ThinkingActivity): string {
-  return `${activity.kind} - ${activity.target} - ${activity.status} - ${activityDuration(activity)}`;
-}
-
-/** Active-turn liveness, with a clock anchored to the public turn record rather than mount. */
 export function Thinking({
   status = 'activity',
-  text = '',
-  activities = [],
-  startedAt,
-  now,
   observationAge,
   recordedActivity,
   stopPresentation,
-}: ThinkingProps) {
-  const [open, setOpen] = useState(false);
-  const bodyRef = useRef<HTMLDivElement>(null);
-  const bodyId = useId();
-  const start = Date.parse(startedAt ?? '');
-  const seconds = Number.isFinite(start)
-    ? Math.max(0, Math.floor((now - start) / 1000))
-    : undefined;
-
+  stopReviewId,
+  children,
+}: {
+  readonly status?: TurnStatus;
+  readonly observationAge: number;
+  readonly recordedActivity?: ReturnType<typeof recordedTurnActivity>;
+  readonly stopPresentation?: StopDisplay;
+  readonly stopReviewId?: string;
+  readonly children?: ReactNode;
+}) {
   const stalled = status === 'activity' && observationAge >= THINKING_NO_PROGRESS_THRESHOLD_MS;
-  const recordedPhase = recordedActivity?.phase;
-  const phase = recordedPhase === 'Reasoning' ? 'Thinking' : recordedPhase;
+  const phase = recordedActivity?.phase === 'Reasoning' ? 'Thinking' : recordedActivity?.phase;
   const label =
     status === 'stopping'
       ? 'Stopping…'
@@ -88,125 +62,63 @@ export function Thinking({
           : phase === undefined || phase === 'Waiting for a response'
             ? 'Working'
             : phase;
-  const showElapsed = status === 'activity' && !stalled && seconds !== undefined;
   const admittedStop =
     stopPresentation && 'onCheckStatus' in stopPresentation ? stopPresentation : undefined;
-  const showCheckStatus = admittedStop !== undefined && admittedStop.phase !== 'waiting';
-
-  useEffect(() => {
-    const body = bodyRef.current;
-    if (body !== null && open) body.scrollTop = body.scrollHeight;
-  }, [activities, text, open]);
+  const stopMessage = stopStatusText(stopPresentation, status === 'stopping');
+  const needsAttention = stopNeedsAttention(stopPresentation);
+  const compactStop =
+    stopPresentation?.phase === 'delivery-failed'
+      ? 'Stop delivery failed'
+      : stopPresentation?.phase === 'overdue'
+        ? 'Stop unconfirmed'
+        : undefined;
+  const checkStatus = admittedStop?.phase !== 'waiting' ? admittedStop?.onCheckStatus : undefined;
 
   return (
-    <section className={`thinking ${timeline.turn}`} aria-label="What the agent is working through">
-      <div className="thinking__key">
-        {showCheckStatus ? (
-          <button
-            type="button"
-            className="thinking__activity-toggle"
-            onClick={admittedStop.onCheckStatus}
+    <section className="thinking" aria-label="What the agent is working through">
+      <div
+        className={`thinking__key ${styles.key}`}
+        data-stop-feedback={needsAttention || undefined}
+      >
+        {children}
+        {needsAttention ? null : <span aria-hidden="true">·</span>}
+        <span className={styles.phase}>
+          <AsyncStatus
+            as="span"
+            live="polite"
+            id={stopReviewId}
+            tabIndex={stopReviewId ? -1 : undefined}
+            className={stopReviewId ? styles.reviewTarget : undefined}
           >
-            Check status
-          </button>
-        ) : null}
-        {showElapsed ? (
-          <span className={`thinking__elapsed ${timeline.elapsed}`} aria-live="off">
-            {elapsedTime(seconds * 1000)}
-          </span>
-        ) : null}
-        {showCheckStatus || showElapsed ? <span aria-hidden="true">·</span> : null}
-        <button
-          type="button"
-          className="thinking__activity-toggle"
-          aria-expanded={open}
-          aria-controls={open ? bodyId : undefined}
-          onClick={() => setOpen((value) => !value)}
-        >
-          View activity
-        </button>
-        <span aria-hidden="true">·</span>
-        <span className={timeline.phase}>
-          <AsyncStatus as="span" live="polite">
-            {stopStatusText(stopPresentation, status === 'stopping') ?? label}
+            {compactStop !== undefined ? (
+              <>
+                <span className="sr-only">{stopMessage}</span>
+                <span className={styles.stopLabel} aria-hidden="true">
+                  {compactStop}
+                </span>
+                <span className={styles.narrowStopLabel} aria-hidden="true">
+                  {stopPresentation?.phase === 'delivery-failed' ? 'Stop failed' : 'Stop pending'}
+                </span>
+              </>
+            ) : (
+              (stopMessage ?? label)
+            )}
           </AsyncStatus>
-          {stalled ? (
-            <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
+          {stalled && stopMessage === undefined ? (
+            <>
+              {' '}
+              <span className={styles.silenceDuration} aria-live="off">
+                for {Math.floor(observationAge / 60_000)}m
+              </span>
+            </>
           ) : null}
         </span>
+        {checkStatus ? (
+          <PressButton size="sm" placement={styles.togglePlacement} onPress={checkStatus}>
+            Check status
+          </PressButton>
+        ) : null}
       </div>
-      {open ? (
-        <div id={bodyId} className={timeline.details}>
-          {admittedStop?.delivered ? (
-            <p className="message__delivery">
-              The Stop request was delivered; the reply has not ended yet.
-            </p>
-          ) : null}
-          {recordedActivity === undefined ? null : (
-            <dl className="thinking__facts">
-              <dt>Current phase</dt>
-              <dd>{phase}</dd>
-              <dt>Phase started</dt>
-              <dd>
-                <ActivityTime value={recordedActivity.since} now={now} />
-              </dd>
-              <dt>Last recorded progress</dt>
-              <dd>
-                <ActivityTime value={recordedActivity.lastAt} now={now} />
-              </dd>
-            </dl>
-          )}
-          {text === '' && activities.length === 0 ? (
-            phase !== WAITING_FOR_MORE_ACTIVITY && (
-              <p className="message__delivery">No reasoning or tool details recorded yet.</p>
-            )
-          ) : (
-            <div className="thinking__body" ref={bodyRef}>
-              {text === '' ? null : <div className="thinking__reasoning">{text}</div>}
-              {activities.length === 0 ? null : (
-                <ul className="thinking__activities">
-                  {activities.map((item) => (
-                    <li className="thinking__activity" key={item.id}>
-                      <p className="thinking__activityline">{activitySummary(item)}</p>
-                      <ActivityBody label="Arguments" body={item.arguments} />
-                      <ActivityBody label="Result" body={item.result} />
-                      <ActivityBody label="Details" body={item.detail} />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
-        </div>
-      ) : null}
     </section>
-  );
-}
-
-function ActivityTime({ value, now }: { readonly value?: string; readonly now: number }) {
-  const label = relativeMessageTime(value, now);
-  return label ? (
-    <time aria-live="off" dateTime={value}>
-      {label}
-    </time>
-  ) : (
-    'Unavailable'
-  );
-}
-
-export function ActivityBody({
-  label,
-  body,
-}: {
-  readonly label: string;
-  readonly body?: ThinkingActivityBody | null;
-}) {
-  if (body === undefined || body === null) return null;
-  return (
-    <details className="thinking__activitybody">
-      <summary>{label}</summary>
-      <pre>{body.text}</pre>
-      {body.truncated ? <p>The recorded body was truncated.</p> : null}
-    </details>
   );
 }
