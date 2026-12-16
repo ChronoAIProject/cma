@@ -524,7 +524,13 @@ for (const visibility of ['open', 'closed']) {
       const expectFinished = async () => {
         await expect(conversation.getByText(triggerAnswer, { exact: true })).toBeVisible();
         await expect(timers.header).toHaveCount(0);
-        await expect(timers.task).toHaveAccessibleName(/^Review the example, Turn ended,/);
+        await expect(timers.task.locator('.task-running__time')).toHaveCount(0);
+        const activityTime = timers.task.locator('time');
+        await expect(activityTime).toHaveCount(1);
+        await expect(activityTime).toBeVisible();
+        await expect(timers.task).toHaveAccessibleName(
+          /^Review the example, Turn ended, (?:[01]\d|2[0-3]):[0-5]\d$/,
+        );
       };
       await expectFinished();
       await conversation.clock.setFixedTime(triggerNow + 3 * 60_000);
