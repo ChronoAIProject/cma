@@ -208,7 +208,7 @@ describe('the pre-paint boot script', () => {
   const html = readFileSync(resolve(process.cwd(), 'index.html'), 'utf8');
   function inlineScript(source: string) {
     const fixture = new DOMParser().parseFromString(source, 'text/html');
-    return fixture.querySelector('script:not([src])')?.textContent ?? '';
+    return fixture.querySelector('script#cma-appearance-script')?.textContent ?? '';
   }
   const inline = inlineScript(html);
 
@@ -222,9 +222,18 @@ describe('the pre-paint boot script', () => {
   it.each([
     [
       'script attributes',
-      html.replace('<script>', '<script nonce="fixture" type="text/javascript">'),
+      html.replace(
+        '<script id="cma-appearance-script">',
+        '<script id="cma-appearance-script" nonce="fixture" type="text/javascript">',
+      ),
     ],
-    ['multiline attributes', html.replace('<script>', '<SCRIPT\n nonce="fixture"\n>')],
+    [
+      'multiline attributes',
+      html.replace(
+        '<script id="cma-appearance-script">',
+        '<SCRIPT\n id="cma-appearance-script"\n nonce="fixture"\n>',
+      ),
+    ],
     [
       'an HTML comment',
       html.replace('<body>', '<body><!-- <script>throw new Error("comment");</script> -->'),

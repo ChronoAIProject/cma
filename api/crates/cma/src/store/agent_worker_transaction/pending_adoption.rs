@@ -317,8 +317,12 @@ async fn select_source(
             }
             other => other.into(),
         })?;
-    if !writer_plan::needs_normal_rollover(captured.active_head(), &logs)
-        .map_err(ApplyError::Domain)?
+    if !writer_plan::needs_normal_rollover(
+        captured.active_head(),
+        &logs,
+        current.conversation.active_turn,
+    )
+    .map_err(ApplyError::Domain)?
     {
         return Ok(None);
     }

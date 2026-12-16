@@ -9,7 +9,6 @@ import { useSandboxFunding } from '../data/sandboxStanding';
 import { Composer } from './Composer';
 import { SessionSettings, useSettingsBeforeSend } from './SessionSettings';
 import { composerUsage } from './usage';
-import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
 import { AgentAccessRequests } from './AgentAccessRequests';
 import { OwnerMessageStream } from './OwnerMessageStream';
@@ -44,12 +43,13 @@ import { agentDisplayTitle } from './presentation';
 import { usePreparedConfiguration } from './preparedConfiguration';
 import { messageSubmission } from './messageSubmission';
 import { useFirstTextSend } from './useFirstTextSend';
-import { composerInputAvailability } from './composerPresentation';
 import { turnRetryAvailable } from './turnRetryAvailability';
 import { ownerAgentIssue } from './controllerError';
 import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
 import { useComposerViewport } from './useComposerViewport';
 import styles from './AgentSurfaceStates.module.css';
+import { useForegroundPresentation } from './foregroundPresentation';
+
 export function ActiveAgentSurface(
   props: AgentSurfaceProps & { readonly lifecycleFeedback?: ReactNode },
 ) {
@@ -133,6 +133,13 @@ export function ActiveAgentSurface(
     connections,
   });
   usePreparedConfiguration(state, connection.scope, discardPrepared);
+  const foreground = useForegroundPresentation(
+    props,
+    readOnly,
+    verified !== undefined,
+    canUseConnection ? editing.inputAvailability : undefined,
+  );
+  const { controlReady } = foreground;
   if (state.status === 'idle' || state.status === 'loading') return <AgentOpening />;
   if (state.status === 'error')
     return (
@@ -143,17 +150,6 @@ export function ActiveAgentSurface(
       />
     );
   const { detail, conversation } = state;
-  let inputAvailability = composerInputAvailability(
-    controller.inputAvailability,
-    readOnly,
-    accessUncertain,
-    verified !== undefined,
-  );
-  if (canUseConnection) inputAvailability = editing.inputAvailability(inputAvailability);
-  const pausedNotice =
-    conversation.livePausedNotice === undefined
-      ? detail.pausedNotice
-      : (conversation.livePausedNotice ?? undefined);
   const messageQueue = queuePresentation(
     conversation,
     optimistic.messages,
@@ -171,9 +167,9 @@ export function ActiveAgentSurface(
   const starting = controller.pending === 'send' && !running;
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
   const currentHistory = !accessUncertain && !historyIncomplete;
+  const showHistory = currentHistory || foreground.checking;
   const suggestions = canUseConnection && !historyIncomplete ? editing.source : undefined;
-  const controlReady = controller.controlBaselineReady ?? !historyIncomplete;
-  const settingsPending = controller.pending !== undefined || !controlReady;
+
   const submitMessage = messageSubmission({
     controller,
     beforeSend,
@@ -198,7 +194,7 @@ export function ActiveAgentSurface(
     connectionError,
     connections.error,
   );
-  const observed = controller.progressObservation;
+  const observed = foreground.observed;
   const { reviewEnvironment, currentSandbox, headerMenu } = ownerAgentEnvironment(
     detail,
     viewerId,
@@ -213,7 +209,7 @@ export function ActiveAgentSurface(
     currentSandbox ?? detail.sandbox,
     status,
     preparation !== undefined || (recoveryNotice && issue !== undefined && !controller.stopRetry),
-    recoveryNotice || accessUncertain || currentSandbox === undefined,
+    recoveryNotice || (accessUncertain && !foreground.checking) || currentSandbox === undefined,
   );
   const stopRetry = readOnly ? undefined : controller.stopRetry;
   const stopDisplay = readOnly ? undefined : (stopRetry ?? controller.stopPresentation);
@@ -228,18 +224,25 @@ export function ActiveAgentSurface(
   const sandboxId = detail.sandbox.id;
   const openEnvironment = () => onNavigate({ kind: 'sandbox', sandboxId });
   const showTerminal =
-    canReadFiles &&
-    currentHistory &&
+    (canReadFiles || foreground.checking) &&
+    !historyIncomplete &&
     conversation.toolCalls.some((tool) => tool.kind === 'execute' && tool.output?.text);
   const uploadAttachment = agentAttachmentUploader(
     agentId,
-    canUseConnection ? lifecycleClient : undefined,
+    canUseConnection || foreground.checking ? lifecycleClient : undefined,
   );
   const commandPending = actionsBusy || controller.pending !== undefined;
   const inputPending =
     controller.pendingMessage !== undefined || controller.pendingControl === true;
-  const canOpenScreen = detail.id === agentId && detail.desktop === true && !accessUncertain;
-  const canReviewRetry = turnRetryAvailable(controller, canUseConnection, draft, actionsBusy);
+  const canOpenScreen =
+    detail.id === agentId && detail.desktop === true && (!accessUncertain || foreground.checking);
+  const canReviewRetry = turnRetryAvailable(
+    controller,
+    canUseConnection && !foreground.checking,
+    draft,
+    actionsBusy,
+  );
+  const headerStopping = (!readOnly || foreground.checking) && running && stopping;
   const surface = (
     <ComputerContext value={computerObservation}>
       <section
@@ -259,19 +262,22 @@ export function ActiveAgentSurface(
             readOnly ? undefined : () => openSandboxTab(openEnvironment, sandboxId, 'activity')
           }
           readOnly={readOnly}
+          rechecking={foreground.checking}
           actionsBusy={commandPending || !controlReady}
           requestPending={commandPending}
           historyIncomplete={state.historyLoading === true || !controlReady}
           filesOpen={filesOpen}
           onFilesOpenChange={canOpenScreen ? onFilesOpenChange : undefined}
-          onOpenFiles={canReadFiles ? onOpenFiles : undefined}
+          onOpenFiles={canReadFiles || foreground.checking ? onOpenFiles : undefined}
           onOpenTerminal={showTerminal ? computerObservation?.openOperations : undefined}
           title={agentDisplayTitle(detail)}
-          status={agentHeaderStatus(status, !readOnly && running && stopping)}
+          status={agentHeaderStatus(status, headerStopping)}
           activityStatus={state.activityStatus}
-          activeRunStartedAt={currentHistory && running ? activeRunStartedAt : undefined}
-          turnId={currentHistory && !running ? latestTurnId : undefined}
-          taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
+          activeRunStartedAt={showHistory && running ? activeRunStartedAt : undefined}
+          turnId={showHistory && !running ? latestTurnId : undefined}
+          taskAcceptance={
+            accessUncertain && !foreground.checking ? undefined : detail.taskAcceptance
+          }
           viewerId={viewerId}
           accessUncertain={accessUncertain}
           menu={[...agentOriginEntries(source, provenance, originLabel), ...connectionMenu.entries]}
@@ -326,7 +332,7 @@ export function ActiveAgentSurface(
             pendingInput={controller.pending === 'send' || messageQueue.items.length > 0}
             arrivalsEnabled={!accessUncertain}
             approvalBusy={approvalBusy}
-            approvalReadOnly={readOnly}
+            approvalReadOnly={readOnly || foreground.checking}
             onApproval={(id, decision) => void controller.approve(id, decision)}
             onReviewRetry={canReviewRetry ? editing.restore : undefined}
           >
@@ -361,6 +367,7 @@ export function ActiveAgentSurface(
             )}
             <AgentSandboxStatus
               observation={observed}
+              actionsDisabled={foreground.checking}
               onNavigate={onNavigate}
               onReviewEnvironment={reviewEnvironment}
             />
@@ -385,16 +392,21 @@ export function ActiveAgentSurface(
             user={user}
           />
           <Composer
+            rechecking={foreground.checking}
             fundingBlocked={ownerFunding?.blocked}
             onRestart={
-              readOnly || ownerFunding?.blocked || !detail.restartAvailable
+              (readOnly && !foreground.checking) ||
+              ownerFunding?.blocked ||
+              !detail.restartAvailable
                 ? undefined
                 : controller.restart
             }
             editorRef={editing.editorRef}
             suggestionScope={suggestions?.id}
             settings={
-              ownerAccess.ownerMismatch || connection.ownerMismatch || (readOnly && !keepSettings)
+              ownerAccess.ownerMismatch ||
+              connection.ownerMismatch ||
+              (readOnly && !keepSettings && !foreground.checking)
                 ? undefined
                 : (statusSlot) => (
                     <SessionSettings
@@ -406,7 +418,8 @@ export function ActiveAgentSurface(
                       viewerId={viewerId}
                       active={!accessUncertain}
                       runtimeReady={modelCatalogReady(detail, observed, state.sandboxEvents)}
-                      applyBlockedBy={settingsApplyBlock(status, running, settingsPending)}
+                      rechecking={foreground.checking}
+                      applyBlockedBy={foreground.settingsBlock}
                     />
                   )
             }
@@ -421,21 +434,13 @@ export function ActiveAgentSurface(
                 : undefined
             }
             status={status}
-            pausedNotice={pausedNotice}
+            pausedNotice={foreground.pausedNotice}
             running={running}
             queueWhileRunning={state.v2 !== undefined}
             queueWhileStarting={state.v2 !== undefined}
             starting={starting}
             controlsUnavailable={controller.controlsUnavailable || !controlReady}
-            responseControls={
-              accessUncertain
-                ? 'checking-access'
-                : readOnly
-                  ? 'denied'
-                  : !controlReady
-                    ? 'checking'
-                    : controller.responseControls
-            }
+            responseControls={foreground.responseControls}
             responseStopState={{
               turn: activeRunId,
               request: controller.stopRequest,
@@ -450,7 +455,7 @@ export function ActiveAgentSurface(
             uploadAttachment={uploadAttachment}
             attachmentMedia={conversationMedia(agentId, lifecycleClient?.files, canReadFiles)}
             firstTextSend={firstTextSend}
-            inputAvailability={inputAvailability}
+            inputAvailability={foreground.inputAvailability}
             busy={
               connections.pending ||
               (controller.pending !== undefined && controller.pending !== 'send')

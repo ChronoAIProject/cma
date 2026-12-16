@@ -16,10 +16,15 @@ export function ListRow({
   readonly trailing?: ReactNode;
   readonly href?: string;
   readonly current?: boolean;
-  readonly layout?: 'inline' | 'stacked';
+  readonly layout?: 'inline' | 'stacked' | 'adaptive';
 }) {
   const label = useId();
   const detail = useId();
+  const frame = {
+    inline: styles.listRowFrame,
+    stacked: styles.listRowStacked,
+    adaptive: styles.listRowAdaptive,
+  }[layout];
   const content = (
     <>
       {leading && (
@@ -41,7 +46,7 @@ export function ListRow({
   );
 
   return (
-    <div className={layout === 'stacked' ? styles.listRowStacked : styles.listRowFrame}>
+    <div className={frame}>
       {href === undefined ? (
         <div className={styles.listRowContent}>{content}</div>
       ) : (

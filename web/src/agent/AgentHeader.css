@@ -141,8 +141,7 @@ a.agent-toolbar__pill:hover {
     gap: 4px;
     padding-inline-start: 32px;
   }
-  .agent-toolbar__identity > button,
-  span.agent-toolbar__pill[data-sandbox-status='active'] {
+  .agent-toolbar__identity > button {
     display: none;
   }
   .agent-toolbar__identity > span {

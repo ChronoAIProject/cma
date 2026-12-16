@@ -161,7 +161,7 @@ for (const viewport of [
   { width: 390, height: 844 },
 ]) {
   for (const colorScheme of ['light', 'dark'] as const) {
-    test(`LOCAL ConnectionWizard keeps the footer steady at ${viewport.width}px in ${colorScheme}`, async ({
+    test(`LOCAL ConnectionWizard fits checking and verified content at ${viewport.width}px in ${colorScheme}`, async ({
       page,
       baseURL,
     }) => {

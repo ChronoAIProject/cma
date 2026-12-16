@@ -10,6 +10,8 @@ use crate::store::agent_log_segments::{
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::{AgentLogKind, AgentOperationKind};
 
+mod pressure;
+
 impl MongoSandboxStore {
     /// A process-local dispatch switch, never authority to admit a publication.
     pub(crate) fn with_segment_adoption_enabled(mut self, enabled: bool) -> Self {
@@ -109,6 +111,22 @@ async fn selected(
         };
     }
     let prepared = prepare_mutation(&row, &current, mutation, checkpoint)?;
+    // An explicit cohort is an operator request for immediate conversion.
+    // Percentage rollout must leave the two shared bootstrap slots available
+    // for histories that are actually approaching a segment boundary.
+    let selected = selected
+        && (gate
+            .policy
+            .agents
+            .iter()
+            .any(|id| id == current.id.as_str())
+            || gate
+                .policy
+                .owners
+                .iter()
+                .any(|id| id == current.owner.as_str())
+            || pressure::needs_segment(&row, &current, &prepared.logs)
+                .map_err(ApplyError::Domain)?);
     let effective = prepared.effective();
     let operation = identity(effective, false, checkpoint)?;
     // Closure preserves a finite, exact previously admitted operation only.

@@ -24,7 +24,7 @@ export type AgentResourceState =
   | { readonly status: 'loading' }
   | {
       readonly status: 'error';
-      readonly message: string;
+      readonly message?: string;
       readonly retryAt?: number;
       readonly workspaceUnavailable?: boolean;
     }

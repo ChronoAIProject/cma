@@ -114,8 +114,8 @@ it('does not infer scope or allow creation from denied owner metadata', async ()
 
 it.each([
   [401, 'Sign in again to create an Agent.'],
-  [403, 'You don’t have access to this view. Open Agent Manager to create an Agent.'],
-  [404, 'Open Agent Manager to create an Agent.'],
+  [403, 'You don’t have access to this view.'],
+  [404, 'Agent creation is unavailable in this view.'],
   [503, 'CMA could not verify your access.'],
 ])(
   'settles the Sidebar check when the scope endpoint returns HTTP %s',

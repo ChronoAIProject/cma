@@ -198,7 +198,11 @@ async fn apply_segmented(
             .map_err(ApplyError::Domain)?;
         // A closed rollover gate is uncertainty, never deterministic capacity.
         // Only a batch that cannot fit a fresh normal segment permits settlement.
-        match writer_plan::needs_normal_rollover(captured.active_head(), proof.refused()) {
+        match writer_plan::needs_normal_rollover(
+            captured.active_head(),
+            proof.refused(),
+            current.conversation.active_turn,
+        ) {
             Err(SandboxStoreError::AgentLogCapacityExceeded) => {}
             Ok(_) => return Err(ApplyError::Domain(SandboxStoreError::Conflict)),
             Err(error) => return Err(ApplyError::Domain(error)),

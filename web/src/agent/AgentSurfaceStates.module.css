@@ -2,6 +2,39 @@
   inline-size: 12rem;
 }
 
+section.failure {
+  grid-template-rows: minmax(min-content, 1fr);
+  place-items: center;
+  overflow: auto;
+}
+
+.failure > div {
+  max-width: 440px;
+  padding: var(--space-6);
+  text-align: center;
+}
+
+.failure h1 {
+  margin: var(--space-1) 0 var(--space-2);
+  font-size: 22px;
+}
+
+.failure h1:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+.failure h1 + p {
+  margin-bottom: var(--space-4);
+  color: var(--dsw-alias-workspace-secondary);
+}
+
+@media (width < 640px) {
+  span.sandboxStatus[data-sandbox-status='active']:not([data-rechecking]) {
+    display: none;
+  }
+}
+
 .activityStatus {
   /* Keep the Sandbox link anchored when Status unavailable uses Larger text. */
   min-inline-size: 9.875rem;

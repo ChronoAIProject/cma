@@ -49,6 +49,6 @@ it('keeps a confirmed refusal visible as an access error', () => {
     />,
   );
   expect(screen.getByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
-  expect(screen.getByRole('alert')).toHaveTextContent('CMA could not open this Agent');
+  expect(screen.getByRole('alert')).toHaveTextContent(/^Agent unavailable$/);
   expect(screen.queryByText('Forbidden')).not.toBeInTheDocument();
 });

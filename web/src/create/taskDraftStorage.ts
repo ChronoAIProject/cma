@@ -1,6 +1,7 @@
 import type { AgentLifecycleCreateInput } from '../api/client';
 import {
   compileTaskTemplate,
+  hasTaskTemplateContent,
   legacyTemplate,
   parseTaskTemplate,
   type TaskTemplate,
@@ -83,7 +84,7 @@ function parseDraft(raw: unknown, legacy = false): TaskDraft {
     revision: value.revision as string | undefined,
     ...(value.titleMode === 'automatic' ? { titleMode: value.titleMode } : {}),
     template,
-    ...(templates ? { templates } : {}),
+    ...(templates ? { templates: templates.filter(hasTaskTemplateContent) } : {}),
     repositoryUrl: (value.repositoryUrl as string | undefined) ?? '',
     repositoryRef: (value.repositoryRef as string | undefined) ?? '',
     machineIncluded: (value.machineIncluded as boolean | undefined) ?? false,
@@ -137,7 +138,7 @@ export function hasTaskDraftContent(draft: TaskDraft) {
     draft.repositoryRef ||
     draft.machineIncluded ||
     [draft.template, ...(draft.templates ?? [])].some(
-      (template) => template && Object.values(template.fields).some((value) => value.length),
+      (template) => template && hasTaskTemplateContent(template),
     ),
   );
 }
@@ -169,17 +170,16 @@ function observeLegacy(record: DraftRecord, raw: string | null): DraftRecord {
 }
 
 export function keepTaskTemplate(draft: TaskDraft, template: TaskTemplate): TaskDraft {
+  const templates = (draft.templates ?? []).filter(({ id }) => id !== template.id);
   return {
     ...draft,
     template,
-    templates: [...(draft.templates ?? []).filter(({ id }) => id !== template.id), template],
+    templates: hasTaskTemplateContent(template) ? [...templates, template] : templates,
   };
 }
 export function remainingTaskDraft(draft: TaskDraft): TaskDraft {
   const templates = draft.templates?.filter(
-    (template) =>
-      template.id !== draft.template?.id &&
-      Object.values(template.fields).some((value) => value.length),
+    (template) => template.id !== draft.template?.id && hasTaskTemplateContent(template),
   );
   const text = draft.template ? draft.text : '';
   return text || templates?.length
