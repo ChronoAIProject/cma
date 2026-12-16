@@ -261,6 +261,7 @@ export function campaign(imageRef, commit, output, command = docker, profile = p
   let stage = 'image-admission';
   const scripts = resolve(root, '.github/scripts');
   const mount = (path, name) => ['--mount', `type=bind,source=${path},target=/opt/${name},readonly`];
+  const transfer = '/var/lib/cma-transfer';
   const omarchy = profile === 'omarchy';
   const liveAliases = expected.CODEX_VERSION === '0.165.0';
   try {
@@ -277,7 +278,12 @@ export function campaign(imageRef, commit, output, command = docker, profile = p
     stage = 'volume-create';
     command(['volume', 'create', '--label', label, identity]);
     stage = 'container-create';
-    command(['create', '--name', identity, '--label', label, '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--pids-limit', '128', '--memory', '1g', '--cpus', '2', '--tmpfs', '/tmp:rw,nosuid,nodev,size=536870912,mode=1777', '--tmpfs', '/var/lib/cma-runtime:rw,nosuid,nodev,size=67108864,uid=10001,gid=10001,mode=700', '--mount', `type=volume,source=${identity},target=/home/cma`, ...probeModules.flatMap((name) => mount(join(scripts, name), name)), ...(liveAliases ? mount(join(scripts, 'omarchy-codex-aliases.mjs'), 'omarchy-codex-aliases.mjs') : []), ...(omarchy ? ['omarchy-keyring-probe.py', 'omarchy-chromium-config-probe.py'].flatMap((name) => mount(join(scripts, name), name)) : []), '--env', 'CHRONO_SANDBOX_ID=release-image-probe',
+    command(['create', '--name', identity, '--label', label, '--network', 'none', '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges=true', '--pids-limit', '128', '--memory', '1g', '--cpus', '2',
+      '--tmpfs', '/tmp:rw,nosuid,nodev,size=536870912,mode=1777',
+      '--tmpfs', '/var/lib/cma-runtime:rw,nosuid,nodev,size=67108864,uid=10001,gid=10001,mode=700',
+      '--tmpfs', `${transfer}:rw,nosuid,nodev,size=536870912,uid=10001,gid=10001,mode=700`,
+      '--mount', `type=volume,source=${identity},target=/home/cma`, ...probeModules.flatMap((name) => mount(join(scripts, name), name)), ...(liveAliases ? mount(join(scripts, 'omarchy-codex-aliases.mjs'), 'omarchy-codex-aliases.mjs') : []), ...(omarchy ? ['omarchy-keyring-probe.py', 'omarchy-chromium-config-probe.py'].flatMap((name) => mount(join(scripts, name), name)) : []), '--env', 'CHRONO_SANDBOX_ID=release-image-probe',
+      '--env', `TMPDIR=${transfer}`,
       '--env', 'CHRONO_RUNTIME_CONTROL_TOKEN=' + randomBytes(32).toString('hex'),
       '--env', 'CHRONO_RUNTIME_HOME_IDENTITY=' + randomBytes(32).toString('base64url'), '--env', 'CHRONO_SANDBOX_REACHES=chrono-llm-public,ornn-api', '--env', 'CHRONO_PLATFORM_BASE_URL=http://127.0.0.1:9192', ...(hasCompanionPins(expected) ? ['--env', 'CMA_RUNTIME_NATIVE_PACKAGE_PROOF=1'] : []), image.Id]);
     stage = 'container-start';

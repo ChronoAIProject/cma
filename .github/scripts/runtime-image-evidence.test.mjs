@@ -475,6 +475,9 @@ test('Omarchy profile uses the same native producer and its distinct image probe
       const evidence = JSON.parse(readFileSync(output, 'utf8'));
       assert.equal(evidence.result, ['default', 'omarchy'].includes(profile) ? 'pass' : 'fail');
       assert.equal(evidence.schema, evidenceSchema);
+      assert.ok(created.some((value, index) => value === '--env' && created[index + 1] === 'TMPDIR=/var/lib/cma-transfer'));
+      assert.ok(created.some((value, index) => value === '--tmpfs'
+        && created[index + 1] === '/var/lib/cma-transfer:rw,nosuid,nodev,size=536870912,uid=10001,gid=10001,mode=700'));
       assert.ok(created.some((value) => value.endsWith('target=/opt/omarchy-codex-aliases.mjs,readonly')));
       const extras = ['omarchy-keyring-probe.py', 'omarchy-chromium-config-probe.py'];
       for (const file of extras) assert.equal(created.some((value) => value.endsWith(`target=/opt/${file},readonly`)), omarchy);
