@@ -449,10 +449,13 @@ pub(in crate::sandbox::reconciliation::startup) mod mongo_fixture {
                 panic!("expected Mongo to retain the settled page cursor");
             };
             assert_eq!(cursor, resumed);
-            tokio::time::pause();
-            tokio::time::advance(Duration::from_secs(30)).await;
-            tokio::time::resume();
-            members.heartbeat(instance_id, false).await.unwrap();
+            // Let the 30 s binding backoff and the old placement expire while
+            // keeping the member and the MongoDB driver's monitor alive.
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                members.heartbeat(instance_id, false).await.unwrap();
+            }
+            assert!(routing.snapshot(Instant::now()).is_none());
             publish(&router, &members, 2).await;
             let view = routing.snapshot(Instant::now()).unwrap();
             let replacement = view.work_scope().unwrap();
