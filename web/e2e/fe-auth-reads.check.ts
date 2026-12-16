@@ -7,8 +7,10 @@ import { recordReadActivity } from './fe-auth-reads.diagnostics';
 import { registerQueueRenewalCases } from './fe-auth-reads-queue.cases';
 import {
   agentPath,
+  checkConnectionDialogLayout,
   checkIdleReadBudget,
   heldResponse,
+  holdSubscriptionConnection,
   layoutResult,
   recordLayout,
   routeSettledConversation,
@@ -323,9 +325,7 @@ test.describe('layout and false-status regressions', () => {
         await recordLayout(page);
         const { fixture, close, activity } = await routeSettledConversation(page, baseURL!);
         const { ready: scopeReady, release: resumeScope } = heldResponse();
-        const { ready: connectionReady, release: resumeConnection } = heldResponse();
         const { ready: accessReady, release: resumeAccess } = heldResponse();
-        let holdConnection = false;
         fixture.boundary.agent = {
           ...fixture.boundary.agent,
           sandbox: { ...fixture.boundary.agent.sandbox, status: 'retired' },
@@ -338,25 +338,7 @@ test.describe('layout and false-status regressions', () => {
           await wait(600);
           await route.fallback();
         });
-        await page.route('**/auth/connections/check', async (route) => {
-          if (holdConnection) await connectionReady;
-          await route.fulfill({
-            json: {
-              ready: true,
-              checked_at: new Date().toISOString(),
-              owner: fixture.owner,
-              services: [
-                {
-                  service: 'cma:codex-subscription',
-                  display_name: 'ChatGPT',
-                  kind: 'codex',
-                  state: 'satisfied',
-                  connection_mode: 'hosted',
-                },
-              ],
-            },
-          });
-        });
+        const subscription = await holdSubscriptionConnection(page, fixture.owner);
         await page.route('**/api/v1/resource-access/sandbox/sbx_route', async (route) => {
           await accessReady;
           await route.fallback();
@@ -390,7 +372,7 @@ test.describe('layout and false-status regressions', () => {
           ]);
           const more = page.getByRole('button', { name: 'More Agent actions', exact: true });
           await more.click();
-          holdConnection = true;
+          subscription.hold();
           await page
             .getByText('Sign in to your ChatGPT subscription again', { exact: true })
             .click();
@@ -398,16 +380,11 @@ test.describe('layout and false-status regressions', () => {
           await expect(dialog).toBeVisible();
           await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
           const conversation = await layoutResult(page);
-          await watchLandmarks(page, ['[role="dialog"][aria-label="Connect your accounts"]']);
-          const before = await dialog.boundingBox();
-          await wait(800);
-          resumeConnection();
-          await expect(
-            dialog.getByRole('button', { name: 'Sign in to your ChatGPT subscription again' }),
-          ).toBeEnabled();
-          const after = await dialog.boundingBox();
-          expect(after).toEqual(before);
-          const connection = await layoutResult(page);
+          const { connection, dialogBounds } = await checkConnectionDialogLayout(
+            page,
+            dialog,
+            subscription.release,
+          );
           await dialog.getByRole('button', { name: 'Close', exact: true }).click();
           await expect(dialog).toBeHidden();
           activity.expectCancellation('sandbox-navigation');
@@ -438,7 +415,7 @@ test.describe('layout and false-status regressions', () => {
                 conversation,
                 connection,
                 sandbox,
-                dialog: { before, after },
+                dialog: dialogBounds,
               },
               null,
               2,
@@ -462,7 +439,7 @@ test.describe('layout and false-status regressions', () => {
         } finally {
           resumeScope();
           resumeAccess();
-          resumeConnection();
+          subscription.release();
           try {
             await close();
           } finally {
