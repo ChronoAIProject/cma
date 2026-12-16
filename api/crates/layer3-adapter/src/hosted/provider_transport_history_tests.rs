@@ -24,6 +24,9 @@ async fn history_failures_report_status_class_without_identifiers_or_upstream_co
         .with_ansi(false)
         .with_writer(move || DiagnosticBuffer(sink.clone()))
         .finish();
+    // A sibling can first register the shared history warning without a
+    // subscriber. Keep both dispatches live so tracing checks this one too.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let subscriber = tracing::Dispatch::new(subscriber);
     for (status, category) in [
         ("403 Forbidden", "UpstreamClient"),

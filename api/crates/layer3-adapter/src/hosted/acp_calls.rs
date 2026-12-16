@@ -78,7 +78,7 @@ impl Bridge {
         params: serde_json::Value,
         deadline: Duration,
     ) -> crate::Result<JsonFrame> {
-        let progress = if matches!(method, "initialize" | "session/load") {
+        let progress = if matches!(method, "initialize" | "session/load" | "session/resume") {
             self.output_observation().await
         } else {
             None

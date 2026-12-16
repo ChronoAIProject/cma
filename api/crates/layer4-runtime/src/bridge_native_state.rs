@@ -2,6 +2,14 @@
 use layer3_adapter::agent_capacity_recovery::ConfirmedAgentState;
 use layer3_adapter::{PromptIdentity, PromptResponse, RequestPermissionRequest};
 use serde_json::Value;
+use std::collections::HashMap;
+
+const MAX_TRACKED_PROMPTS: usize = 1024;
+
+enum Admission {
+    Accepted,
+    Declined,
+}
 
 #[derive(Default)]
 pub(in crate::bridge) struct NativeObservation {
@@ -13,6 +21,9 @@ pub(in crate::bridge) struct NativeObservation {
     pending_close: Option<Value>,
     uncertain: bool,
     approval: Option<(Value, Vec<String>)>,
+    // The output stream owns this evidence across attachments. Never evict a
+    // prompt and later treat its absence as permission to decline it.
+    admissions: HashMap<PromptIdentity, Admission>,
 }
 
 impl NativeObservation {
@@ -30,12 +41,53 @@ impl NativeObservation {
         self.approval = None;
     }
 
-    pub fn input(&mut self, frame: &[u8]) {
+    pub fn decline_unwritten(&mut self, prompt: PromptIdentity) -> bool {
+        match self.admissions.get(&prompt) {
+            Some(Admission::Declined) => true,
+            Some(Admission::Accepted) => false,
+            None if self.uncertain || self.admissions.len() >= MAX_TRACKED_PROMPTS => false,
+            None => {
+                self.admissions.insert(prompt, Admission::Declined);
+                true
+            }
+        }
+    }
+
+    pub fn input(&mut self, frame: &[u8]) -> bool {
         self.revision = self.revision.saturating_add(1);
         let Ok(value) = serde_json::from_slice::<Value>(frame) else {
             self.invalidate();
-            return;
+            return !self
+                .admissions
+                .values()
+                .any(|v| matches!(v, Admission::Declined));
         };
+        if value.is_array() {
+            self.invalidate();
+            return !self
+                .admissions
+                .values()
+                .any(|v| matches!(v, Admission::Declined));
+        }
+        if value["method"] == "session/prompt" {
+            if let Some(prompt) = value
+                .get("id")
+                .and_then(Value::as_str)
+                .and_then(PromptIdentity::parse)
+            {
+                if matches!(self.admissions.get(&prompt), Some(Admission::Declined)) {
+                    return false;
+                }
+                if self.admissions.len() < MAX_TRACKED_PROMPTS {
+                    self.admissions.insert(prompt, Admission::Accepted);
+                }
+            }
+        }
+        self.observe_input(value);
+        true
+    }
+
+    fn observe_input(&mut self, value: Value) {
         match value.get("method").and_then(Value::as_str) {
             Some(method @ ("session/load" | "session/resume" | "session/new")) => {
                 // Loading does not prove that an existing or uncertain prompt
@@ -106,7 +158,23 @@ impl NativeObservation {
                 }
                 self.invalidate();
             }
-            Some("session/cancel") => self.invalidate(),
+            Some("session/cancel") => {
+                // A notification requests cancellation. Only the matching
+                // prompt result below confirms that the task has ended.
+                if value.get("id").is_some()
+                    || session(&value).is_none()
+                    || session(&value) != self.conversation_id.as_deref()
+                    || !matches!(
+                        self.native_state,
+                        Some(
+                            ConfirmedAgentState::Working { .. }
+                                | ConfirmedAgentState::WaitingApproval { .. }
+                        )
+                    )
+                {
+                    self.invalidate();
+                }
+            }
             None => self.answer_permission(&value),
             _ => {}
         }

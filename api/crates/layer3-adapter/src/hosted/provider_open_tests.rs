@@ -164,6 +164,7 @@ async fn measure_open(
         assert_eq!(initialize["method"], "initialize");
         reply_at(
             &mut websocket,
+            stream,
             first_cursor,
             &initialize,
             serde_json::json!({}),
@@ -178,13 +179,14 @@ async fn measure_open(
         );
         reply_at(
             &mut websocket,
+            stream,
             first_cursor + 1,
             &session,
             serde_json::json!({ "sessionId": "conversation-1" }),
         )
         .await;
         if retained {
-            retained_frame(&mut websocket, first_cursor + 2, serde_json::json!({
+            retained_frame(&mut websocket, stream, first_cursor + 2, serde_json::json!({
                 "jsonrpc": "2.0", "method": "session/update", "params": {
                     "sessionId": "conversation-1", "update": {
                         "sessionUpdate": "agent_message_chunk", "content": {"type":"text", "text":"shared payload"},
@@ -340,14 +342,16 @@ async fn measure_open(
     (elapsed, confirmations)
 }
 
-async fn reply_at(
+pub(super) async fn reply_at(
     socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    stream: uuid::Uuid,
     cursor: u64,
     request: &serde_json::Value,
     result: serde_json::Value,
 ) {
     retained_frame(
         socket,
+        stream,
         cursor,
         serde_json::json!({
             "jsonrpc": "2.0",
@@ -360,11 +364,12 @@ async fn reply_at(
 
 async fn retained_frame(
     socket: &mut tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+    stream: uuid::Uuid,
     cursor: u64,
     value: serde_json::Value,
 ) {
     let mut frame = vec![0x04];
-    frame.extend_from_slice(uuid::Uuid::from_u128(1).as_bytes());
+    frame.extend_from_slice(stream.as_bytes());
     frame.extend_from_slice(&cursor.to_be_bytes());
     frame.extend(serde_json::to_vec(&value).unwrap());
     socket.send(Message::Binary(frame)).await.unwrap();

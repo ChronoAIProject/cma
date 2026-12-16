@@ -8,6 +8,9 @@ use crate::AdapterError;
 
 #[path = "acp_handshake_errors.rs"]
 mod errors;
+#[path = "acp_retained_resume.rs"]
+mod retained;
+use super::acp_open_completion::CurrentOpen;
 use errors::{protected_setup_failure, unconfirmed_setup, validate_settings};
 
 enum Greeting {
@@ -62,13 +65,20 @@ impl Bridge {
         let mut timing =
             super::startup_timing::StartupTiming::for_agent(self.agent_correlation_digest.clone());
         *phase = "protocol_initialize";
-        let greeting = self
-            .greet(
+        // An active prompt on the same pinned stream already has a configured
+        // session. A full journal cannot append RPC replies until we return
+        // the channel and its recorder acknowledges the outstanding prefix.
+        let (recovering_prompt, pinned_prompt) = self.rejoining_prompt(resume.as_deref()).await;
+        let greeting = if pinned_prompt {
+            Greeting::Existing
+        } else {
+            self.greet(
                 identity::initialization_params(),
                 settings.already_initialized_error.as_ref(),
                 resume.is_some(),
             )
-            .await?;
+            .await?
+        };
         timing.completed("protocol_initialize");
 
         let tool_servers: Vec<_> = settings
@@ -93,6 +103,8 @@ impl Bridge {
         // the conversation before it was interrupted, leaving no identifier to
         // rejoin. Adopt only the single completed open the runtime proves for
         // this Agent's binding; its exact receipt is verified again below.
+        let idle_resume =
+            resume.is_some() && !recovering_prompt && settings.recovered_prompt.is_none();
         let resume = match (&greeting, resume, settings.open_completion) {
             (Greeting::Existing, None, Some(protocol)) => {
                 *phase = "open_adoption";
@@ -102,16 +114,16 @@ impl Bridge {
                     self.ingress.as_ref(),
                 )?;
                 match self.current_open_completion(protocol, &digest).await? {
-                    super::acp_open_completion::CurrentOpen::Adopt(conversation) => {
+                    CurrentOpen::Adopt(conversation) => {
                         tracing::info!("adopting the completed open of an interrupted attempt");
                         Some(conversation)
                     }
-                    super::acp_open_completion::CurrentOpen::InFlight => {
+                    CurrentOpen::InFlight => {
                         return Err(AdapterError::Unavailable(text(
                             "an earlier open of this conversation is still completing",
                         )))
                     }
-                    super::acp_open_completion::CurrentOpen::Unproven => None,
+                    CurrentOpen::Legacy | CurrentOpen::Empty | CurrentOpen::Unproven => None,
                 }
             }
             (_, resume, _) => resume,
@@ -124,6 +136,7 @@ impl Bridge {
                     .as_ref()
                     .is_some_and(|binding| binding.reopened_for(conversation))
             });
+        let mut resume_reopen = false;
         let completion = if let (Greeting::Existing, Some(conversation), Some(protocol)) =
             (&greeting, resume.as_deref(), settings.open_completion)
         {
@@ -139,7 +152,13 @@ impl Bridge {
                     || settings.access_tool.as_ref().is_some_and(|binding| {
                         !binding.retained_for(conversation) && !binding.rebinds(conversation)
                     }));
-            if missing_confirmation {
+            if reopening && idle_resume && !settings.own_credential {
+                let (proof, resume) = self
+                    .reopened_session(protocol, conversation, &cwd, &tool_servers)
+                    .await?;
+                resume_reopen = resume;
+                proof
+            } else if missing_confirmation {
                 let digest = super::acp_open_completion::binding_digest_with_policy(
                     &cwd,
                     &tool_servers,
@@ -227,9 +246,8 @@ impl Bridge {
             }
         }
         *phase = "authentication";
-        if settings.own_credential && self.subscription.is_some() {
-            self.call("cma/codex/authenticate", serde_json::json!({}))
-                .await?;
+        if let (true, Some(subscription)) = (settings.own_credential, &self.subscription) {
+            subscription.authenticate(self, pinned_prompt).await?;
         } else if settings.own_credential
             && resume.is_none()
             && matches!(greeting, Greeting::Fresh(_))
@@ -241,10 +259,12 @@ impl Bridge {
         }
 
         timing.completed("protocol_access_setup");
-        let defer_settings =
-            matches!(greeting, Greeting::Existing) && settings.recovered_context_sequence.is_some();
+        let defer_settings = pinned_prompt
+            || (matches!(greeting, Greeting::Existing)
+                && settings.recovered_context_sequence.is_some());
+        let mut retry_mode = None;
         let session = match (greeting, resume) {
-            (Greeting::Fresh(_), Some(conversation)) => {
+            (Greeting::Fresh(hello), Some(conversation)) => {
                 *phase = "session_load";
                 timing
                     .subphase(
@@ -257,11 +277,12 @@ impl Bridge {
                     .subphase(
                         "fresh_load",
                         "session_load",
-                        self.load_retained_session(serde_json::json!({
-                            "sessionId": conversation,
-                            "cwd": cwd,
-                            "mcpServers": tool_servers,
-                        })),
+                        self.restore_session(
+                            &conversation,
+                            &cwd,
+                            &tool_servers,
+                            idle_resume && retained::supports_resume(&hello),
+                        ),
                     )
                     .await
                     .map_err(|error| error.context("could not resume conversation"))?;
@@ -302,12 +323,14 @@ impl Bridge {
             }
             (Greeting::Existing, Some(conversation)) => {
                 *phase = "session_rejoin";
-                if settings
-                    .access_tool
-                    .as_ref()
-                    .is_some_and(|binding| binding.rebinds(&conversation))
+                if !(reopening && completed)
+                    && settings
+                        .access_tool
+                        .as_ref()
+                        .is_some_and(|binding| binding.rebinds(&conversation))
                 {
                     if settings.own_credential
+                        || recovering_prompt
                         || settings.recovered_prompt.is_some()
                         || (!reopening
                             && (settings.channel_tool.is_some()
@@ -347,16 +370,15 @@ impl Bridge {
                         .subphase(
                             "prepared_rejoin",
                             "session_load",
-                            self.load_retained_session(serde_json::json!({
-                                "sessionId": conversation,
-                                "cwd": cwd,
-                                "mcpServers": tool_servers,
-                            })),
+                            self.restore_session(&conversation, &cwd, &tool_servers, resume_reopen),
                         )
                         .await
                         .map_err(|error| error.context("could not bind prepared conversation"))?;
                     rebinding.completed("prepared_protocol_load");
                 } else {
+                    if idle_resume && !completed {
+                        retry_mode = settings.open_completion;
+                    }
                     timing
                         .subphase(
                             "existing_rejoin",
@@ -382,16 +404,13 @@ impl Bridge {
         // which loads this same ID and acknowledges all settings before publication.
         if let Some(mode) = settings.permission_mode.filter(|_| !defer_settings) {
             *phase = "permission_mode";
-            self.call(
-                "session/set_mode",
-                serde_json::json!({ "sessionId": session, "modeId": mode }),
-            )
-            .await
-            .map_err(|error| {
-                error.context_formatted(format_args!(
-                    "conversation could not be held to permission mode {mode}"
-                ))
-            })?;
+            self.restore_mode(&session, &mode, retry_mode, &cwd, &tool_servers)
+                .await
+                .map_err(|error| {
+                    error.context_formatted(format_args!(
+                        "conversation could not be held to permission mode {mode}"
+                    ))
+                })?;
         }
         if settings.channel_tool.is_some() && !defer_settings {
             // adapter_agent accepts this opaque binding only from the trusted

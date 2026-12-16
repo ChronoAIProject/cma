@@ -135,6 +135,7 @@ impl TransportState {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .get(handle)
             .is_some_and(|count| *count > 0)
+            || crate::hosted::sandbox_owner::has_sandbox_owner_scope(handle)
     }
 
     pub(super) fn track_ownership_renewal(&self, handle: RuntimeHandle) -> OwnershipRenewalGuard {

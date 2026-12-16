@@ -1,6 +1,9 @@
 use super::*;
 use crate::hosted::HostedOpenCompletionProtocol;
 
+#[path = "acp_retained_resume_tests.rs"]
+mod retained_resume;
+
 fn configured(family: &str) -> HostedAgentOpenSettings {
     let mut config = settings(Some("read-only"), false);
     config.open_completion = Some(HostedOpenCompletionProtocol::V1);

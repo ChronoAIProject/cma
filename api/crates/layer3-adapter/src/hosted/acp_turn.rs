@@ -236,7 +236,6 @@ impl Bridge {
             || self.permission_state.is_some()
             || updates.bounded();
         let recoverable = prompt_id.is_some() || bounded_ingress;
-        let terminal_identity = self.ingress.is_none().then(|| prompt_id.clone()).flatten();
         match self.begin_prompt(params, prompt_id).await {
             Ok(waiting) => {
                 let answered_permissions = self.answered.clone();
@@ -262,7 +261,7 @@ impl Bridge {
                                 capability: None,
                             },
                             false,
-                            terminal_identity.clone(),
+                            None,
                         )),
                     };
                     if let Some(update) = update {
@@ -274,13 +273,13 @@ impl Bridge {
             Err(error) => {
                 let previous = self.owned_prompt_waiters.fetch_sub(1, Ordering::SeqCst);
                 debug_assert!(previous > 0, "failed prompt releases its waiter");
-                if bounded_ingress || matches!(error, crate::AdapterError::PromptNotWritten(_)) {
+                if recoverable || matches!(error, crate::AdapterError::PromptNotWritten(_)) {
                     // Admission or send uncertainty is not a native terminal.
                     // The caller retains the original durable input identity.
                     return Err(error);
                 }
                 updates
-                    .send(scoped_turn_outcome(unknown(), false, terminal_identity))
+                    .send(scoped_turn_outcome(unknown(), false, None))
                     .await;
                 Err(error)
             }
