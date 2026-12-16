@@ -1,6 +1,5 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App';
 import { createReadRuntime, bindAuthRuntime } from './data/readRuntime';
 import { ReadRuntimeProvider } from './data/QueryIdentityProvider';
 import { ToastRegion } from './ui/ToastRegion';
@@ -20,6 +19,18 @@ import { createOperatorClient } from './operator/client';
 import { createTriggerPublisherClient } from './trigger-publisher/client';
 import { createPublicClient } from './public/client';
 import { prepareHistoryDocument } from './routing/historyDocument';
+import { lazyRoute } from './routing/lazyRoute';
+import { RouteContentBoundary } from './routing/RouteBoundary';
+import { ShellLoading } from './ui/Skeleton';
+import './styles/tokens.css';
+import './styles/design-platform.css';
+import './styles/effects-typography.css';
+import './styles/scrollbar.css';
+import './styles/shiki.css';
+import './styles/base.css';
+import './styles/components.css';
+
+const App = lazyRoute(() => import('./App').then(({ App }) => ({ default: App })));
 
 /*
  * Before the first render, so the page never paints in the wrong theme and
@@ -75,7 +86,12 @@ if (prepareHistoryDocument()) {
             publisher={publisher}
             publicClient={publicClient}
           >
-            <App />
+            <RouteContentBoundary
+              resetKey="application"
+              fallback={<ShellLoading label="Signing you in" />}
+            >
+              <App />
+            </RouteContentBoundary>
             <ToastRegion />
           </CmaClientProvider>
         </AuthContextProvider>

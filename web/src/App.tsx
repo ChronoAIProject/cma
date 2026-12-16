@@ -24,13 +24,6 @@ import {
   TaskPrefillReady,
   PrefillConsentReceipt,
 } from './routing/taskPrefill';
-import './styles/tokens.css';
-import './styles/design-platform.css';
-import './styles/effects-typography.css';
-import './styles/scrollbar.css';
-import './styles/shiki.css';
-import './styles/base.css';
-import './styles/components.css';
 import './AppError.css';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Presence } from './ui/Presence';
