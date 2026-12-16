@@ -434,18 +434,13 @@ export function useAgentController(
         : async (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) => {
             if (!sameStopResponse(state, stateRef.current)) {
               if (!completedInterruptTarget(state, stateRef.current)) return onRefused?.();
-              return run(content, onAccepted, onReceiptObserved, onRefused, 'send', () =>
-                confirmOrdinaryInput(state, stateRef.current, onOrdinaryInput),
-              );
+              return run(content, onAccepted, onReceiptObserved, onRefused, 'send', {
+                confirm: () => confirmOrdinaryInput(state, stateRef.current, onOrdinaryInput),
+              });
             }
-            await run(
-              content,
-              onAccepted,
-              onReceiptObserved,
-              onRefused,
-              'interrupt',
-              onOrdinaryInput,
-            );
+            await run(content, onAccepted, onReceiptObserved, onRefused, 'interrupt', {
+              notify: onOrdinaryInput,
+            });
           },
     approve: (approvalId, decision) => run({ id: approvalId, decision }),
     ...lifecycle,

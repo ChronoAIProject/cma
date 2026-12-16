@@ -261,31 +261,39 @@ it('retains an unresolved intent across a conflict and repeated receipt misses',
   ).toBe(1);
 });
 
-it('resubmits the original input after a confirmed abort and a receipt miss', async () => {
-  const fetch = vi
-    .fn<typeof globalThis.fetch>()
-    .mockResolvedValueOnce(admissionConflict('agent_command_admission_aborted', 503))
-    .mockResolvedValueOnce(Response.json(null))
-    .mockResolvedValueOnce(acceptedResponse());
-  const sdk = createClient({ fetch });
-  const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
-  journal.select(true);
-  const onAccepted = vi.fn();
-  await expect(
-    submitAgentInput(sdk, journal, 'original\nmessage', { onAccepted }),
-  ).rejects.toThrow();
+it.each([undefined, 9])(
+  'resubmits the original input after a confirmed abort and a receipt miss, predecessor %s',
+  async (afterTurnSequence) => {
+    const fetch = vi
+      .fn<typeof globalThis.fetch>()
+      .mockResolvedValueOnce(admissionConflict('agent_command_admission_aborted', 503))
+      .mockResolvedValueOnce(Response.json(null))
+      .mockResolvedValueOnce(acceptedResponse());
+    const sdk = createClient({ fetch });
+    const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+    journal.select(true);
+    const onAccepted = vi.fn();
+    await expect(
+      submitAgentInput(sdk, journal, 'original\nmessage', { onAccepted, afterTurnSequence }),
+    ).rejects.toThrow();
 
-  const reloaded = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
-  expect(await recoverAgentInput(sdk, reloaded, { onAccepted })).toBe(true);
-  const [sent, lookup, retry] = fetch.mock.calls;
-  expect(lookup?.[0]).toBe(`${sent?.[0]}/receipt`);
-  expect(retry?.[0]).toBe(sent?.[0]);
-  expect(retry?.[1]?.body).toBe(sent?.[1]?.body);
-  expect(new Headers(retry?.[1]?.headers).get('idempotency-key')).toBe(
-    new Headers(sent?.[1]?.headers).get('idempotency-key'),
-  );
-  expect(onAccepted).toHaveBeenCalledExactlyOnceWith(receipt);
-});
+    const reloaded = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
+    expect(await recoverAgentInput(sdk, reloaded, { onAccepted })).toBe(true);
+    const [sent, lookup, retry] = fetch.mock.calls;
+    expect(lookup?.[0]).toBe(`${sent?.[0]}/receipt`);
+    expect(lookup?.[1]?.body).toBe(sent?.[1]?.body);
+    expect(new Headers(lookup?.[1]?.headers).get('idempotency-key')).toBe(
+      new Headers(sent?.[1]?.headers).get('idempotency-key'),
+    );
+    expect(JSON.parse(String(sent?.[1]?.body)).after_turn_sequence).toBe(afterTurnSequence);
+    expect(retry?.[0]).toBe(sent?.[0]);
+    expect(retry?.[1]?.body).toBe(sent?.[1]?.body);
+    expect(new Headers(retry?.[1]?.headers).get('idempotency-key')).toBe(
+      new Headers(sent?.[1]?.headers).get('idempotency-key'),
+    );
+    expect(onAccepted).toHaveBeenCalledExactlyOnceWith(receipt);
+  },
+);
 
 it('uses an existing receipt in preference to retrying a confirmed abort', async () => {
   const fetch = vi

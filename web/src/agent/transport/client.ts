@@ -249,12 +249,12 @@ export class AgentV2Session {
     onReceiptObserved?: (receipt: V2ResponseReceipt) => void,
     answerContext?: AnswerContext,
     onRetained?: (key: string) => void,
-    beforeSubmit?: () => void,
+    beforeSubmit?: () => number | undefined,
     onDispatch?: () => void,
   ) {
     return this.withRecovery(signal, async (recovery) => {
       await recovery.retry(() => this.checkIdentity(this.inputUser, recovery.signal));
-      beforeSubmit?.();
+      const afterTurnSequence = beforeSubmit?.();
       return submitAgentInput(this.sdk, this.journal, input, {
         onAccepted: (receipt) => {
           this.recordAcceptedInput(receipt, input);
@@ -264,6 +264,7 @@ export class AgentV2Session {
         onRetained,
         onDispatch,
         answerContext,
+        afterTurnSequence,
         signal: recovery.signal,
         recovery,
         authorize: () => this.checkIdentity(this.inputUser, recovery.signal),
