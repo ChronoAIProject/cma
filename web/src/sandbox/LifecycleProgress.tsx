@@ -1,3 +1,4 @@
+import styles from './LifecycleProgress.module.css';
 import { Presence } from '../ui/Presence';
 import { useEffect, useState } from 'react';
 import type { SandboxDetail } from '../api/types';
@@ -14,7 +15,6 @@ import {
   lifecycleStageCopy,
   sandboxProgressCopy as copy,
 } from '../vocabulary/sandboxProgress';
-import './LifecycleProgress.css';
 
 export function elapsedDuration(startedAt: string, now: number): string | undefined {
   const start = Date.parse(startedAt);
@@ -66,39 +66,47 @@ export function LifecycleProgress({
       document.removeEventListener('visibilitychange', tick);
     };
   }, [hasClock]);
-  if (operation === undefined && !parked) {
+  const hasOperation = operation !== undefined || parked;
+  const activity = (
+    <SandboxActivity
+      client={client}
+      sandboxId={sandbox.id}
+      agentNames={agentNames}
+      settled={!hasOperation && ['paused', 'retired', 'failed'].includes(sandbox.status)}
+      parked={parked}
+      browseHistory={browseHistory}
+    />
+  );
+  if (!hasOperation) {
     const hasProviderPersistence = sandboxCheckpointCaptureHeld(sandbox);
     if (sandbox.status === 'active' && !hasProviderPersistence) return null;
     return (
-      <section className="lifecycle-progress" aria-label="Sandbox progress">
+      <section className={styles['lifecycle-progress']} aria-label="Sandbox progress">
         <p
           id={summaryRef ? 'progress' : undefined}
           ref={summaryRef}
           tabIndex={summaryRef ? -1 : undefined}
-          className="lifecycle-progress__stage"
+          className={[styles['lifecycle-progress__stage'], 'lifecycle-progress__stage'].join(' ')}
         >
           {environmentActivityLabel(sandbox)}
         </p>
         {hasProviderPersistence ? <p>{copy.savedHome}</p> : null}
-        <SandboxActivity
-          client={client}
-          sandboxId={sandbox.id}
-          agentNames={agentNames}
-          settled={['paused', 'retired', 'failed'].includes(sandbox.status)}
-          browseHistory={browseHistory}
-        />
+        {activity}
       </section>
     );
   }
   const stage = operation === undefined ? undefined : lifecycleStageCopy[operation.phase];
   const elapsed = hasClock ? elapsedDuration(startedAt, now) : undefined;
   return (
-    <section className="lifecycle-progress" aria-label="Sandbox progress">
-      <p className="lifecycle-progress__stage" aria-live="polite">
+    <section className={styles['lifecycle-progress']} aria-label="Sandbox progress">
+      <p
+        className={[styles['lifecycle-progress__stage'], 'lifecycle-progress__stage'].join(' ')}
+        aria-live="polite"
+      >
         {environmentActivityLabel(sandbox)}
       </p>
       <p>{parked ? copy.parked : stage?.detail}</p>
-      <div className="lifecycle-progress__readings">
+      <div className={styles['lifecycle-progress__readings']}>
         {elapsed === undefined ? null : (
           <span>
             {copy.elapsed}: {elapsed}
@@ -113,13 +121,7 @@ export function LifecycleProgress({
       </div>
       <Presence>{stale ? <p role="status">{copy.disconnected}</p> : null}</Presence>
       <p>{parked ? 'No Sandbox operation is in progress.' : copy.background}</p>
-      <SandboxActivity
-        client={client}
-        sandboxId={sandbox.id}
-        agentNames={agentNames}
-        parked={parked}
-        browseHistory={browseHistory}
-      />
+      {activity}
       <details>
         <summary id={summaryRef ? 'progress' : undefined} ref={summaryRef}>
           {copy.activity}

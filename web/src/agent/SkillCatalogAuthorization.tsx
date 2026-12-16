@@ -1,4 +1,7 @@
-import { useRef } from 'react';
+import { useRef, type ReactNode } from 'react';
+import { Alert } from '../ui/Alert';
+import { AsyncStatus } from '../ui/AsyncStatus';
+import type { CatalogFailure } from '../profiles/catalogFailure';
 import { signInPath } from '../auth/nyxid';
 import {
   navigateToServiceAuthorization,
@@ -73,4 +76,47 @@ function reportUnexpectedError(error: unknown) {
   console.warn('Could not start Agent skill catalogue authorization.', {
     reason: error instanceof Error ? error.name : 'unknown',
   });
+}
+
+export function SkillCatalogFailure({
+  failure,
+  showDiagnostics,
+  waiting,
+  children,
+}: {
+  readonly failure: CatalogFailure;
+  readonly showDiagnostics: boolean;
+  readonly waiting: boolean;
+  readonly children: ReactNode;
+}) {
+  const guidance = showDiagnostics
+    ? failure.message
+    : failure.kind === 'service_authorization'
+      ? 'Connect the skills catalogue to continue.'
+      : 'The skills catalogue is unavailable.';
+  return (
+    <Alert
+      tone="error"
+      title={
+        <span role="heading" aria-level={3}>
+          Couldn’t load the skills catalog
+        </span>
+      }
+      actions={children}
+    >
+      <p>{guidance}</p>
+      {showDiagnostics && (
+        <>
+          {failure.status !== undefined && <p>HTTP status: {failure.status}</p>}
+          {failure.code !== undefined && <p>Code: {failure.code}</p>}
+          {failure.requestId !== undefined && <p>Request ID: {failure.requestId}</p>}
+        </>
+      )}
+      {waiting && (
+        <AsyncStatus as="p" live="polite">
+          Waiting before another catalog request is allowed.
+        </AsyncStatus>
+      )}
+    </Alert>
+  );
 }

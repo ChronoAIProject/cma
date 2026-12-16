@@ -2,16 +2,19 @@ import { AsyncStatus } from '../../ui/AsyncStatus';
 import { focusElement } from '../../ui/focus/focusElement';
 import { projectServicePicker, usePickerServices } from '../../data/profiles/pickers';
 import { Presence } from '../../ui/Presence';
-import { useId, useRef, useState } from 'react';
+import { useId, useMemo, useRef, useState } from 'react';
 import { CatalogFailureNotice } from '../CatalogFailureNotice';
 import { catalogFailure } from '../catalogFailure';
 import { Input } from '../../ui/Input';
+import { Checkbox } from '../../ui/Checkbox';
+import { Skeleton } from '../../ui/Skeleton';
+import { deletionDisplayName } from '../../deletionDisplayName';
 import { FieldFrame } from '../../ui/forms/FormField';
 import { IconSearchOutline16 } from '../../ui/icons';
 import { ReferenceLink } from '../ReferenceLink';
+import styles from './ServicePicker.module.css';
 import type { RequestableServiceCatalogClient } from '../client';
 import { RequestableServiceFields } from './RequestableServiceFields';
-import '../ProfileControls.css';
 
 export function ServicePicker({
   catalog,
@@ -21,6 +24,7 @@ export function ServicePicker({
   onChange,
   disabled,
   fixed = [],
+  optionalTools = false,
   granted = [],
   scopeHelp,
   help = 'Choose the services this sandbox needs. We’ll help each user connect any missing services before opening their sandbox.',
@@ -34,6 +38,7 @@ export function ServicePicker({
   readonly help?: string;
   readonly scopeHelp?: string;
   readonly fixed?: readonly { readonly id: string; readonly reason: string }[];
+  readonly optionalTools?: boolean;
   readonly granted?: readonly string[];
 }) {
   const searchId = useId();
@@ -48,24 +53,45 @@ export function ServicePicker({
     setQuery('');
   }
   const services = usePickerServices(catalog, catalogView, catalogScope);
-  const error = services.error === null ? undefined : catalogFailure(services.error);
+  const error = useMemo(() => {
+    if (services.error === null) return;
+    const failure = catalogFailure(services.error);
+    if (!optionalTools) return failure;
+    const { kind, retry, retryAfterMs } = failure;
+    return { kind, retry, retryAfterMs, message: 'Available tools could not be loaded.' };
+  }, [services.error, optionalTools]);
   const unavailable = catalog === undefined || services.loading || error !== undefined;
+  const catalogEntries = services.data ?? [];
   const { catalogIds, hasSearchableServices, matchCount, visibleEntries } = projectServicePicker({
-    entries: services.data ?? [],
+    entries: optionalTools
+      ? catalogEntries.map((entry) => ({
+          ...entry,
+          name: deletionDisplayName(entry.name, '', 'Tool unavailable'),
+        }))
+      : catalogEntries,
     fixed,
+    granted,
     selected: value,
     search: searchTerm,
     catalog: services.listing,
+    optionalTools,
   });
-  function changeSelection(id: string, selected: boolean, trigger: Element) {
-    if (!selected && trigger === trigger.ownerDocument.activeElement) {
+  const requestable = optionalTools
+    ? services.listing?.kind === 'complete'
+    : services.listing !== undefined && services.listing.kind !== 'unsupported';
+  function changeSelection(id: string, selected: boolean, trigger?: Element) {
+    if (!trigger || trigger === trigger.ownerDocument.activeElement) {
       const row = visibleEntries.find(({ entry }) => entry.id === id);
-      if (!row?.matches || !catalogIds.has(id)) focusElement(searchInput.current);
+      const remainsVisible =
+        (optionalTools && granted.includes(id)) ||
+        (catalogIds.has(id) && (row?.matches || (optionalTools && !requestable && !searchTerm)));
+      const returnsToGrantedList =
+        requestable && row?.pendingRemoval && !row.matches && catalogIds.has(id);
+      if (selected ? returnsToGrantedList : !remainsVisible) focusElement(searchInput.current);
     }
     onChange(selected ? [...value, id] : value.filter((current) => current !== id));
   }
   let resultText = '';
-  const requestable = services.listing !== undefined && services.listing.kind !== 'unsupported';
   if (catalog === undefined) resultText = 'The service catalogue is unavailable.';
   else if (services.loading) resultText = 'Loading services';
   else if (!error) {
@@ -80,7 +106,7 @@ export function ServicePicker({
       {error === undefined ? null : (
         <CatalogFailureNotice
           failure={error}
-          showDiagnostics={!requestable}
+          showDiagnostics={!requestable && !optionalTools}
           disabled={disabled}
           onRetry={() => {
             focusElement(document.getElementById(resultId));
@@ -112,7 +138,11 @@ export function ServicePicker({
     );
   }
   return (
-    <FieldFrame className="profile-field" id={searchId} label="Search services">
+    <FieldFrame
+      className={styles.servicePickerField}
+      id={searchId}
+      label={optionalTools ? 'Find a tool' : 'Search services'}
+    >
       <Input
         ref={searchInput}
         id={searchId}
@@ -131,37 +161,56 @@ export function ServicePicker({
         live="polite"
         aria-atomic="true"
         tabIndex={-1}
-        className={resultText ? 'profile-field__help' : 'sr-only'}
+        className={styles.help}
       >
         {resultText}
       </AsyncStatus>
-      {scopeHelp ? <p className="profile-field__help">{scopeHelp}</p> : null}
-      <p id={helpId} className="profile-field__help">
+      <p id={helpId} className={styles.help}>
         {help}
       </p>
-      <ul className="profile-service-list" aria-label="Services">
-        {visibleEntries.map(({ entry, pinned, selected }) => (
+      <ul
+        className={
+          optionalTools ? `${styles.services} ${styles.optionalServices}` : styles.services
+        }
+        aria-label="Services"
+      >
+        {optionalTools && services.loading ? (
+          <li aria-hidden="true">
+            <Skeleton width="65%" />
+          </li>
+        ) : null}
+        {visibleEntries.map(({ entry, pinned, selected, pendingRemoval }) => (
           <li key={entry.id}>
-            <label>
-              <input
-                type="checkbox"
-                checked={selected || pinned}
-                disabled={disabled || unavailable || pinned}
-                onChange={(event) =>
-                  changeSelection(entry.id, event.currentTarget.checked, event.currentTarget)
-                }
+            {optionalTools ? (
+              <Checkbox
+                label={entry.name}
+                description={pendingRemoval ? 'Pending removal' : undefined}
+                checked={selected}
+                disabled={disabled || (unavailable && !pendingRemoval)}
+                onChange={(checked) => changeSelection(entry.id, checked)}
               />
-              <span title={[entry.name, entry.description].filter(Boolean).join(' — ')}>
-                <ReferenceLink
-                  kind="service"
-                  id={entry.id}
-                  name={entry.name}
-                  catalogId={entry.catalogId}
-                  detailUrl={entry.detailUrl}
-                />{' '}
-                {entry.description !== undefined ? <small> {entry.description}</small> : null}
-              </span>
-            </label>
+            ) : (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={selected || pinned}
+                  disabled={disabled || unavailable || pinned}
+                  onChange={({ currentTarget }) =>
+                    changeSelection(entry.id, currentTarget.checked, currentTarget)
+                  }
+                />
+                <span title={[entry.name, entry.description].filter(Boolean).join(' — ')}>
+                  <ReferenceLink
+                    kind="service"
+                    id={entry.id}
+                    name={entry.name}
+                    catalogId={entry.catalogId}
+                    detailUrl={entry.detailUrl}
+                  />{' '}
+                  {entry.description !== undefined ? <small> {entry.description}</small> : null}
+                </span>
+              </label>
+            )}
           </li>
         ))}
       </ul>

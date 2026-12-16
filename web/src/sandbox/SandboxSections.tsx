@@ -1,5 +1,7 @@
-import { useState, type ReactNode, type Ref } from 'react';
+import pageStyles from './SandboxPage.module.css';
+import { useCallback, useRef, useState, type ReactNode, type Ref } from 'react';
 import { agentDisplayTitle } from '../agent/presentation';
+import type { ObserveSkillSummary, SkillSummary } from '../agent/SkillsSettings';
 import type { CmaWebClient } from '../api/client';
 import type { SandboxDetail } from '../api/types';
 import type { AppRoute } from '../routing/routes';
@@ -15,9 +17,10 @@ import { SandboxWorkspaces } from './SandboxWorkspaces';
 import { sandboxCheckpointCaptureHeld } from './lifecycle';
 import { sandboxHasParkedRuntimeUpdate } from './parkedRuntimeUpdate';
 import type { SandboxTab } from './sandboxTabRoute';
+import { environmentName, missingWorkspaceDetails } from './environmentDisplay';
 import { useSandboxContents } from './useSandboxContents';
 
-export function sandboxQuiet(sandbox: SandboxDetail): boolean {
+function sandboxQuiet(sandbox: SandboxDetail): boolean {
   return (
     sandbox.status === 'active' &&
     sandbox.lifecycle?.operation === undefined &&
@@ -63,16 +66,61 @@ export function SandboxSections({
   readonly onNavigate: (route: AppRoute) => void;
   readonly onAlwaysOnChange?: (alwaysOn: boolean) => Promise<void>;
 }) {
-  const { settings, settingsLoaded, contents, retry } = useSandboxContents({
+  const {
+    settings,
+    settingsLoaded,
+    contents: observed,
+    retry,
+  } = useSandboxContents({
     client,
     sandbox,
     readEnabled,
   });
+  // Retained details can outlive a Workspace link in the current Sandbox summary.
+  const workspaceIds = new Set(
+    sandbox.workspaces.filter(({ status }) => status !== 'removed').map(({ id }) => id),
+  );
+  const workspaces = observed?.workspaces.filter(({ id }) => workspaceIds.has(id)) ?? [];
+  const taskRows = workspaces.flatMap(({ agents }) => agents);
+  const liveTaskIds = new Set(
+    taskRows.flatMap(({ id, status }) => (status === 'deleted' ? [] : [id])),
+  );
+  const contents = observed && {
+    ...observed,
+    workspaces,
+    agents: observed.agents.filter(({ id, status }) => liveTaskIds.has(id) && status !== 'deleted'),
+  };
   const quiet = sandboxQuiet(sandbox);
+  const toolsOwner = readEnabled ? owner : undefined;
+  const hasToolTarget = Boolean(toolsOwner && contents?.agents.length);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const openToolPickerRef = useRef<() => void>(null);
+  const [skillsByAgent, setSkillsByAgent] = useState(() => new Map<string, SkillSummary>());
+  // A partial Agent read cannot confirm the Environment's full skill list.
+  const skillSummaries =
+    !toolsOwner || contents?.failed
+      ? undefined
+      : contents &&
+          contents.agents.length === liveTaskIds.size &&
+          missingWorkspaceDetails(sandbox, contents.workspaces).length === 0
+        ? contents.agents.map(({ id }) => skillsByAgent.get(id))
+        : [undefined];
+  const observeSkillSummary = useCallback<ObserveSkillSummary>((id, summary) => {
+    setSkillsByAgent((current) => {
+      if (current.get(id) === summary) return current;
+      const next = new Map(current);
+      if (summary === undefined) next.delete(id);
+      else next.set(id, summary);
+      return next;
+    });
+  }, []);
+  const openToolPicker = () => {
+    openToolPickerRef.current?.();
+    onSelect('tools');
+  };
   const agentNames = new Map(
-    contents?.workspaces.flatMap(({ agents }) =>
-      agents.map((agent) => [agent.id, agentDisplayTitle(agent)] as const),
+    taskRows.map(
+      (agent) => [agent.id, environmentName(agentDisplayTitle(agent), agent.id, 'Task')] as const,
     ),
   );
   return (
@@ -86,6 +134,20 @@ export function SandboxSections({
           label: 'Overview',
           content: (
             <>
+              <SandboxOverview
+                sandbox={sandbox}
+                contents={contents}
+                active={selected === 'overview'}
+                skillSummaries={skillSummaries}
+                permissions={permissions}
+                createReason={createReason}
+                onAction={onAction}
+                onRetry={retry}
+                onSelect={onSelect}
+                showAddTool={Boolean(toolsOwner)}
+                onAddTools={hasToolTarget ? openToolPicker : undefined}
+                onNavigate={onNavigate}
+              />
               {!quiet ? (
                 <LifecycleProgress
                   client={client}
@@ -98,7 +160,7 @@ export function SandboxSections({
                 />
               ) : (
                 <details
-                  className="sandbox-runtime-details"
+                  className={pageStyles['sandbox-runtime-details']}
                   onToggle={(event) => setHistoryOpen(event.currentTarget.open)}
                 >
                   <summary id="progress" ref={progressRef}>
@@ -117,30 +179,21 @@ export function SandboxSections({
                 </details>
               )}
               <SandboxInterruptionHistory sandbox={sandbox} />
-              <SandboxOverview
-                sandbox={sandbox}
-                contents={contents}
-                stale={stale}
-                permissions={permissions}
-                createReason={createReason}
-                onAction={onAction}
-                onRetry={retry}
-                onSelect={onSelect}
-                onNavigate={onNavigate}
-              />
             </>
           ),
         },
         {
           id: 'tools',
           label: 'Tools & Skills',
-          lazy: true,
           content: (
             <SandboxAccess
               sandbox={sandbox}
               contents={contents}
-              owner={readEnabled ? owner : undefined}
+              owner={toolsOwner}
               active={selected === 'tools'}
+              readSkills={selected === 'overview' || selected === 'tools'}
+              onSkillSummary={observeSkillSummary}
+              openToolPickerRef={openToolPickerRef}
               busy={busy}
               onRetry={retry}
             />

@@ -3,6 +3,7 @@ import type { CmaWebClient } from '../api/client';
 import type { SandboxLifecycle } from '../api/types';
 import { Button } from '../ui/Button';
 import { Modal } from '../ui/Modal';
+import { Section } from '../ui/Section';
 import { useRetainedRecovery } from './useRetainedRecovery';
 
 export function SandboxRetainedRecovery({
@@ -101,34 +102,18 @@ export function SandboxRetainedRecovery({
     confirmation?.sandboxId === sandboxId &&
     confirmation.ownerId === ownerId &&
     confirmation.revision === failureRevision;
+  const feedback = command.storageError
+    ? 'The recovery request could not be saved. Check that your browser allows local storage.'
+    : command.busy
+      ? undefined
+      : command.intent?.refused
+        ? 'We couldn’t start recovery. Refresh the Sandbox to check what you can do next.'
+        : pending
+          ? 'We couldn’t confirm recovery. Check its status again.'
+          : message;
   if (!failed && !command.intent) return null;
   return (
-    <section className="sandbox-page__band" aria-label="Retained recovery">
-      <div className="sandbox-page__toolbar">
-        <h2>Recover your Sandbox</h2>
-        {command.intent?.receipt ? null : (
-          <Button
-            variant="primary"
-            size="sm"
-            disabled={unavailable}
-            onClick={
-              pending
-                ? command.retry
-                : () => {
-                    void inspect();
-                  }
-            }
-          >
-            {command.busy
-              ? 'Requesting recovery…'
-              : checking
-                ? 'Checking recovery…'
-                : pending
-                  ? 'Retry recovery request'
-                  : 'Recover on the same image'}
-          </Button>
-        )}
-      </div>
+    <Section title="Recover your Sandbox">
       <p>
         Reopen your original conversations on the same saved environment, keeping its image, files
         and history.
@@ -137,10 +122,28 @@ export function SandboxRetainedRecovery({
         <p role="status">
           Recovery accepted. Follow the Sandbox progress, then return to your existing Agent.
         </p>
-      ) : null}
-      {command.storageError || message || command.intent?.message ? (
-        <p role="status">{command.storageError ?? command.intent?.message ?? message}</p>
-      ) : null}
+      ) : (
+        <Button
+          variant="primary"
+          disabled={unavailable}
+          onClick={
+            pending
+              ? command.retry
+              : () => {
+                  void inspect();
+                }
+          }
+        >
+          {command.busy
+            ? 'Requesting recovery…'
+            : checking
+              ? 'Checking recovery…'
+              : pending
+                ? 'Retry recovery request'
+                : 'Recover on the same image'}
+        </Button>
+      )}
+      {feedback ? <p role="status">{feedback}</p> : null}
       <Modal
         open={confirmation !== undefined}
         onClose={() => setConfirmation(undefined)}
@@ -173,6 +176,6 @@ export function SandboxRetainedRecovery({
           <p>The Sandbox changed. Close this dialog and check recovery again.</p>
         ) : null}
       </Modal>
-    </section>
+    </Section>
   );
 }

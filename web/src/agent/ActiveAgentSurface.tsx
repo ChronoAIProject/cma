@@ -164,8 +164,7 @@ export function ActiveAgentSurface(
   const status = detail.status;
   const { activeRunId, activeRunStartedAt, latestTurnId } = conversation;
   const running = activeRunId !== undefined;
-  // A plain Stop receipt already owns cancellation for this turn. Its terminal
-  // event may arrive later, but a follow-up needs only the ordinary input POST.
+  // A Stop receipt admits ordinary follow-ups before the terminal event arrives.
   const stopAccepted = controller.stopRequest === 'stopping' && !!controller.stopPresentation;
   const steeringMode = running && !stopAccepted ? selectedMode : 'send';
   const stopping =
@@ -389,7 +388,7 @@ export function ActiveAgentSurface(
         <div className={`agent-surface__input ${timeline.inputStack}`}>
           <SandboxFundingNotice
             funding={ownerFunding}
-            paused={observed?.stale === false && currentSandbox?.status === 'paused'}
+            paused={currentSandbox?.status === 'paused'}
           />
           <AgentInputQueue
             controller={controller}
@@ -414,7 +413,7 @@ export function ActiveAgentSurface(
             editorRef={editing.editorRef}
             suggestionScope={suggestions?.id}
             settings={
-              connection.ownerMismatch || (readOnly && !keepSettings)
+              ownerAccess.ownerMismatch || connection.ownerMismatch || (readOnly && !keepSettings)
                 ? undefined
                 : (statusSlot) => (
                     <SessionSettings

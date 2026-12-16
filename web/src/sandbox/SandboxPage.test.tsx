@@ -128,7 +128,7 @@ it.each(['https://catalog.example.test', 'https://second.example.test'])(
       'href',
       `${catalogOrigin}/services/catalog-github`,
     );
-    expect(screen.queryByText('Access not yet confirmed')).not.toBeInTheDocument();
+    expect(screen.queryByText('Connected tools not reported')).not.toBeInTheDocument();
     expect(screen.queryByText('Requested services')).not.toBeInTheDocument();
   },
 );
@@ -143,8 +143,10 @@ it('explains persistent PV storage in Technical details and exposes no snapshot 
   expect(screen.queryByText('Latest snapshot')).not.toBeInTheDocument();
   openMoreActions();
   await act(async () => fireEvent.click(menuItem('Machine details')));
-  expect(screen.getByRole('tabpanel', { name: 'Machine' })).toBeVisible();
-  expect(screen.getByText('Saved files')).toBeInTheDocument();
+  const machine = screen.getByRole('tabpanel', { name: 'Machine' });
+  expect(machine).toBeVisible();
+  fireEvent.click(within(machine).getByText('Machine details', { selector: 'summary' }));
+  expect(within(machine).getByText('Saved files')).toBeVisible();
   expect(
     within(screen.getByRole('tabpanel', { name: 'Machine' })).getByText(
       /Files and installed software are saved with this environment/,
@@ -176,6 +178,7 @@ it('refreshes save eligibility and restores Pause only after the server clears i
   expect(screen.queryByText(/Saving started/)).not.toBeInTheDocument();
   openMoreActions();
   await act(async () => fireEvent.click(menuItem('Machine details')));
+  fireEvent.click(screen.getByText('Machine details', { selector: 'summary' }));
   expect(
     within(screen.getByRole('tabpanel', { name: 'Machine' })).getByText(
       /Files and installed software are saved with this environment/,
@@ -345,13 +348,15 @@ it.each(['atlas', 'boreal'])(
   'opens the retained failed repository Workspace for %s while creation is disabled',
   async (name) => {
     const sandboxId = `sbx_${name}`;
+    const opaquePath = '/workspaces/ac12ac12ac12ac12ac12ac12ac12ac12';
+    const pathVisible = name === 'atlas';
     const workspace = {
       ...workspaceFixture(),
       id: `wsp_${name}`,
       sandboxId,
       name: `${name}-repository`,
       status: 'failed' as const,
-      path: `/workspaces/${name}`,
+      path: pathVisible ? `/workspaces/${name}` : opaquePath,
       agents: [],
       worktrees: [],
       agentCount: 0,
@@ -374,11 +379,14 @@ it.each(['atlas', 'boreal'])(
       />,
     );
     fireEvent.click(await screen.findByRole('tab', { name: 'Machine' }));
-    const link = await screen.findByRole('link', { name: workspace.name });
+    const link = await screen.findByRole('link', {
+      name: pathVisible ? workspace.path : workspace.name,
+    });
     expect(link).toHaveAttribute('href', `/workspaces/${workspace.id}`);
-    expect(link.closest('tr')).toHaveTextContent('Needs attention');
-    expect(link.closest('tr')).toHaveTextContent(workspace.path);
-    expect(screen.getByRole('button', { name: 'New workspace' })).toBeDisabled();
+    const workspaces = screen.getByRole('region', { name: 'Workspace list' });
+    expect(workspaces).toHaveTextContent('Needs attention');
+    expect(workspaces).not.toHaveTextContent(opaquePath);
+    expect(screen.getByRole('button', { name: 'Add workspace' })).toBeDisabled();
     expect(screen.getByRole('button', { name: `New agent in ${workspace.name}` })).toBeDisabled();
     fireEvent.click(link);
     expect(onNavigate).toHaveBeenCalledWith({ kind: 'workspace', workspaceId: workspace.id });

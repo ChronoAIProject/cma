@@ -1,21 +1,18 @@
+import pageStyles from '../sandbox/SandboxPage.module.css';
 import { ResourceAccessDetails } from './ResourceAccessSummary';
 import { SkeletonRows } from '../ui/Skeleton';
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useState,
-  type ComponentProps,
-  type ReactNode,
-} from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { useOwnerViews } from './retainedOwnerViews';
 import type { ResourceViewsClient } from './client';
 import { routePath, type AppRoute } from '../routing/routes';
 import { PageHeader } from '../ui/PageHeader';
+import { PageShell } from '../ui/PageShell';
+import { Section } from '../ui/Section';
+import { ResourceLink } from './ResourceLink';
 import { StatusBadge } from '../ui/Badge';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { sandboxStatusPresentation } from '../sandbox/presentation';
+import { environmentName } from '../sandbox/environmentDisplay';
 import { accessibleSandboxObservation } from './HierarchyTree';
 import { useAccessibleSandbox } from '../data/resourceAccess';
 import { WorkspaceBranch } from './WorkspaceContents';
@@ -24,14 +21,12 @@ import { IconRefreshOutline16 } from '../ui/icons';
 import { resourceCount } from '../vocabulary/count';
 import { observedAccess } from '../auth/accessPolicy';
 import { useSignIn } from '../auth/context';
-import styles from '../sandbox/SandboxPage.module.css';
 import { useSandboxControl } from './useSandboxControl';
 import { useResourceAuthority } from '../data/resourceQuery';
 import { RuntimeDisclosure, SandboxRuntimeAccess } from '../sandbox/SandboxRuntimeDisclosure';
 import { SandboxControls } from './SandboxControls';
 import { ResourceAccessRetry } from './ResourceAccessRetry';
 import './SharedHierarchy.css';
-import '../sandbox/SandboxPage.css';
 
 export function SandboxAccessPage({
   client,
@@ -100,6 +95,7 @@ export function SandboxAccessPage({
       : undefined;
   const retry = (
     <ResourceAccessRetry
+      size="responsive"
       pending={gate.state === 'checking' || current.retrying}
       retryAt={gate.retryAt}
       onRetry={current.reload}
@@ -107,7 +103,8 @@ export function SandboxAccessPage({
       {gate.state === 'error' ? 'Retry environment check' : 'Check Sandbox access'}
     </ResourceAccessRetry>
   );
-  useDocumentTitle(shared?.detail.name, showPersonal ? 'inherit' : 'task');
+  const sharedName = shared && environmentName(shared.detail.name, id, 'Sandbox');
+  useDocumentTitle(sharedName, showPersonal ? 'inherit' : 'task');
   if (showPersonal)
     return (
       <SandboxRuntimeAccess value={{ disclosure, revision }}>
@@ -128,38 +125,54 @@ export function SandboxAccessPage({
         ? 'This Sandbox can’t be opened. Check again or return to Agent Manager.'
         : gate.state === 'forbidden'
           ? 'Your account does not have permission to open this Sandbox.'
-          : 'The current environment status could not be checked.';
+          : 'We couldn’t check this Sandbox.';
     return (
       <section
-        className="sandbox-page"
+        className={pageStyles.environment}
         aria-busy={pending || undefined}
         onFocusCapture={disclosure.discard}
       >
-        <SandboxPageHeader
-          heading={
+        <PageShell
+          title={
             pending ? 'Opening Sandbox' : needsSignIn ? 'Sign in required' : 'Sandbox unavailable'
           }
-          onNavigate={onNavigate}
+          description={<span className={pageStyles.identity} aria-hidden="true" />}
           actions={
             needsSignIn ? (
-              <Button onClick={() => void signIn(routePath({ kind: 'sandbox', sandboxId: id }))}>
+              <Button
+                size="responsive"
+                onClick={() => void signIn(routePath({ kind: 'sandbox', sandboxId: id }))}
+              >
                 Sign in
               </Button>
             ) : (
               retry
             )
           }
-        />
-        <SandboxPlaceholderBody pending={pending} label="Opening Sandbox" message={message} />
+        >
+          <SandboxPlaceholderBody pending={pending} label="Opening Sandbox" message={message} />
+          <ResourceLink route={{ kind: 'agent_manager' }} onNavigate={onNavigate}>
+            Return to Agent Manager
+          </ResourceLink>
+        </PageShell>
       </section>
     );
   }
   const sandbox = current.state.value.detail;
+  const name = environmentName(sandbox.name, id, 'Sandbox');
   return (
-    <section className="sandbox-page">
-      <SandboxPageHeader
-        heading={sandbox.name}
-        onNavigate={onNavigate}
+    <section className={pageStyles['sandbox-page']}>
+      <PageHeader
+        placement={pageStyles.header}
+        title={name}
+        breadcrumb={[
+          {
+            label: 'Agent Manager',
+            href: routePath({ kind: 'agent_manager' }),
+            onSelect: () => onNavigate({ kind: 'agent_manager' }),
+          },
+          { label: name },
+        ]}
         badge={
           <StatusBadge
             status={sandboxStatusPresentation(accessibleSandboxObservation(sandbox)).status}
@@ -192,8 +205,7 @@ export function SandboxAccessPage({
         status={sandbox.status}
         revision={sandbox.revision}
       />
-      <section className="sandbox-page__band">
-        <h2>Workspaces</h2>
+      <Section title="Workspaces">
         {sandbox.workspaces.length === 0 ? (
           <p>No authorized Workspaces in this Sandbox.</p>
         ) : (
@@ -204,40 +216,34 @@ export function SandboxAccessPage({
                 client={client}
                 id={workspace.id}
                 sandboxId={id}
-                name={workspace.name}
+                name={environmentName(workspace.name, workspace.id, 'Workspace')}
                 onNavigate={onNavigate}
                 onAccessChanged={refresh}
               />
             ))}
           </ul>
         )}
-      </section>
+      </Section>
     </section>
   );
 }
 
-export function SandboxPageHeader({
-  heading,
-  onNavigate,
-  ...header
-}: Omit<ComponentProps<typeof PageHeader>, 'title' | 'breadcrumb'> & {
-  readonly heading: string;
-  readonly onNavigate: (route: AppRoute) => void;
-}) {
+// Keep the same PageShell element when the owner view moves from opening to ready.
+export function renderSandboxPagePlaceholder(pending: boolean, actions: ReactNode) {
   return (
-    <PageHeader
-      {...header}
-      placement={styles.header}
-      title={heading}
-      breadcrumb={[
-        {
-          label: 'Agent Manager',
-          href: routePath({ kind: 'agent_manager' }),
-          onSelect: () => onNavigate({ kind: 'agent_manager' }),
-        },
-        { label: heading },
-      ]}
-    />
+    <section className={pageStyles.environment} aria-busy={pending || undefined}>
+      <PageShell
+        title={pending ? 'Sandbox' : 'Sandbox unavailable'}
+        description={<span className={pageStyles.identity} aria-hidden="true" />}
+        actions={actions}
+      >
+        <SandboxPlaceholderBody
+          pending={pending}
+          label="Loading Sandbox"
+          message="We couldn’t check this Sandbox."
+        />
+      </PageShell>
+    </section>
   );
 }
 
@@ -251,7 +257,7 @@ export function SandboxPlaceholderBody({
   readonly message: string;
 }) {
   return (
-    <div className={styles.placeholder}>
+    <div className={pageStyles.placeholder}>
       {pending ? <SkeletonRows rows={3} label={label} /> : <p role="alert">{message}</p>}
     </div>
   );

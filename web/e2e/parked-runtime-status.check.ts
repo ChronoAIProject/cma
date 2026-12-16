@@ -156,8 +156,14 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
       });
     }
     await runtime.getByRole('button', { name: 'Retry runtime update', exact: true }).click();
-    const confirmation = page.getByRole('dialog', { name: 'Confirm runtime retry' });
-    await expect(confirmation).toContainText('image-newer');
+    const confirmation = page.getByRole('dialog', {
+      name: 'Confirm software update retry',
+      exact: true,
+    });
+    await expect(
+      confirmation.getByText('Software version: Not reported', { exact: true }),
+    ).toBeVisible();
+    await expect(confirmation).not.toContainText('image-newer');
     expect(writes).toEqual([]);
     await confirmation.getByRole('button', { name: 'Confirm retry', exact: true }).click();
     await runtime.getByRole('button', { name: 'Retry update request', exact: true }).click();

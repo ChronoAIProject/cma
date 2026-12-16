@@ -1,36 +1,84 @@
+import styles from './SkillsSettings.module.css';
 import { useCommand } from '../data/command';
-import { useResourceAuthority, useResourceQuery } from '../data/resourceQuery';
 import { recoverFocus } from '../ui/plate';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useEffect, useRef, useState } from 'react';
+import { Alert } from '../ui/Alert';
+import { useInstalledSkills } from '../data/agentDetails/installedSkills';
+import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useCmaClient, useProfileViewsClient } from '../api/context';
 import type { AgentSkillsView } from '../api/client';
 import { AgentSkillsError } from '../api/rest/agentSkills';
 import { catalogFailure } from '../profiles/catalogFailure';
-import { SkillCatalogAuthorization } from './SkillCatalogAuthorization';
+import { SkillCatalogAuthorization, SkillCatalogFailure } from './SkillCatalogAuthorization';
 import { useSkillCatalog } from './useSkillCatalog';
 import { isSkillVersion } from '../profiles/validation';
 import { Button } from '../ui/Button';
-import { IconChevronRightOutline14, IconWarningOutline16 } from '../ui/icons';
+import { Badge } from '../ui/Badge';
+import { Card } from '../ui/Card';
+import { ListRow } from '../ui/ListRow';
+import { Section } from '../ui/Section';
+import { EmptyState } from '../ui/EmptyState';
+import { SkeletonRows } from '../ui/Skeleton';
+import { deletionDisplayName } from '../deletionDisplayName';
+import { installedSkillsUnreported } from '../sandbox/environmentDisplay';
+import { IconChevronRightOutline14 } from '../ui/icons';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
 import { Picker } from '../ui/Picker';
-import './SkillsSettings.css';
+import { skillVersionOptions } from './skillVersionOptions';
+const skillStatus = {
+  installed: 'Installed',
+  pending: 'Installing…',
+  failed: 'Installation failed',
+};
+const readFailure = 'Skill installation status could not be loaded.';
+type InstallIntent = { readonly id: string; readonly version: string; readonly key: string };
+type Installation =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'sending'; readonly intent: InstallIntent }
+  | { readonly kind: 'uncertain'; readonly intent: InstallIntent; readonly message: string }
+  | { readonly kind: 'refused'; readonly message: string };
+
+function installRefusal(status: number) {
+  switch (status) {
+    case 401:
+      return 'Sign in again to install skills.';
+    case 403:
+      return 'You do not have permission to install skills on this Agent.';
+    case 409:
+      return 'The installation request was declined. When the Agent is ready, use Install to start a new request.';
+    case 400:
+    case 404:
+    case 422:
+      return 'The installation request was declined. Check the selected skill and version.';
+    default:
+      return undefined;
+  }
+}
+export type SkillSummary = AgentSkillsView | 'unavailable';
+export type ObserveSkillSummary = (agentId: string, summary?: SkillSummary) => void;
 
 interface SkillsSettingsProps {
+  readonly onSkillSummary?: ObserveSkillSummary;
+  readonly readActive?: boolean;
   readonly catalogOpen?: boolean;
   readonly catalogDrawerFor?: string;
+  readonly workspaceLabel?: string;
+  readonly workspaceSection?: boolean;
   readonly onClose?: () => void;
   readonly agentId: string;
   readonly viewerId?: string;
   readonly active: boolean;
   readonly busy: boolean;
 }
-
 export function SkillsSettings(props: SkillsSettingsProps) {
-  return <SkillsSettingsForm key={JSON.stringify([props.viewerId, props.agentId])} {...props} />;
+  const client = useCmaClient();
+  const { epoch, subject, session } = useResourceAuthority();
+  const sources = [resourceScopeId(client), resourceScopeId(session)];
+  const scope = [props.agentId, props.viewerId ?? subject, epoch, ...sources];
+  return <SkillsSettingsForm key={JSON.stringify(scope)} {...props} />;
 }
-
 function SkillsSettingsForm({
   agentId,
   viewerId,
@@ -38,28 +86,35 @@ function SkillsSettingsForm({
   busy,
   catalogOpen = false,
   catalogDrawerFor,
+  workspaceLabel,
+  workspaceSection,
   onClose,
+  onSkillSummary,
+  readActive = active,
 }: SkillsSettingsProps) {
+  const environment = catalogDrawerFor !== undefined;
   const client = useCmaClient();
-  const authority = useResourceAuthority();
   const catalog = useProfileViewsClient()?.authoring;
-  const [saved, setSaved] = useState<AgentSkillsView>();
+  const [lastSaved, setSaved] = useState<AgentSkillsView>();
+  const { subject, enabled } = useResourceAuthority();
+  const authorized =
+    enabled && (subject === undefined || viewerId === undefined || subject === viewerId);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const catalogState = useSkillCatalog(
     catalog,
-    active && (catalogDrawerFor === undefined || drawerOpen),
+    active && authorized && (catalogDrawerFor === undefined || drawerOpen),
     agentId,
     viewerId,
   );
   const { entries, query, next } = catalogState;
-  const catalogLoading = catalogState.phase === 'loading';
   const catalogError =
     catalogState.phase === 'failed' ? catalogFailure(catalogState.failure) : undefined;
   const catalogSearch = useRef<HTMLInputElement>(null);
+  const catalogSearchId = useId();
   const catalogSummary = useRef<HTMLElement>(null);
   const catalogStatus = !catalog
     ? 'The Ornn catalog is unavailable from this connection.'
-    : catalogLoading
+    : catalogState.phase === 'loading'
       ? 'Loading available skills…'
       : catalogError
         ? ''
@@ -74,12 +129,8 @@ function SkillsSettingsForm({
     },
   });
   const sending = installCommand.isPending;
-  const [installation, setInstallation] = useState<{
-    intent?: { id: string; version: string; key: string };
-    error?: string;
-  }>({});
-  const { intent, error: installError } = installation;
-  const ownerRefusals = useRef(0);
+  const [installation, setInstallation] = useState<Installation>({ kind: 'idle' });
+  const intent = 'intent' in installation ? installation.intent : undefined;
   const mutation = useRef<object | undefined>(undefined);
   useEffect(
     () => () => {
@@ -87,68 +138,46 @@ function SkillsSettingsForm({
     },
     [],
   );
-  const { state, reload, refresh } = useResourceQuery(client, {
-    key: ['installed-skills', agentId, viewerId ?? null],
-    resourceClass: 'operation',
-    activity: saved?.pending ? 'pending' : 'idle',
-    retryWhen: (error) => {
-      if (error.status === 503 && error.code === 'agent_owner_unavailable') {
-        // Retain the installed view and let foreground or explicit refresh retry a missing owner.
-        if (++ownerRefusals.current >= 3 && !saved?.pending && !intent) return false;
-      } else {
-        ownerRefusals.current = 0;
-      }
-      return error.isRetryable;
-    },
-    read:
-      active &&
-      authority.enabled &&
-      !!client.readAgentSkills &&
-      (authority.subject === undefined || viewerId === undefined || authority.subject === viewerId)
-        ? async (signal) => {
-            const value = await client.readAgentSkills!(agentId, { signal });
-            signal.throwIfAborted();
-            ownerRefusals.current = 0;
-            return {
-              value,
-              refreshAt: value.pending ? new Date(Date.now() + 1000).toISOString() : undefined,
-            };
-          }
-        : undefined,
-  });
-  const statusError =
-    state.status === 'error' ? 'Skill installation status could not be loaded.' : undefined;
-  const observed = state.status === 'ready' ? state.value : undefined;
-  const [applied, setApplied] = useState<typeof observed>();
-  if (observed && observed !== applied) {
-    setApplied(observed);
-    setSaved(observed);
+  const { observation, refresh } = useInstalledSkills(
+    client,
+    agentId,
+    viewerId,
+    readActive && authorized,
+    !!lastSaved?.pending || intent !== undefined,
+  );
+  const current = observation.kind === 'ready' ? observation.result.value : undefined;
+  const observed = current?.kind === 'authorized' ? current.value : undefined;
+  const failed = observation.kind === 'error' || current?.kind === 'failure';
+  const saved = authorized && observed ? (lastSaved ?? observed) : undefined;
+  const summary = failed || !authorized || !client.readAgentSkills ? 'unavailable' : saved;
+  useLayoutEffect(() => {
+    if (!onSkillSummary) return;
+    onSkillSummary(agentId, summary);
+    return () => onSkillSummary(agentId);
+  }, [agentId, onSkillSummary, summary]);
+  const [previousObservation, setPreviousObservation] = useState<AgentSkillsView>();
+  if (observed !== previousObservation) {
+    setPreviousObservation(observed);
+    if (observed) setSaved(observed);
     if (
       intent &&
-      observed.items.some(
+      observed?.items.some(
         (item) =>
           item.id === intent.id && item.version === intent.version && item.status !== 'failed',
       )
     )
-      setInstallation({});
+      setInstallation({ kind: 'idle' });
   }
-  const previousView = useRef({ active, busy });
+  const previous = useRef({ active, busy });
   useEffect(() => {
-    if (active && (!previousView.current.active || (previousView.current.busy && !busy)))
-      refresh('event');
-    previousView.current = { active, busy };
-  }, [active, busy, refresh]);
+    const changed = previous.current;
+    previous.current = { active, busy };
+    if (active && (changed.busy !== busy || (!changed.active && intent))) refresh('event');
+  }, [active, busy, intent, refresh]);
+  const writeBlocked =
+    !active || busy || !saved?.can_install || saved.pending || !client.installAgentSkill;
   const install = async (id: string, version: string) => {
-    if (
-      !active ||
-      state.status !== 'ready' ||
-      mutation.current ||
-      busy ||
-      saved?.pending ||
-      !saved?.can_install ||
-      !client.installAgentSkill
-    )
-      return;
+    if (writeBlocked || mutation.current) return;
     if (
       !intent &&
       (!catalogState.selectable ||
@@ -159,7 +188,7 @@ function SkillsSettingsForm({
     const retained = intent ?? { id, version, key: crypto.randomUUID() };
     const operation = {};
     mutation.current = operation;
-    setInstallation({ intent: retained });
+    setInstallation({ kind: 'sending', intent: retained });
     try {
       const result = await installCommand.run(
         { id: retained.id, version: retained.version },
@@ -167,50 +196,45 @@ function SkillsSettingsForm({
       );
       if (mutation.current !== operation) return;
       setSaved(result);
-      setInstallation({});
+      setInstallation({ kind: 'idle' });
       refresh('mutation');
     } catch (cause) {
       if (
         mutation.current === operation &&
         !(cause instanceof DOMException && cause.name === 'AbortError')
       ) {
-        setInstallation((current) => ({
-          intent:
-            cause instanceof AgentSkillsError &&
-            [400, 401, 403, 404, 409, 422].includes(cause.status)
-              ? undefined
-              : current.intent,
-          error: current.intent
-            ? cause instanceof Error
-              ? cause.message
-              : 'Installation could not be confirmed. Retry the same request.'
-            : undefined,
-        }));
+        const refusal =
+          cause instanceof AgentSkillsError ? installRefusal(cause.status) : undefined;
+        setInstallation(
+          refusal
+            ? { kind: 'refused', message: refusal }
+            : {
+                kind: 'uncertain',
+                intent: retained,
+                message:
+                  cause instanceof Error && !environment
+                    ? cause.message
+                    : 'Installation could not be confirmed. Retry the same request.',
+              },
+        );
       }
     } finally {
       if (mutation.current === operation) mutation.current = undefined;
     }
   };
-  const installUnavailable = saved && !saved.pending && !saved.can_install;
-  const cannotInstall =
-    !active ||
-    state.status !== 'ready' ||
-    statusError !== undefined ||
-    busy ||
-    sending ||
-    intent !== undefined ||
-    !saved?.can_install ||
-    saved.pending ||
-    !client.installAgentSkill;
+  const installUnavailable = saved && !saved.can_install && !saved.pending;
+  const cannotInstall = writeBlocked || sending || intent !== undefined;
   const disabled = cannotInstall || !catalogState.selectable;
-  const nameOf = (id: string, name?: string) =>
-    name ?? entries.find((entry) => entry.id === id)?.name ?? id;
+  const nameOf = (id: string, name?: string) => {
+    const label = name ?? entries.find((entry) => entry.id === id)?.name;
+    return environment ? deletionDisplayName(label, id, 'Skill') : (label ?? id);
+  };
   const catalogContent = (
-    <div className="agent-skills__catalog">
-      <label htmlFor={`agent-skill-search-${agentId}`}>Available Ornn skills</label>
+    <div className={styles.skillCatalog}>
+      <label htmlFor={catalogSearchId}>Available Ornn skills</label>
       <Input
         ref={catalogSearch}
-        id={`agent-skill-search-${agentId}`}
+        id={catalogSearchId}
         aria-label="Search available Ornn skills"
         value={query}
         disabled={!active || !catalog || !catalogState.loaded}
@@ -220,31 +244,17 @@ function SkillsSettingsForm({
       <AsyncStatus
         as="p"
         live="polite"
-
         aria-atomic="true"
         className={catalogStatus ? undefined : 'sr-only'}
       >
         {catalogStatus}
       </AsyncStatus>
       {catalogError ? (
-        <div className="agent-skills__catalog-failure" role="alert">
-          <span aria-hidden="true">
-            <IconWarningOutline16 size={24} />
-          </span>
-          <h3>Couldn’t load the skills catalog</h3>
-          <p>{catalogError.message}</p>
-          <div className="agent-skills__catalog-diagnostics">
-            {catalogError.status === undefined ? null : <p>HTTP status: {catalogError.status}</p>}
-            {catalogError.code === undefined ? null : <p>Code: {catalogError.code}</p>}
-            {catalogError.requestId === undefined ? null : (
-              <p>Request ID: {catalogError.requestId}</p>
-            )}
-          </div>
-          {catalogState.waiting ? (
-            <AsyncStatus as="p" live="polite">
-              Waiting before another catalog request is allowed.
-            </AsyncStatus>
-          ) : null}
+        <SkillCatalogFailure
+          failure={catalogError}
+          showDiagnostics={!environment}
+          waiting={catalogState.waiting}
+        >
           {catalogError.retry ? (
             <Button
               variant="primary"
@@ -266,67 +276,61 @@ function SkillsSettingsForm({
           {onClose || catalogDrawerFor ? (
             <Button onClick={onClose ?? (() => setDrawerOpen(false))}>Cancel</Button>
           ) : null}
-        </div>
+        </SkillCatalogFailure>
       ) : null}
       <ul
-        className="agent-skills__entries"
+        className={styles.catalogEntries}
         aria-label="Available Ornn skills"
-        aria-busy={catalogLoading && catalog !== undefined}
+        aria-busy={catalogState.phase === 'loading'}
       >
         {entries.map((entry) => {
-          const available = entry.versions.filter(isSkillVersion);
           const existing = saved?.items.find((item) => item.id === entry.id);
-          const selected = versions[entry.id];
-          const version =
-            existing?.version ??
-            (selected && available.includes(selected) ? selected : (available[0] ?? ''));
+          const { options, version, hasPublishedVersion } = skillVersionOptions(
+            entry.versions,
+            versions[entry.id],
+            existing?.version,
+            environment,
+          );
+          const name = nameOf(entry.id, entry.name);
           const description =
             existing?.status === 'failed'
               ? 'This installation failed. This Agent cannot retry or replace this skill.'
-              : available.length === 0
+              : !hasPublishedVersion
                 ? 'No published release is available.'
-                : entry.description;
+                : environment
+                  ? undefined
+                  : entry.description;
           return (
             <li key={entry.id}>
-              <strong title={entry.name}>{entry.name}</strong>
-              <p title={description}>{description ?? '\u00a0'}</p>
-              <div className="agent-skills__actions">
-                <Picker
-                  label={`Version for ${entry.name}`}
-                  size="sm"
-                  value={version}
-                  options={[
-                    ...(existing && !available.includes(existing.version)
-                      ? [
-                          {
-                            value: existing.version,
-                            label: existing.version,
-                            unavailable: 'Saved version is not in the available catalog.',
-                          },
-                        ]
-                      : []),
-                    ...available.map((value) => ({ value, label: value })),
-                  ]}
-                  disabled={disabled || available.length === 0 || existing !== undefined}
-                  onChange={(value) =>
-                    setVersions((current) => ({ ...current, [entry.id]: value }))
+              <Card layout="list">
+                <ListRow
+                  layout="stacked"
+                  title={name}
+                  description={description}
+                  trailing={
+                    <div className={styles.skillActions}>
+                      <Picker
+                        label={`Version for ${name}`}
+                        size="responsive"
+                        value={version}
+                        options={options}
+                        disabled={disabled || !hasPublishedVersion || existing !== undefined}
+                        onChange={(value) =>
+                          setVersions((current) => ({ ...current, [entry.id]: value }))
+                        }
+                      />
+                      <Button
+                        size="responsive"
+                        disabled={disabled || !version || existing !== undefined}
+                        aria-label={`Install ${name}`}
+                        onClick={() => void install(entry.id, version)}
+                      >
+                        {existing ? skillStatus[existing.status] : 'Install'}
+                      </Button>
+                    </div>
                   }
                 />
-                <Button
-                  size="sm"
-                  disabled={disabled || !version || existing !== undefined}
-                  aria-label={`Install ${entry.name}`}
-                  onClick={() => void install(entry.id, version)}
-                >
-                  {existing?.status === 'installed'
-                    ? 'Installed'
-                    : existing?.status === 'pending'
-                      ? 'Installing…'
-                      : existing?.status === 'failed'
-                        ? 'Installation failed'
-                        : 'Install'}
-                </Button>
-              </div>
+              </Card>
             </li>
           );
         })}
@@ -345,78 +349,102 @@ function SkillsSettingsForm({
       ) : null}
     </div>
   );
-  return (
-    <section className="agent-skills" aria-label="Agent skills">
-      <h2>Skills</h2>
-      {saved ? (
-        saved.items.length ? (
-          <ul
-            className="agent-skills__installed"
-            aria-label="Agent skill status"
-            aria-live="polite"
-          >
-            {saved.items.map((item) => (
-              <li key={item.id}>
-                <strong title={nameOf(item.id, item.name)}>{nameOf(item.id, item.name)}</strong>
-                <span title={`${item.version} · ${item.status}`}>
-                  {item.version} ·{' '}
-                  {item.status === 'installed'
-                    ? 'Installed'
-                    : item.status === 'pending'
-                      ? 'Installing…'
-                      : 'Installation failed'}
-                </span>
-                {item.error ? (
-                  <p role="alert" title={item.error}>
-                    {item.error}
-                  </p>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        ) : (
-          <p>No additional skills installed.</p>
-        )
-      ) : statusError ? null : client.readAgentSkills ? (
-        <AsyncStatus as="p" live="polite">
-          Loading Agent skills…
-        </AsyncStatus>
-      ) : (
-        <p>Skill installation is unavailable from this connection.</p>
-      )}
-      {saved?.pending ? (
-        <AsyncStatus as="p" live="polite">
-          Waiting for the Agent to confirm installation.
-        </AsyncStatus>
-      ) : null}
-      {installUnavailable && !busy ? (
-        <p>
-          {saved.unavailable_reason ?? 'This Agent runtime does not support installing skills yet.'}
-        </p>
-      ) : null}
-      {busy ? (
-        <p>Skills can be installed when the Agent is ready and its current turn has finished.</p>
-      ) : null}
-      {statusError || installUnavailable ? (
-        <div className="agent-skills__failure" role={statusError ? 'alert' : undefined}>
-          {statusError && <p>{statusError}</p>}
-          <Button size="sm" disabled={sending} onClick={reload}>
-            Refresh skill status
-          </Button>
-        </div>
-      ) : null}
-      {installError ? <p role="alert">{installError}</p> : null}
-      {intent && !sending ? (
+  const installFeedback = (
+    <>
+      {'message' in installation && <p role="alert">{installation.message}</p>}
+      {installation.kind === 'uncertain' && !sending ? (
         <Button
           size="sm"
-          disabled={busy || saved?.pending || !saved?.can_install}
-          onClick={() => void install(intent.id, intent.version)}
+          disabled={writeBlocked}
+          onClick={() => void install(installation.intent.id, installation.intent.version)}
         >
           Retry installation
         </Button>
       ) : null}
+    </>
+  );
+  const content = (
+    <>
+      {saved?.items.length ? (
+        <ul className={styles.installedSkills} aria-label="Agent skill status" aria-live="polite">
+          {saved.items.map((item) => {
+            const version =
+              environment && !isSkillVersion(item.version) ? 'Version unavailable' : item.version;
+            const detail = `${version} · ${skillStatus[item.status]}`;
+            return (
+              <li key={item.id}>
+                <ListRow
+                  title={nameOf(item.id, item.name)}
+                  description={
+                    environment ? (
+                      <Badge tone={item.status === 'failed' ? 'warning' : 'active'}>{detail}</Badge>
+                    ) : (
+                      detail
+                    )
+                  }
+                />
+                {item.error && (
+                  <p role="alert">
+                    {environment ? 'This skill could not be installed.' : item.error}
+                  </p>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      ) : saved ? (
+        <EmptyState
+          title={environment ? 'No skills installed' : 'No additional skills installed.'}
+          description={environment && 'Add a skill to make it available in this workspace.'}
+        />
+      ) : failed ? null : client.readAgentSkills ? (
+        environment ? (
+          <SkeletonRows rows={1} label="Loading skills" />
+        ) : (
+          <AsyncStatus as="p" live="polite">
+            Loading Agent skills…
+          </AsyncStatus>
+        )
+      ) : (
+        <p>Skill installation is unavailable from this connection.</p>
+      )}
+      {saved?.pending && (
+        <AsyncStatus as="p" live="polite">
+          Waiting for the Agent to confirm installation.
+        </AsyncStatus>
+      )}
+      {installUnavailable && !busy ? (
+        <p>
+          {environment
+            ? 'This task cannot install skills right now.'
+            : (saved.unavailable_reason ??
+              'This Agent runtime does not support installing skills yet.')}
+        </p>
+      ) : null}
+      {busy && (
+        <p>Skills can be installed when the Agent is ready and its current turn has finished.</p>
+      )}
+      {failed && (
+        <Alert
+          tone="error"
+          title={environment ? installedSkillsUnreported.title : readFailure}
+          actions={
+            <Button size="sm" disabled={sending} onClick={() => refresh('user')}>
+              Refresh skill status
+            </Button>
+          }
+        >
+          {environment ? installedSkillsUnreported.description : undefined}
+        </Alert>
+      )}
+      {!failed && installUnavailable && (
+        <Button size="sm" disabled={sending} onClick={() => refresh('user')}>
+          Refresh skill status
+        </Button>
+      )}
+      {(!environment || !drawerOpen) && installFeedback}
       {catalogDrawerFor === undefined ? (
-        <details className="agent-skills__add" open={catalogOpen || undefined}>
+        <details className={styles.skillDisclosure} open={catalogOpen || undefined}>
           <summary ref={catalogSummary}>
             Add skills
             <span aria-hidden="true">
@@ -426,25 +454,43 @@ function SkillsSettingsForm({
           {catalogContent}
         </details>
       ) : (
-        <>
-          <Button
-            size="sm"
-            aria-label={`Add skill to ${catalogDrawerFor}`}
-            disabled={cannotInstall}
-            onClick={() => setDrawerOpen(true)}
-          >
-            Add skill
-          </Button>
-          <Modal
-            open={active && drawerOpen}
-            onClose={() => setDrawerOpen(false)}
-            title={`Add skill to ${catalogDrawerFor}`}
-            placement="modal--drawer"
-          >
-            {catalogContent}
-          </Modal>
-        </>
+        <Modal
+          open={active && drawerOpen}
+          onClose={() => setDrawerOpen(false)}
+          title={`Add skill to ${catalogDrawerFor}`}
+          placement="modal--drawer"
+        >
+          {installFeedback}
+          {catalogContent}
+        </Modal>
       )}
+    </>
+  );
+  return catalogDrawerFor === undefined ? (
+    <section className={styles.skillsPanel} aria-label="Agent skills">
+      <h2>Skills</h2>
+      {content}
     </section>
+  ) : (
+    <Section
+      title={workspaceSection ? 'Skills by workspace' : (workspaceLabel ?? catalogDrawerFor)}
+      headingLevel={workspaceSection ? 'h2' : workspaceLabel ? 'h3' : 'h4'}
+      description={workspaceSection ? workspaceLabel : undefined}
+      actions={
+        <Button
+          size="responsive"
+          variant="outline"
+          aria-label={`Add skill to ${catalogDrawerFor}`}
+          disabled={cannotInstall}
+          onClick={() => setDrawerOpen(true)}
+        >
+          Add skill
+        </Button>
+      }
+    >
+      <Card layout={saved?.items.length === 0 ? 'list' : 'body'}>
+        <div className={styles.skillsPanel}>{content}</div>
+      </Card>
+    </Section>
   );
 }

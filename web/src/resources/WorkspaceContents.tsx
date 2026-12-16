@@ -1,3 +1,4 @@
+import pageStyles from '../sandbox/SandboxPage.module.css';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useAccessSummaries } from './useAccessSummaries';
 import { SkeletonRows } from '../ui/Skeleton';
@@ -6,6 +7,7 @@ import { useState, type ReactNode } from 'react';
 import type { ResourceViewsClient } from './client';
 import { routePath, type AppRoute } from '../routing/routes';
 import { PageHeader } from '../ui/PageHeader';
+import { Section } from '../ui/Section';
 import { StatusBadge } from '../ui/Badge';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { useWorkspaceHierarchy } from '../data/resourceAccess';
@@ -17,12 +19,12 @@ import {
   IconChevronRightOutline14,
   IconRefreshOutline16,
 } from '../ui/icons';
-import '../sandbox/SandboxPage.css';
 import './SharedHierarchy.css';
 import { Button } from '../ui/Button';
 import { ResourceAccessRetry } from './ResourceAccessRetry';
 import { useChannelFacts } from './useChannelFacts';
 import { channelLabel } from './channelLabels';
+import { environmentName } from '../sandbox/environmentDisplay';
 
 export function WorkspaceBranch({
   client,
@@ -41,8 +43,8 @@ export function WorkspaceBranch({
 }) {
   const [open, setOpen] = useState(false);
   return (
-    <li className="sandbox-page__workspace">
-      <div className="sandbox-page__header">
+    <li className={pageStyles['sandbox-page__workspace']}>
+      <div className={pageStyles['sandbox-page__header']}>
         <h3>
           <ResourceLink route={{ kind: 'workspace', workspaceId: id }} onNavigate={onNavigate}>
             {name}
@@ -131,9 +133,13 @@ export function WorkspaceContents({
     return <SkeletonRows rows={2} label="Loading authorized Workspace" />;
   if (current.state.status === 'error')
     return (
-      <section className="sandbox-page" role="alert">
+      <section className={pageStyles['sandbox-page']} role="alert">
         <h1>Workspace unavailable</h1>
-        <p>{current.state.message}</p>
+        <p>
+          {sandboxId === undefined
+            ? current.state.message
+            : 'Check Workspace access and try again.'}
+        </p>
         <ResourceAccessRetry
           pending={current.retrying}
           retryAt={current.state.retryAt}
@@ -151,13 +157,18 @@ export function WorkspaceContents({
           Checking Agent access…
         </AsyncStatus>
       ) : null}
-      <ul className="sandbox-page__agents" aria-busy={accessSummaries.pending || undefined}>
+      <ul
+        className={pageStyles['sandbox-page__agents']}
+        aria-busy={accessSummaries.pending || undefined}
+      >
         {workspace.agents.map((agent) => (
           <li key={agent.id}>
-            <div className="sandbox-page__header">
+            <div className={pageStyles['sandbox-page__header']}>
               <h3>
                 <ResourceLink route={{ kind: 'agent', agentId: agent.id }} onNavigate={onNavigate}>
-                  {agent.title?.trim() || 'Untitled agent'}
+                  {sandboxId === undefined
+                    ? agent.title?.trim() || 'Untitled agent'
+                    : environmentName(agent.title, agent.id, 'Untitled agent')}
                 </ResourceLink>
               </h3>
               <span>{statusLabel(agent.status)}</span>
@@ -174,7 +185,11 @@ export function WorkspaceContents({
     <ul className="shared-hierarchy__worktrees" aria-label="Workspace Worktrees">
       {workspace.worktrees.map((worktree) => (
         <li key={worktree.id}>
-          <span>{worktree.name}</span>
+          <span>
+            {sandboxId === undefined
+              ? worktree.name
+              : environmentName(worktree.name, worktree.id, 'Worktree')}
+          </span>
           <span>{statusLabel(worktree.status)}</span>
         </li>
       ))}
@@ -192,7 +207,7 @@ export function WorkspaceContents({
       </div>
     );
   return (
-    <section className="sandbox-page">
+    <section className={pageStyles['sandbox-page']}>
       <PageHeader
         breadcrumb={[
           {
@@ -217,14 +232,8 @@ export function WorkspaceContents({
           </Button>
         }
       />
-      <section className="sandbox-page__band">
-        <h2>Agents</h2>
-        {agents}
-      </section>
-      <section className="sandbox-page__band">
-        <h2>Worktrees</h2>
-        {worktrees}
-      </section>
+      <Section title="Agents">{agents}</Section>
+      <Section title="Worktrees">{worktrees}</Section>
     </section>
   );
 }

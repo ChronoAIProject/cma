@@ -9,6 +9,10 @@ import { SandboxMachine } from './SandboxMachine';
 import { useSandboxContents } from './useSandboxContents';
 import { sandboxFixture } from '../test/hierarchy';
 
+function openMachineDetails() {
+  fireEvent.click(screen.getByText('Machine details', { selector: 'summary' }));
+}
+
 /** The Machine tab as the Sandbox page feeds it: from the shared contents read. */
 function Overview({
   client,
@@ -73,6 +77,8 @@ it.each([
     fetch.mockClear();
     render(<Overview client={client} sandbox={sandbox} />);
     await act(async () => {});
+    openMachineDetails();
+    expect(screen.getByText(label)).toBeVisible();
     expect(screen.getByText('Model access').parentElement).toHaveTextContent(label);
     // The agent provider is never named in CMA copy.
     expect(document.body.textContent).not.toMatch(/codex/i);
@@ -98,7 +104,8 @@ it('retains the pinned revision fallback for older Sandbox detail responses', as
   const sandbox = await client.readSandbox('sandbox-1');
   fetch.mockClear();
   render(<Overview client={client} sandbox={sandbox} />);
-  expect(await screen.findByText('Your ChatGPT subscription')).toBeInTheDocument();
+  openMachineDetails();
+  expect(await screen.findByText('Your ChatGPT subscription')).toBeVisible();
   expect(fetch).toHaveBeenCalledTimes(1);
   expect(fetch.mock.calls[0]?.[0]).toBe('/api/v1/sandbox-profiles/profile-1/revisions/1');
 });
@@ -116,6 +123,7 @@ it.each([undefined, false])('offers no enable action when Always on is %s', (alw
       onAlwaysOnChange={change}
     />,
   );
+  openMachineDetails();
   expect(
     screen.getByText(/Always on is off. Only an administrator can approve an exception/),
   ).toBeInTheDocument();
@@ -135,6 +143,8 @@ it('only relinquishes an existing exception and shows the resulting state', asyn
       sandbox={{ ...sandboxFixture(), alwaysOn: true }}
     />,
   );
+  expect(screen.getByText('Turn off Always on')).not.toBeVisible();
+  openMachineDetails();
   expect(
     screen.getByText(/An administrator approved Always on, so automatic pause skips this Sandbox/),
   ).toBeInTheDocument();
@@ -168,6 +178,7 @@ it.each([{ busy: true }, { stale: true }])(
         onAlwaysOnChange={vi.fn()}
       />,
     );
+    openMachineDetails();
     expect(screen.getByRole('button', { name: 'Turn off Always on' })).toBeDisabled();
   },
 );
@@ -186,16 +197,18 @@ it('keeps the exception visible and reports a failed relinquishment', async () =
       }}
     />,
   );
+  openMachineDetails();
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'Turn off Always on' })),
   );
-  expect(screen.getByRole('alert')).toHaveTextContent('Revision changed');
+  expect(screen.getByRole('alert')).toHaveTextContent('Could not turn off Always on.');
+  expect(screen.queryByText('Revision changed')).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Turn off Always on' })).toBeEnabled();
 });
 
 it.each([
   ['retired', 'This environment is no longer running. Live resource usage is no longer available.'],
-  ['retiring', 'Live resource usage is unavailable while this environment is retiring.'],
+  ['retiring', 'Live usage is unavailable while this environment is being deleted.'],
 ] as const)(
   'does not invite a new Agent to obtain live resources in a %s environment',
   (status, message) => {
