@@ -14,7 +14,6 @@ import { modelCatalogReady } from './modelReadiness';
 import { AgentAccessRequests } from './AgentAccessRequests';
 import { OwnerMessageStream } from './OwnerMessageStream';
 import timeline from './TurnLayout.module.css';
-import { RunningCommandRows } from './ToolCallRows';
 import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
 import { agentHeaderActionHandler, agentHeaderStatus } from './headerActions';
@@ -317,6 +316,7 @@ export function ActiveAgentSurface(
             user={user}
             viewPosition={viewPosition}
             historyLoading={historyIncomplete}
+            showLiveCommands={currentHistory}
             conversation={conversation}
             stopping={!readOnly && stopping}
             stopPresentation={stopDisplay}
@@ -330,9 +330,6 @@ export function ActiveAgentSurface(
             onApproval={(id, decision) => void controller.approve(id, decision)}
             onReviewRetry={canReviewRetry ? editing.restore : undefined}
           >
-            {currentHistory && (
-              <RunningCommandRows tools={conversation.toolCalls} activeRunId={activeRunId} />
-            )}
             <AgentCommandNotices
               key={JSON.stringify([agentId, viewerId])}
               controller={controller}

@@ -65,15 +65,27 @@ function layout(entries: readonly Entry[]) {
 }
 
 export function createStreamTimeline() {
+  const commandOrder = new Map<string, number | undefined>();
   let previous:
     | {
         conversation: ConversationState;
+        showLiveCommands: boolean;
         entries: readonly Entry[];
         projection: ReturnType<typeof layout>;
       }
     | undefined;
-  return (conversation: ConversationState) => {
+  return (conversation: ConversationState, showLiveCommands = false) => {
     const before = previous?.conversation;
+    if (before?.agentIncarnation !== conversation.agentIncarnation) commandOrder.clear();
+    for (const tool of conversation.toolCalls) {
+      if (
+        showLiveCommands &&
+        tool.kind === 'execute' &&
+        toolOutcome(tool, conversation.activeRunId) === 'running' &&
+        !commandOrder.has(tool.id)
+      )
+        commandOrder.set(tool.id, tool.order);
+    }
     if (
       before !== undefined &&
       before.messages === conversation.messages &&
@@ -81,7 +93,8 @@ export function createStreamTimeline() {
       before.approvals === conversation.approvals &&
       before.plans === conversation.plans &&
       before.recovery === conversation.recovery &&
-      before.activeRunId === conversation.activeRunId
+      before.activeRunId === conversation.activeRunId &&
+      previous?.showLiveCommands === showLiveCommands
     )
       return previous!.projection;
     const entries: Entry[] = [
@@ -99,11 +112,16 @@ export function createStreamTimeline() {
       ...conversation.toolCalls
         .filter(
           (item) =>
+            (showLiveCommands && commandOrder.has(item.id)) ||
             !isPendingTool(item) ||
             item.runId !== conversation.activeRunId ||
             conversation.activeRunId === undefined,
         )
-        .map((item) => entry('tool', item)),
+        .map((item) =>
+          showLiveCommands && commandOrder.has(item.id)
+            ? entry('command', { ...item, order: commandOrder.get(item.id) })
+            : entry('tool', item),
+        ),
       ...conversation.approvals.map((item) => entry('approval', item)),
       ...conversation.plans
         .filter((item) => item.entries.length > 0 || item.incomplete)
@@ -138,7 +156,7 @@ export function createStreamTimeline() {
       });
       if (items !== undefined) projection = { ...projection, items };
     }
-    previous = { conversation, entries, projection };
+    previous = { conversation, showLiveCommands, entries, projection };
     return projection;
   };
 }

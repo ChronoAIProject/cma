@@ -196,16 +196,16 @@ export function foldV2Frame(
     const runId =
       frame.data.turn_sequence === null ? state.latestTurnId : String(frame.data.turn_sequence);
     if (runId !== undefined && state.turnOutcomes?.[runId] !== undefined) return state;
-    // This handshake does not assert that frames were lost. An active turn's
-    // first visible reply may nevertheless start after the provider's prefix.
-    if (
-      frame.data.reason === 'reconnected' &&
-      !state.messages.some((message) => message.liveOnly && message.runId === runId) &&
-      !state.reasoning.some((block) => block.runId === runId)
-    )
-      return runId !== undefined && runId === state.activeRunId && frame.data.turn_sequence !== null
-        ? { ...state, livePrefixUnverifiedRun: runId }
-        : state;
+    if (frame.data.reason === 'reconnected') {
+      if (runId === undefined || runId !== state.activeRunId || state.liveGapRuns?.has(runId))
+        return state;
+      if (
+        state.messages.some((message) => message.liveOnly && message.runId === runId) ||
+        state.reasoning.some((block) => block.runId === runId)
+      )
+        return { ...state, liveGapRuns: new Set([...(state.liveGapRuns ?? []), runId]) };
+      return { ...state, livePrefixUnverifiedRun: runId };
+    }
     return gap(
       state,
       `live-gap:${state.cursor}`,

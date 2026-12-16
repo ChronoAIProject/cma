@@ -153,7 +153,8 @@ it.each(terminals)('reconciles terminal %s snapshots without losing partial outp
   let state = gap(partial(start()), 1, 'reconnected');
   const advance = { type: 'status_changed', from: 'ready', to: 'working' } as const;
   state = event(state, 2, advance);
-  expect(state.recovery).toContainEqual(expect.objectContaining({ title: activeNotice }));
+  expect(state.recovery).toEqual([]);
+  expect(state.liveGapRuns).toEqual(new Set(['1']));
   const snapshot = event(event(start(), 2, advance), 3, terminal(type));
   state = mergeTranscriptSnapshot(state, snapshot);
   state = mergeTranscriptSnapshot(state, snapshot);

@@ -172,11 +172,11 @@ it('keeps a reasoning-only refresh frozen until durable history confirms the tur
     h.gap('reconnected', 1);
   });
   expect(result.current.state).toMatchObject({
-    conversation: { recovery: [expect.objectContaining({ clearsOn: 'live-update' })] },
+    conversation: { liveGapRuns: new Set(['1']), recovery: [] },
   });
   await act(async () => h.live('reasoning_summary_delta', 'A fresh thought', 1));
   expect(result.current.state).toMatchObject({
-    conversation: { recovery: [expect.objectContaining({ clearsOn: 'live-update' })] },
+    conversation: { liveGapRuns: new Set(['1']), recovery: [] },
   });
   await act(async () => {
     h.durable(2, { type: 'history_gap', frames: 2 });
@@ -210,12 +210,8 @@ it.each([1, null])(
       conversation: {
         messages: [expect.objectContaining({ content: 'Uncommitted text' })],
         reasoning: [expect.objectContaining({ content: 'Uncommitted thought' })],
-        recovery: [
-          expect.objectContaining({
-            id: 'live-gap:1',
-            title: 'Live reply may be incomplete. Waiting for recorded output.',
-          }),
-        ],
+        liveGapRuns: new Set(['1']),
+        recovery: [],
       },
     });
     await act(async () => {
@@ -402,11 +398,7 @@ it('holds partial reply text across a decoded reconnect until recorded output ar
       messages: [prefix],
       reasoning: [expect.objectContaining({ content: 'thought' })],
       toolCalls: [expect.objectContaining({ id: 'read', status: 'running' })],
-      recovery: [
-        expect.objectContaining({
-          title: 'Live reply may be incomplete. Waiting for recorded output.',
-        }),
-      ],
+      recovery: [],
     },
   });
   await act(async () => {

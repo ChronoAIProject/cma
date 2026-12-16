@@ -7,7 +7,7 @@ import type { ApprovalDecision } from './controller';
 import type { ConversationState } from './conversation';
 import { StreamEntry, type ReplyFooterMode } from './StreamEntry';
 import { createStreamTimeline } from './streamTimeline';
-import { ToolCallDialog, ToolCallGroup } from './ToolCallRows';
+import { LiveCommandRow, ToolCallDialog, ToolCallGroup } from './ToolCallRows';
 import type { ToolCall } from './model';
 import { toolOutcome } from './toolStatus';
 import type { OptimisticMessage } from './optimisticMessages';
@@ -33,7 +33,6 @@ import { currentExternalApproval } from './externalApproval';
 import { TurnRetryAction } from './TurnRetryAction';
 import { turnStatus, type TurnAvailability } from './turnPresentation';
 import type { StopDisplay } from './transport/stopPresentation';
-import { waitingForRecordedOutput } from './liveRecovery';
 import { AccessNotifications, DisplayedAccessNotices } from './AgentAccessRequests';
 import {
   accessNotificationRows,
@@ -60,6 +59,7 @@ interface MessageStreamProps {
   readonly pendingInput?: boolean;
   readonly viewPosition?: AgentViewPosition;
   readonly historyLoading?: boolean;
+  readonly showLiveCommands?: boolean;
   readonly user?: MessageUser;
   readonly unknownUserName?: string;
   readonly arrivalsEnabled?: boolean;
@@ -90,6 +90,7 @@ export function MessageStream({
   pendingInput = false,
   viewPosition,
   historyLoading = false,
+  showLiveCommands = false,
   user,
   unknownUserName,
   arrivalsEnabled = true,
@@ -153,7 +154,10 @@ export function MessageStream({
     }),
     [detailsTool?.id, detailsTriggerId],
   );
-  const { items, continued } = projectTimeline(retained.conversation);
+  const { items, continued } = projectTimeline(
+    retained.conversation,
+    showLiveCommands && !historyOnly,
+  );
   const accessRequests = useContext(AccessNotifications);
   const accessRows = useMemo(
     () =>
@@ -166,12 +170,6 @@ export function MessageStream({
   );
   const waitingForApproval = currentExternalApproval(conversation) !== undefined;
   const liveNotices = conversation.recovery.filter((notice) => notice.clearsOn !== undefined);
-  const waitingForUnverifiedReply =
-    activeRunId !== undefined &&
-    !liveNotices.some((notice) => notice.runId === activeRunId) &&
-    conversation.messages.some(
-      (message) => message.runId === activeRunId && message.livePrefixUnverified,
-    );
   const verdictOnPlan =
     taskAcceptance !== undefined &&
     items.some(
@@ -211,6 +209,12 @@ export function MessageStream({
                 ? `Access active · ${accessRows.get(entry.item.id)?.label}`
                 : 'Service access update'}
             </AsyncStatus>
+          ) : entry.kind === 'command' ? (
+            <LiveCommandRow
+              key={messageStreamKey(entry)}
+              tool={entry.item}
+              activeRunId={activeRunId}
+            />
           ) : entry.kind === 'tools' || entry.kind === 'tool' ? (
             <ToolCallGroup
               key={entry.kind === 'tools' ? entry.id : `tools:${entry.item.id}`}
@@ -293,13 +297,6 @@ export function MessageStream({
               key={notice.id}
             />
           ))}
-          {waitingForUnverifiedReply ? (
-            <AsyncStatus
-              className="message__delivery"
-              kind="refresh"
-              message={waitingForRecordedOutput}
-            />
-          ) : null}
         </div>
         {optimisticMessages?.map((message) => {
           const presentation = presentUserMessage(message.content);

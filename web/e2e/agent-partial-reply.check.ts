@@ -48,16 +48,10 @@ for (const viewport of [
           const waitingStatus = page
             .locator('.message-stream__live-recovery-slot')
             .getByText(waiting, { exact: true });
-          await expect(reply).toHaveCount(1);
-          await expect(
-            reply.getByRole('status').and(reply.getByText(notice, { exact: true })),
-          ).toBeVisible();
-          await expect(waitingStatus).toBeVisible();
-          await expect(reply).not.toContainText('const label');
-          await expect(reply.locator('.agent-content')).toHaveCount(0);
+          await expect(reply).toHaveCount(0);
+          await expect(waitingStatus).toHaveCount(0);
+          await expect(page.getByText('const label', { exact: false })).toHaveCount(0);
           const caret = reply.locator('[data-streaming-caret]');
-          await expect(caret).toHaveCount(0);
-          await reply.evaluate((element) => element.setAttribute('data-test-original-reply', ''));
           await page.screenshot({ path: info.outputPath('partial.png'), animations: 'disabled' });
 
           fixture.append({ type: 'message', role: 'assistant', content: prefix + suffix });
@@ -72,7 +66,6 @@ for (const viewport of [
             await expect(caret).toHaveCount(0);
           };
           await expectRecorded();
-          await expect(reply).toHaveAttribute('data-test-original-reply', '');
           await page.screenshot({ path: info.outputPath('recorded.png'), animations: 'disabled' });
 
           await page.reload();
@@ -87,4 +80,74 @@ for (const viewport of [
       });
     }
   }
+}
+
+for (const theme of ['light', 'dark'] as const) {
+  test(`LOCAL reply recovery evidence and command settlement at 1440 in ${theme}`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    const fixture = new LocalAgentV2();
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    fixture.append({ type: 'message', role: 'user', content: 'Check the sample output.' });
+    fixture.append({
+      type: 'tool_started',
+      call_id: 'review',
+      title: 'Check sample',
+      kind: 'execute',
+      status: 'running',
+    });
+    try {
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
+      await page.addInitScript((mode) => localStorage.setItem('cma:appearance', mode), theme);
+      await fixture.route(page, baseURL!);
+      await page.goto('/agents/agt_contract');
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      const command = page.getByRole('article', { name: 'Tool call: Check sample', exact: true });
+      const details = command.getByRole('button', { name: /Check sample/ });
+      await details.click();
+      await expect(details).toHaveAttribute('aria-expanded', 'true');
+
+      const slot = page.locator('.message-stream__live-recovery-slot');
+      const warning = slot.getByText(waiting, { exact: true });
+      fixture.live('reasoning_summary_delta', 'Checking the result.');
+      fixture.gap(1, 'reconnected');
+      fixture.live('text_delta', 'The sample is ready.');
+      fixture.append({
+        type: 'tool_updated',
+        call_id: 'review',
+        title: null,
+        status: 'running',
+        output: { text: 'Sample checked.', truncated: false },
+      });
+      await expect(command.getByLabel('Recorded output')).toHaveText('Sample checked.');
+      await expect(page.getByText(notice, { exact: true })).toHaveCount(0);
+      await expect(warning).toHaveCount(0);
+      await expect(page.getByText('The sample is ready.', { exact: true })).toHaveCount(0);
+      const commandTop = (await command.boundingBox())!.y;
+      await page.screenshot({ path: info.outputPath('01-command-open.png') });
+
+      fixture.append({ type: 'tool_updated', call_id: 'review', title: null, status: 'completed' });
+      await expect(command.getByRole('img', { name: 'Completed' })).toBeVisible();
+      await expect(details).toHaveAttribute('aria-expanded', 'true');
+      await expect(details).toBeFocused();
+      await expect(command.getByLabel('Recorded output')).toHaveText('Sample checked.');
+      expect((await command.boundingBox())!.y).toBe(commandTop);
+      await expect(page.getByText('Duration unavailable', { exact: true })).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath('02-command-completed.png') });
+
+      fixture.gap(1, 'lagged');
+      await expect(warning).toBeVisible();
+      await page.screenshot({ path: info.outputPath('03-proven-gap.png') });
+      fixture.append({ type: 'message', role: 'assistant', content: 'The sample is ready.' });
+      fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+      await expect(page.getByText('The sample is ready.', { exact: true })).toBeVisible();
+      await expect(warning).toHaveCount(0);
+      await expect(details).toHaveAttribute('aria-expanded', 'true');
+      await page.screenshot({ path: info.outputPath('04-recorded.png') });
+    } finally {
+      await fixture.close(page);
+    }
+  });
 }

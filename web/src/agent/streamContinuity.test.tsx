@@ -93,11 +93,10 @@ it('withholds the received suffix until the recorded reply restores Markdown', (
   const code = '    8. const α = "start";\n    9. const λ = "你好";\n';
   let current = reopenedReply(suffix);
   const view = render(<MessageStream conversation={current} onApproval={vi.fn()} />);
-  const row = view.getByRole('article', { name: 'Chrono Agent' });
-  expect(within(row).getByText(partialReply)).toBeVisible();
-  expect(row).not.toHaveTextContent('const λ');
-  expect(row.querySelector('[data-streaming-caret]')).toBeNull();
-  expect(view.getByText(waiting)).toBeVisible();
+  expect(view.queryByRole('article', { name: 'Chrono Agent' })).toBeNull();
+  expect(view.container).not.toHaveTextContent('const λ');
+  expect(view.queryByText(partialReply)).toBeNull();
+  expect(view.queryByText(waiting)).toBeNull();
 
   current = foldV2Item(
     current,
@@ -109,7 +108,7 @@ it('withholds the received suffix until the recorded reply restores Markdown', (
   );
   current = foldV2Item(current, durable(3, { type: 'turn_completed', turn_sequence: 1 }).data);
   view.rerender(<MessageStream conversation={current} onApproval={vi.fn()} />);
-  expect(view.getByRole('article', { name: 'Chrono Agent' })).toBe(row);
+  const row = view.getByRole('article', { name: 'Chrono Agent' });
   expect(row.querySelector('pre code')?.textContent).toBe(code);
   expect(row.querySelector('ol')).toHaveAttribute('start', '8');
   expect(row.querySelector('[data-streaming-caret]')).toBeNull();
@@ -159,11 +158,11 @@ it.each([
     <MessageStream conversation={current} onApproval={vi.fn()} deliverables={deliverables} />
   );
   const view = render(stream());
-  const row = view.getByRole('article', { name: 'Chrono Agent' });
-  expect(row).not.toHaveTextContent(fragment);
-  expect(row).not.toHaveTextContent('An unverified caption');
-  expect(within(row).getByText(partialReply)).toBeVisible();
-  expect(view.getByText(waiting)).toBeVisible();
+  expect(view.queryByRole('article', { name: 'Chrono Agent' })).toBeNull();
+  expect(view.container).not.toHaveTextContent(fragment);
+  expect(view.container).not.toHaveTextContent('An unverified caption');
+  expect(view.queryByText(partialReply)).toBeNull();
+  expect(view.queryByText(waiting)).toBeNull();
   expect(answerDeliverables).not.toHaveBeenCalled();
   expect(view.queryByRole('list', { name: 'Answer deliverables' })).toBeNull();
 
@@ -181,7 +180,7 @@ it.each([
     foldV2Item(withAnswer, durable(3, { type: 'turn_completed', turn_sequence: 1 }).data),
   );
   view.rerender(stream());
-  expect(view.getByRole('article', { name: 'Chrono Agent' })).toBe(row);
+  const row = view.getByRole('article', { name: 'Chrono Agent' });
   expect(within(row).getByText('The checklist is ready.')).toBeVisible();
   expect(await within(row).findByRole('button', { name: 'Download checklist.txt' })).toBeVisible();
   expect(row).not.toHaveTextContent(encodedFile);
@@ -195,7 +194,7 @@ it.each(['turn_failed', 'turn_cancelled', 'turn_completed'] as const)(
     const prompt = 'Make a short checklist.';
     let current = reopenedReply(encodedFile.slice(12, 56), prompt);
     const view = render(<MessageStream conversation={current} onApproval={vi.fn()} />);
-    expect(view.getByText(partialReply)).toBeVisible();
+    expect(view.queryByText(partialReply)).toBeNull();
     current = foldV2Frame(current, gap(), agent);
     view.rerender(<MessageStream conversation={current} onApproval={vi.fn()} />);
     expect(view.getByText(waiting)).toBeVisible();
@@ -281,9 +280,9 @@ it.each(['lagged', 'reconnected'] as const)(
     expect(current.liveGapRuns).toEqual(new Set(['1']));
     expect(view.getByRole('article', { name: 'Chrono Agent' })).toBe(row);
     expect(row.querySelector('.agent-content')?.textContent).toBe('partial');
-    expect(view.container.querySelector('.message-stream__live-recovery-slot')).toHaveTextContent(
-      'Live reply may be incomplete. Waiting for recorded output.',
-    );
+    const slot = view.container.querySelector('.message-stream__live-recovery-slot');
+    if (reason === 'lagged') expect(slot).toHaveTextContent(waiting);
+    else expect(slot).toBeEmptyDOMElement();
     current = foldV2Item(
       current,
       durable(3, { type: 'message', role: 'assistant', content: 'Authoritative recorded answer' })

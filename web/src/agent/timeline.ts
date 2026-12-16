@@ -12,6 +12,7 @@ import { toolOutcome } from './toolStatus';
 export type Entry =
   | { kind: 'message'; item: ConversationMessage }
   | { kind: 'tool'; item: ToolCall }
+  | { kind: 'command'; item: ToolCall }
   | { kind: 'reasoning'; item: ReasoningBlock }
   | { kind: 'approval'; item: ApprovalRequest }
   | { kind: 'plan'; item: PlanSnapshot }
