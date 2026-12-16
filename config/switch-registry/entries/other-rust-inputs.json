@@ -23,6 +23,7 @@
     {"key": "CHRONO_CMAEG_PUBLIC_API_ALIASES", "site": {"path": "api/crates/cma/src/config/gateway.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_CMAEG_PUBLIC_API_URL", "site": {"path": "api/crates/cma/src/config/gateway.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_CMAEG_PUBLIC_URL", "site": {"path": "api/crates/cma/src/config/gateway.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
+    {"key": "CHRONO_DESKTOP_RETAINED_RUNTIME_IMAGES", "site": {"path": "api/crates/cma/src/config.rs", "symbol": "with_provider"}, "category": "configuration_parameter"},
     {"key": "CHRONO_DESKTOP_VERIFIED_RUNTIME_IMAGE", "site": {"path": "api/crates/cma/src/config.rs", "symbol": "with_provider"}, "category": "configuration_parameter"},
     {"key": "CHRONO_DOCUMENT_PLATFORM_BASE_URL", "site": {"path": "api/crates/cma/src/config/documents.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_ENVIRONMENT", "site": {"path": "api/crates/cma/src/config/inspection_refusal.rs", "symbol": "from_lookup"}, "category": "platform_binding"},

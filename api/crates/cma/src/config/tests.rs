@@ -24,6 +24,36 @@ mod home_tests {
 }
 
 #[test]
+fn retained_desktop_images_are_explicit_bounded_and_independent() {
+    const KEY: &str = "CHRONO_DESKTOP_RETAINED_RUNTIME_IMAGES";
+    let image = |digit: &str| format!("registry.example/runtime@sha256:{}", digit.repeat(64));
+    let current = image("a");
+    let old = image("b");
+    let primary = ("CHRONO_DESKTOP_VERIFIED_RUNTIME_IMAGE", current.as_str());
+    assert!(configured(&[primary])
+        .unwrap()
+        .desktop_retained_runtime_images
+        .is_empty());
+    let config = configured(&[primary, (KEY, &old)]).unwrap();
+    assert_eq!(config.desktop_verified_runtime_image, Some(current));
+    assert_eq!(config.desktop_retained_runtime_images, [old.clone()].into());
+    assert!(config.public_repository_verified_runtime_images.is_empty());
+    for invalid in [
+        "registry.example/runtime:latest".into(),
+        "b".repeat(64),
+        image("B"),
+        format!("https://{old}"),
+        format!("{old},{old}"),
+        format!("{old},"),
+        ["1", "2", "3", "4", "5"].map(image).join(","),
+    ] {
+        let error = configured(&[(KEY, &invalid)]).unwrap_err();
+        assert!(error.contains(KEY));
+        assert!(!error.contains(&invalid));
+    }
+}
+
+#[test]
 fn startup_loads_bundled_switches_through_their_existing_readers() {
     let config = configured(&[(
         "CHRONO_FEATURE_SWITCHES",
