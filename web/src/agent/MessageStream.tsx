@@ -131,7 +131,7 @@ export function MessageStream({
         : undefined,
     [deliveryAgent, viewerId, deliveryClient, authority, sourceId],
   );
-  const [projectTimeline] = useState(createStreamTimeline);
+  const [{ project: projectTimeline, keepLiveCommand }] = useState(createStreamTimeline);
   const retained = useRetainedOutput(retainedOutput, conversation);
   const [selectedTool, setSelectedTool] = useState<Pick<ToolCall, 'id' | 'runId'>>();
   const detailsTriggerId = useId();
@@ -213,6 +213,7 @@ export function MessageStream({
               key={messageStreamKey(entry)}
               tool={entry.item}
               activeRunId={activeRunId}
+              onInteract={keepLiveCommand}
             />
           ) : entry.kind === 'tools' || entry.kind === 'tool' ? (
             <ToolCallGroup

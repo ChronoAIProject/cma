@@ -26,11 +26,20 @@ interface ToolDetailsControl {
 export function LiveCommandRow({
   tool,
   activeRunId,
+  onInteract,
 }: {
   readonly tool: ToolCall;
   readonly activeRunId?: string;
+  readonly onInteract: (toolId: string) => void;
 }) {
-  return <ToolCallLine tool={tool} activeRunId={activeRunId} livePreview />;
+  return (
+    <ToolCallLine
+      tool={tool}
+      activeRunId={activeRunId}
+      livePreview
+      onInteract={() => onInteract(tool.id)}
+    />
+  );
 }
 
 function ToolCallLine({
@@ -38,11 +47,13 @@ function ToolCallLine({
   activeRunId,
   livePreview = false,
   details,
+  onInteract,
 }: {
   readonly tool: ToolCall;
   readonly activeRunId?: string;
   readonly livePreview?: boolean;
   readonly details?: ToolDetailsControl;
+  readonly onInteract?: () => void;
 }) {
   const [open, setOpen] = useState<'inline' | 'dialog'>();
   const inlineId = useId();
@@ -59,6 +70,7 @@ function ToolCallLine({
   const inlineOpen = inline && open === 'inline';
   const triggerId = details?.selectedId === tool.id ? details.triggerId : undefined;
   const showDetails = () => {
+    onInteract?.();
     if (inline) setOpen(inlineOpen ? undefined : 'inline');
     else if (details) details.onOpen(tool);
     else setOpen('dialog');
@@ -76,6 +88,7 @@ function ToolCallLine({
         .join(' ')}
       aria-label={'Tool call: ' + title}
       data-outcome={outcome}
+      onFocus={onInteract}
     >
       {screen ? (
         <div className={'tool-call__screen ' + styles.screenLine}>
@@ -136,7 +149,10 @@ function ToolCallLine({
               title="View in Operations"
               disabled={!computer}
               icon={<IconRightUpOutline16 />}
-              onClick={(event) => computer?.selectTerminal(tool.id, event.currentTarget)}
+              onClick={(event) => {
+                onInteract?.();
+                computer?.selectTerminal(tool.id, event.currentTarget);
+              }}
             />
           ) : null}
         </div>

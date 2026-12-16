@@ -47,17 +47,21 @@ describe('ToolCallRow', () => {
   it('shows the output tail on an active command before its details open', () => {
     const stdout = 'old data '.repeat(300) + 'latest';
     const tool = call('a', 'in_progress', { output: { text: stdout, truncated: true } });
-    const view = render(<LiveCommandRow tool={tool} activeRunId="1" />);
+    const onInteract = vi.fn();
+    const view = render(<LiveCommandRow tool={tool} activeRunId="1" onInteract={onInteract} />);
     const tail = screen.getByLabelText('Latest recorded output');
     expect(tail.textContent).toBe(stdout.slice(-2000));
     expect(screen.getAllByRole('article')).toHaveLength(1);
     const details = screen.getByRole('button', { name: /Call a/ });
     expect(details).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(details);
+    expect(onInteract).toHaveBeenCalledWith('a');
     expect(details).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Recorded output').textContent).toBe(stdout);
-    view.rerender(<LiveCommandRow tool={{ ...tool, status: 'completed' }} />);
+    view.rerender(
+      <LiveCommandRow tool={{ ...tool, status: 'completed' }} onInteract={onInteract} />,
+    );
     expect(screen.queryByLabelText('Latest recorded output')).toBeNull();
     expect(details).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByLabelText('Recorded output').textContent).toBe(stdout);
