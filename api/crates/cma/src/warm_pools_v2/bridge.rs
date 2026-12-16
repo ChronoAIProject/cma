@@ -35,15 +35,30 @@ impl Layer3PoolControlBridge {
 
 #[async_trait]
 impl PoolControl for Layer3PoolControlBridge {
-    fn observe(&self, pool_id: &str) -> Option<PoolObservation> {
+    fn observe_with_binding(
+        &self,
+        pool_id: &str,
+        binding: Option<&NativePoolBinding>,
+    ) -> Option<PoolObservation> {
         let view = self.inner.get_cached_pool(pool_id)?;
         Some(PoolObservation {
+            matches_binding: binding == Some(&view.status.binding),
             desired_replicas: view.status.desired_replicas,
             ready_replicas: view.status.ready_replicas,
             observed: view.status.observed,
             deleting: view.is_terminating(),
             op_fence: view.op_fence,
         })
+    }
+
+    async fn confirm_bound_zero(
+        &self,
+        binding: &NativePoolBinding,
+    ) -> Result<bool, WarmPoolV2Error> {
+        self.inner
+            .confirm_bound_zero(binding)
+            .await
+            .map_err(|error| WarmPoolV2Error::Source(error.to_string()))
     }
 
     fn changed(&self) -> Option<Arc<Notify>> {

@@ -60,6 +60,24 @@ async fn onboarding_first_message_legacy_replay_preserves_unbound_admission() {
 
     legacy.agent_id = AgentId::generate();
     legacy.worktree_id = WorktreeId::generate();
+    // A numbered admission with its command removed is corrupt, not legacy.
+    assert!(matches!(
+        store.admit_agent(legacy.clone()).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    store
+        .agents
+        .update_one(
+            doc! {"_id": agent_id.as_str()},
+            doc! {"$unset": {
+                "startup_command": "", "startup_command_hold": "",
+                "startup_first_input": "", "startup_command_origin": "",
+                "admission_first_input": "", "op_lease": "",
+            }},
+        )
+        .await
+        .unwrap();
+    let old = store.get_agent(agent_id).await.unwrap().unwrap();
     let replay = store.admit_agent(legacy).await.unwrap();
     assert!(matches!(replay, AgentAdmissionResult::Existing(_)));
     assert_eq!(replay.creation().agent, old);

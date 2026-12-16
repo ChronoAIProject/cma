@@ -299,7 +299,7 @@
       "key": "CHRONO_AUTH_BROWSER_SESSION_JOIN_ENABLED",
       "service": "agent_manager",
       "kind": "bool",
-      "default": {"literal": false},
+      "default": {"literal": true},
       "definition": {"path": "api/crates/cma/src/config/browser_session.rs", "symbol": "from_lookup"},
       "read_sites": [{"path": "api/crates/cma/src/config/browser_session.rs", "symbol": "KEY"}, {"path": "api/crates/cma/src/config/browser_session.rs", "symbol": "from_lookup"}],
       "owner_role": "application",

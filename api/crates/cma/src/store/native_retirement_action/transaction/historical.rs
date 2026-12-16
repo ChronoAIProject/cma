@@ -121,7 +121,16 @@ impl HistoricalObligations {
                 if lifecycle.home.as_deref() != Some(home) {
                     return Err(invalid());
                 }
-                targets.push(dispatched_home(parent, home)?);
+                let original = dispatched_home(parent, home)?;
+                if parent.get_str("status").ok() == Some("failed")
+                    && !self
+                        .homes
+                        .iter()
+                        .any(|p| retirement_home_payload_covers(p, &original))
+                {
+                    return Err(invalid());
+                }
+                targets.push(original);
             }
             for target in targets {
                 if let HomeReleaseTarget::Reservation(cleanup) = &target {
@@ -192,8 +201,10 @@ fn dispatched_home(parent: &Document, home: &SandboxHome) -> Result<HomeReleaseT
         operation_id: lease.op_id.clone(),
         runtime_generation: positive_integer(parent, "runtime_generation")?,
     };
-    if parent.get_str("status").ok() != Some("provisioning")
-        || lease.op_kind != MajorOpKind::ProvisionSandbox
+    if !matches!(
+        parent.get_str("status").ok(),
+        Some("provisioning" | "failed")
+    ) || lease.op_kind != MajorOpKind::ProvisionSandbox
         || !home_dispatch_matches(
             parent.get_document(HOME_DISPATCH).map_err(child_error)?,
             &dispatch.marker().map_err(child_error)?,

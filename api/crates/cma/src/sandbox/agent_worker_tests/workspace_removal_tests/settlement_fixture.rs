@@ -78,7 +78,9 @@ pub(super) async fn settle_memory_removal_control(harness: &Harness, id: &AgentI
     let store = &harness.store;
     let mut current = harness.stored(id).await;
     let admitted = current.operation_lease().unwrap();
-    let claim_at = admitted.lease_until_ms;
+    // A simulated worker pass can advance beyond the store's wall clock.
+    let updated_ms = layer2_core::seconds_from_rfc3339(&current.updated_at).unwrap() * 1_000;
+    let claim_at = admitted.lease_until_ms.max(updated_ms as i64);
     let lease = admitted
         .take_over("workspace-removal-agent".into(), claim_at)
         .unwrap();
@@ -357,6 +359,7 @@ pub(super) enum StopFault {
     PublicationAborted {
         client: mongodb::Client,
         app_name: String,
+        transient: bool,
     },
 }
 
@@ -423,19 +426,26 @@ impl HostedBackend for ProofTestBackend {
                 workspace.revision += 1;
                 store.save_workspace(revision, *workspace).await.unwrap();
             }
-            Some(StopFault::PublicationAborted { client, app_name }) => {
+            Some(StopFault::PublicationAborted {
+                client,
+                app_name,
+                transient,
+            }) => {
                 use mongodb::bson::doc;
+                let mut data = doc! {
+                    "appName": app_name,
+                    "failCommands": ["commitTransaction"],
+                    "errorCode": if transient { 112_i32 } else { 121_i32 },
+                };
+                if transient {
+                    data.insert("errorLabels", vec!["TransientTransactionError"]);
+                }
                 client
                     .database("admin")
                     .run_command(doc! {
                         "configureFailPoint": "failCommand",
                         "mode": {"times": 1},
-                        "data": {
-                            "appName": app_name,
-                            "failCommands": ["commitTransaction"],
-                            "errorCode": 112_i32,
-                            "errorLabels": ["TransientTransactionError"],
-                        },
+                        "data": data,
                     })
                     .await
                     .unwrap();

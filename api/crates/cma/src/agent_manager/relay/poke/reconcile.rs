@@ -188,7 +188,7 @@ pub(in crate::agent_manager::relay) async fn serve_reconcile(
     let Ok(Hint { shard_id }) = serde_json::from_slice(&inbound.body) else {
         return StatusCode::BAD_REQUEST;
     };
-    if let Err(status) = inbound.owns(&relay, shard_id) {
+    if let Err(status) = inbound.owns(&relay, shard_id).await {
         return status;
     }
     inbound.wake.reconciliation.notify_one();

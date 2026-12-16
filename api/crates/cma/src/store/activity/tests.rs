@@ -3,6 +3,37 @@ use layer2_core::{ActivityOutcome, SubjectId};
 use super::*;
 
 #[test]
+fn activity_request_projection_and_disposition_are_minimal_and_compatible() {
+    let timed = disposition(
+        &ActivityOutcome::Succeeded,
+        202,
+        Some(Duration::from_micros(19_123)),
+    )
+    .unwrap();
+    assert_eq!(
+        timed,
+        doc! {
+            "record.outcome": {"status": "succeeded"},
+            "record.detail.http_status": "202",
+            "record.detail.duration_ms": "19",
+        }
+    );
+    let untimed = disposition(&ActivityOutcome::Succeeded, 202, None).unwrap();
+    assert!(!untimed.contains_key("record.detail.duration_ms"));
+    let projection = summary_projection(true);
+    assert_eq!(
+        projection,
+        doc! {
+            "_id": 1, "document_schema_version": 1, "recorded_at": 1,
+            "record.id": 1, "record.at": 1, "record.actor": 1, "record.action": 1,
+            "record.outcome": 1, "record.detail.activity_channel": 1,
+            "record.detail.request_method": 1, "record.detail.request_route": 1,
+            "record.detail.http_status": 1, "record.detail.duration_ms": 1,
+        }
+    );
+}
+
+#[test]
 fn stored_records_and_cursors_round_trip_without_secret_inference() {
     let record = ActivityRecord::new(ActivityAction::Read, ActivityOutcome::Succeeded)
         .by(SubjectId::new("subject-a"));

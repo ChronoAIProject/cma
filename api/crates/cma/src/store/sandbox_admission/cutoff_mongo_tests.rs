@@ -1,6 +1,6 @@
 use super::*;
 use crate::store::settings_barrier::test_support::{set_ceilings, Pause, Point};
-use layer2_core::{sandbox::store::SandboxLimitClass, PlatformSettingsStore};
+use layer2_core::sandbox::store::SandboxLimitClass;
 use std::sync::Arc;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

@@ -39,7 +39,7 @@ impl BrowserRelayProof {
         method: &Method,
         uri: &Uri,
     ) -> Result<PeerBrowserClaim, StatusCode> {
-        if !self.matches(method, uri) {
+        if *method != Method::GET || !self.matches(method, uri) {
             return Err(StatusCode::UNAUTHORIZED);
         }
         let subject = &self.verification.subject;

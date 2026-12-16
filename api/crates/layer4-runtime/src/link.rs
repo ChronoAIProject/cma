@@ -65,6 +65,10 @@ pub(crate) fn router(supervisor: Arc<Supervisor>) -> Router {
         )
         .route("/runtime/agents/{agent_id}/conversation", get(conversation))
         .route(
+            "/runtime/agents/{agent_id}/stale-turn/decline",
+            post(stale_turn::decline).layer(DefaultBodyLimit::max(4096)),
+        )
+        .route(
             "/runtime/agents/{agent_id}/stale-turn/stop",
             post(stale_turn::stop).layer(DefaultBodyLimit::max(4096)),
         )

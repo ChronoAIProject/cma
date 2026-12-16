@@ -331,3 +331,80 @@ async fn runtime_loss_preserves_pause_revive_and_manual_update_intent_under_new_
     }
     client.database(&name).drop().await.unwrap();
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn registered_loss_waits_for_its_member_writer_before_reading_the_sandbox() {
+    use crate::store::agent_ownership::{admission::store_deadline, MongoAgentOwnership};
+    use mongodb::bson::DateTime;
+    use tokio::time::Instant;
+
+    let (client, name, store) = database().await;
+    let db = client.database(&name);
+    MongoAgentOwnership::prepare_schema(&db).await.unwrap();
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    let view = store
+        .sandbox_admission_routing()
+        .unwrap()
+        .snapshot(Instant::now())
+        .unwrap();
+    let scope = view.work_scope().unwrap();
+    let store = store
+        .enable_agent_ownership_with_admission(scope.member_instance_id.to_owned(), true)
+        .await
+        .unwrap();
+    let (_, _, members) = store.reconciliation_collections();
+    members
+        .insert_one(doc! {
+            "_id": scope.member_instance_id,
+            "protocol": i64::from(scope.protocol),
+            "draining": false,
+            "expires_at": DateTime::from_millis(DateTime::now().timestamp_millis() + 60_000),
+        })
+        .await
+        .unwrap();
+    let (parent, _agent) = checkpoint_fixture(&store, "sbx_registered_loss").await;
+    let request = loss(&parent);
+    let held = store
+        .agent_ownership
+        .as_ref()
+        .unwrap()
+        .admit_member_write(scope.member_instance_id, store_deadline(), "renew_batch")
+        .await
+        .unwrap()
+        .unwrap();
+    let blocked = store
+        .recover_registered_runtime_loss(request.clone(), &scope)
+        .await;
+    assert!(
+        matches!(blocked, Err(SandboxStoreError::Unavailable(ref reason))
+        if reason == "member write admission deadline exceeded"),
+        "{blocked:?}"
+    );
+    assert_eq!(
+        store.get_sandbox(&parent.id).await.unwrap(),
+        Some(parent.clone())
+    );
+    drop(held);
+    assert_eq!(
+        store
+            .recover_registered_runtime_loss(request.clone(), &scope)
+            .await
+            .unwrap(),
+        SandboxRuntimeLossOutcome::RecoveryScheduled
+    );
+    assert_eq!(
+        store
+            .recover_registered_runtime_loss(request, &scope)
+            .await
+            .unwrap(),
+        SandboxRuntimeLossOutcome::Superseded
+    );
+    let row = members
+        .find_one(doc! {"_id": scope.member_instance_id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.get_i64("effect_revision").unwrap(), 1);
+    db.drop().await.unwrap();
+}

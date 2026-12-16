@@ -14,7 +14,7 @@ pub use model::{
 };
 pub use observation::{ResponseControlObservation, ResponseControlRuntimeSupport};
 pub use public_admission::TargetedControlError;
-pub use reservation::TargetedControlReservation;
+pub use reservation::{ControlRevisionPolicy, TargetedControlReservation};
 
 #[cfg(test)]
 mod tests;

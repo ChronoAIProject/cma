@@ -33,7 +33,7 @@ async fn capacity_and_marked_retries_park_without_consuming_completion_reserve()
         let saved = f.scope.harness.stored(&initial.id).await;
         assert_retry(&claimed.agent, &saved, 1_800);
         assert_eq!(saved.work.attempts, attempt);
-        assert_eq!(saved.conversation.last_seq, initial.conversation.last_seq);
+        assert_capacity_marker(&f.scope.harness.store, &saved).await;
         let placement = DispatchRouting::fixture();
         let snapshot = placement.snapshot(tokio::time::Instant::now()).unwrap();
         let early = f

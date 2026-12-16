@@ -105,6 +105,11 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
         .unwrap();
     assert_eq!(authority.home_attachment.request, expected_home);
     let encoded = mongodb::bson::serialize_to_document(&authority).unwrap();
+    let damaged = doc! {
+        "_id":"prep-agent-damaged", "kind":"reservation", "state":"retiring",
+        "image":image, "warm_pool_v2_detached_authority":{},
+    };
+    env.collection.insert_one(damaged.clone()).await.unwrap();
     // Exact row written by the predecessor, which inserted before settling adoption.
     env.collection
         .insert_one(doc! {
@@ -198,6 +203,36 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
     let query =
         doc! {"sandbox_id":sandbox.as_str(), "kind":"pool_claim_cleanup", "status":"pending"};
     let retained_claims = if adoption_committed { 0 } else { 1 };
+    let reservation = env.majority_doc(sandbox.as_str()).await;
+    for field in ["claim_uid", "last_known_sandbox_uid", "last_known_pvc_uid"] {
+        let mut conflicting = original.clone();
+        conflicting
+            .get_document_mut("payload")
+            .unwrap()
+            .insert(field, "replacement");
+        debts
+            .replace_one(original_filter.clone(), conflicting.clone())
+            .await
+            .unwrap();
+        worker
+            .reconcile_once(PreparedPassCause::Reflector, &shard, now)
+            .await
+            .unwrap();
+        assert_eq!(debts.count_documents(query.clone()).await.unwrap(), 0);
+        assert_eq!(env.majority_doc(sandbox.as_str()).await, reservation);
+        assert_eq!(
+            debts
+                .find_one(original_filter.clone())
+                .await
+                .unwrap()
+                .unwrap(),
+            conflicting
+        );
+    }
+    debts
+        .replace_one(original_filter.clone(), original.clone())
+        .await
+        .unwrap();
     for cause in [PreparedPassCause::Startup, PreparedPassCause::Reflector] {
         let summary = worker.reconcile_once(cause, &shard, now).await.unwrap();
         assert_eq!(summary.refilled, 0);
@@ -239,8 +274,43 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
         payload.get_str("last_known_sandbox_name").unwrap(),
         authority.sandbox_name
     );
+    assert_eq!(payload.get_str("claim_uid").unwrap(), authority.claim_uid);
+    assert_eq!(
+        payload.get_str("last_known_sandbox_uid").unwrap(),
+        authority.sandbox_uid
+    );
+    assert_eq!(
+        payload.get_str("last_known_pvc_uid").unwrap(),
+        authority.pvc_uid
+    );
     consume_cleanup(&env, &pools, pool_id, &debt, adapter, wake).await;
 
+    // A settled receipt for a replacement must leave the original reservation intact.
+    let debt_key = doc! {"_id":debt.get_str("_id").unwrap()};
+    let settled = debts.find_one(debt_key.clone()).await.unwrap().unwrap();
+    let evidence = settled
+        .get_document("settlement")
+        .unwrap()
+        .get_str("evidence_id")
+        .unwrap();
+    let wrong_uid = format!("k8s-claim-absent:{}:uid:replacement", authority.claim_name);
+    debts
+        .update_one(
+            debt_key.clone(),
+            doc! {"$set":{"settlement.evidence_id":wrong_uid}},
+        )
+        .await
+        .unwrap();
+    let held = env.majority_doc(sandbox.as_str()).await;
+    worker
+        .reconcile_once(PreparedPassCause::Reflector, &shard, now)
+        .await
+        .unwrap();
+    assert_eq!(env.majority_doc(sandbox.as_str()).await, held);
+    debts
+        .update_one(debt_key, doc! {"$set":{"settlement.evidence_id":evidence}})
+        .await
+        .unwrap();
     worker
         .reconcile_once(PreparedPassCause::Reflector, &shard, now)
         .await
@@ -251,6 +321,14 @@ async fn retire_predecessor_after_cutover(adoption_committed: bool) {
         .await
         .unwrap()
         .is_none());
+    assert_eq!(env.majority_doc("prep-agent-damaged").await, damaged);
+    assert_eq!(
+        debts
+            .count_documents(doc! {"sandbox_id":"prep-agent-damaged"})
+            .await
+            .unwrap(),
+        0
+    );
     let final_guard = debts.find_one(original_filter).await.unwrap().unwrap();
     if adoption_committed {
         assert_eq!(final_guard, original);

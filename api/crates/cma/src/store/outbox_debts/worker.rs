@@ -504,11 +504,11 @@ impl OutboxDebtStore {
         let update = doc! {
             "$set": set, "$unset": unset, "$inc": {"attempts": i64::from(attempts < i64::MAX)},
         };
-        if result == SETTLED && custody::credential(&claim.stored_effect) {
-            // Custody settlement opens its own transaction; it must never nest.
+        if result == SETTLED && custody::requires_transaction(&claim.stored_effect) {
+            // Local custody and the claimed settlement share one commit.
             if tx.is_some() {
                 return Err(WriterError::Invalid(
-                    "credential custody settlement inside a caller transaction",
+                    "custody settlement inside a caller transaction",
                 ));
             }
             return self.settle_with_custody(filter, update, claim).await;
@@ -522,11 +522,6 @@ impl OutboxDebtStore {
             self.rows.update_one(filter, update).await?
         };
         if changed.matched_count == 1 {
-            if result == SETTLED {
-                let _ = self
-                    .mark_failed_home_released(tx, &claim.stored_effect)
-                    .await;
-            }
             Ok(WriteDisposition::Applied(result))
         } else {
             Ok(WriteDisposition::Superseded)

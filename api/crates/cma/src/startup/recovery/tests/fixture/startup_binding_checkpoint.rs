@@ -12,7 +12,6 @@ pub(in crate::startup::recovery::tests) struct StartupBindingCheckpoint {
     members: Collection<Document>,
     member_id: String,
     placement_revision: i64,
-    before: Position,
 }
 
 #[derive(PartialEq, Eq, PartialOrd, Ord)]
@@ -23,6 +22,14 @@ enum Position {
 }
 
 impl StartupBindingCheckpoint {
+    pub(in crate::startup::recovery::tests) async fn assert_empty(database: &Database) {
+        let members = majority_collection::<Document>(database, "cma_agent_manager_members");
+        assert!(
+            members.find_one(doc! {}).await.unwrap().is_none(),
+            "a fresh fixture must not register before provider discovery"
+        );
+    }
+
     pub(in crate::startup::recovery::tests) async fn capture(
         database: &Database,
         relay_address: &str,
@@ -56,12 +63,11 @@ impl StartupBindingCheckpoint {
             .get_str("_id")
             .expect("serving member identity")
             .to_owned();
-        let before = position(&row, placement_revision).expect("baseline placement revision");
+        position(&row, placement_revision).expect("baseline placement revision");
         Self {
             members,
             member_id,
             placement_revision,
-            before,
         }
     }
 
@@ -74,7 +80,9 @@ impl StartupBindingCheckpoint {
             .expect("read committed startup binding cursor");
         row.as_ref()
             .and_then(|row| position(row, self.placement_revision))
-            .is_some_and(|after| after > self.before)
+            // The fixture proved an empty collection before registration.
+            // The first page may already have committed before HTTP polling.
+            .is_some_and(|after| after > Position::Beginning)
     }
 }
 

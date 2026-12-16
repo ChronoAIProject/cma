@@ -45,9 +45,10 @@ impl OwnershipCoordinator {
         }
         let old_until = *self.member_deadline.lock().unwrap();
         let episode = retry.begin(old_until)?;
-        let Some(call_until) = episode.attempt_until(now) else {
+        let Some(write_until) = episode.attempt_until(now) else {
             return Ok(MaintenanceStep::RetryAt(episode.confirmed_until));
         };
+        let read_until = old_until.min(now + Duration::from_millis(STORE_DEADLINE_MS));
         // Keep adoption blocked through reply validation and owner normalization.
         self.skipped_heartbeats.store(1, Ordering::Release);
         for authority in self
@@ -65,13 +66,13 @@ impl OwnershipCoordinator {
             attempt = async {
                 let observation = HeartbeatObservation::start(old_until, MaintenancePolicy::ContainFailures);
                 let result = tokio::time::timeout_at(
-                    call_until,
-                    self.store.heartbeat_until(&self.instance_id, call_until),
+                    read_until,
+                    self.store.heartbeat_with_readback(&self.instance_id, write_until, read_until),
                 ).await;
                 (observation, result)
             } => attempt,
         };
-        let membership = match result {
+        let (sample_started, membership) = match result {
             Ok(Ok(membership)) => membership,
             transient @ (Err(_)
             | Ok(Err(
@@ -112,7 +113,7 @@ impl OwnershipCoordinator {
         };
         let proof = episode.proof();
         let accepted = (|| {
-            let until = self.validate_heartbeat(now, &membership)?;
+            let until = self.validate_heartbeat(sample_started, &membership)?;
             let mut deadline = self.member_deadline.lock().unwrap();
             if *deadline <= Instant::now()
                 || *deadline != old_until
@@ -121,7 +122,7 @@ impl OwnershipCoordinator {
             {
                 return Err(OwnershipError::Stale);
             }
-            self.publish_membership(now, &membership, until)?;
+            self.publish_membership(sample_started, &membership, until)?;
             *deadline = until;
             Ok(until)
         })();
@@ -137,7 +138,7 @@ impl OwnershipCoordinator {
         };
         let owned = self.owned().await;
         let heartbeat = heartbeat::RenewalHeartbeat {
-            started: now,
+            started: sample_started,
             member_deadline: until,
             membership,
         };
@@ -148,7 +149,7 @@ impl OwnershipCoordinator {
                 let now_ms = heartbeat.membership.now_ms;
                 stream::iter(owned.clone())
                     .map(|authority| async move {
-                        self.renew_owned_with_episode(&authority, now, now_ms, proof)
+                        self.renew_owned_with_episode(&authority, sample_started, now_ms, proof)
                             .await
                     })
                     .buffer_unordered(4)
@@ -176,7 +177,7 @@ impl OwnershipCoordinator {
             tracing::info!(parent: None, stage = "member_heartbeat", outcome = "recovered",
                 "Membership heartbeat and exact owners recovered");
         }
-        retry.confirmed(now);
+        retry.confirmed(now, until);
         Ok(MaintenanceStep::Confirmed {
             hints,
             next_at: retry.next_at,
@@ -196,6 +197,17 @@ impl OwnershipCoordinator {
         started: Instant,
         membership: &Membership,
     ) -> Result<Instant, OwnershipError> {
+        deadline(
+            started,
+            membership.now_ms,
+            self.live_member_expiry(membership)?,
+        )
+    }
+
+    pub(super) fn live_member_expiry(
+        &self,
+        membership: &Membership,
+    ) -> Result<i64, OwnershipError> {
         membership.require_compatible()?;
         let mut matches = membership
             .members
@@ -205,29 +217,9 @@ impl OwnershipCoordinator {
         if matches.next().is_some() || member.protocol != PROTOCOL_VERSION {
             return Err(OwnershipError::IncompatibleProtocol);
         }
-        if member.draining {
+        if member.draining || !member.is_live(membership.now_ms) {
             return Err(OwnershipError::Stale);
         }
-        deadline(started, membership.now_ms, member.expires_at_ms)
-    }
-
-    fn handoff_hints(
-        &self,
-        owned: Vec<Arc<Authority>>,
-        membership: &Membership,
-    ) -> Result<Vec<Arc<Authority>>, OwnershipError> {
-        let mut hints = Vec::new();
-        for authority in owned {
-            if !authority.is_current() {
-                continue;
-            }
-            if self.handoff_preferred_elsewhere(&authority, membership)? {
-                hints.push(authority);
-                if hints.len() == 4 {
-                    break;
-                }
-            }
-        }
-        Ok(hints)
+        Ok(member.expires_at_ms)
     }
 }

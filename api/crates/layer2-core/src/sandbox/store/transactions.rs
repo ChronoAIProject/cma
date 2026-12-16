@@ -89,6 +89,15 @@ impl From<SandboxTransactionError> for SandboxStoreError {
 pub trait SandboxTransactionStore: Send + Sync {
     async fn commit(&self, transaction: SandboxTransaction) -> Result<(), SandboxStoreError>;
 
+    /// Propose the shard owner and store clock for a fresh message-triggered
+    /// Revive. Stores without routing leave the lease for their dispatcher.
+    async fn command_revival_admission(
+        &self,
+        _sandbox: &Sandbox,
+    ) -> Result<Option<(String, std::time::SystemTime)>, SandboxStoreError> {
+        Ok(None)
+    }
+
     /// Admit operator retirement at the supplied Sandbox revision and incumbent
     /// fence. The store allocates the lease and commits the transition and event.
     async fn admit_operator_retirement(

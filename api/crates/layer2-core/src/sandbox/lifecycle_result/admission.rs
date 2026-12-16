@@ -18,12 +18,64 @@ impl SandboxLifecycleAdmission {
     pub fn uses_command_receipt(sandbox: &Sandbox) -> bool {
         matches!(
             sandbox.status,
-            SandboxStatus::Pausing | SandboxStatus::Reviving | SandboxStatus::Failed
+            SandboxStatus::Pausing
+                | SandboxStatus::Reviving
+                | SandboxStatus::Retiring
+                | SandboxStatus::Failed
         ) && sandbox.operation_lease().is_some_and(|lease| {
             matches!(
                 lease.op_kind,
-                MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox
+                MajorOpKind::PauseSandbox | MajorOpKind::ReviveSandbox | MajorOpKind::RetireSandbox
             ) && lease.op_id.starts_with("scmd_")
+        })
+    }
+
+    /// An in-flight durable control names its immutable receipt even after the
+    /// worker has advanced the stored aggregate beyond this authorized view.
+    pub fn executing_command(sandbox: &Sandbox) -> Option<&str> {
+        let lease = sandbox.in_flight_operation()?;
+        Self::uses_command_receipt(sandbox).then_some(lease.op_id.as_str())
+    }
+
+    pub fn from_applied(sandbox: &Sandbox, record: &SandboxControlRecord) -> Option<Self> {
+        let lease = sandbox.operation_lease()?;
+        let command = match lease.op_kind {
+            MajorOpKind::PauseSandbox => SandboxControl::Pause,
+            MajorOpKind::ReviveSandbox => SandboxControl::Revive,
+            MajorOpKind::RetireSandbox => SandboxControl::Retire,
+            _ => return None,
+        };
+        let SandboxControlStatus::Applied {
+            at,
+            sandbox_revision,
+            disposition: SandboxControlDisposition::Scheduled,
+        } = &record.status
+        else {
+            return None;
+        };
+        let envelope = &record.envelope;
+        let owner = match &envelope.owner {
+            crate::resource_access::ResourceOwner::Person { subject }
+            | crate::resource_access::ResourceOwner::Organization { subject } => subject,
+        };
+        if record.validate().is_err()
+            || envelope.command_id.as_str() != lease.op_id
+            || envelope.command != command
+            || envelope.sandbox_id != sandbox.id
+            || envelope.sandbox_created_at != sandbox.created_at
+            || owner != &sandbox.owner
+            || *sandbox_revision > sandbox.revision
+            || sandbox
+                .lifecycle
+                .interruption
+                .as_ref()
+                .is_some_and(|loss| loss.detected_at >= *at)
+        {
+            return None;
+        }
+        Some(Self {
+            operation_id: lease.op_id.clone(),
+            requested_at: record.admitted_at.clone(),
         })
     }
 
@@ -65,6 +117,7 @@ impl SandboxLifecycleAdmission {
         let expected_kind = match to {
             SandboxStatus::Pausing => MajorOpKind::PauseSandbox,
             SandboxStatus::Reviving => MajorOpKind::ReviveSandbox,
+            SandboxStatus::Retiring => MajorOpKind::RetireSandbox,
             SandboxStatus::Rotating => MajorOpKind::UpdateSandboxImage,
             _ => return None,
         };
@@ -94,6 +147,7 @@ impl SandboxLifecycleAdmission {
         let command = match to {
             SandboxStatus::Pausing => Some(SandboxControl::Pause),
             SandboxStatus::Reviving => Some(SandboxControl::Revive),
+            SandboxStatus::Retiring => Some(SandboxControl::Retire),
             _ => None,
         };
         let mut matching = controls.iter().filter(|record| {
@@ -103,45 +157,27 @@ impl SandboxLifecycleAdmission {
                     at, disposition: SandboxControlDisposition::Scheduled, ..
                 } if at == &event.appended_at)
         });
-        let requested_at = if let Some(record) = matching.next() {
-            let SandboxControlStatus::Applied {
-                sandbox_revision, ..
-            } = record.status
-            else {
-                return None;
-            };
+        if let Some(record) = matching.next() {
             // A receipt has application time, not event sequence. If another
             // boundary shares that time, it might belong to the prior operation.
             if transitions.iter().any(|previous| {
                 previous.seq < event.seq && previous.appended_at >= event.appended_at
             }) || matching.next().is_some()
-                || record.validate().is_err()
-                || record.envelope.command_id.as_str() != lease.op_id
-                || record.envelope.sandbox_created_at != sandbox.created_at
-                || sandbox_revision > sandbox.revision
-                || match &record.envelope.owner {
-                    crate::resource_access::ResourceOwner::Person { subject }
-                    | crate::resource_access::ResourceOwner::Organization { subject } => {
-                        subject != &sandbox.owner
-                    }
-                }
             {
                 return None;
             }
-            record.admitted_at.clone()
-        } else {
-            // Without a command ID to join on, require the boundary to share
-            // the original admission time derived from the durable deadline.
-            if crate::seconds_from_rfc3339(&event.appended_at)
-                != Some(super::lease_started_at(lease)?.as_secs())
-            {
-                return None;
-            }
-            event.appended_at.clone()
-        };
+            return Self::from_applied(sandbox, record);
+        }
+        // Without a command ID to join on, require the boundary to share
+        // the original admission time derived from the durable deadline.
+        if crate::seconds_from_rfc3339(&event.appended_at)
+            != Some(super::lease_started_at(lease)?.as_secs())
+        {
+            return None;
+        }
         Some(Self {
             operation_id: lease.op_id.clone(),
-            requested_at,
+            requested_at: event.appended_at.clone(),
         })
     }
 }

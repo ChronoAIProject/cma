@@ -43,7 +43,12 @@ impl AgentConversationStore for RejectingConversationStore {
         if self.reject_commits.load(Ordering::SeqCst) {
             return Err(SandboxStoreError::Unavailable("write unavailable".into()));
         }
-        self.inner.commit_agent_conversation(mutation).await
+        let committed = self.inner.commit_agent_conversation(mutation).await?;
+        if let Some(entered) = &self.hold_commit_reply {
+            entered.notify_one();
+            std::future::pending::<()>().await;
+        }
+        Ok(committed)
     }
 
     async fn pending_agent_approvals(

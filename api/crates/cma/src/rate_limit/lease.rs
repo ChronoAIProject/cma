@@ -17,7 +17,7 @@ pub(super) trait Charge: Send + Sync {
 #[async_trait::async_trait]
 impl Charge for crate::store::request_limits::MongoRequestLimits {
     async fn charge(&self, key: &str, limit: u32, tokens: u32) -> Result<Option<u64>, StoreError> {
-        self.charge(key, limit, tokens).await
+        self.charge_prepaid(key, limit, tokens).await
     }
 }
 
@@ -191,10 +191,7 @@ async fn charge(store: &impl Charge, key: &str, limit: u32, tokens: u32) -> Resu
     match store.charge(key, limit, tokens).await {
         Ok(None) => Ok(()),
         Ok(Some(delay)) => Err(Refusal::Limited(delay)),
-        Err(_) => {
-            tracing::warn!("shared request budget unavailable");
-            Err(Refusal::Unavailable)
-        }
+        Err(_) => Err(Refusal::Unavailable),
     }
 }
 

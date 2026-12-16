@@ -2,6 +2,7 @@
 #[path = "replay_legacy_authorized.rs"]
 pub(super) mod authorized;
 
+use crate::conversation::{may_release_live_event, LiveAudience};
 use crate::stream_telemetry::{self, CloseReason, Contract, ContractKind, Kind, Poll};
 use std::{collections::VecDeque, convert::Infallible, time::Duration};
 
@@ -107,6 +108,15 @@ fn response(open: Following) -> Response {
                             evidence.record(CloseReason::read(&error));
                             return None;
                         }
+                    }
+                    let audience = open
+                        .authorization
+                        .as_ref()
+                        .map_or(LiveAudience::VerifiedPersonalRead, LiveAudience::Resource);
+                    let kind = (event.kind == "REASONING_MESSAGE_CONTENT")
+                        .then_some(AgentLiveFragmentKind::Thought);
+                    if !may_release_live_event(audience, kind) {
+                        continue;
                     }
                     if matches!(event.kind, "RUN_FINISHED" | "RUN_ERROR") {
                         evidence.terminal_frame();

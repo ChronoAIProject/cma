@@ -897,9 +897,6 @@ reader_barrier_tests! {
     missing_agent_provenance_retries_a_transient_barrier: "missing Agent provenance" =>
         |r| r.store.agent_provenance_snapshot(&AgentId("agt_missing".into())),
         expect |v| matches!(v, Err(SandboxStoreError::NotFound));
-    agent_provenance_inventory_retries_a_transient_barrier: "Agent provenance inventory" =>
-        |r| r.store.scan_agent_provenance_inventory(&r.person(), &r.agents, &r.page),
-        expect |v| v.as_ref().is_ok_and(|rows| usage_agent_ids(rows) == [r.agent()]);
     organization_agent_provenance_inventory_retries_a_transient_barrier:
         "organization Agent provenance inventory" =>
         |r| r.store.scan_agent_provenance_inventory(&r.organization(), &r.agents, &r.page),
@@ -1291,8 +1288,8 @@ async fn sandbox_detail_keeps_standalone_snapshot_mode() {
     readers.close().await;
 }
 
-/// Personal-scope Agent provenance inventory with batch reads keeps the
-/// standalone snapshot mode and returns only the owner's complete row.
+/// Personal-scope Agent provenance inventory always uses a
+/// standalone snapshot and returns only the owner's complete row.
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn personal_scope_provenance_keeps_standalone_snapshot_mode() {
@@ -1308,15 +1305,15 @@ async fn personal_scope_provenance_keeps_standalone_snapshot_mode() {
     .await;
     let page = PageRequest::new(10, None).unwrap();
     let scope = r.person();
-    let transactional = r.store.clone().with_resource_list_batch_reads(false);
+    let default_reads = r.store.clone().with_resource_list_batch_reads(false);
     let batched = r.store.clone().with_resource_list_batch_reads(true);
     let (off, commands, replies) = arm(
         r,
         None,
-        transactional.scan_agent_provenance_inventory(&scope, &r.agents, &page),
+        default_reads.scan_agent_provenance_inventory(&scope, &r.agents, &page),
     )
     .await;
-    assert_transactional("personal provenance: batch reads off", &commands, &replies);
+    assert_standalone("personal provenance: batch reads off", &commands, &replies);
     let (on, commands, replies) = arm(
         r,
         None,
@@ -1329,24 +1326,23 @@ async fn personal_scope_provenance_keeps_standalone_snapshot_mode() {
     readers.close().await;
 }
 
-/// The personal provenance scan with batch reads keeps the standalone snapshot
-/// mode: the personal selection and the provenance and status reads share one
-/// snapshot, with the same complete rows and no omission.
+/// The personal selection, provenance and status reads share one snapshot
+/// regardless of the feature switch for other lists.
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn personal_provenance_scan_keeps_standalone_snapshot_mode() {
     let readers = Readers::open().await;
     let r = &readers;
     let page = PageRequest::new(10, None).unwrap();
-    let transactional = r.store.clone().with_resource_list_batch_reads(false);
+    let default_reads = r.store.clone().with_resource_list_batch_reads(false);
     let batched = r.store.clone().with_resource_list_batch_reads(true);
     let (off, commands, replies) = arm(
         r,
         None,
-        transactional.scan_personal_agent_provenance_inventory(r.subject(), &r.agents, &page),
+        default_reads.scan_personal_agent_provenance_inventory(r.subject(), &r.agents, &page),
     )
     .await;
-    assert_transactional("personal scan: batch reads off", &commands, &replies);
+    assert_standalone("personal scan: batch reads off", &commands, &replies);
     let (on, commands, replies) = arm(
         r,
         None,
@@ -1510,13 +1506,10 @@ async fn agent_provider_associations_retry_a_transient_barrier() {
     readers.close().await;
 }
 
-/// The personal provenance scan with an Agent whose exact Sandbox is absent
-/// recovers a transient opening-barrier failure with the same complete row and
-/// the same typed omission; the standalone batch returns both without a
-/// barrier; an orphan with an incomplete retained lineage is corruption.
+/// Verify an omitted Sandbox still requires an intact retained lineage.
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
-async fn personal_agent_provenance_inventory_retries_a_transient_barrier() {
+async fn personal_agent_provenance_inventory_pins_and_revalidates_omissions() {
     let readers = Readers::open().await;
     let r = &readers;
     let ids = ("sbx_omitted", "wks_omitted", "agt_omitted");
@@ -1534,14 +1527,12 @@ async fn personal_agent_provenance_inventory_retries_a_transient_barrier() {
     }];
     let complete = vec![expected_usage(r).await];
     let page = &PageRequest::new(10, None).unwrap();
-    let transactional = &r.store.clone().with_resource_list_batch_reads(false);
-    let scan = move || {
-        transactional.scan_personal_agent_provenance_inventory(r.subject(), &r.agents, page)
+    let scan = || {
+        r.store
+            .scan_personal_agent_provenance_inventory(r.subject(), &r.agents, page)
     };
-
-    let (clean, commands, _) = arm(r, None, scan()).await;
-    trace("personal scan with an omission: clean", &commands);
-    assert_read_only_attempts(&commands, 1, true, "personal scan with an omission: clean");
+    let (clean, commands, replies) = arm(r, None, scan()).await;
+    assert_standalone("personal scan with an omission", &commands, &replies);
     let clean = clean.unwrap();
     assert_eq!(clean.complete, complete);
     assert!(
@@ -1551,59 +1542,17 @@ async fn personal_agent_provenance_inventory_retries_a_transient_barrier() {
     );
     assert!(!usage_agent_ids(&clean.complete).contains(&&orphan.agent.id));
 
-    let (recovered, commands, _) = arm(r, Some((246, TRANSIENT)), scan()).await;
-    assert_recovered(
-        "personal scan with an omission: one transient barrier",
-        &commands,
-    );
-    let recovered = recovered.unwrap();
-    assert_eq!(recovered.complete, complete);
-    assert!(
-        recovered.omitted == expected_omitted,
-        "{:?}",
-        omission_ids(&recovered.omitted)
-    );
-
-    barrier_contract(
-        "personal Agent provenance inventory",
-        &r.admin,
-        &r.app,
-        &r.started,
-        || async move {
-            format!(
-                "{:?}",
-                scan()
-                    .await
-                    .map(|scan| (scan.complete, format!("{:?}", omission_ids(&scan.omitted))))
-            )
-        },
-    )
-    .await;
-
-    let batched = r.store.clone().with_resource_list_batch_reads(true);
-    let (standalone, commands, _) = arm(
-        r,
-        None,
-        batched.scan_personal_agent_provenance_inventory(r.subject(), &r.agents, page),
-    )
-    .await;
-    trace("personal scan with an omission: batch reads on", &commands);
+    let (failed, commands, _) = arm(r, Some((246, TRANSIENT)), scan()).await;
     assert_eq!(barriers(&commands), 0, "{commands:?}");
-    let standalone = standalone.unwrap();
-    assert_eq!(standalone.complete, complete);
-    assert!(
-        standalone.omitted == expected_omitted,
-        "{:?}",
-        omission_ids(&standalone.omitted)
-    );
+    assert!(matches!(failed, Err(SandboxStoreError::Unavailable(_))));
 
     r.store
         .worktrees
         .delete_one(doc! {"_id": orphan.worktree.id.as_str()})
         .await
         .unwrap();
-    let (incomplete, commands, _) = arm(r, Some((246, TRANSIENT)), scan()).await;
-    assert_recovered("personal scan: orphan without its Worktree", &commands);
+    let (incomplete, commands, _) = arm(r, None, scan()).await;
+    assert_eq!(barriers(&commands), 0, "{commands:?}");
     assert!(
         matches!(incomplete, Err(SandboxStoreError::Corrupt(_))),
         "{:?}",

@@ -3,8 +3,11 @@ mod acceptance;
 mod cluster_fixture;
 mod environment;
 mod live_reattach_tests;
+mod poke_membership;
 mod prepared_receipt_tests;
 mod reconcile_wake_tests;
+mod settings_handoff;
+mod settings_publication;
 mod transport_auth;
 use axum::{
     http::{HeaderMap, Method, StatusCode, Uri},
@@ -46,7 +49,7 @@ async fn two_and_three_instances_route_to_exact_owner_and_preserve_authorization
         let id = AgentId("agt-routing".into());
         let (owner, authority) = acquire(&store, &instances, &id).await;
         for instance in &instances {
-            let url = format!("{}/api/v1/agents/{id}/environment", instance.address);
+            let url = format!("{}/api/v1/agents/{id}/models", instance.address);
             let response = client()
                 .get(&url)
                 .header("authorization", "Bearer synthetic-authorized")
@@ -107,7 +110,7 @@ async fn two_and_three_instances_route_to_exact_owner_and_preserve_authorization
         assert_eq!(
             client()
                 .get(format!(
-                    "{}/api/v1/agents/{id}/environment",
+                    "{}/api/v1/agents/{id}/models",
                     instances[other].address
                 ))
                 .header("authorization", "Bearer synthetic-authorized")
@@ -139,24 +142,29 @@ async fn owner_routed(
 }
 
 #[tokio::test]
-async fn file_requests_without_a_live_owner_are_served_locally_and_other_owner_routes_refuse() {
+async fn files_and_model_reads_fall_back_locally_without_a_live_owner() {
     let (store, instances) = cluster(2).await;
     let id = AgentId("agt-without-owner".into());
-    let files = [
+    let local = [
         (Method::GET, "files/content"),
         (Method::GET, "files/tree"),
         (Method::POST, "files"),
         (Method::DELETE, "files"),
+        (Method::GET, "models"),
     ];
     let others = [
-        (Method::GET, "environment"),
-        (Method::GET, "models"),
+        (Method::GET, "browser/control"),
+        (Method::POST, "models"),
         (Method::POST, "attachments"),
         (Method::POST, "recover-worktree"),
     ];
     // A stopped Agent has no live owner at all.
     for instance in &instances {
-        for (method, path) in files.clone() {
+        for (method, path) in local
+            .clone()
+            .into_iter()
+            .chain([(Method::GET, "environment")])
+        {
             let (status, body) = owner_routed(instance, method, &id, path).await;
             assert_eq!(status, StatusCode::OK, "{path}");
             assert_eq!(body["instance"], serde_json::Value::Null, "{path}");
@@ -174,9 +182,9 @@ async fn file_requests_without_a_live_owner_are_served_locally_and_other_owner_r
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["instance"], instances[owner].coordinator.instance_id);
     assert_eq!(body["epoch"], authority.token.epoch);
-    // A draining owner cannot accept new work; files fall back to the peer.
+    // A draining owner cannot accept new work.
     instances[owner].coordinator.begin_drain().await;
-    for (method, path) in files {
+    for (method, path) in local {
         let (status, body) = owner_routed(peer, method, &id, path).await;
         assert_eq!(status, StatusCode::OK, "{path}");
         assert_eq!(body["instance"], serde_json::Value::Null, "{path}");

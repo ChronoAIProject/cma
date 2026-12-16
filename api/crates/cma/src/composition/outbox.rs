@@ -133,5 +133,8 @@ pub(super) fn effects(
 mod tests;
 
 #[cfg(test)]
+pub(crate) use tests::absent_native_allocation;
+
+#[cfg(test)]
 #[path = "outbox_retirement_tests.rs"]
 mod retirement_tests;

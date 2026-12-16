@@ -134,7 +134,7 @@ pub(crate) async fn list(
     resource: Option<AuthenticatedResourceCaller>,
     Path(id): Path<String>,
     params: Result<Query<ArtifactParams>, axum::extract::rejection::QueryRejection>,
-) -> Result<Json<AgentArtifactPageView>, ArtifactProblem> {
+) -> Result<Response, ArtifactProblem> {
     let Query(params) =
         params.map_err(|_| ArtifactProblem(ResourceAccessStoreError::Invalid.into()))?;
     let page = service
@@ -152,7 +152,7 @@ pub(crate) async fn list(
             },
         )
         .await?;
-    Ok(Json(AgentArtifactPageView {
+    Ok(super::conversation_json::json(AgentArtifactPageView {
         items: page.items.into_iter().map(Into::into).collect(),
         next: page.next,
     }))

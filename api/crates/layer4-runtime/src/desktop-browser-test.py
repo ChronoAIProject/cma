@@ -89,6 +89,55 @@ class ProfileIdentity(unittest.TestCase):
         self.assertFalse(browser.profile_browser(b''))
 
 
+class SessionShutdown(unittest.TestCase):
+    def test_early_shutdown_preserves_live_browser_manager_status(self):
+        # Run the launcher's EXIT trap before it has recorded a display child.
+        fixture = """
+set -euo pipefail
+source <(sed -n '/^children=()/,/^trap /p' "$1")
+mkfifo manager-ready
+python3 -c '
+import signal, sys
+signal.signal(signal.SIGTERM, lambda *_: sys.exit(int(sys.argv[1])))
+signal.alarm(4)
+with open("manager-ready", "w") as pipe:
+    print("ready", file=pipe)
+signal.pause()
+' "$2" &
+browser_manager=$!
+read -r <manager-ready
+exit 0
+"""
+        for launcher in ("desktop-session.sh", "omarchy/inner-session.sh"):
+            for status in (0, 23):
+                with self.subTest(launcher=launcher, status=status), tempfile.TemporaryDirectory() as tmp:
+                    result = subprocess.run(["bash", "-c", fixture, "launcher", SOURCE / launcher,
+                                             str(status)], cwd=tmp, capture_output=True, text=True, timeout=5)
+                    self.assertEqual(result.returncode, status,
+                                     "early shutdown must preserve the live browser manager's exit status")
+                    if status:
+                        self.assertIn(f"desktop browser manager exited with status {status}", result.stderr)
+
+
+class AdoptedChildren(unittest.TestCase):
+    def test_incomplete_scan_never_signals_a_partial_inventory(self):
+        with tempfile.TemporaryDirectory() as directory:
+            first, vanished, last = (Path(directory) / str(pid) for pid in (101, 102, 103))
+            first.mkdir()
+            last.mkdir()
+            (first / 'stat').write_bytes(b'101 (raw) \xff) S ' + str(os.getpid()).encode())
+            (last / 'stat').write_bytes(b'103 (other) S 0')
+            with patch.object(Path, 'iterdir', return_value=[first, vanished, last]), \
+                    patch.object(os, 'readlink', return_value=str(os.getpid())):
+                self.assertEqual(list(browser.adopted_children()), [101])
+                (last / 'stat').unlink()
+                (last / 'stat').mkdir()
+                manager = browser.Manager(os.getpid(), False)
+                with patch.object(os, 'kill') as signal_child, self.assertRaises(IsADirectoryError):
+                    manager.close()
+                signal_child.assert_not_called()
+
+
 @unittest.skipUnless(sys.platform == 'linux', 'requires Linux desktop process ownership')
 class Launcher(unittest.TestCase):
     def setUp(self):
@@ -117,7 +166,9 @@ class Launcher(unittest.TestCase):
         self.manager = None
         self.helper = helper
 
-    def start(self, wayland=False):
+    def start(self, wayland=False, setup=''):
+        if setup:
+            self.helper.write_text(setup + '\n' + self.helper.read_text())
         self.manager = subprocess.Popen([sys.executable, str(self.helper), '--serve',
                                         str(self.owner.pid), *(['--wayland'] if wayland else [])],
                                        env=self.env, stdin=subprocess.DEVNULL,
@@ -251,13 +302,20 @@ class Launcher(unittest.TestCase):
 
     def test_desktop_sigkill_cleans_browser_and_separate_session_helper(self):
         (self.root / 'helper').touch()
-        self.start()
+        self.start(setup="""import sys
+def missing_children(event, args):
+    if event == 'open' and str(args[0]).startswith('/proc/') and str(args[0]).endswith('/children'):
+        raise FileNotFoundError('optional task children file unavailable')
+sys.addaudithook(missing_children)
+""")
         self.assertEqual(self.launch().returncode, 0)
         helper = int((self.root / 'helper-pid').read_text())
         pid = self.pid()
         os.killpg(self.owner.pid, signal.SIGKILL)
-        self.wait(lambda: browser.identity(pid) is None and browser.identity(helper) is None)
-        self.manager.wait(timeout=4)
+        self.assertEqual(self.manager.wait(timeout=4), 0,
+                         'shutdown must reap adopted helpers without the optional task children file')
+        self.assertFalse(Path(f'/proc/{helper}').exists(), 'the adopted helper must have been reaped')
+        self.assertIsNone(browser.identity(pid))
         self.assertFalse((self.runtime / 'browser.sock').exists())
 
     def test_profile_override_refused(self):

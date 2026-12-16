@@ -273,11 +273,26 @@ impl OwnershipCoordinator {
         };
         if local_limited {
             let _maintenance = self.maintenance.lock().await;
+            // A preceding grant can already have renewed the local member.
+            // Reuse its confirmation only if every peer has enough validity.
+            if !self.is_ready() {
+                return Err(OwnershipError::Stale);
+            }
+            if let MembershipUpdate::Confirmed(view) = &*self.membership_updates.borrow() {
+                if view.valid_until.saturating_duration_since(Instant::now()) > min_remaining {
+                    return Ok(view.clone());
+                }
+            }
+            // Contained heartbeats own the deadline through reply validation
+            // and across retries. Refresh placement without racing that writer.
+            let retry = self.retry.try_lock().ok();
+            let can_renew = !self.contains_failures()
+                || retry.as_ref().is_some_and(|state| state.episode.is_none());
             let still_limited = {
                 let current = *self.member_deadline.lock().unwrap();
                 current.saturating_duration_since(Instant::now()) <= min_remaining
             };
-            if still_limited {
+            if still_limited && can_renew {
                 let on_drain =
                     |stage| Err(self.maintenance_error(stage, None, OwnershipError::Stale));
                 if self.refresh_membership(on_drain).await?.is_none() {
@@ -286,6 +301,7 @@ impl OwnershipCoordinator {
                     ));
                 }
             } else {
+                drop(retry);
                 self.refresh_membership_view().await?;
             }
         } else {

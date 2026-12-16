@@ -20,6 +20,7 @@ use layer2_core::AgentId;
 type ConnectionScope<'a> = (&'a MongoSandboxStore, &'a WorkScope<'a>);
 
 mod maintenance;
+mod visits;
 pub(super) use maintenance::MaintenanceChecks;
 
 const MANAGED_GUIDANCE_REVISION: u64 = 1;
@@ -34,6 +35,7 @@ const MAX_STALLED_ADMISSIONS: u8 = 2;
 #[derive(Default)]
 pub(crate) struct ConnectionSweep {
     cursor: Option<String>,
+    resume_in_order: bool,
     placement: Option<(String, u32, u64)>,
     started: Option<Instant>,
     pages: u64,
@@ -74,6 +76,28 @@ impl ConnectionSweep {
         if self.cursor.is_some() {
             self.stalled_admissions += 1;
         }
+    }
+
+    fn settle(
+        &mut self,
+        agent_id: &AgentId,
+        promoted: bool,
+        resumable: bool,
+        result: Result<(), SandboxStoreError>,
+    ) -> Result<(), SandboxStoreError> {
+        match result {
+            Ok(()) => {}
+            Err(SandboxStoreError::Corrupt(_)) => {
+                tracing::warn!(%agent_id, "Stored Agent attachment evidence is corrupt");
+            }
+            Err(error) => return Err(error),
+        }
+        self.resume_in_order = promoted;
+        if resumable && !promoted {
+            self.cursor = Some(agent_id.to_string());
+            self.stalled_admissions = 0;
+        }
+        Ok(())
     }
 
     fn finish(&mut self) -> (usize, Option<Instant>) {
@@ -202,38 +226,74 @@ impl AgentWorker {
             }
             _ => ForeignReconciliationOwners::default(),
         };
-        let mut candidates = page
+        // A claimed command has a short execution window. Visit its requested
+        // live receiver before unrelated maintenance in this scoped page.
+        let candidates = page
             .candidates
             .into_iter()
-            .map(|candidate| candidate.id)
-            .peekable();
-        while let Some(candidate) = candidates.next() {
-            sweep.candidates += 1;
-            let cursor = budget.map(|_| candidate.agent_id.to_string());
-            let agent_id = candidate.agent_id.clone();
-            // Box each candidate: its debug state machine stays off the sweep's stack.
-            match Box::pin(self.reconcile_candidate_with_ownership(
-                candidate,
-                &mut sweep.counts,
-                &mut owners,
-                connection_scope,
-            ))
-            .await
-            {
-                Ok(()) => {}
-                Err(SandboxStoreError::Corrupt(_)) => {
-                    tracing::warn!(%agent_id, "Stored Agent attachment evidence is corrupt");
+            .map(|row| {
+                let candidate = row.id;
+                let requested = candidate.recovery_eligible
+                    && self
+                        .config
+                        .lazy_idle_attachments
+                        .as_ref()
+                        .is_some_and(|demand| demand.is_requested(&candidate.agent_id));
+                (requested, (requested, candidate))
+            })
+            .collect::<Vec<_>>();
+        let mut resume = sweep.resume_in_order;
+        let mut candidates = visits::ordered(candidates, &mut resume).peekable();
+        while let Some((promoted, (requested, candidate))) = candidates.next() {
+            sweep.resume_in_order = promoted;
+            // Keep maintenance serial, including its cancellation-sensitive migration
+            // budget. Independent commands can publish and wake as soon as they attach.
+            let mut batch = vec![(promoted, candidate)];
+            if requested && self.config.access_transport_migration.is_none() {
+                while batch.len() < usize::from(SLICE_PAGE_SIZE) {
+                    let Some((moved, (_, next))) = candidates.next_if(|(_, (due, _))| *due) else {
+                        break;
+                    };
+                    batch.push((moved, next));
                 }
-                Err(error) => return Err(error),
             }
-            // Resume from the last settled item, including after timeout or cancellation.
-            if let Some(cursor) = cursor {
-                sweep.cursor = Some(cursor);
-                sweep.stalled_admissions = 0;
+            sweep.candidates += batch.len() as u64;
+            if batch.len() == 1 {
+                let (_, candidate) = batch.pop().unwrap();
+                let agent_id = candidate.agent_id.clone();
+                let defer = self.foreign_deadline(&mut owners, &agent_id);
+                let result = Box::pin(self.reconcile_candidate_with_ownership(
+                    candidate,
+                    &mut sweep.counts,
+                    defer,
+                    connection_scope,
+                ))
+                .await;
+                sweep.settle(&agent_id, promoted, budget.is_some(), result)?;
+            } else {
+                let pending = batch.into_iter().map(|(moved, candidate)| {
+                    let agent_id = candidate.agent_id.clone();
+                    let defer = self.foreign_deadline(&mut owners, &agent_id);
+                    async move {
+                        let mut counts = ReconcileCounts::default();
+                        let result = Box::pin(self.reconcile_candidate_with_ownership(
+                            candidate,
+                            &mut counts,
+                            defer,
+                            connection_scope,
+                        ))
+                        .await;
+                        (agent_id, moved, counts, result)
+                    }
+                });
+                // Consume results in store order. A cancelled batch leaves its
+                // cursor unchanged and reuses any already-published receivers.
+                for (id, moved, counts, result) in futures_util::future::join_all(pending).await {
+                    sweep.counts.merge(counts);
+                    sweep.settle(&id, moved, budget.is_some(), result)?;
+                }
             }
-            if candidates.peek().is_some()
-                && budget.is_some_and(|budget| started.elapsed() >= budget)
-            {
+            if candidates.len() != 0 && budget.is_some_and(|budget| started.elapsed() >= budget) {
                 return Ok(false);
             }
         }
@@ -247,6 +307,17 @@ impl AgentWorker {
             conversation_id: candidate.conversation_id.clone(),
             runtime_generation: candidate.runtime_generation,
         }
+    }
+
+    fn foreign_deadline(
+        &self,
+        owners: &mut ForeignReconciliationOwners,
+        id: &AgentId,
+    ) -> Option<Instant> {
+        self.config
+            .ownership
+            .as_ref()?
+            .foreign_reconciliation_defer_until(owners, id)
     }
 
     fn skip_reconciliation_ownership(
@@ -265,7 +336,7 @@ impl AgentWorker {
         &self,
         candidate: AgentConnectionRecoveryCandidate,
         counts: &mut ReconcileCounts,
-        owners: &mut ForeignReconciliationOwners,
+        foreign_deadline: Option<Instant>,
         connection_scope: ConnectionScope<'_>,
     ) -> Result<(), SandboxStoreError> {
         let target = Self::reconciliation_target(&candidate);
@@ -280,9 +351,7 @@ impl AgentWorker {
             counts.recovery_deferred += 1;
             return Ok(());
         }
-        if let Some(deadline) =
-            coordinator.foreign_reconciliation_defer_until(owners, &candidate.agent_id)
-        {
+        if let Some(deadline) = foreign_deadline {
             counts.foreign_ownership_deferred += 1;
             counts.earliest_foreign_deadline = Some(
                 counts
@@ -492,4 +561,26 @@ struct ReconcileCounts {
     context_checks: u64,
     context_throttled: u64,
     transport_attempts: u64,
+}
+
+impl ReconcileCounts {
+    fn merge(&mut self, other: Self) {
+        self.ownership_attempted += other.ownership_attempted;
+        self.ownership_skipped += other.ownership_skipped;
+        self.foreign_ownership_deferred += other.foreign_ownership_deferred;
+        if let Some(deadline) = other.earliest_foreign_deadline {
+            self.earliest_foreign_deadline = Some(
+                self.earliest_foreign_deadline
+                    .map_or(deadline, |known| known.min(deadline)),
+            );
+        }
+        self.scheduled += other.scheduled;
+        self.context_runtime_deferred += other.context_runtime_deferred;
+        self.recovery_deferred += other.recovery_deferred;
+        self.context_current += other.context_current;
+        self.context_deferred += other.context_deferred;
+        self.context_checks += other.context_checks;
+        self.context_throttled += other.context_throttled;
+        self.transport_attempts += other.transport_attempts;
+    }
 }

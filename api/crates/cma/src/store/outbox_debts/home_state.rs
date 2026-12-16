@@ -78,7 +78,8 @@ impl HomeReleaseTarget {
                     || home.request.policy.is_native_vct()
                     || home.request.sandbox_id != origin.sandbox_id.as_str()
                     || home.origin_fence == 0
-                    || home.origin_fence >= origin.op_fence
+                    || home.origin_fence > origin.op_fence
+                    || (home.origin_fence == origin.op_fence && home.operation_id != origin.op_id)
                     || home.runtime_generation == 0
                 {
                     return Err(WriterError::Invalid("original Home dispatch"));

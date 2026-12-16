@@ -95,6 +95,7 @@ pub(super) async fn execute(
                 .execute_claimed_command(&caller, &claimed)
                 .await
                 .unwrap();
+            confirm_runtime_interrupt(&replica.store, &claimed).await;
             let settled = replica
                 .store
                 .reconcile_command(&claimed.receipt.envelope.command_id)

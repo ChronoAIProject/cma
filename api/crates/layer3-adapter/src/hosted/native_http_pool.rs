@@ -12,6 +12,7 @@ pub(super) mod session;
 pub(super) mod telemetry;
 use telemetry::{Gauge, Outcome};
 
+#[cfg(test)]
 pub(super) const MAX_HTTP_SESSIONS: usize =
     crate::agent_sandbox::RuntimeCapacityConfig::NATIVE_HTTP_SESSION_LIMIT;
 pub(super) const HTTP_IDLE_TTL: Duration = Duration::from_secs(60);
@@ -329,7 +330,8 @@ impl ProviderHostedControlTransport {
             .get_or_insert_with(|| {
                 telemetry::Pool::metrics(
                     matches!(self.client, RuntimeDiscovery::AgentSandbox(_)),
-                    session::effective_session_reserve(
+                    self.native_sessions.limit,
+                    crate::agent_sandbox::RuntimeCapacityConfig::effective_session_reserve(
                         self.runtime_capacity.config().native_http_session_reserve,
                     ),
                 )
@@ -495,3 +497,7 @@ pub(super) fn revoke_state(endpoint: &RuntimeEndpoint) -> Option<TransportState>
 pub(super) fn retired() -> AdapterError {
     AdapterError::Unavailable("native runtime transport was retired or rebound".into())
 }
+
+#[cfg(test)]
+#[path = "native_http_pool/mixed_capacity_tests.rs"]
+mod mixed_capacity_tests;

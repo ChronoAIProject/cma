@@ -39,6 +39,15 @@ impl Replica {
     }
 
     pub async fn open_as(name: &str, coordinated: bool, subject: &str) -> Self {
+        Self::open_with_registry(name, coordinated, subject, None).await
+    }
+
+    pub async fn open_with_registry(
+        name: &str,
+        coordinated: bool,
+        subject: &str,
+        registry: Option<Arc<crate::sandbox::LiveAgentRegistry>>,
+    ) -> Self {
         let client =
             mongodb::Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
                 .await
@@ -74,7 +83,10 @@ impl Replica {
             runtime.clone(),
             RuntimeCapabilities::new([RuntimeCapability::Conversation]),
         );
-        let operations = AgentOperationService::new(store.clone(), runtime.clone());
+        let operations = match &registry {
+            Some(live) => AgentOperationService::new(store.clone(), live.clone()),
+            None => AgentOperationService::new(store.clone(), runtime.clone()),
+        };
         let records = Arc::new(
             crate::store::operation::MongoOperationStore::open_for_test(&client, name)
                 .await
@@ -140,7 +152,11 @@ impl Replica {
                 ))
                 .unwrap();
             route.enable_settings_owner_routing();
-            let app = route.authenticated_routes(public, auth);
+            let mut app = route.authenticated_routes(public, auth);
+            if let Some(registry) = registry {
+                registry.install_ownership(owner.clone());
+                app = app.merge(route.routes(axum::Router::new()));
+            }
             coordinator = Some(owner);
             relay = Some(route);
             app

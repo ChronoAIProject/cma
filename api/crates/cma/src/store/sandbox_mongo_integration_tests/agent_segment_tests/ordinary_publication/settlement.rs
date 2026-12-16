@@ -19,8 +19,8 @@ async fn finish(store: &MongoSandboxStore, current: &Agent) {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn adopted_command_settlement_abort_and_corrupt_source_preserve_custody() {
     let (client, name, store, current, command) = working("v2_settlement_abort").await;
-    finish(&store, &current).await;
     let id = &command.receipt.envelope.command_id;
+    with_legacy_command_rows(&store, id, finish(&store, &current)).await;
     let before = snapshot(&client, &name).await;
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
@@ -64,7 +64,12 @@ async fn adopted_command_settlement_abort_and_corrupt_source_preserve_custody() 
 async fn adopted_command_unknown_settlement_reopens_without_replaying_runtime_input() {
     for committed in [true, false] {
         let (admin, name, initial, current, command) = working("v2_settlement_unknown").await;
-        finish(&initial, &current).await;
+        with_legacy_command_rows(
+            &initial,
+            &command.receipt.envelope.command_id,
+            finish(&initial, &current),
+        )
+        .await;
         let original = snapshot(&admin, &name).await;
         let before_logs = initial.agent_log(&current.id, 0, 100).await.unwrap();
         let (client, app, original_session) =
@@ -162,7 +167,7 @@ async fn task_audit_checks_segmented_terminal_in_one_read_only_snapshot() {
         .metrics()
         .contains("audit_tasks{window=\"release\",result=\"unfinished\"} 1\n"));
     assert_eq!(snapshot(&client, &name).await, before);
-    finish(&store, &current).await;
+    with_legacy_command_rows(&store, id, finish(&store, &current)).await;
     let before = snapshot(&client, &name).await;
     let report = crate::store::task_audit::observe(&store, &selection)
         .await

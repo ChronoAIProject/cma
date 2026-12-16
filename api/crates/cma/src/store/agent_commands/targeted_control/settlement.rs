@@ -286,18 +286,14 @@ impl MongoSandboxStore {
             .await
     }
 
-    pub(super) async fn write_cancel_outcome(
+    pub(super) async fn write_terminal_control(
         &self,
         control: &mut AdmittedAgentCommand,
-        response: &mut AdmittedAgentCommand,
-        proof: Document,
         tx: &mut ClientSession,
     ) -> Result<(), ApplyError> {
-        let dispatch = control
-            .work
-            .dispatch
-            .as_ref()
-            .ok_or(CommandLedgerError::StaleClaim)?;
+        let Some(dispatch) = &control.work.dispatch else {
+            return Err(CommandLedgerError::StaleClaim.into());
+        };
         let id = control.receipt.envelope.agent_id.as_str();
         let lane_row = self
             .agent_command_orders
@@ -313,12 +309,22 @@ impl MongoSandboxStore {
         {
             lane.lease = None;
         }
-        records::interrupt(self, response, &proof, tx).await?;
         let revision = control.revision;
         control.revision = revision.checked_add(1).ok_or(CommandLedgerError::Corrupt)?;
-        control.status = AgentResponseStatus::Completed;
         control.work.lease = None;
-        worker_apply::write(self, control, revision, &lane, tx).await?;
+        worker_apply::write(self, control, revision, &lane, tx).await
+    }
+
+    pub(super) async fn write_cancel_outcome(
+        &self,
+        control: &mut AdmittedAgentCommand,
+        response: &mut AdmittedAgentCommand,
+        proof: Document,
+        tx: &mut ClientSession,
+    ) -> Result<(), ApplyError> {
+        records::interrupt(self, response, &proof, tx).await?;
+        control.status = AgentResponseStatus::Completed;
+        self.write_terminal_control(control, tx).await?;
         let updated = self
             .agent_commands
             .update_one(

@@ -1,6 +1,40 @@
 use super::*;
 
-pub(crate) async fn replay_retained_history(
+impl RestartedSession {
+    pub(in super::super) fn start_replay(
+        &mut self,
+        channel: &ConversationChannel,
+        updates: mpsc::Sender<ConversationUpdate>,
+    ) -> bool {
+        if !std::mem::take(&mut self.replay_history) {
+            return false;
+        }
+        let conversation = channel.conversation_id.clone().unwrap();
+        // Return the channel so its recorder can commit and acknowledge the replay.
+        self.replay = Some(tokio::spawn(async move {
+            replay_retained_history(&conversation, &updates).await
+        }));
+        true
+    }
+}
+
+impl RuntimeBoundary {
+    pub(in super::super) async fn wait_for_restart_replay(&self) {
+        let replay = {
+            let mut restarts = self.restarted_sessions.lock().unwrap();
+            let [restart] = restarts.as_mut_slice() else {
+                panic!("expected exactly one typed Restart acknowledgement");
+            };
+            restart
+                .replay
+                .take()
+                .expect("Restart opened a replay stream")
+        };
+        replay.await.unwrap().unwrap();
+    }
+}
+
+async fn replay_retained_history(
     conversation: &str,
     updates: &mpsc::Sender<ConversationUpdate>,
 ) -> layer3_adapter::Result<()> {

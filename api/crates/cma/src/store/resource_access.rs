@@ -31,6 +31,7 @@ mod snapshot;
 pub(super) use snapshot::read_in_transaction as read_snapshot_in_transaction;
 pub(super) mod snapshot_lineage;
 mod snapshot_session;
+pub(super) use snapshot_session::read_for_receipt;
 mod startup_command;
 
 pub(super) async fn read_execution_snapshot(
@@ -91,9 +92,6 @@ impl ResourceAccessStore for MongoSandboxStore {
         Option<layer2_core::resource_access::PersonalAgentInventoryFence>,
         ResourceAccessStoreError,
     > {
-        if !self.resource_list_batch_reads {
-            return Ok(None);
-        }
         personal_inventory::parents::fence(self, agents, parents)
             .await
             .map(Some)
@@ -103,9 +101,6 @@ impl ResourceAccessStore for MongoSandboxStore {
         &self,
         agents: &[layer2_core::sandbox::Agent],
     ) -> Result<Option<Vec<ResourceAccessSnapshot>>, ResourceAccessStoreError> {
-        if !self.resource_list_batch_reads {
-            return Ok(None);
-        }
         personal_inventory::fence(self, agents).await.map(Some)
     }
 

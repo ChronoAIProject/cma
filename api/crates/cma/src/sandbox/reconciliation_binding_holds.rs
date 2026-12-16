@@ -2,7 +2,7 @@
 use layer2_core::{sandbox::Sandbox, SandboxId, SubjectId};
 use layer3_adapter::{agent_sandbox::NativePoolClaim, HomeVolumeAttachment, RuntimeObservation};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashSet},
+    collections::{BTreeMap, BTreeSet},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, OnceLock,
@@ -57,6 +57,7 @@ impl BindingResources {
         self.include_runtime_aliases(inventory);
     }
 
+    #[cfg(test)]
     pub(super) fn from_global_authority<'a>(
         sandboxes: impl IntoIterator<Item = &'a Sandbox>,
         inventory: &[RuntimeObservation],
@@ -167,16 +168,6 @@ impl BindingHolds {
         self.diagnostics_enabled.store(true, Ordering::Relaxed);
     }
 
-    /// Scheduling hint only: the same fresh authority checks still run on retry.
-    pub(super) fn reserved_retry_due(&self, id: &SandboxId, bounded: bool) -> bool {
-        self.holds.lock().unwrap().get(id).is_some_and(|hold| {
-            hold.attempts > 0
-                && Instant::now() >= hold.ready_at
-                && (matches!(hold.reason, "deadline" | "cancelled")
-                    || bounded && hold.reason == "raced")
-        })
-    }
-
     pub(super) fn begin<'a>(
         &'a self,
         sandbox: &Sandbox,
@@ -218,15 +209,6 @@ impl BindingHolds {
             id: sandbox.id.clone(),
             complete: false,
         })
-    }
-
-    // Only a complete, validated global scan can retire an absent hold. Fresh
-    // pool/owned/provider fences still decide every subsequent reclamation.
-    pub(super) fn retain_authority(&self, authority: &BTreeMap<SandboxId, Sandbox>) {
-        self.holds
-            .lock()
-            .unwrap()
-            .retain(|id, _| authority.contains_key(id));
     }
 
     pub(super) fn observe_inventory(&self, sandbox: &Sandbox, inventory: &[RuntimeObservation]) {
@@ -294,16 +276,6 @@ impl BindingHolds {
             }
         }
         matched
-    }
-
-    pub(super) fn held_sandbox_ids(&self) -> HashSet<String> {
-        let holds = self.holds.lock().unwrap();
-        let mut ids = HashSet::with_capacity(holds.len());
-        for (id, hold) in holds.iter() {
-            ids.insert(id.to_string());
-            ids.extend(hold.resources.ids.iter().cloned());
-        }
-        ids
     }
 
     pub(super) fn protects_runtime(&self, r: &RuntimeObservation) -> bool {

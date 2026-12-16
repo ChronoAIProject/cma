@@ -95,11 +95,20 @@ impl MongoSandboxStore {
         else {
             return Ok(false);
         };
+        Self::bound_receiver_matches_row(&row, ctx, handle, receiver)
+    }
+
+    pub(crate) fn bound_receiver_matches_row(
+        row: &Document,
+        ctx: &OperationContext,
+        handle: &RuntimeHandle,
+        receiver: &RuntimeIdentity,
+    ) -> Result<bool, SandboxStoreError> {
         let field = incarnation_field(ctx.lease.phase);
-        let Some(incarnation) = read_incarnation(&row, field)? else {
+        let Some(incarnation) = read_incarnation(row, field)? else {
             return Ok(false);
         };
-        matches_bound_row(&row, &incarnation, ctx, handle, receiver)
+        matches_bound_row(row, &incarnation, ctx, handle, receiver)
     }
 }
 

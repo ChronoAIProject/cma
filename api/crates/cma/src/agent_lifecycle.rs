@@ -53,7 +53,7 @@ mod bootstrap;
 mod existing_sandbox;
 #[path = "agent_lifecycle_progress.rs"]
 mod progress;
-pub(crate) use progress::TerminalReceipt;
+pub(crate) use progress::{preparation_diagnostic, TerminalReceipt};
 #[path = "agent_lifecycle_custody.rs"]
 mod custody;
 #[path = "agent_lifecycle_tasks.rs"]

@@ -293,6 +293,7 @@ impl PreparedBufferPort for MongoPreparedBufferPort {
             "record.plan":&plan,
             "state":{"$in":["preparing","installing","ready"]},
         };
+        let _pool_guard = self.pools.outbox.writes.lock_pool(&claim.pool_id).await;
         self.pools
             .run_snapshot_tx(|session, _| {
                 let row = &row;

@@ -89,6 +89,22 @@ fn claims(token: &str) -> Option<Value> {
         .ok()?;
     serde_json::from_slice(&bytes).ok()
 }
+/// Only narrow eligibility for the profile-free cookie path. The exact token
+/// must still pass live introspection for the retained owner and current RBAC.
+pub(super) fn ordinary_browser_token(auth: &AuthState, token: &str) -> bool {
+    let super::AuthMode::Provider { client_id, .. } = &auth.mode else {
+        return false;
+    };
+    bearer::permits_personal_authority(token)
+        && claims(token).is_some_and(|body| {
+            body["token_type"] == "access"
+                && body["client_id"].as_str() == Some(client_id)
+                && ["cnf", "api_key_id", "assistant_forward"]
+                    .iter()
+                    .all(|key| body[*key].is_null())
+        })
+}
+
 pub(super) fn requires_resource(token: &str) -> bool {
     claims(token)
         .is_some_and(|b| b.get("allow_all_services").and_then(Value::as_bool) == Some(false))

@@ -32,6 +32,25 @@ async fn open(
     Ok((bridge, authority))
 }
 
+pub(super) async fn decline(
+    Path(agent_id): Path<String>,
+    State(supervisor): State<Arc<Supervisor>>,
+    headers: HeaderMap,
+    Json(StaleTurnStopRequest { rt_op_id, target }): Json<StaleTurnStopRequest>,
+) -> Response {
+    let (bridge, authority) = match open(&supervisor, &agent_id, &headers, &target).await {
+        Ok(value) => value,
+        Err(response) => return response,
+    };
+    let Ok(_permit) = authority.permit().await else {
+        return hold(StaleTurnHold::Unconfirmed);
+    };
+    match bridge.decline_unwritten(&target, &rt_op_id).await {
+        Ok(seal) => Json(seal).into_response(),
+        Err(error) => hold(error),
+    }
+}
+
 pub(super) async fn stop(
     Path(agent_id): Path<String>,
     State(supervisor): State<Arc<Supervisor>>,

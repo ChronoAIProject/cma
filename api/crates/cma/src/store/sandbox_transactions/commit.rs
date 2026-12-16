@@ -160,6 +160,23 @@ use layer2_core::sandbox::store::{SandboxTransactionError, SandboxTransactionOut
 
 #[async_trait::async_trait]
 impl SandboxTransactionStore for MongoSandboxStore {
+    async fn command_revival_admission(
+        &self,
+        sandbox: &layer2_core::sandbox::Sandbox,
+    ) -> Result<Option<(String, std::time::SystemTime)>, SandboxStoreError> {
+        let Some(member) = self.command_revival_member(sandbox)? else {
+            return Ok(None);
+        };
+        let now = self.sandbox_phases("paused").server_time_ms().await?;
+        let admitted_at = u64::try_from(now)
+            .ok()
+            .and_then(|ms| std::time::UNIX_EPOCH.checked_add(std::time::Duration::from_millis(ms)))
+            .ok_or(SandboxStoreError::InvalidTransaction(
+                "invalid revival time",
+            ))?;
+        Ok(Some((member, admitted_at)))
+    }
+
     async fn commit_sandbox_lifecycle_command(
         &self,
         current: &layer2_core::sandbox::Sandbox,

@@ -1,14 +1,55 @@
 use super::*;
 use layer2_core::sandbox::{SandboxEventKind, SandboxLifecycleAdmission, SandboxStatus};
 use mongodb::options::ReadConcern;
-use std::time::Duration;
+use std::{collections::BTreeMap, time::Duration};
 
 pub(super) async fn read(
     store: &MongoSandboxStore,
+    sandboxes: &[&Sandbox],
+) -> Result<BTreeMap<SandboxId, SandboxLifecycleAdmission>, SandboxStoreError> {
+    let mut admissions = BTreeMap::new();
+    let mut executing = BTreeMap::new();
+    let mut ids = Vec::new();
+    for &sandbox in sandboxes {
+        if let Some(id) = SandboxLifecycleAdmission::executing_command(sandbox) {
+            executing.insert(&sandbox.id, sandbox);
+            ids.push(id);
+        } else if let Some(admission) = history(store, sandbox).await? {
+            admissions.insert(sandbox.id.clone(), admission);
+        }
+    }
+    if ids.is_empty() {
+        return Ok(admissions);
+    }
+    let mut receipts = store
+        .sandbox_controls
+        .find(doc! { "_id": { "$in": ids } })
+        // Leave room to exhaust the cursor on a full page of unique IDs.
+        .batch_size(u32::from(MAX_PAGE_SIZE) + 1)
+        .max_time(Duration::from_secs(2))
+        .await
+        .map_err(unavailable)?;
+    while let Some(row) = receipts.try_next().await.map_err(unavailable)? {
+        let record = super::super::sandbox_controls::records::read(&row)
+            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+        if let Some(admission) = executing
+            .get(&record.envelope.sandbox_id)
+            .and_then(|sandbox| SandboxLifecycleAdmission::from_applied(sandbox, &record))
+        {
+            admissions.insert(record.envelope.sandbox_id, admission);
+        }
+    }
+    Ok(admissions)
+}
+
+fn unavailable(error: mongodb::error::Error) -> SandboxStoreError {
+    SandboxStoreError::Unavailable(error.to_string())
+}
+
+async fn history(
+    store: &MongoSandboxStore,
     sandbox: &Sandbox,
 ) -> Result<Option<SandboxLifecycleAdmission>, SandboxStoreError> {
-    let unavailable =
-        |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
     let mut session = store
         .client
         .start_session()
@@ -57,6 +98,7 @@ pub(super) async fn read(
     if let Some(command) = match to {
         SandboxStatus::Pausing => Some("pause"),
         SandboxStatus::Reviving => Some("revive"),
+        SandboxStatus::Retiring => Some("retire"),
         _ => None,
     } {
         let mut cursor = store

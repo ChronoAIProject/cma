@@ -50,9 +50,11 @@ mod shared;
 mod tiers;
 mod visitor;
 
-use anonymous::{is_anonymous_public_route, AnonymousPublicBudget};
+use anonymous::AnonymousPublicBudget;
 use client_network::resolve_client;
-use tiers::{is_rest_path, request_tier, uses_client_operation_key, RequestTier};
+use tiers::{
+    is_anonymous_public_route, is_rest_path, request_tier, uses_client_operation_key, RequestTier,
+};
 #[allow(unused_imports)] // Consumed by the Trigger route composition that injects this slice.
 pub(crate) use visitor::CmaLaunchQuota;
 use visitor::VisitorLaunchQuota;
@@ -259,9 +261,12 @@ pub(crate) async fn admit(
         .as_ref()
         .filter(|_| is_anonymous_public_route(request.uri().path()))
     {
-        match budget.try_admit() {
+        match budget.admit().await {
             Ok(permit) => Some(permit),
-            Err(retry_after_seconds) => {
+            Err(anonymous::Refusal::Draining) => {
+                return crate::startup::admission::unavailable("draining")
+            }
+            Err(anonymous::Refusal::Limited(retry_after_seconds)) => {
                 return limited_response(
                     &limiters,
                     &request,
@@ -324,7 +329,12 @@ pub(crate) async fn enforce(
         .get::<ClientKey>()
         .cloned()
         .unwrap_or_else(|| resolve_client(&request, &limiters.trusted_proxies));
-    let key = if uses_client_operation_key(request.uri().path()) {
+    let key = if let Some(owner) = request
+        .extensions()
+        .get::<cma_am_auth::auth::session_routes::LogoutBudgetOwner>()
+    {
+        RateKey::Subject(owner.subject().as_str().to_owned())
+    } else if uses_client_operation_key(request.uri().path()) {
         RateKey::Client(client.clone())
     } else {
         request
@@ -375,6 +385,10 @@ fn retry_after_seconds(wait: std::time::Duration) -> u64 {
         .saturating_add(u64::from(wait.subsec_nanos() != 0))
         .max(1)
 }
+
+#[cfg(test)]
+#[path = "rate_limit/logout_tests.rs"]
+mod logout_tests;
 
 #[cfg(test)]
 #[path = "rate_limit_tests.rs"]

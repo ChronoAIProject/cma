@@ -8,9 +8,11 @@ use mongodb::bson::{doc, Document};
 async fn ready_fixture() -> (RetainedConnectionFixture, Agent, Arc<ReceiverBackend>) {
     let (scope, receiver) = scoped_receiver().await;
     let fixture = RetainedConnectionFixture::from_scope(scope);
-    let ready = fixture.ready("staged-publication").await;
+    let ready = fixture
+        .ready_without_local_route("staged-publication")
+        .await;
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 0);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
     (fixture, ready, receiver)
 }
 
@@ -37,7 +39,7 @@ async fn delayed_attach_reply_preserves_the_current_recording_and_input() {
         result = &mut earlier => panic!("Attach completed before the provider reply barrier: {result:?}"),
         reached = tokio::time::timeout(Duration::from_secs(5), entered.notified()) => reached.unwrap(),
     }
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
     assert!(harness.registry.published_attachment(&target).is_none());
     assert!(
         harness
@@ -56,7 +58,7 @@ async fn delayed_attach_reply_preserves_the_current_recording_and_input() {
             .is_err(),
         "a later same-owner reconciliation must wait for the first publication"
     );
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
     release.notify_one();
     let (installed, reused) = tokio::time::timeout(Duration::from_secs(5), async {
         tokio::join!(&mut earlier, &mut later)
@@ -65,7 +67,7 @@ async fn delayed_attach_reply_preserves_the_current_recording_and_input() {
     .unwrap();
     assert_eq!(installed.unwrap(), 1);
     assert_eq!(reused.unwrap(), 0);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
     let first = harness
         .registry
         .published_attachment(&target)
@@ -158,7 +160,7 @@ async fn delayed_attach_reply_preserves_the_current_recording_and_input() {
         matches!(accepted.content.as_slice(), [ContentBlock::Text(text)] if text.text == "fixture input after reattach")
     );
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 3);
     assert_eq!(harness.stored(&ready.id).await, ready);
     assert_eq!(fixture.settled_fence(&ready.id).await, fence);
     fixture.scope.database.drop().await.unwrap();
@@ -177,7 +179,7 @@ async fn eof_before_publication_commit_keeps_recovery_durable() {
     let fixture = RetainedConnectionFixture::from_scope(scope);
     let ready = fixture.ready("staged-publication").await;
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 0);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
     let harness = &fixture.scope.harness;
     let target = Harness::target(&ready);
     let fence = fixture.settled_fence(&ready.id).await;
@@ -229,7 +231,7 @@ async fn eof_before_publication_commit_keeps_recovery_durable() {
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     assert_eq!(fixture.settled_fence(&ready.id).await, fence);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
     assert!(harness.registry.published_target_is_attached(&target));
     fixture.scope.database.drop().await.unwrap();
 }
@@ -256,7 +258,7 @@ async fn completed_publication_loss_cannot_reschedule_a_newer_connection() {
     assert_eq!(harness.stored(&ready.id).await, ready);
     assert_eq!(fixture.settled_fence(&ready.id).await, fence);
     assert_eq!(fixture.reconcile().await.unwrap(), 0);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 3);
     fixture.scope.database.drop().await.unwrap();
 }
 
@@ -291,7 +293,7 @@ async fn publication_after_durable_update_does_not_backdate_or_retry_the_connect
     assert_eq!(attached.unwrap(), 1);
     assert_eq!(harness.stored(&ready.id).await, confirmed);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
     assert!(harness.registry.published_target_is_attached(&target));
     fixture.scope.database.drop().await.unwrap();
 }
@@ -299,10 +301,12 @@ async fn publication_after_durable_update_does_not_backdate_or_retry_the_connect
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn initial_publication_uses_the_opened_stream_and_reconnects_after_loss() {
-    let (fixture, ready, receiver) = ready_fixture().await;
+    let (scope, receiver) = scoped_receiver().await;
+    let fixture = RetainedConnectionFixture::from_scope(scope);
+    let ready = fixture.ready("staged-publication").await;
     let harness = &fixture.scope.harness;
     let target = Harness::target(&ready);
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert_eq!(fixture.reconcile().await.unwrap(), 0);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
     assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
     let original = harness.registry.published_attachment(&target).unwrap();
@@ -328,7 +332,7 @@ async fn missing_staged_stream_reconnects_before_publication() {
     assert!(!harness.registry.published_target_is_attached(&target));
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
     assert!(harness.registry.published_target_is_attached(&target));
     fixture.scope.database.drop().await.unwrap();
 }
@@ -350,7 +354,7 @@ async fn staged_stream_does_not_bypass_durable_open_receipt() {
     assert_eq!(updated.modified_count, 1);
     assert_eq!(fixture.reconcile().await.unwrap(), 0);
     assert_eq!(receiver.count(ReceiverEffect::Open), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 0);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
     assert!(!harness.registry.published_target_is_attached(&target));
     assert_eq!(harness.stored(&ready.id).await, ready);
     fixture.scope.database.drop().await.unwrap();
@@ -450,7 +454,7 @@ async fn target_is_attached_ignores_unpublished_staged_entries_so_reconcile_reco
     assert!(!harness.registry.target_is_attached(&target));
     assert!(!harness.registry.has_published_entry(&ready.id));
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
     let attached = harness.registry.published_attachment(&target).unwrap();
     assert_ne!(attached.identity().nonce, staged.identity().nonce);
     assert!(harness.registry.target_is_attached(&target));

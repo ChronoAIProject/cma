@@ -147,6 +147,11 @@ async fn lifecycle_checkpoint_and_all_agent_phase_commit_atomically() {
         .publish_sandbox_checkpoint(export.clone())
         .await
         .unwrap();
+    assert!(store
+        .sandbox_events(&parent.id, 0, 20)
+        .await
+        .unwrap()
+        .is_empty());
 
     let mut session = client.start_session().await.unwrap();
     let (session, pausing, lease) = stage_pause(
@@ -185,9 +190,14 @@ async fn lifecycle_checkpoint_and_all_agent_phase_commit_atomically() {
     assert_eq!(pausing.lifecycle.home, parent.lifecycle.home);
     assert_parked_cohort(&store, &agents, &lease).await;
     let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
+    assert_eq!(events.len(), 1);
+    assert_eq!(events[0].seq, 1);
     assert_eq!(
-        events.iter().map(|event| event.seq).collect::<Vec<_>>(),
-        [1, 2]
+        events[0].kind,
+        layer2_core::sandbox::SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Active,
+            to: SandboxStatus::Pausing,
+        }
     );
     client.database(&name).drop().await.unwrap();
 }
@@ -205,13 +215,17 @@ async fn one_stale_agent_aborts_the_entire_lifecycle_phase() {
         .await
         .unwrap()
         .unwrap();
-    let mut changed = agents[1].clone();
-    changed.revision += 1;
-    changed.updated_at = MINUTE.into();
-    store
-        .save_agent(agents[1].revision, changed.clone())
+    // Reuse fences the selected Agent without rewriting its segmented log.
+    let selected = doc! {"_id": agents[1].id.as_str()};
+    let changed = store
+        .agents
+        .update_one(
+            selected.clone(),
+            doc! {"$inc": {"agent_reuse_admission_fence": 1_i64}},
+        )
         .await
         .unwrap();
+    assert_eq!(changed.modified_count, 1);
     let events = store.sandbox_events(&parent.id, 0, 20).await.unwrap();
 
     let result = stage_pause_in_scope(&store, scope, &parent, "pause-stale-child", MINUTE).await;
@@ -225,7 +239,9 @@ async fn one_stale_agent_aborts_the_entire_lifecycle_phase() {
         store.get_sandbox(&parent.id).await.unwrap(),
         Some(parent.clone())
     );
-    for original in [&agents[0], &changed] {
+    let winner = store.agents.find_one(selected).await.unwrap().unwrap();
+    assert_eq!(winner.get_i64("agent_reuse_admission_fence").unwrap(), 1);
+    for original in &agents {
         assert_eq!(
             store.get_agent(&original.id).await.unwrap(),
             Some(original.clone())
@@ -268,10 +284,21 @@ async fn offline_checkpoint_rejects_stale_runtime_and_missing_export_evidence() 
                 .progress
                 .uploaded = None;
         }
-        store
-            .save_sandbox(claimed.revision, current.clone())
+        // Ordinary saves guard the export proof. Inject stale evidence at the
+        // storage boundary to exercise the independent publication check.
+        assert_eq!(
+            store.save_sandbox(claimed.revision, current.clone()).await,
+            Err(SandboxStoreError::Conflict)
+        );
+        let injected = store
+            .sandboxes
+            .update_one(
+                doc! {"_id": claimed.id.as_str(), "revision": claimed.revision as i64},
+                doc! {"$set": crate::store::sandboxes::sandbox_replacement_fields(&current).unwrap()},
+            )
             .await
             .unwrap();
+        assert_eq!(injected.modified_count, 1);
         let mut stale = publication.clone();
         stale.guard = SandboxMutationGuard::capture(&current);
         stale.sandbox.revision = current.revision + 1;

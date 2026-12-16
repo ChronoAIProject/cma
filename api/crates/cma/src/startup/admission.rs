@@ -1,3 +1,4 @@
+use crate::auth::identity_retry::SubmissionDeadline;
 #[cfg(test)]
 use axum::{
     extract::{Request, State},
@@ -10,8 +11,7 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-#[cfg(test)]
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use tokio::sync::watch;
 #[cfg(test)]
 use tower::Layer as _;
@@ -134,7 +134,37 @@ async fn gate(
     response
 }
 
-pub(super) fn unavailable(reason: &'static str) -> Response {
+pub(crate) const HEADER_BUDGET: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// A disconnected caller cannot start a write after authentication. Once
+/// admitted, the generation owns the write through completion.
+#[derive(Clone)]
+pub(crate) struct PostDispatch(Weak<SubmissionDeadline>);
+
+impl PostDispatch {
+    pub(crate) fn track(
+        request: &mut axum::extract::Request,
+        until: tokio::time::Instant,
+    ) -> Arc<SubmissionDeadline> {
+        let waiting = Arc::new(SubmissionDeadline::new(until));
+        request
+            .extensions_mut()
+            .insert(Self(Arc::downgrade(&waiting)));
+        waiting
+    }
+
+    pub(crate) fn start_if_live(request: &axum::extract::Request) -> bool {
+        let Some(dispatch) = request.extensions().get::<Self>() else {
+            return true;
+        };
+        dispatch
+            .0
+            .upgrade()
+            .is_some_and(|waiting| waiting.start_if_live())
+    }
+}
+
+pub(crate) fn unavailable(reason: &'static str) -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
         [(RETRY_AFTER, "1")],

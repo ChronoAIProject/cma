@@ -1,7 +1,8 @@
 use crate::store::agent_log_telemetry::ScanCaller;
 use layer2_core::operation_keys::DeterministicKeyTree;
 use layer2_core::sandbox::agent_io::{
-    AgentCommand, CommandLedgerError, CommandReservationResult, TargetedControlBinding,
+    AdmittedAgentCommand, AdmittedTargetedControl, AgentCommand, CommandLedgerError,
+    CommandReservation, CommandReservationResult, TargetedControlBinding,
     TargetedControlInspection, TargetedControlReservation,
 };
 use layer2_core::sandbox::lifecycle::MajorOpKind;
@@ -15,34 +16,24 @@ use super::super::{records, reserve, ApplyError};
 use super::{fences, trace_rejection, Mode};
 use crate::store::agent_log::scan_complete_log_with_session;
 use crate::store::agent_log_integrity::TransactionLogError;
-use crate::store::sandbox_mongo::{record_bson, signed, MongoSandboxStore};
+use crate::store::sandbox_mongo::{signed, MongoSandboxStore};
 
 pub(super) async fn apply(
     store: &MongoSandboxStore,
     request: &TargetedControlReservation,
     mode: Mode,
+    replacement: Option<&CommandReservation>,
     session: &mut ClientSession,
-) -> Result<TargetedControlInspection, ApplyError> {
-    let (agent, parent, output_floor) = fences::current(store, request, session)
-        .await
-        .map_err(|error| trace_rejection(request, "current", error))?;
-    let existing = store
-        .agent_commands
-        .find_one(doc! {
-            "scope": request.command.scope(), "key_sha256": &request.command.key_sha256,
-        })
-        .session(&mut *session)
-        .await
-        .map_err(|error| trace_rejection(request, "existing_lookup", error.into()))?;
-    if let Some(document) = existing {
+) -> Result<(TargetedControlInspection, Option<Box<AdmittedAgentCommand>>), ApplyError> {
+    let (agent, agent_row, parent, output_floor, has_presentation, commands) =
+        fences::current(store, request, session)
+            .await
+            .map_err(|error| trace_rejection(request, "current", error))?;
+    if let Some(document) = commands.existing {
         let existing = request.replay(records::read(&document)?, binding(&document)?)?;
         super::checked_cancel(store, &document, &existing.record, Some(&mut *session)).await?;
-        let response = store
-            .agent_commands
-            .find_one(doc! { "_id": existing.binding.response_command_id.as_str() })
-            .session(&mut *session)
-            .await
-            .map_err(|error| trace_rejection(request, "existing_response", error.into()))?
+        let response = commands
+            .response
             .as_ref()
             .map(records::read)
             .transpose()?
@@ -50,37 +41,45 @@ pub(super) async fn apply(
         existing
             .binding
             .validate_response(&existing.record, &response)?;
-        fences::resources(store, request, &agent, &parent, session).await?;
-        return Ok(TargetedControlInspection::Existing(Box::new(existing)));
+        fences::resources(store, request, &agent, &agent_row, &parent, session).await?;
+        return Ok((
+            TargetedControlInspection::Existing(Box::new(existing)),
+            None,
+        ));
     }
     let expected = request.command.expected_agent_revision;
     let output_advanced =
         output_floor.is_some_and(|floor| (floor..agent.revision).contains(&expected));
     let permanently_stale = expected < agent.revision && !output_advanced;
     if mode == Mode::Lookup || (mode == Mode::Inspect && !permanently_stale) {
-        fences::resources(store, request, &agent, &parent, session).await?;
-        return Ok(if mode == Mode::Inspect && output_advanced {
-            TargetedControlInspection::MissingAfterOutputAdvance
-        } else {
-            TargetedControlInspection::Missing
-        });
+        // A provisional observation of the same turn grants no authority.
+        // Reservation rechecks the proof and fences both resources atomically.
+        let provisional = mode == Mode::Inspect
+            && has_presentation
+            && (output_advanced || expected == agent.revision);
+        if !provisional {
+            fences::resources(store, request, &agent, &agent_row, &parent, session).await?;
+        }
+        return Ok((
+            if mode == Mode::Inspect && output_advanced {
+                TargetedControlInspection::MissingAfterOutputAdvance
+            } else {
+                TargetedControlInspection::Missing
+            },
+            None,
+        ));
     }
-    let response_row = store
-        .agent_commands
-        .find_one(doc! { "response_id": request.target.response_id.as_str() })
-        .session(&mut *session)
-        .await
-        .map_err(|error| trace_rejection(request, "response_lookup", error.into()))?
-        .ok_or(CommandLedgerError::NotFound)?;
+    let response_row = commands.response.ok_or(CommandLedgerError::NotFound)?;
     let response = records::read(&response_row)?;
     if mode == Mode::Inspect {
         request.validate_source(&agent, &response)?;
         // This successful outcome is returned only after commit. Writing the
         // current resources conflicts with any in-flight older admission;
         // the monotonically newer Agent revision then rules out later admission.
-        fences::resources(store, request, &agent, &parent, session).await?;
-        return Ok(TargetedControlInspection::NotAdmitted);
+        fences::resources(store, request, &agent, &agent_row, &parent, session).await?;
+        return Ok((TargetedControlInspection::NotAdmitted, None));
     }
+    super::checked_cancel(store, &response_row, &response, Some(&mut *session)).await?;
     request
         .validate_target_with_output_advance(&agent, &response, output_advanced)
         .map_err(|error| trace_rejection(request, "target", error.into()))?;
@@ -134,8 +133,7 @@ pub(super) async fn apply(
         };
         request.validate_approval(&entries)?;
     }
-    let cancel_fence = fences::response(store, &response, &response_row, session)
-        .await
+    let (cancel_fence, response_fence) = fences::response(&response, &response_row)
         .map_err(|error| trace_rejection(request, "response_fence", error))?;
     // The generic helper supplies current policy/resource writes, queue order,
     // bounded capacity, admission audit and ordinary v1 insertion in this session.
@@ -144,74 +142,74 @@ pub(super) async fn apply(
     let mut command = request.command.clone();
     command.expected_agent_revision = agent.revision;
     let cancel_deadline = if matches!(command.envelope.command, AgentCommand::Interrupt) {
-        use layer2_core::{rfc3339_at, seconds_from_rfc3339};
-        use std::time::{Duration, UNIX_EPOCH};
-        let admitted =
-            seconds_from_rfc3339(&command.admitted_at).ok_or(CommandLedgerError::Invalid)?;
-        let existing =
-            seconds_from_rfc3339(&command.queue_deadline).ok_or(CommandLedgerError::Invalid)?;
-        let limit = admitted
-            .checked_add(MajorOpKind::Turn.hard_deadline().as_secs())
-            .ok_or(CommandLedgerError::Invalid)?;
-        if limit < existing {
-            command.queue_deadline = rfc3339_at(
-                UNIX_EPOCH
-                    .checked_add(Duration::from_secs(limit))
-                    .ok_or(CommandLedgerError::Invalid)?,
-            );
+        // Charge execution from this first reservation, after the live target
+        // check. Replays above keep both timestamps from the committed record.
+        let admitted = std::time::SystemTime::now();
+        command.admitted_at = layer2_core::rfc3339_at(admitted);
+        if command.queue_deadline <= command.admitted_at {
+            return Err(CommandLedgerError::Conflict.into());
         }
-        Some(command.queue_deadline.clone())
+        let limit = layer2_core::rfc3339_at(admitted + MajorOpKind::Turn.hard_deadline());
+        command.queue_deadline = command.queue_deadline.min(limit);
+        Some(command.queue_deadline.as_str())
     } else {
         None
     };
-    let CommandReservationResult::Created(record) = reserve::apply(store, &command, session)
-        .await
-        .map_err(|error| trace_rejection(request, "command_reservation", error))?
-    else {
-        return Err(CommandLedgerError::IdempotencyConflict.into());
-    };
-    let result = request.bind(*record, &response)?;
-    let revision = signed(result.record.revision, "command revision")
-        .map_err(|_| CommandLedgerError::Corrupt)?;
-    let sidecar = record_bson(&result.binding).map_err(|_| CommandLedgerError::Corrupt)?;
-    let mut fields = doc! { "explicit_control": sidecar };
-    if let Some(deadline) = cancel_deadline {
+    let replacement = replacement.map(|message| {
+        let mut message = Box::new(message.clone());
+        message.expected_agent_revision = agent.revision;
+        message.admitted_at.clone_from(&command.admitted_at);
+        message
+    });
+    let binding = request.binding_for(&command.envelope.command_id, &response)?;
+    let cancel = if let Some(deadline) = cancel_deadline {
         let dispatch = response
             .work
             .dispatch
             .as_ref()
             .ok_or(CommandLedgerError::Corrupt)?;
-        let effect = DeterministicKeyTree::new(
-            agent.id.as_str(),
-            result.binding.command_id.as_str(),
-            cancel_fence,
-        )
-        .supervisor_operation_key("cancel_turn");
-        fields.insert("turn_cancel", doc! {
+        let effect =
+            DeterministicKeyTree::new(agent.id.as_str(), binding.command_id.as_str(), cancel_fence)
+                .supervisor_operation_key("cancel_turn");
+        Some(doc! {
             "op_key": effect.as_str(),
             "fence": signed(cancel_fence, "cancel fence").map_err(|_| CommandLedgerError::Corrupt)?,
             "turn_sequence": signed(dispatch.turn_sequence, "cancel turn").map_err(|_| CommandLedgerError::Corrupt)?,
             "runtime_generation": signed(dispatch.runtime_generation, "cancel generation")
                 .map_err(|_| CommandLedgerError::Corrupt)?,
             "deadline": deadline,
-        });
+        })
+    } else {
+        None
+    };
+    let guard = reserve::ReservationGuard::Control {
+        response_fence: &response_fence,
+        binding: &binding,
+        cancel: cancel.as_ref(),
+        replacement: replacement.as_deref(),
+    };
+    let (CommandReservationResult::Created(record), message) =
+        reserve::apply_guarded(store, &command, guard, session)
+            .await
+            .map_err(|error| trace_rejection(request, "command_reservation", error))?
+    else {
+        return Err(CommandLedgerError::IdempotencyConflict.into());
+    };
+    binding.validate_response(&record, &response)?;
+    let result = AdmittedTargetedControl {
+        record: *record,
+        binding,
+    };
+    if cancel_deadline.is_some() {
+        super::require_live_cancel(&result.record)?;
     }
-    let changed = store.agent_commands.update_one(
-        doc! { "_id": result.binding.command_id.as_str(), "revision": revision, "explicit_control": { "$exists": false } },
-        doc! { "$set": fields },
-    ).session(&mut *session).await
-        .map_err(|error| trace_rejection(request, "sidecar", error.into()))?;
-    if changed.matched_count != 1 {
-        return Err(trace_rejection(
-            request,
-            "sidecar",
-            CommandLedgerError::Conflict.into(),
-        ));
-    }
-    Ok(TargetedControlInspection::Existing(Box::new(result)))
+    Ok((
+        TargetedControlInspection::Existing(Box::new(result)),
+        message,
+    ))
 }
 
-pub(super) fn binding(
+pub(in crate::store::agent_commands) fn binding(
     document: &Document,
 ) -> Result<Option<TargetedControlBinding>, CommandLedgerError> {
     document

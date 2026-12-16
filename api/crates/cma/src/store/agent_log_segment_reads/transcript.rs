@@ -19,28 +19,33 @@ pub(super) async fn complete(
     agent: &Agent,
     session: &mut ClientSession,
 ) -> Result<Option<AgentTranscript>, SandboxStoreError> {
-    if !is_segmented(store, agent, session).await? {
+    let (current, segmented) = super::transcript_format(store, agent, session).await?;
+    if !segmented {
         return Ok(None);
     }
-    let source = capture::capture(store, agent, session, capture::CaptureMode::Snapshot)
+    let watermark = agent.conversation.last_seq;
+    let source = capture::capture(store, &current, session, capture::CaptureMode::Snapshot)
         .await
         .map_err(segment_error)?;
     let mut result = AgentTranscript {
         agent_id: agent.id.clone(),
-        through_seq: source.through(),
+        through_seq: watermark,
         turns: vec![],
     };
     let mut turn = next_turn(store, &source, session, 0).await?;
     let mut rows = 0;
     let mut bytes = serde_json::to_vec(&result).map_err(|_| corrupt())?.len();
-    while let Some(facts) = turn {
-        let end = facts.end_sequence.unwrap_or(source.through());
+    while let Some(facts) = turn.filter(|facts| facts.turn_sequence <= watermark) {
+        if facts.owner_sequence.is_some_and(|seq| seq > watermark) {
+            return Err(corrupt());
+        }
+        let end = facts.end_sequence.unwrap_or(watermark).min(watermark);
         rows += end - facts.turn_sequence + 1;
         if rows > MAX_COMPATIBILITY_ROWS {
             return Err(SandboxStoreError::InvalidPage);
         }
         let mut after = facts.turn_sequence - 1;
-        let mut value = materialize::header(store, &source, session, &facts).await?;
+        let mut value = materialize::header(store, &source, session, &facts, watermark).await?;
         let separator = usize::from(!result.turns.is_empty());
         let available = MAX_BYTES
             .checked_sub(bytes + separator)
@@ -75,7 +80,7 @@ pub(super) async fn complete(
 }
 
 /// Cursor is (turn sequence, last source sequence). A fixed high-water mark is
-/// required on continuations; changed snapshots are refused, never mixed.
+/// required on continuations; later appends cannot extend the returned prefix.
 pub(super) async fn page_with_capture(
     store: &MongoSandboxStore,
     agent: &Agent,
@@ -86,31 +91,41 @@ pub(super) async fn page_with_capture(
     request
         .validate()
         .map_err(|_| SandboxStoreError::InvalidPage)?;
-    if request
-        .through
-        .is_some_and(|seq| seq != agent.conversation.last_seq)
+    let watermark = request.through.unwrap_or(agent.conversation.last_seq);
+    let export = capture_mode == capture::CaptureMode::PrivacyExport;
+    if watermark > agent.conversation.last_seq
+        || (export && watermark != agent.conversation.last_seq)
     {
         return Err(SandboxStoreError::SequenceConflict);
     }
-    if !is_segmented(store, agent, session).await? {
+    let (current, segmented) = super::snapshot_format(store, agent, session).await?;
+    if current != *agent {
+        if export || current.conversation.last_seq <= agent.conversation.last_seq {
+            return Err(SandboxStoreError::SequenceConflict);
+        }
+        crate::store::agent_log_reads::integrity::validate_prefix(&current, agent)?;
+    }
+    if !segmented {
         use crate::store::agent_opening_reads::transcript;
-        return if capture_mode == capture::CaptureMode::PrivacyExport {
+        return if export {
             transcript::export_page(store, agent, session, request).await
         } else {
-            transcript::page(store, agent, session, request).await
+            transcript::page(store, &current, session, request, watermark).await
         };
     }
-    let source = capture::capture(store, agent, session, capture_mode)
+    let source = capture::capture(store, &current, session, capture_mode)
         .await
         .map_err(segment_error)?;
     let facts = if let Some(turn) = request.turn {
         Some(turn_at(store, &source, session, turn).await?)
     } else {
-        next_turn(store, &source, session, 0).await?
+        next_turn(store, &source, session, 0)
+            .await?
+            .filter(|turn| turn.turn_sequence <= watermark)
     };
     let mut transcript = AgentTranscript {
         agent_id: agent.id.clone(),
-        through_seq: source.through(),
+        through_seq: watermark,
         turns: vec![],
     };
     let Some(facts) = facts else {
@@ -120,12 +135,15 @@ pub(super) async fn page_with_capture(
         }));
     };
     let after = request.after.unwrap_or(facts.turn_sequence - 1);
-    let end = facts.end_sequence.unwrap_or(source.through());
+    if facts.turn_sequence > watermark || facts.owner_sequence.is_some_and(|seq| seq > watermark) {
+        return Err(SandboxStoreError::InvalidPage);
+    }
+    let end = facts.end_sequence.unwrap_or(watermark).min(watermark);
     if after < facts.turn_sequence - 1 || after >= end {
         return Err(SandboxStoreError::InvalidPage);
     }
     let through = end.min(after + u64::from(request.limit));
-    let mut value = materialize::header(store, &source, session, &facts).await?;
+    let mut value = materialize::header(store, &source, session, &facts, watermark).await?;
     if after != facts.turn_sequence - 1 {
         value.messages.clear();
     }
@@ -140,13 +158,14 @@ pub(super) async fn page_with_capture(
     } else {
         next_turn(store, &source, session, facts.turn_sequence)
             .await?
+            .filter(|next| next.turn_sequence <= watermark)
             .map(|next| (next.turn_sequence, next.turn_sequence - 1))
     }
     .map(
         |(turn, after)| layer2_core::sandbox::AgentTranscriptPageRequest {
             turn: Some(turn),
             after: Some(after),
-            through: Some(source.through()),
+            through: Some(watermark),
             limit: request.limit,
         },
     );

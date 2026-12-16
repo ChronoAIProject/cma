@@ -2,6 +2,7 @@ use super::*;
 use crate::store::agent_commands::reconcile_park::FIELD;
 use crate::store::command_reconciliation_recovery;
 use crate::store::sandbox_mongo::start_transaction;
+use crate::store::sandbox_mongo_integration_tests::command_ledger_tests::work_tests::with_legacy_command_rows;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 
 #[path = "reconcile_readback_tests.rs"]
@@ -216,8 +217,8 @@ async fn fault_client() -> (Client, String, String) {
 async fn transient_find_retries_and_settles_once() {
     let (client, app, name) = fault_client().await;
     let (store, agent, command, _) = working(&client, &name, 40, false).await;
-    publish_terminal(&store, &agent, &command).await;
     let id = &command.receipt.envelope.command_id;
+    with_legacy_command_rows(&store, id, publish_terminal(&store, &agent, &command)).await;
     let admin = client.database("admin");
     let off = || admin.run_command(doc! {"configureFailPoint":"failCommand","mode":"off"});
     admin

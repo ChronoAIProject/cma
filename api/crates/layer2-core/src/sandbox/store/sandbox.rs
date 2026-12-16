@@ -26,6 +26,22 @@ pub trait SandboxStore: Send + Sync {
         Ok(None)
     }
 
+    async fn lifecycle_result_admissions(
+        &self,
+        sandboxes: &[&Sandbox],
+    ) -> Result<
+        std::collections::BTreeMap<SandboxId, crate::sandbox::SandboxLifecycleAdmission>,
+        SandboxStoreError,
+    > {
+        let mut admissions = std::collections::BTreeMap::new();
+        for sandbox in sandboxes {
+            if let Some(admission) = self.lifecycle_result_admission(sandbox).await? {
+                admissions.insert(sandbox.id.clone(), admission);
+            }
+        }
+        Ok(admissions)
+    }
+
     /// Original atomic retirement admission, independent of worker retries.
     async fn retirement_admitted_at(
         &self,

@@ -5,6 +5,7 @@ mod allocation_deadline;
 mod projection_authority;
 pub(super) use allocation_deadline::{allocation_operation, ALLOCATION_DB_DEADLINE};
 mod budget;
+pub(crate) use budget::track_report_pressure;
 mod controlled_updates;
 mod diagnostics;
 mod initial_snapshot;

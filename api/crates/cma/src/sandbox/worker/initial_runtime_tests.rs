@@ -63,6 +63,29 @@ impl SandboxCredentialController for NoopCreds {
 }
 
 #[test]
+fn cold_bootstrap_distinguishes_refusal_from_losing_authority_mid_call() {
+    use futures_util::FutureExt;
+
+    let attempt = || ColdBootstrapAttempt {
+        attempt: 2,
+        op_fence: 3,
+        stage: "confirm_receiver",
+    };
+    let mut refused = attempt();
+    drop(refused.authorized(std::future::pending::<()>()));
+    assert!(matches!(refused.lost_receiver(), PhaseBError::CustodyLost));
+    assert_eq!(refused.stage, "receiver_not_confirmed");
+
+    let mut lost = attempt();
+    assert!(lost
+        .authorized(std::future::pending::<()>())
+        .now_or_never()
+        .is_none());
+    assert!(matches!(lost.lost_receiver(), PhaseBError::CustodyLost));
+    assert_eq!(lost.stage, "receiver_lost_during_call");
+}
+
+#[test]
 fn cold_bootstrap_passes_only_the_original_supplied_key() {
     use layer2_core::sandbox::{binding::ProvidedCredential, SandboxCredentialSource};
 

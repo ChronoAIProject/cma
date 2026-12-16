@@ -5,7 +5,7 @@ impl MongoAgentOwnership {
         &self,
         diagnostic: &mut RenewalDiagnostic<'_>,
         session: &mut ClientSession,
-    ) -> Result<Option<OwnershipLease>, AttemptError> {
+    ) -> Result<OwnershipLease, AttemptError> {
         let token = diagnostic.token();
         let id = &token.instance_id;
         diagnostic.phase("read_member");
@@ -44,7 +44,7 @@ impl MongoAgentOwnership {
             .session(&mut *session)
             .await?
             .ok_or(OwnershipError::Stale)?;
-        Ok(Some(owner_from(&row)?))
+        Ok(owner_from(&row)?)
     }
 
     pub(super) async fn release_attempt(

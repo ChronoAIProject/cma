@@ -24,7 +24,7 @@ fn revive_lease_has_only_execution_and_fenced_rollback_on_the_wire() {
                 "op_fence": 1,
                 "owner_member": "member-a",
                 "lease_until_ms": 25_000,
-                "deadline_at_ms": 110_000,
+                "deadline_at_ms": 140_000,
                 "phase": phase,
             })
         );

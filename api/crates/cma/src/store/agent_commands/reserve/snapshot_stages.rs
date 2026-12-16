@@ -1,5 +1,5 @@
 //! Projection and segmented-log `$lookup` stages for batched reservation reads.
-use mongodb::bson::{doc, Document};
+use mongodb::bson::{doc, Bson, Document};
 
 use super::super::super::agent_log_segments;
 use super::super::super::sandbox_mongo::AGENT_LOG;
@@ -94,18 +94,17 @@ pub(super) fn lookup_segmented_evidence(
         ],
         "log_outside_low",
     );
+    // Keep the sequence comparison directly indexable. A missing or malformed
+    // head has no upper-range witness because no BSON value exceeds MaxKey.
+    let last = doc! { "$cond": [
+        head_int_type("$log_head.last_seq"), "$log_head.last_seq", Bson::MaxKey,
+    ] };
     lookup_let_first(
         pipeline,
         AGENT_LOG,
-        doc! { "last": "$log_head.last_seq" },
+        doc! { "last": last.clone() },
         vec![
-            doc! { "$match": {
-                "agent_id": agent_id,
-                "$expr": { "$and": [
-                    head_int_type("$$last"),
-                    { "$gt": ["$seq", "$$last"] },
-                ] },
-            } },
+            doc! { "$match": { "agent_id": agent_id, "$expr": { "$gt": ["$seq", "$$last"] } } },
             doc! { "$project": { "_id": 0, "found": { "$literal": true } } },
             doc! { "$limit": 1_i64 },
         ],
@@ -115,17 +114,15 @@ pub(super) fn lookup_segmented_evidence(
         lookup_let_first(
             pipeline,
             AGENT_LOG,
-            doc! { "last": "$log_head.last_seq", "active_count": "$log_head.active_count" },
+            doc! { "last": last, "active_count": "$log_head.active_count" },
             vec![
-                doc! { "$match": {
-                    "agent_id": agent_id,
-                    "$expr": { "$and": [
-                        head_int_type("$$last"),
-                        { "$gt": ["$$active_count", 0_i64] },
-                        { "$eq": ["$seq", "$$last"] },
-                    ] },
-                } },
+                doc! { "$match": { "agent_id": agent_id, "$expr": { "$eq": ["$seq", "$$last"] } } },
                 doc! { "$limit": 1_i64 },
+                // These conditions depend only on the head, so they apply
+                // equally to every matching row, including a malformed MaxKey.
+                doc! { "$match": { "$expr": { "$and": [
+                    head_int_type("$$last"), { "$gt": ["$$active_count", 0_i64] },
+                ] } } },
             ],
             "log_tail_witness",
         );
@@ -152,3 +149,7 @@ fn lookup_let_first(
     );
     pipeline.push(doc! { "$set": set });
 }
+
+#[cfg(test)]
+#[path = "snapshot_stages_tests.rs"]
+mod tests;

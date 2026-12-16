@@ -1,6 +1,7 @@
 import { defineVocabulary } from '../vocabulary/catalog';
 
 type FailureCategory =
+  | 'provider_turn_failed'
   | 'upstream_unavailable'
   | 'upstream_timeout'
   | 'insufficient_credits'
@@ -18,6 +19,7 @@ type FailureCategory =
 
 export const turnFailureCategory = defineVocabulary(
   {
+    provider_turn_failed: 'Model service error',
     upstream_unavailable: 'Upstream service unavailable',
     upstream_timeout: 'Upstream request timed out',
     insufficient_credits: 'Insufficient model credits',
@@ -37,6 +39,10 @@ export const turnFailureCategory = defineVocabulary(
 );
 
 const cards: Record<FailureCategory, { readonly heading: string; readonly detail: string }> = {
+  provider_turn_failed: {
+    heading: 'The model service reported an error',
+    detail: 'The cause is unknown. Review saved work before sending another message.',
+  },
   insufficient_credits: {
     heading: 'Out of model credits',
     detail: 'Add credits in NyxID, then send a message to continue.',

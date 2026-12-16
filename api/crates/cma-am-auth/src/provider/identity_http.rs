@@ -198,3 +198,57 @@ fn require_success(body: &Value) -> Result<(), Error> {
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn incomplete_identity_exchanges_cannot_authorize_or_revoke_a_credential() {
+    use layer2_core::sandbox::agent_io::CommandAuthorizationError;
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let client = reqwest::Client::builder()
+        .no_proxy()
+        .http1_only()
+        .build()
+        .unwrap();
+    for (response, body_started) in [
+        ("", false),
+        ("HTTP/1.1 200 OK\r\nContent-Len", false),
+        (
+            "HTTP/1.1 200 OK\r\nContent-Length: 32\r\n\r\n{\"active\":true}",
+            true,
+        ),
+    ] {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/check", listener.local_addr().unwrap());
+        let provider = tokio::spawn(async move {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut stream = BufReader::new(socket);
+            loop {
+                let mut line = String::new();
+                assert_ne!(stream.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            stream
+                .get_mut()
+                .write_all(response.as_bytes())
+                .await
+                .unwrap();
+            stream.get_mut().shutdown().await.unwrap();
+        });
+        let failure = json(
+            client.get(url),
+            Instant::now() + std::time::Duration::from_secs(2),
+            Endpoint::Introspection,
+        )
+        .await
+        .unwrap_err();
+        provider.await.unwrap();
+        assert_eq!(matches!(failure, Error::Incomplete { .. }), body_started);
+        assert!(failure.invalidates_evidence(), "{}", failure.reason());
+        assert!(matches!(
+            failure.command_error(),
+            CommandAuthorizationError::Unavailable
+        ));
+    }
+}

@@ -21,6 +21,9 @@ use super::*;
 #[path = "rate_limit_relay_tests.rs"]
 mod relay_tests;
 
+#[path = "rate_limit/authenticated_route_tests.rs"]
+mod authenticated_route_tests;
+
 #[derive(Default)]
 struct NoopActivity;
 
@@ -61,10 +64,12 @@ impl PlatformSettingsStore for MutableSettings {
         Ok(self.0.lock().unwrap().clone())
     }
 
-    async fn replace(
+    async fn replace_audited(
         &self,
         expected_revision: u64,
         settings: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         let mut stored = self.0.lock().unwrap();
         if stored.revision != expected_revision {

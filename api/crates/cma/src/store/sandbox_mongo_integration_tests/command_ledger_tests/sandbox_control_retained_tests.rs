@@ -37,17 +37,80 @@ pub(super) fn controls(
 }
 
 pub(super) async fn open(client: &Client, name: &str) -> Arc<MongoSandboxStore> {
-    let store = MongoSandboxStore::open(client, name).await.unwrap();
+    let store = MongoSandboxStore::open(client, name)
+        .await
+        .unwrap()
+        .enable_agent_ownership("retire-member".into())
+        .await
+        .unwrap();
     store.install_sandbox_admission_routing_fixture().unwrap();
     Arc::new(store)
+}
+
+pub(super) async fn active_home_with_worktrees(
+    store: &MongoSandboxStore,
+    suffix: &str,
+) -> (Sandbox, Vec<Agent>) {
+    use crate::store::sandbox_mongo_integration_tests::transaction_reconciliation_tests::command_fence::fixture::member;
+    use layer2_core::agent_ownership::{OwnershipCoordinator, OwnershipStore};
+
+    let (parent, agents) = active_pause_fixture(store, suffix).await;
+    store
+        .seed_b5_retirement_issuance(
+            &parent,
+            "mint_00000000-0000-4000-8000-000000000001",
+            &"a".repeat(64),
+        )
+        .await;
+    let mut workspace = ready_workspace(&parent, agents[0].workspace_id.as_str(), "project");
+    for agent in &agents {
+        let mut admission = agent_admission(&workspace, &agent.creation_key, agent.id.as_str());
+        admission.agent_id = agent.id.clone();
+        admission.worktree_id = agent.worktree_id.clone();
+        let mut tree = admission.materialize(&workspace).unwrap().worktree;
+        tree.status = WorktreeStatus::Ready;
+        store.create_worktree(tree).await.unwrap();
+        workspace.next_worktree_number += 1;
+    }
+    store.create_workspace(workspace).await.unwrap();
+    let owners = store.agent_ownership.as_ref().unwrap();
+    let coordinator = OwnershipCoordinator::register(
+        owners.clone(),
+        member(store.agent_manager_instance().unwrap()),
+    )
+    .await
+    .unwrap();
+    for child in &agents {
+        let authority = coordinator.acquire(&child.id).await.unwrap().unwrap();
+        let observed = owners.owner(&child.id).await.unwrap().unwrap();
+        assert_eq!(observed.token, authority.token);
+    }
+    (parent, agents)
 }
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn uncontested_durable_pause_commits_receipt_lease_and_parked_agents_then_revives() {
+    pause_and_revive(None).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn sandbox_quotas_zero_still_allows_parked_agents_to_pause_and_revive() {
+    pause_and_revive(Some(0)).await;
+}
+
+async fn pause_and_revive(owner_limit: Option<u16>) {
+    use layer2_core::platform_service::SandboxQuotaStore;
     let (client, name) = database("control_retained").await;
     let store = open(&client, &name).await;
     let (parent, agents) = active_pause_fixture(&store, "durable").await;
+    if let Some(limit) = owner_limit {
+        store
+            .change_quota(&parent.owner, 0, Some(limit))
+            .await
+            .unwrap();
+    }
     let owner = context(parent.owner.as_str());
     let (service, worker) = controls(&store);
     let pause = SandboxControlSubmission {
@@ -202,3 +265,6 @@ async fn durable_pause_rejects_pending_reuse_before_parking_any_agent() {
     }
     client.database(&name).drop().await.unwrap();
 }
+
+#[path = "sandbox_control_retirement_tests.rs"]
+mod retirement;

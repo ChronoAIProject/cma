@@ -125,19 +125,31 @@ impl AgentOperationService {
         )
     }
 
-    pub(super) async fn require_agent_connections(
+    async fn agent_parent(
         &self,
         agent: &Agent,
-    ) -> Result<(), AgentOperationError> {
-        let sandbox = SandboxStore::get_sandbox(self.store.as_ref(), &agent.sandbox_id)
-            .await
-            .map_err(operation_store_error)?
-            .filter(|sandbox| sandbox.owner == agent.owner)
-            .ok_or_else(|| {
-                AgentOperationError::Corrupt("agent sandbox ownership is inconsistent".into())
-            })?;
+        snapshot: Option<super::Sandbox>,
+    ) -> Result<super::Sandbox, AgentOperationError> {
+        match snapshot {
+            Some(parent) => Some(parent),
+            None => SandboxStore::get_sandbox(self.store.as_ref(), &agent.sandbox_id)
+                .await
+                .map_err(operation_store_error)?,
+        }
+        .filter(|parent| parent.id == agent.sandbox_id && parent.owner == agent.owner)
+        .ok_or_else(|| {
+            AgentOperationError::Corrupt("agent parent sandbox is absent or inconsistent".into())
+        })
+    }
+
+    pub(super) async fn connected_parent(
+        &self,
+        agent: &Agent,
+        snapshot: Option<super::Sandbox>,
+    ) -> Result<super::Sandbox, AgentOperationError> {
+        let sandbox = self.agent_parent(agent, snapshot).await?;
         self.connections.check_sandbox(&sandbox).await?;
-        Ok(())
+        Ok(sandbox)
     }
 
     pub(super) async fn execute_message(
@@ -151,7 +163,7 @@ impl AgentOperationService {
         self.require_owner_authority(caller)?;
         self.validate_message(&text)?;
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let current = self.owned_agent(caller, id).await?;
+            let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
             require_granted(&current, [RuntimeCapability::Conversation])?;
             self.require_first_message_settled(&current)?;
             self.require_dispatch_available(&current)?;
@@ -161,8 +173,8 @@ impl AgentOperationService {
                 });
             }
             self.require_model_credit()?;
-            self.require_agent_connections(&current).await?;
-            let (parent, queues) = self.parent_admission(&current).await?;
+            let parent_snapshot = self.connected_parent(&current, parent_snapshot).await?;
+            let (parent, queues) = self.check_parent_admission(&current, &parent_snapshot)?;
             if self.funded_message.is_some() && (queues || current.status == AgentStatus::Paused) {
                 return Err(AgentOperationError::CheckpointInProgress);
             }
@@ -218,16 +230,17 @@ impl AgentOperationService {
     pub(super) async fn parent_admission(
         &self,
         agent: &Agent,
+        snapshot: Option<super::Sandbox>,
     ) -> Result<(SandboxMutationGuard, bool), AgentOperationError> {
-        let sandbox = SandboxStore::get_sandbox(self.store.as_ref(), &agent.sandbox_id)
-            .await
-            .map_err(operation_store_error)?
-            .ok_or_else(|| AgentOperationError::Corrupt("agent parent sandbox is absent".into()))?;
-        if sandbox.id != agent.sandbox_id || sandbox.owner != agent.owner {
-            return Err(AgentOperationError::Corrupt(
-                "agent parent sandbox ownership is inconsistent".into(),
-            ));
-        }
+        let sandbox = self.agent_parent(agent, snapshot).await?;
+        self.check_parent_admission(agent, &sandbox)
+    }
+
+    pub(super) fn check_parent_admission(
+        &self,
+        agent: &Agent,
+        sandbox: &super::Sandbox,
+    ) -> Result<(SandboxMutationGuard, bool), AgentOperationError> {
         if sandbox.lifecycle.checkpoint_capture.is_some() {
             return Err(AgentOperationError::CheckpointInProgress);
         }
@@ -254,7 +267,7 @@ impl AgentOperationService {
                 })
             }
         };
-        Ok((SandboxMutationGuard::capture(&sandbox), queues))
+        Ok((SandboxMutationGuard::capture(sandbox), queues))
     }
 
     pub(super) async fn execute_steer(
@@ -266,7 +279,7 @@ impl AgentOperationService {
         self.require_owner_authority(caller)?;
         self.validate_message(&text)?;
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let current = self.owned_agent(caller, id).await?;
+            let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
             require_granted(
                 &current,
                 [RuntimeCapability::Conversation, RuntimeCapability::Steer],
@@ -274,7 +287,7 @@ impl AgentOperationService {
             self.require_active_status(&current, &[AgentStatus::Working])?;
             self.require_first_message_dispatch_settled(&current)?;
             self.require_dispatch_available(&current)?;
-            let (parent, _) = self.parent_admission(&current).await?;
+            let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
             match self.fence_steer(current, text.clone(), parent).await {
                 Ok(prepared) => return self.dispatch_prepared(prepared).await,
                 Err(AgentOperationError::Conflict) => continue,
@@ -288,10 +301,29 @@ impl AgentOperationService {
         &self,
         caller: &Caller,
         id: &AgentId,
+        admitted: Option<&super::agent_io::AdmittedAgentCommand>,
     ) -> Result<AgentOperationReceipt, AgentOperationError> {
         self.require_owner_authority(caller)?;
+        let mut timing = super::agent_io::InterruptTiming::new(self.command_claim.as_ref());
+        timing.queue_deadline = admitted.map(|command| command.queue_deadline.as_str());
+        // The first bind validates the issuing snapshot in the transaction.
+        // A conflict must fetch a new snapshot. The writer always reauthorizes.
+        let mut issued = admitted.and_then(|command| {
+            let (agent, parent) = self
+                .execution_authority
+                .as_ref()?
+                .interrupt_readiness_target(&command.receipt.envelope)?;
+            (agent.id == *id
+                && agent.requested_stop_reason.is_none()
+                && command.target_turn.is_some()
+                && command.target_turn == agent.conversation.active_turn)
+                .then_some((agent, parent))
+        });
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let current = self.owned_agent(caller, id).await?;
+            let (current, parent_snapshot) = match issued.take() {
+                Some((agent, parent)) => (agent.clone(), Some(parent.clone())),
+                None => self.owned_agent(caller, id).await?,
+            };
             require_granted(
                 &current,
                 [
@@ -305,10 +337,13 @@ impl AgentOperationService {
             )?;
             self.require_first_message_dispatch_settled(&current)?;
             self.require_dispatch_available(&current)?;
-            let (parent, _) = self.parent_admission(&current).await?;
-            match self.fence_interrupt(current, parent).await {
-                Ok(prepared) => return self.dispatch_prepared(prepared).await,
-                Err(AgentOperationError::Conflict) => continue,
+            let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
+            match self.fence_interrupt(current, parent, &mut timing).await {
+                Ok(prepared) => return self.dispatch_timed(prepared, Some(&mut timing)).await,
+                // A claimed Interrupt cannot bind once its original queue deadline passes.
+                Err(AgentOperationError::Conflict)
+                    if admitted
+                        .is_none_or(|command| !command.queue_expired(&crate::now_rfc3339())) => {}
                 Err(error) => return Err(error),
             }
         }
@@ -325,12 +360,12 @@ impl AgentOperationService {
         self.require_owner_authority(caller)?;
         self.validate_approval_id(&approval_id)?;
         for _ in 0..MAX_OPERATION_COMMIT_RETRIES {
-            let current = self.owned_agent(caller, id).await?;
+            let (current, parent_snapshot) = self.owned_agent(caller, id).await?;
             require_granted(&current, [RuntimeCapability::Conversation])?;
             self.require_active_status(&current, &[AgentStatus::WaitingApproval])?;
             self.require_first_message_dispatch_settled(&current)?;
             self.require_dispatch_available(&current)?;
-            let (parent, _) = self.parent_admission(&current).await?;
+            let (parent, _) = self.parent_admission(&current, parent_snapshot).await?;
             match self
                 .fence_approval(current, approval_id.clone(), decision, parent)
                 .await

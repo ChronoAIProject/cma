@@ -4,6 +4,9 @@ use crate::RuntimeOutputReceipt;
 #[path = "acp_backpressure_failure_tests.rs"]
 mod failure_tests;
 
+#[path = "acp_retained_rejoin_tests.rs"]
+mod retained_rejoin_tests;
+
 fn stream_id() -> uuid::Uuid {
     uuid::Uuid::from_u128(17)
 }

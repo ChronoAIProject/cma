@@ -49,7 +49,7 @@ impl MongoAgentAccessToolSource {
                         return Err(Error::Refused);
                     }
                 } else if record.conversation.is_none() {
-                    self.verify_open_in(&snapshot, &record.request, record.fence, session)
+                    self.verify_open_in(&snapshot, &record.request, record.fence, None, session)
                         .await?;
                 } else {
                     require_conversation(&snapshot, record.conversation.as_deref(), false)?;

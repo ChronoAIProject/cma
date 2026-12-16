@@ -12,13 +12,32 @@ pub(super) async fn apply_mutation(
     mutation: &AgentConversationMutation,
     session: &mut mongodb::ClientSession,
 ) -> Result<ConversationReceipt, ApplyError> {
-    apply_mutation_with_capacity(caller, store, mutation, session, None, None, true).await
+    let current_row = crate::store::stale_turns::find_with_proof_budget(
+        &store.agents,
+        doc! { "_id": mutation.agent.id.as_str() },
+        session,
+        false,
+    )
+    .await
+    .map_err(ApplyError::Driver)?
+    .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
+    let current = read_agent(&current_row).map_err(ApplyError::Domain)?;
+    apply_mutation_with_capacity(
+        caller,
+        store,
+        (current, current_row),
+        mutation,
+        session,
+        None,
+        None,
+        true,
+    )
+    .await
 }
 
 pub(super) fn reconcile_unknown_commit_boxed(
     store: MongoSandboxStore,
     receipt: ConversationReceipt,
-    previous_revision: u64,
     writer: &'static str,
     snapshot_time: Timestamp,
     error: mongodb::error::Error,
@@ -30,7 +49,7 @@ pub(super) fn reconcile_unknown_commit_boxed(
             if reconcile_conversation_after_commit(&store, &receipt, snapshot_time).await? {
                 crate::telemetry::work::admission_writer_committed(
                     &receipt.agent,
-                    previous_revision,
+                    receipt.agent.revision - 1,
                     &receipt.logs,
                     writer,
                     "reconciled",
@@ -53,27 +72,23 @@ pub(super) fn reconcile_unknown_commit_boxed(
 pub(in crate::store) async fn apply_mutation_with_capacity(
     caller: ScanCaller,
     store: &MongoSandboxStore,
+    observed: (Agent, Document),
     mutation: &AgentConversationMutation,
     session: &mut mongodb::ClientSession,
     capacity: Option<&layer2_core::sandbox::store::AgentConversationCapacitySettlement>,
-    exact_checkpoint: Option<&layer2_core::sandbox::store::AgentMessageCheckpoint>,
+    exact_checkpoint: Option<checkpoint::Publication<'_>>,
     synthesize_published_text: bool,
 ) -> Result<ConversationReceipt, ApplyError> {
-    let current_row = crate::store::stale_turns::find_with_proof_budget(
-        &store.agents,
-        doc! { "_id": mutation.agent.id.as_str() },
-        session,
-        false,
-    )
-    .await
-    .map_err(ApplyError::Driver)?
-    .ok_or(ApplyError::Domain(SandboxStoreError::NotFound))?;
-    let current = read_agent(&current_row).map_err(ApplyError::Domain)?;
+    let (current, current_row) = observed;
     before(store, &current, mutation, session).await?;
     // These alternative proof futures are large in debug builds. Keep their
     // state off the nested Trigger/conversation publication stack.
-    let summary = scoped::adoption::trusted_summary_boxed(
-        exact_checkpoint.is_some(),
+    let settlement = matches!(
+        exact_checkpoint,
+        Some(checkpoint::Publication::Settlement(_))
+    );
+    let log_summary = scoped::adoption::publication_summary_boxed(
+        settlement,
         store,
         &current,
         &current_row,
@@ -81,46 +96,13 @@ pub(in crate::store) async fn apply_mutation_with_capacity(
         session,
     )
     .await?;
-    let (actual_last_seq, latest_turn, log_summary, semantic) = match summary {
-        Some(summary) => {
-            let semantic = summary.semantic().cloned().ok_or_else(|| {
-                ApplyError::Domain(SandboxStoreError::Corrupt(
-                    "trusted Agent log metadata has no semantic checkpoint".into(),
-                ))
-            })?;
-            (
-                summary.entry_count(),
-                semantic.latest_turn(),
-                summary,
-                semantic,
-            )
-        }
-        None if exact_checkpoint.is_some() => {
-            // The stale-turn proof budget cannot authorize a full-log audit.
-            return Err(ApplyError::Domain(SandboxStoreError::Conflict));
-        }
-        None => {
-            let mut entries = Vec::new();
-            let summary = scoped::adoption::scan_complete_log_boxed(
-                caller,
-                store,
-                &mutation.agent.id,
-                current.conversation.last_seq,
-                session,
-                &mut entries,
-            )
-            .await?;
-            let semantic =
-                scoped::adoption::audit_checkpoint_boxed(store, &current, &entries, session)
-                    .await?;
-            (
-                summary.entry_count(),
-                semantic.latest_turn(),
-                summary,
-                semantic,
-            )
-        }
-    };
+    let semantic = log_summary.semantic().cloned().ok_or_else(|| {
+        ApplyError::Domain(SandboxStoreError::Corrupt(
+            "trusted Agent log metadata has no semantic checkpoint".into(),
+        ))
+    })?;
+    let actual_last_seq = log_summary.entry_count();
+    let latest_turn = semantic.latest_turn();
     if let Some(proof) = capacity {
         proof
             .validate_snapshot(
@@ -228,11 +210,7 @@ pub(in crate::store) async fn before(
 ) -> Result<(), ApplyError> {
     store
         .fence_agent_effect_transaction(&mutation.agent.id, session)
-        .await
-        .map_err(|error| match error {
-            crate::store::agent_ownership::FenceError::Domain(error) => ApplyError::Domain(error),
-            crate::store::agent_ownership::FenceError::Driver(error) => ApplyError::Driver(error),
-        })?;
+        .await?;
     // Command reservation also writes this Agent, so this transaction cannot
     // miss a concurrently admitted message and then take its idle boundary.
     if mutation.is_managed_context_admission() && store.agent_commands.find_one(doc! {

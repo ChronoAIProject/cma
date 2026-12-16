@@ -48,7 +48,11 @@ async fn startup_permit_timeout_preserves_live_fence_for_ready() {
     let proof = startup_ready_proof(&store, &claim).await;
     let at = layer2_core::now_rfc3339();
     let held = ownership
-        .admit_member_write(MEMBER, Instant::now() + Duration::from_secs(1), "heartbeat")
+        .admit_member_write(
+            MEMBER,
+            Instant::now() + Duration::from_secs(1),
+            "renew_batch",
+        )
         .await
         .unwrap()
         .expect("test ownership must have member admission enabled");

@@ -193,7 +193,7 @@ impl AgentWorker {
             }
             let (updates, receive) = tokio::sync::mpsc::channel(UPDATE_BUFFER);
             let channel = self
-                .reconnect_runtime_witness(authority, &observed, updates, true)
+                .reconnect_runtime_witness(authority, &observed, updates, None)
                 .await
                 .map_err(SandboxStoreError::from)?;
             if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {

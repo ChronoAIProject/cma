@@ -149,11 +149,15 @@ impl Following {
                     return Ok(None);
                 };
                 // The successor is already subscribed before the authorized read.
-                let current = self
-                    .state
-                    .reads
-                    .event_stream_header(&self.authorization)
-                    .await?;
+                let current = crate::durable_recovery::read(
+                    self.durable_recovery,
+                    interruption
+                        .deadline
+                        .min(self.authorization.read_deadline()),
+                    self.state.reads.event_stream_header(&self.authorization),
+                )
+                .await
+                .ok_or(Error::Unavailable)??;
                 if cursor::incarnation(&current) != self.identity {
                     return Err(Error::Incarnation);
                 }

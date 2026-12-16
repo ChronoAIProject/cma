@@ -68,6 +68,17 @@ impl ScopedAgentConnections for ObservedAttachments {
 }
 
 impl ScopedDeleteFixture {
+    pub(super) fn startup_output_stream(attachment: &Document, id: &AgentId) -> uuid::Uuid {
+        // The in-memory runtime allocates its output stream from the process identity.
+        let name = format!(
+            "{}\0{}\0{}",
+            attachment.get_str("boot_id").unwrap(),
+            attachment.get_str("rt_op_id").unwrap(),
+            id.as_str(),
+        );
+        uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, name.as_bytes())
+    }
+
     pub(super) async fn row(&self, id: &AgentId) -> Document {
         self.database
             .collection("agents")
@@ -275,6 +286,7 @@ async fn cleanup_continuation_recovers_lost_purge_reply_with_the_same_key() {
     expected.hydrate_operation_lease(Some(expected_lease));
     expected.revision += 1;
     expected.work.attempts += 1;
+    expected.conversation.last_seq += 1;
     assert!(pending.updated_at >= deleting.updated_at);
     assert!(pending.work.ready_at > pending.updated_at);
     expected.updated_at.clone_from(&pending.updated_at);
@@ -283,6 +295,23 @@ async fn cleanup_continuation_recovers_lost_purge_reply_with_the_same_key() {
     let row = fixture.row(&deleting.id).await;
     assert!(!row.contains_key("agent_delete_finality"));
     let retry = row.get_document("agent_control_retry").unwrap();
+    let marker = harness
+        .store
+        .agent_log_entry(&deleting.id, pending.conversation.last_seq)
+        .await
+        .unwrap()
+        .expect("the retry must publish a durable failure marker");
+    assert!(
+        matches!(&marker.kind, AgentLogKind::ControlOperationFailed {
+        op_kind, op_id, originating_fence, failure,
+    } if *op_kind == MajorOpKind::DeleteAgent && op_id == &lease.op_id
+        && *originating_fence == lease.originating_fence()
+        && failure.class == "agent_cleanup_unavailable")
+    );
+    assert_eq!(
+        retry.get_i64("published_tail_seq").unwrap(),
+        i64::try_from(marker.seq).unwrap()
+    );
     assert_eq!(retry.get_str("operation_id").unwrap(), lease.op_id);
     assert_eq!(
         retry.get_i64("write_fence").unwrap(),

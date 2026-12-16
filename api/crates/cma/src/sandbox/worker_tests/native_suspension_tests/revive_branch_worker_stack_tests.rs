@@ -156,6 +156,7 @@ struct Interposer {
     inner: Arc<dyn SandboxAdapter>,
     faulted: Option<AgentId>,
     lose_next: AtomicBool,
+    stale_generation: AtomicBool,
     held: Mutex<Option<Hold>>,
     delivered: AtomicUsize,
     lost: AtomicUsize,
@@ -178,6 +179,7 @@ impl Interposer {
             inner,
             faulted,
             lose_next: AtomicBool::new(false),
+            stale_generation: AtomicBool::new(false),
             held: Mutex::new(None),
             delivered: AtomicUsize::new(0),
             lost: AtomicUsize::new(0),
@@ -358,6 +360,9 @@ impl SandboxAdapter for Interposer {
         &self,
         handle: &RuntimeHandle,
     ) -> layer3_adapter::Result<RuntimeStatus> {
+        if self.stale_generation.load(Ordering::SeqCst) {
+            return Err(AdapterError::Rejected("fixture stale generation".into()));
+        }
         self.inner.runtime_status(handle).await
     }
 
@@ -365,7 +370,14 @@ impl SandboxAdapter for Interposer {
         &self,
         request: &RuntimeAdoptionRequest,
     ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeInspection>> {
-        self.inner.inspect_runtime(request).await
+        let inspected = self.inner.inspect_runtime(request).await?;
+        if inspected.as_ref().is_some_and(|current| {
+            current.observation.generation == request.generation
+                && current.observation.handle == request.handle
+        }) {
+            self.stale_generation.store(false, Ordering::SeqCst);
+        }
+        Ok(inspected)
     }
 
     async fn restore_and_reopen_batch(
@@ -1041,6 +1053,8 @@ fn revive_replays_a_lost_batch_reply_once_on_two_mib_workers() {
         "the provider applied the batch once"
     );
 
+    // A different member may still cache the paused predecessor under this handle.
+    adapter.stale_generation.store(true, Ordering::SeqCst);
     // Deviation: no sweep can hold a second receipt for one claim, so the
     // shipped Phase B runs directly in the receiver scope on the workers.
     let (duplicate, duplicate_entry) = on_workers(
@@ -1053,6 +1067,7 @@ fn revive_replays_a_lost_batch_reply_once_on_two_mib_workers() {
         .expect("the fixture placement accepts the retried claim")
         .unwrap_or_else(|error| panic!("the retried Revive must replay its batch: {error:?}"));
     assert!(matches!(duplicate, RetainedReceipt::Revive(_)));
+    assert!(!adapter.stale_generation.load(Ordering::SeqCst));
     sites.push(duplicate_entry);
 
     let (swept, publish_entry) = on_workers(&workers, WHAT, sweep(&worker, &retry));
@@ -1102,6 +1117,88 @@ fn revive_replays_a_lost_batch_reply_once_on_two_mib_workers() {
     workers.verify(sites);
 }
 
+/// Fail the final event write after staging the Agent, history and wake
+/// command. A fresh worker must replay the provider receipt exactly once.
+#[test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a failpoint-enabled replica set"]
+fn revived_event_write_conflict_leaves_the_original_command_for_the_next_worker() {
+    const WHAT: &str = "revive-event-conflict";
+    let setup = setup_runtime();
+    let revival = on_fixture_thread(&setup, || Revival::admit(true));
+    let adapter = Arc::new(Interposer::new(revival.runtime.adapter.clone(), None));
+    let worker = || {
+        on_fixture_thread(&setup, || {
+            production_worker(&revival.store, &revival.custody, &adapter)
+        })
+        .0
+    };
+    let workers = Workers::new(TWO_MIB);
+    let held = adapter.hold_next_reply();
+    let admin = revival.client.database("admin");
+    let ((failed, first), (before, events, armed)) = alongside(
+        &setup,
+        &workers,
+        WHAT,
+        sweep(&worker(), &revival.revive),
+        || {
+            held.change(async {
+                let armed = admin
+                    .run_command(doc! {
+                        "configureFailPoint": "failCommand", "mode": {"times": 1_i32},
+                        "data": {
+                            "failCommands": ["insert"],
+                            "namespace": format!("{}.sandbox_events", revival.db),
+                            "errorCode": 112_i32, "errorLabels": ["TransientTransactionError"],
+                        },
+                    })
+                    .await
+                    .unwrap();
+                (
+                    revival.snapshot().await,
+                    revival.revived_events().await,
+                    armed,
+                )
+            })
+        },
+    );
+    on_fixture_thread(&setup, || async {
+        let disarmed = admin
+            .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+            .await
+            .unwrap();
+        let hits = |reply: &Document| {
+            reply
+                .get_i64("count")
+                .unwrap_or_else(|_| i64::from(reply.get_i32("count").unwrap()))
+        };
+        assert_eq!(hits(&disarmed) - hits(&armed), 1);
+        assert!(matches!(failed, Err(SandboxStoreError::Unavailable(_))));
+        assert_eq!(revival.snapshot().await, before);
+        assert_eq!(revival.revived_events().await, events);
+    });
+    let (retried, second) = on_workers(&workers, WHAT, sweep(&worker(), &revival.revive));
+    workers.verify([first, second]);
+    assert_eq!(retried.unwrap(), 1);
+    assert_eq!(revival.provider().3, 1);
+    on_fixture_thread(&setup, || async {
+        let after = revival.snapshot().await;
+        assert_eq!(after.sandbox.status, SandboxStatus::Active);
+        assert_eq!(after.sandbox.lifecycle.home, before.sandbox.lifecycle.home);
+        assert_eq!(after.agent.status, AgentStatus::Ready);
+        assert_eq!(
+            after.agent.conversation.conversation_id,
+            before.agent.conversation.conversation_id
+        );
+        assert_eq!(revival.revived_events().await, events + 1);
+        let original = before.command.unwrap();
+        let queued = after.command.unwrap();
+        assert_eq!(queued.receipt, original.receipt);
+        assert_eq!(queued.revision, original.revision + 1);
+        assert_eq!(queued.status, AgentResponseStatus::Queued);
+    });
+    on_fixture_thread(&setup, move || revival.remove());
+}
+
 struct ReacquiredReviveReceiver(MongoOperationGrant);
 
 #[async_trait::async_trait]
@@ -1136,7 +1233,7 @@ fn revive_reopens_after_reacquiring_fence_thirteen() {
             .sandboxes()
             .update_one(
                 doc! {"_id": revival.reviving.id.as_str()},
-                doc! {"$set": {"op_fence": 12_i64, "op_lease.op_fence": 12_i64}},
+                doc! {"$set": {"op_lease.op_fence": 12_i64}},
             )
             .await
             .unwrap();
@@ -1179,7 +1276,7 @@ fn revive_reopens_after_reacquiring_fence_thirteen() {
     let (second, _) = on_workers(&workers, WHAT, sweep(&worker, &next));
     assert_eq!(second.unwrap(), 1, "reacquired Revive must publish");
     assert_eq!(adapter.replies(), (1, 1));
-    assert_eq!(revival.provider(), (0, 1, 2, 1));
+    assert_eq!(revival.provider(), (0, 0, 2, 1));
     on_fixture_thread(&setup, || async {
         let active = revival.snapshot().await;
         assert_eq!(active.sandbox.status, SandboxStatus::Active);
@@ -1193,7 +1290,10 @@ fn revive_reopens_after_reacquiring_fence_thirteen() {
             revival.agent.conversation.conversation_id
         );
         let row = revival.row().await;
-        assert_eq!(row.get_i64("op_fence").unwrap(), 13);
+        for field in ["op_lease", "op_terminal_result"] {
+            let record = row.get_document(field).unwrap();
+            assert_eq!(record.get_i64("op_fence").unwrap(), 13, "{field}");
+        }
         let owner = row.get_document("sandbox_receiver_owner").unwrap();
         assert!(owner.get_i64("epoch").unwrap() > next.owner_epoch as i64);
     });
@@ -1291,11 +1391,17 @@ async fn claim_reopen_at_fence_thirteen(revival: &Revival) -> OperationContext {
             .update_one(filter.clone(), doc! {"$set": {field: wrong}})
             .await
             .unwrap();
-        assert!(!revival
+        let matched = revival
             .store
             .bound_receiver_matches(&next, &handle, &owner.runtime)
-            .await
-            .unwrap());
+            .await;
+        if field == "op_receiver_incarnation.member" {
+            // Changing only the member contradicts the stored owner binding.
+            assert!(matches!(matched, Err(SandboxStoreError::Corrupt(message))
+                if message == "invalid Sandbox receiver incarnation binding"));
+        } else {
+            assert!(!matched.unwrap(), "{field}");
+        }
         revival
             .sandboxes()
             .update_one(
@@ -1338,6 +1444,19 @@ fn revive_deadline_rollback_fails_the_wake_command_on_two_mib_workers() {
     let paused = on_fixture_thread(&setup, || revival.snapshot());
     assert_eq!(paused.sandbox.status, SandboxStatus::Paused);
     assert!(paused.sandbox.runtime.is_none());
+    let outcome = layer2_core::sandbox::SandboxLifecycleResult::observe(
+        &paused.sandbox,
+        None,
+        std::time::SystemTime::now(),
+        false,
+    )
+    .expect("published Revive failure must be observable on the retained Sandbox");
+    assert_eq!(
+        outcome.operation_id.as_deref(),
+        Some(revival.revive.lease.op_id.as_str())
+    );
+    assert_eq!(outcome.code, Some("sandbox_revive_timeout"));
+    assert!(!outcome.continuing);
     assert!(paused.sandbox.pending_followup_update().is_none());
     assert_eq!(
         paused.sandbox.retained_runtime_binding(),
@@ -1396,10 +1515,21 @@ fn revive_late_publication_loses_to_same_fence_rollback_on_two_mib_workers() {
         sweep(&worker, &revival.revive),
         || {
             held.change(async {
-                let marked = revival
-                    .store
-                    .sandbox_phases("reviving")
+                let phases = revival.store.sandbox_phases("reviving");
+                let stale = phases
                     .mark_fencing_rollback(&revival.revive, Some(RollbackCause::EffectRefused))
+                    .await
+                    .unwrap();
+                assert_eq!(stale, Confirmed::Superseded);
+                let bound = phases
+                    .refresh_incarnation(&revival.revive)
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(bound.lease.op_fence, revival.revive.lease.op_fence);
+                assert!(bound.owner_epoch > revival.revive.owner_epoch);
+                let marked = phases
+                    .mark_fencing_rollback(&bound, Some(RollbackCause::EffectRefused))
                     .await
                     .unwrap();
                 assert_eq!(marked, Confirmed::Applied(RollbackCause::EffectRefused));
@@ -1816,14 +1946,14 @@ fn mixed_revive_publication_continues_the_retained_update_on_two_mib_workers() {
     const WHAT: &str = "revive-mixed-followup";
     record_environment(WHAT);
     let setup = setup_runtime();
-    let prepared = on_fixture_thread(&setup, || async {
-        [Mixed::dispatch(0).await, Mixed::dispatch(1).await]
-    });
     let capture = Capture::install();
     let workers = Workers::new(TWO_MIB);
     let mut sites = Vec::new();
     let mut settled = Vec::new();
-    for (mixed, receipt) in prepared {
+    // No lease renewer runs in this direct Phase C fixture. Publish each
+    // receipt before setting up another independent database.
+    for failed_index in [0, 1] {
+        let (mixed, receipt) = on_fixture_thread(&setup, || Mixed::dispatch(failed_index));
         let receipt = RetainedReceipt::Revive(Box::new(receipt));
         let (result, entry) =
             on_workers(&workers, WHAT, phase_c(&mixed.effects, &mixed.ctx, receipt));

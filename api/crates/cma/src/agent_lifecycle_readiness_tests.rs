@@ -245,6 +245,24 @@ async fn workspace_failure_takes_precedence_over_parent_failure() {
 }
 
 #[tokio::test]
+async fn cold_sandbox_timeout_is_not_a_workspace_error() {
+    let f = Fixture::new().await;
+    let mut workspace = f.workspace.clone();
+    workspace.status = WorkspaceStatus::Failed;
+    workspace.failed = Some(layer2_core::sandbox::TypedFailure {
+        class: "sandbox_create_timeout".into(),
+        detail: "internal provider details".into(),
+    });
+    workspace.revision += 1;
+    f.store.save_workspace(1, workspace).await.unwrap();
+    f.sandbox_status(SandboxStatus::Failed).await;
+    assert!(
+        matches!(f.observe(true).await, Err(AgentLifecycleProvisioningError::Conflict(detail))
+        if detail == "The sandbox took too long to start. Your task did not run. Please try again.")
+    );
+}
+
+#[tokio::test]
 async fn repository_failure_preserves_the_actionable_diagnostic() {
     let f = Fixture::new().await;
     let mut workspace = f.workspace.clone();

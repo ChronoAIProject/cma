@@ -23,6 +23,10 @@ pub use jwt::HEADER;
 /// authentication lanes, so an unaccepted assertion otherwise leaves no trace
 /// behind its eventual `401`.
 fn note_unaccepted(stage: &'static str, reason: &'static str) {
+    note_verification_failure(stage, reason, "rejected");
+}
+
+fn note_verification_failure(stage: &'static str, reason: &'static str, disposition: &'static str) {
     let context = layer2_core::diagnostic_context::DiagnosticContext::current();
     let span = tracing::warn_span!(
         target: crate::diagnostics::PROVIDER_IDENTITY_TARGET,
@@ -41,9 +45,31 @@ fn note_unaccepted(stage: &'static str, reason: &'static str) {
         endpoint = "identity_proxy",
         stage,
         reason,
-        disposition = "rejected",
+        disposition,
         "NyxID proxy identity was not accepted"
     );
+}
+
+fn note_key_fetch_failure(cause: cma_service_auth::signing_keys::TransportCause) {
+    use cma_service_auth::signing_keys::TransportCause;
+    use layer2_core::dependency_diagnostics::{Dependency, Failure, Reason};
+
+    let reason = match cause {
+        TransportCause::Timeout => Reason::Timeout,
+        TransportCause::Connection => Reason::Connection,
+        TransportCause::Http502 => Reason::BadGateway,
+        TransportCause::Http503 => Reason::UpstreamUnavailable,
+        TransportCause::Http429 => Reason::RateLimited,
+        TransportCause::BodyTimeout => Reason::BodyTimeout,
+        TransportCause::BodyRead => Reason::ResponseBody,
+    };
+    Failure::new(Dependency::IdentityProvider, reason).record();
+    let disposition = if cause == TransportCause::Http429 {
+        "rate_limited"
+    } else {
+        "transient"
+    };
+    note_verification_failure("signing_keys", reason.label(), disposition);
 }
 
 /// A NyxID identity assertion reached a CMA whose proxy lane is disabled.
@@ -142,7 +168,8 @@ impl AuthState {
                 note_unaccepted("assertion", reason);
                 return Ok(None);
             }
-            Err(jwt::VerifyError::Retryable { retry_after, .. }) => {
+            Err(jwt::VerifyError::Retryable { cause, retry_after }) => {
+                note_key_fetch_failure(cause);
                 super::identity_throttle::RetryAfter::from(retry_after).record();
                 return Err(super::identity_retry::unavailable());
             }

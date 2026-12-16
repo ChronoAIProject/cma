@@ -480,10 +480,15 @@ pub(in crate::sandbox::worker_tests) async fn assert_takeover_precedes_receiver_
         successor
     });
     assert_eq!(result.unwrap(), 0);
-    assert_eq!(
-        read_operation(&fixture.store, &fixture.ctx).await,
-        successor
-    );
+    // Draining releases only the lease. The next owner inherits the same
+    // rollback, effect keys and admission deadline without waiting for expiry.
+    let released = read_operation(&fixture.store, &fixture.ctx).await;
+    let phases = fixture.store.sandbox_phases("reviving");
+    assert!(released.lease.lease_until_ms < successor.lease.lease_until_ms);
+    assert!(released.lease.lease_until_ms <= phases.server_time_ms().await.unwrap());
+    let mut expected = successor.clone();
+    expected.lease.lease_until_ms = released.lease.lease_until_ms;
+    assert_eq!(released, expected);
     assert_eq!(
         worker
             .run_due_in(SystemTime::now(), &routing)
@@ -491,5 +496,20 @@ pub(in crate::sandbox::worker_tests) async fn assert_takeover_precedes_receiver_
             .unwrap(),
         0
     );
-    assert_eq!(fixture.read_lease().await, successor.lease);
+    assert_eq!(fixture.read_lease().await, released.lease);
+    let Confirmed::Applied(next) = phases
+        .claim_expired_operation(&released, "fixture-next", released.owner_epoch + 1)
+        .await
+        .unwrap()
+    else {
+        panic!("a displaced rollback must be reclaimable");
+    };
+    assert_eq!(next.lease.op_fence, released.lease.op_fence + 1);
+    assert_eq!(next.lease.phase, OpExecPhase::FencingRollback);
+    assert_eq!(next.lease.deadline_at_ms, successor.lease.deadline_at_ms);
+    assert_eq!(next.keys(), successor.keys());
+    assert_eq!(
+        phases.confirm_claim(&successor).await.unwrap(),
+        Confirmed::StaleFence
+    );
 }

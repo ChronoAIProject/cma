@@ -188,7 +188,11 @@ impl AgentSandboxPools {
         claim_name: &str,
         claim_object: &AllocationObject,
     ) -> Result<Option<CreateAllocationFinality>> {
-        if self.cleanup_parents(next, Some(guard)).await?.is_some() {
+        if self
+            .cleanup_parents(next, super::cleanup::CleanupCause::CreateRollback(guard))
+            .await?
+            .is_some()
+        {
             return Ok(None);
         }
         let Some(claim_list_version) = self.absent_create_claim(claim_name).await? else {
@@ -325,6 +329,8 @@ impl AgentSandboxPools {
         record: &RecordedAllocationPost,
         bound_runtime: Option<&crate::RuntimeHandle>,
     ) -> Result<Option<CreateAllocationFinality>> {
+        // A refusal establishes that this journaled Claim POST created nothing.
+        // A separate Sandbox send or a pre-existing object still needs its own proof.
         if record.object.is_some() || target.recorded.is_some() || bound_runtime.is_some() {
             return Err(rejected("refused Create has a native Claim identity"));
         }

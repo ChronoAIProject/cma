@@ -5,7 +5,7 @@ use super::*;
 
 pub(super) const QUEUE_LIFETIME: Duration = Duration::from_secs(300);
 
-pub(super) struct ValidatedSubmission {
+pub(in crate::sandbox::agent_io) struct ValidatedSubmission {
     pub(super) started_at: SystemTime,
     source: CommandSubmissionSource,
     pub(super) command: AgentCommand,
@@ -84,17 +84,9 @@ impl AgentCommandService {
         submission: CommandSubmission,
         custody: CustodyUse,
     ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
-        let validated = validate_submission(context, source, submission)?;
-        let authorized = bounded(self.access.authorize(
-            context,
-            Some(credential),
-            &validated.target,
-            validated.capability,
-            AccessPurpose::Mutation {
-                started_at: validated.started_at,
-            },
-        ))
-        .await??;
+        let (authorized, validated) = self
+            .authorize_submission(context, credential, source, submission)
+            .await?;
         let fence_after_authority_success = self.require_model_credit(&validated.command).is_err();
         self.prepare_validated(
             authorized,
@@ -105,6 +97,30 @@ impl AgentCommandService {
             fence_after_authority_success,
         )
         .await
+    }
+
+    pub(in crate::sandbox::agent_io) async fn authorize_submission(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        submission: CommandSubmission,
+    ) -> Result<(AuthorizedResource, ValidatedSubmission), CommandAdmissionError> {
+        let validated = validate_submission(context, source, submission)?;
+        let authorized = bounded(Box::pin(
+            self.access.authorize_for_purpose_with_opening_standing(
+                context,
+                Some(credential),
+                &validated.target,
+                validated.capability,
+                AccessPurpose::Mutation {
+                    started_at: validated.started_at,
+                },
+                None,
+            ),
+        ))
+        .await??;
+        Ok((authorized, validated))
     }
 
     pub(in crate::sandbox::agent_io) async fn prepare_authorized(
@@ -128,6 +144,53 @@ impl AgentCommandService {
         .await
     }
 
+    pub(in crate::sandbox::agent_io) async fn prepare_paired_message(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        source: CommandSubmissionSource,
+        control: (AuthorizedResource, ValidatedSubmission),
+        submission: CommandSubmission,
+    ) -> Result<[(AuthorizedResource, CommandReservation); 2], CommandAdmissionError> {
+        let (control_access, control) = control;
+        let (message_access, message) = self
+            .authorize_submission(context, credential, source, submission)
+            .await?;
+        let owner = control.owner(&control_access)?;
+        if control.target != message.target || message.owner(&message_access)? != owner {
+            return Err(CommandLedgerError::Conflict.into());
+        }
+
+        // Custody selects the caller's credential for this owner. Both policy
+        // decisions are current when the single atomic operation captures it.
+        let custody = self
+            .with_authority_bound(
+                &control_access,
+                control.capability,
+                self.with_authority_bound(
+                    &message_access,
+                    message.capability,
+                    self.authority
+                        .command_admission_authority(context, credential, &owner),
+                ),
+            )
+            .await;
+        let failed = !matches!(custody, Ok(Ok(Ok(_))));
+        if failed {
+            self.fence(&control_access, &control.target, control.capability)
+                .await?;
+        }
+        if failed || self.require_model_credit(&message.command).is_err() {
+            self.fence(&message_access, &message.target, message.capability)
+                .await?;
+        }
+        let custody = custody???;
+        Ok([
+            control.reservation(control_access, context, owner.clone(), custody.clone())?,
+            message.reservation(message_access, context, owner, custody)?,
+        ])
+    }
+
     async fn prepare_validated(
         &self,
         authorized: AuthorizedResource,
@@ -137,20 +200,9 @@ impl AgentCommandService {
         custody: CustodyUse,
         fence_after_authority_success: bool,
     ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
-        let ValidatedSubmission {
-            source,
-            started_at,
-            command,
-            key_sha256,
-            capability,
-            target,
-            submission,
-        } = validated;
-        let owner = authorized
-            .snapshot
-            .scope(&target)
-            .map_err(ResourceAccessError::from)?
-            .owner;
+        let target = &validated.target;
+        let capability = validated.capability;
+        let owner = validated.owner(&authorized)?;
         let authority = self
             .with_authority_bound(
                 &authorized,
@@ -168,9 +220,34 @@ impl AgentCommandService {
         if fence_after_authority_success || !matches!(authority, Ok(Ok(_))) {
             // Fence authority failures too, so a concurrent policy change cannot be
             // hidden by the result of unrelated provider IO.
-            self.fence(&authorized, &target, capability).await?;
+            self.fence(&authorized, target, capability).await?;
         }
         let authority = authority??;
+        validated.reservation(authorized, context, owner, authority)
+    }
+}
+
+impl ValidatedSubmission {
+    fn owner(&self, access: &AuthorizedResource) -> Result<AgentOwner, ResourceAccessError> {
+        Ok(access.snapshot.scope(&self.target)?.owner)
+    }
+
+    fn reservation(
+        self,
+        authorized: AuthorizedResource,
+        context: &CallerContext,
+        owner: AgentOwner,
+        authority: AgentAuthorizationRevision,
+    ) -> Result<(AuthorizedResource, CommandReservation), CommandAdmissionError> {
+        let ValidatedSubmission {
+            source,
+            started_at,
+            command,
+            key_sha256,
+            capability,
+            target,
+            submission,
+        } = self;
         let agent = authorized
             .snapshot
             .lineage

@@ -175,6 +175,7 @@ mod pending_approvals;
 mod provision;
 mod queued_message;
 mod restored_connection;
+mod retained_admission;
 mod retained_recovery;
 mod retained_reopen;
 mod retained_reopen_service;
@@ -277,8 +278,8 @@ pub use workspace_prepare_recovery::{
 mod worktree;
 pub use admin::{
     AgentAdminSummary, OperatorError, SandboxAdminQuery, SandboxAdminStore, SandboxAdminSummary,
-    SandboxAdminView, SandboxOperatorService, SandboxRetirement, SandboxRetirementResult,
-    StoredSandboxRetirement, WorkspaceAdminSummary,
+    SandboxAdminView, SandboxOperatorService, SandboxOverview, SandboxRetirement,
+    SandboxRetirementResult, StoredSandboxRetirement, WorkspaceAdminSummary,
 };
 pub use agent::{Agent, AgentOrigin, AgentStopReason, ConversationState};
 pub use agent_context::{

@@ -1,6 +1,6 @@
 use super::*;
-use crate::writer_process::{verify_fallback_absence, ProcessRecord};
-use std::collections::BTreeMap;
+use crate::writer_process::{verify_absence_since, ProcessRecord};
+use std::collections::{BTreeMap, BTreeSet};
 
 fn ocf_translator(fixture: &Fixture) -> Translator {
     let mut translator = fixture.translator.clone();
@@ -423,17 +423,16 @@ fn ocf_relay_reaches_process_zero_finality_while_live_writers_still_block() {
     let mut table = BTreeMap::from([(1, proc_record(1, 1)), (436, proc_record(436, 4242))]);
     let mut procs = BTreeMap::from([(436, relay_proc)]);
 
+    let none = BTreeSet::new();
+
     // Genuine OCF control relay reaches process-zero finality.
-    assert_eq!(
-        verify_fallback_absence(&table, 1, &[], |pid| inspect(&procs[&pid], &ocf_host)),
-        Ok(())
-    );
+    let ocf = |pid: i32| inspect(&procs[&pid], &ocf_host);
+    assert_eq!(verify_absence_since(&table, 1, &[], &none, ocf), Ok(()));
 
     // Native supervisor still blocks finality on the same OCF-shaped process.
     let native_host = host(None);
-    assert!(
-        verify_fallback_absence(&table, 1, &[], |pid| inspect(&procs[&pid], &native_host)).is_err()
-    );
+    let native = |pid: i32| inspect(&procs[&pid], &native_host);
+    assert!(verify_absence_since(&table, 1, &[], &none, native).is_err());
 
     // A different guest program behind the same OCF translator (even with the
     // exact relay argv and `(python3)` process name) keeps blocking finality.
@@ -441,9 +440,8 @@ fn ocf_relay_reaches_process_zero_finality_while_live_writers_still_block() {
     let spoofed_writer = ocf_relay(&fixture, &spoofed_maps);
     table.insert(437, proc_record(437, 4245));
     procs.insert(437, spoofed_writer);
-    assert!(
-        verify_fallback_absence(&table, 1, &[], |pid| inspect(&procs[&pid], &ocf_host)).is_err()
-    );
+    let ocf = |pid: i32| inspect(&procs[&pid], &ocf_host);
+    assert!(verify_absence_since(&table, 1, &[], &none, ocf).is_err());
 
     // An altered script behind the same OCF translator also keeps blocking finality.
     table.remove(&437);
@@ -451,9 +449,8 @@ fn ocf_relay_reaches_process_zero_finality_while_live_writers_still_block() {
     let altered_writer = fixture.process(&fixture.translator_path, &script, &guest);
     table.insert(438, proc_record(438, 4246));
     procs.insert(438, altered_writer);
-    assert!(
-        verify_fallback_absence(&table, 1, &[], |pid| inspect(&procs[&pid], &ocf_host)).is_err()
-    );
+    let ocf = |pid: i32| inspect(&procs[&pid], &ocf_host);
+    assert!(verify_absence_since(&table, 1, &[], &none, ocf).is_err());
 }
 
 #[path = "writer_control_relay_revalidation_tests.rs"]

@@ -1,11 +1,10 @@
 use super::*;
 use crate::store::sandbox_maintenance::mongo_integration_tests::database;
-use crate::store::sandbox_mongo_integration_tests::work_lease_deadline;
 use layer2_core::sandbox::store::{AgentStore, SandboxStore};
 use layer2_core::sandbox::*;
 const NOW: &str = "2026-09-05T00:30:00Z";
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
-use layer2_core::sandbox::store::{SandboxEventStore, SandboxWorkerStore};
+use layer2_core::sandbox::store::SandboxEventStore;
 
 use super::mongo_fixtures::reopen_fixture;
 
@@ -13,6 +12,36 @@ use super::mongo_fixtures::reopen_fixture;
 mod receiver_epoch;
 #[path = "mongo_refusal_tests.rs"]
 mod refusals;
+
+async fn take_over_reopen(store: &MongoSandboxStore, id: &SandboxId) {
+    use crate::sandbox::worker::fenced_timeout::Confirmed;
+
+    let shard = layer2_core::sandbox_shard_id(id.as_str());
+    let phases = store.sandbox_phases("reviving");
+    let current = store
+        .read_admitted_sandbox_operation(id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(phases
+        .release_displaced_operation_lease(&current)
+        .await
+        .unwrap());
+    let expired = store
+        .read_admitted_sandbox_operation(id, shard)
+        .await
+        .unwrap()
+        .unwrap();
+    let Confirmed::Applied(taken) = phases
+        .claim_expired_operation(&expired, "next-worker", expired.owner_epoch + 1)
+        .await
+        .unwrap()
+    else {
+        panic!("the next worker must take over the admitted revival");
+    };
+    assert_eq!(taken.lease.op_id, current.lease.op_id);
+    assert_eq!(taken.lease.op_fence, current.lease.op_fence + 1);
+}
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -22,6 +51,7 @@ async fn retained_reopen_mongo_two_instances_preserve_receipt_and_old_reader_fie
     let id = &request.snapshot.retained.sandbox.id;
     let before = request.snapshot.retained.agents.clone();
     let second = MongoSandboxStore::open(&client, &name).await.unwrap();
+    second.install_sandbox_admission_routing_fixture().unwrap();
     let (a, b) = tokio::join!(
         store.admit_retained_reopen(request.clone()),
         second.admit_retained_reopen(request.clone())
@@ -57,12 +87,8 @@ async fn retained_reopen_mongo_two_instances_preserve_receipt_and_old_reader_fie
         parent.runtime.as_ref().unwrap().provision_generation,
         Some(2)
     );
-    // An unchanged aggregate save/worker claim must preserve additive receipt.
-    store
-        .claim_sandbox_work(id, "next-worker", NOW.into(), work_lease_deadline())
-        .await
-        .unwrap()
-        .unwrap();
+    // A numbered takeover must preserve the original receipt.
+    take_over_reopen(&second, id).await;
     assert_eq!(
         store.retained_reopen_receipt(id).await.unwrap().as_ref(),
         Some(&receipt)
@@ -125,11 +151,7 @@ async fn retained_reopen_mongo_abort_has_no_partial_fences_and_lost_commit_recon
     session.commit_transaction().await.unwrap();
     let time = session.operation_time().unwrap();
     // Simulate lost reply, then progress by another worker before reconciliation.
-    store
-        .claim_sandbox_work(id, "other-worker", NOW.into(), work_lease_deadline())
-        .await
-        .unwrap()
-        .unwrap();
+    take_over_reopen(&store, id).await;
     transaction::reconcile(&store, &receipt, &event, time, repeat)
         .await
         .unwrap();

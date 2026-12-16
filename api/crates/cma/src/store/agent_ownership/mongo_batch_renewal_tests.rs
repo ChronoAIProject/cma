@@ -87,6 +87,78 @@ fn revision(member: &Document) -> i64 {
     member.get_i64("renewal_revision").unwrap()
 }
 
+fn failpoint_count(reply: &Document) -> i64 {
+    reply
+        .get_i64("count")
+        .or_else(|_| reply.get_i32("count").map(i64::from))
+        .unwrap()
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn batch_renewal_opens_with_exact_owners_and_commits_the_reported_expiry() {
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use std::sync::{Arc, Mutex};
+
+    let store = fixture().await;
+    let mut tokens = owners(&store).await;
+    tokens.reverse();
+    let commands = Arc::new(Mutex::new(Vec::new()));
+    let observed = commands.clone();
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if event.command.get_bool("autocommit").ok() == Some(false) {
+                let collection = event
+                    .command
+                    .get_str(&event.command_name)
+                    .unwrap_or_default()
+                    .to_owned();
+                observed
+                    .lock()
+                    .unwrap()
+                    .push((event.command_name, collection));
+            }
+        }
+    }));
+    let measured = MongoAgentOwnership::open(
+        &Client::with_options(options).unwrap(),
+        store.database.name(),
+    )
+    .await
+    .unwrap();
+    commands.lock().unwrap().clear();
+    let before = store.server_now().await.unwrap();
+    let RenewalBatch::Committed(receipts) = measured.renew_batch(&tokens).await.unwrap() else {
+        panic!("every exact owner should renew")
+    };
+    let after = store.server_now().await.unwrap();
+    assert_eq!(
+        commands
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(name, coll)| (name.as_str(), coll.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("find", OWNERS),
+            ("update", MEMBERS),
+            ("update", OWNERS),
+            ("commitTransaction", "")
+        ]
+    );
+    let (_, stored) = snapshots(&store, &tokens).await;
+    assert_eq!(receipts.len(), tokens.len());
+    for ((receipt, row), token) in receipts.iter().zip(&stored).zip(&tokens) {
+        assert_eq!(&receipt.token, token);
+        assert_eq!(receipt, &super::super::owner_from(row).unwrap());
+        let sampled = receipt.expires_at_ms - layer2_core::agent_ownership::DEFAULT_LEASE_MS as i64;
+        assert!((before..=after).contains(&sampled));
+    }
+    store.database.drop().await.unwrap();
+}
+
 #[tokio::test]
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn batch_renewal_partial_match_preserves_original_records_and_exact_epochs() {
@@ -186,10 +258,7 @@ async fn partial_bulk_match_never_renews_successor_epoch() {
     let configured = admin.run_command(doc! {"configureFailPoint": "failCommand", "mode": {"times": 1_i32}, "data": {
         "appName": app, "failCommands": ["update"], "blockConnection": true, "blockTimeMS": 900_i32,
     }}).await.unwrap();
-    let count = configured
-        .get_i64("count")
-        .or_else(|_| configured.get_i32("count").map(i64::from))
-        .unwrap();
+    let count = failpoint_count(&configured);
     let batch = tokio::spawn({
         let tokens = tokens.clone();
         async move { faulted.renew_batch(&tokens).await }
@@ -381,17 +450,12 @@ async fn batch_renewal_cancellation_releases_the_member_fence_without_writes() {
     let app = format!("batch-cancellation-{}", uuid::Uuid::new_v4().simple());
     let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
     let mut options = ClientOptions::parse(uri).await.unwrap();
-    let readback = Arc::new(tokio::sync::Notify::new());
-    let observed = readback.clone();
+    let owner_write = Arc::new(tokio::sync::Notify::new());
+    let observed = owner_write.clone();
     options.app_name = Some(app.clone());
     options.command_event_handler = Some(EventHandler::callback(move |event| {
         if let CommandEvent::Started(event) = event {
-            if event.command.get_str("find").ok() == Some(OWNERS)
-                && event
-                    .command
-                    .get_document("filter")
-                    .is_ok_and(|filter| filter.contains_key("$or"))
-            {
+            if event.command.get_str("update").ok() == Some(OWNERS) {
                 observed.notify_one();
             }
         }
@@ -404,13 +468,13 @@ async fn batch_renewal_cancellation_releases_the_member_fence_without_writes() {
     .unwrap();
     let admin = store.client.database("admin");
     admin.run_command(doc! {"configureFailPoint": "failCommand", "mode": {"skip": 1}, "data": {
-        "appName": app, "failCommands": ["find"], "blockConnection": true, "blockTimeMS": 350,
+        "appName": app, "failCommands": ["update"], "blockConnection": true, "blockTimeMS": 350,
     }}).await.unwrap();
     let attempt = tokio::spawn({
         let tokens = tokens.clone();
         async move { faulted.renew_batch(&tokens).await }
     });
-    tokio::time::timeout(Duration::from_secs(1), readback.notified())
+    tokio::time::timeout(Duration::from_secs(1), owner_write.notified())
         .await
         .unwrap();
     attempt.abort();
@@ -421,13 +485,109 @@ async fn batch_renewal_cancellation_releases_the_member_fence_without_writes() {
         .unwrap();
     assert_eq!(snapshots(&store, &tokens).await, original);
     // A fresh transaction acquires the shared member write fence despite the
-    // cancelled readback. The cancelled batch did not commit its revisions.
+    // cancelled owner write. The cancelled batch did not commit its revisions.
     assert!(matches!(
         store.renew_batch(&tokens).await,
         Ok(RenewalBatch::Committed(_))
     ));
     let after = snapshots(&store, &tokens).await;
     assert_eq!(revision(&after.0), revision(&original.0) + 1);
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable failpoint-enabled Mongo via CHRONO_TEST_MONGODB_FAILPOINT_URI"]
+async fn batch_commit_timeout_fences_all_owners_and_reacquires_each_exact_epoch() {
+    use layer2_core::agent_ownership::{MaintenancePolicy, OwnershipCoordinator, Settlement};
+    use std::sync::Arc;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_FAILPOINT_URI").unwrap();
+    let database = format!("cma_batch_timeout_{}", uuid::Uuid::new_v4().simple());
+    let mut options = ClientOptions::parse(uri).await.unwrap();
+    options.app_name = Some(database.clone());
+    options.default_database = Some(database.clone());
+    let client = Client::with_options(options).unwrap();
+    let mut store = MongoAgentOwnership::open(&client, &database).await.unwrap();
+    store.admission = Some(Arc::new(admission::MemberAdmission::new(INSTANCE.into())));
+    let store = Arc::new(store);
+    let coordinator = OwnershipCoordinator::prepare_with_policy_options(
+        store.clone(),
+        member(INSTANCE),
+        false,
+        MaintenancePolicy::ContainFailures,
+        true,
+    );
+    coordinator.activate().await.unwrap();
+    let mut originals = Vec::new();
+    for index in 0..7 {
+        let agent = AgentId(format!("batch-timeout-{index}"));
+        seed_fixture_agent(&store, &agent).await;
+        originals.push(coordinator.acquire(&agent).await.unwrap().unwrap());
+    }
+    let admin = client.database("admin");
+    // Recovery must confirm every owner with a fenced write, even for fresh leases.
+    let heartbeat_fault = admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1},
+            "data": {"appName": &database, "failCommands": ["findAndModify"], "errorCode": 50},
+        })
+        .await
+        .unwrap();
+    let layer2_core::agent_ownership::MaintenanceStep::RetryAt(retry_at) =
+        coordinator.maintain_step().await.unwrap()
+    else {
+        panic!("the failed membership heartbeat must enter bounded retry");
+    };
+    let armed = admin
+        .run_command(doc! {
+            "configureFailPoint": "failCommand", "mode": {"times": 1},
+            "data": {"appName": &database, "failCommands": ["commitTransaction"],
+                     "blockConnection": true, "blockTimeMS": 2500},
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        failpoint_count(&armed),
+        failpoint_count(&heartbeat_fault) + 1
+    );
+    tokio::time::sleep_until(retry_at).await;
+    let maintenance = coordinator.maintain_step().await;
+    let disarmed = admin
+        .run_command(doc! {"configureFailPoint": "failCommand", "mode": "off"})
+        .await
+        .unwrap();
+    assert_eq!(failpoint_count(&disarmed), failpoint_count(&armed) + 1);
+    assert!(matches!(
+        maintenance.unwrap(),
+        layer2_core::agent_ownership::MaintenanceStep::Confirmed { .. }
+    ));
+    assert!(coordinator.is_ready());
+    assert!(originals
+        .iter()
+        .all(|old| old.receiver_cancelled() && !old.is_current()));
+
+    // Settle the old slot before requesting fresh custody for the same Agent.
+    for old in &originals {
+        assert_eq!(
+            coordinator.retirement_background(old).await.unwrap(),
+            Some(Settlement::Released)
+        );
+    }
+    coordinator.maintain().await.unwrap();
+    for old in &originals {
+        let next = coordinator
+            .acquire(&old.token.agent_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(next.is_current());
+        assert_eq!(next.token.agent_id, old.token.agent_id);
+        assert_eq!(next.token.instance_id, old.token.instance_id);
+        assert_eq!(next.token.epoch, old.token.epoch + 1);
+        assert_eq!(store.renew(&old.token).await, Err(OwnershipError::Stale));
+        store.check(&next.token).await.unwrap();
+        assert!(!old.is_current());
+    }
     store.database.drop().await.unwrap();
 }
 
@@ -467,16 +627,93 @@ async fn monitored_fixture() -> (MongoAgentOwnership, Commands) {
     )
 }
 
-fn assert_owner_commands(commands: &Commands, size: usize, policy: &str) {
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn captured_effects_share_one_member_fence_and_match_every_exact_owner() {
+    let (store, commands) = monitored_fixture().await;
+    let tokens = owners(&store).await;
+    let mut expected = snapshots(&store, &tokens).await;
+    for row in std::iter::once(&mut expected.0).chain(&mut expected.1) {
+        row.insert(
+            "effect_revision",
+            row.get_i64("effect_revision").unwrap_or(0) + 1,
+        );
+    }
+    let mut session = store.client.start_session().await.unwrap();
+    start_transaction(&mut session).await.unwrap();
+    commands.lock().unwrap().clear();
+    let mut reversed = tokens.to_vec();
+    reversed.reverse();
+    assert!(
+        super::super::effects::fence_captured_tokens(&store, reversed, &mut session)
+            .await
+            .is_ok()
+    );
     let trace = std::mem::take(&mut *commands.lock().unwrap());
-    eprintln!("policy={policy} owner_count={size} mongo_commands={trace:?}");
-    let updates: Vec<_> = trace
+    assert_eq!(
+        trace,
+        [
+            ("find".into(), MEMBERS.into(), false),
+            ("update".into(), MEMBERS.into(), false),
+            ("update".into(), OWNERS.into(), true),
+        ]
+    );
+    assert!(matches!(
+        commit_transaction(&mut session).await,
+        CommitOutcome::Committed
+    ));
+    assert_eq!(snapshots(&store, &tokens).await, expected);
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn partial_capture_and_later_drain_rollback_the_entire_effect() {
+    use super::super::effects::{fence_captured_tokens, CapturedFenceError};
+    let store = fixture().await;
+    let tokens = owners(&store).await;
+    let mut session = store.client.start_session().await.unwrap();
+    for scenario in ["stale", "duplicate", "drain"] {
+        let mut captured = tokens.to_vec();
+        match scenario {
+            "stale" => captured[1].epoch += 1,
+            "duplicate" => captured[1] = tokens[0].clone(),
+            _ => {
+                store.heartbeat(INSTANCE, true).await.unwrap();
+            }
+        }
+        let before = snapshots(&store, &tokens).await;
+        start_transaction(&mut session).await.unwrap();
+        let result = fence_captured_tokens(&store, captured, &mut session).await;
+        assert!(
+            matches!(
+                result,
+                Err(CapturedFenceError::Fence(FenceError::Domain(
+                    SandboxStoreError::Conflict
+                )))
+            ),
+            "{scenario}"
+        );
+        session.abort_transaction().await.unwrap();
+        assert_eq!(snapshots(&store, &tokens).await, before, "{scenario}");
+    }
+    store.database.drop().await.unwrap();
+}
+
+fn assert_owner_commands(commands: &Commands, size: usize, policy: &str, writes: bool) {
+    let trace = std::mem::take(&mut *commands.lock().unwrap());
+    let owner_commands: Vec<_> = trace
         .iter()
-        .filter_map(|(command, collection, multi)| {
-            (command == "update" && collection == OWNERS).then_some(*multi)
-        })
+        .filter(|(_, collection, _)| collection == OWNERS)
+        .map(|(command, _, multi)| (command.as_str(), *multi))
         .collect();
-    assert_eq!(updates, vec![true; usize::from(size != 0)], "{trace:?}");
+    eprintln!("policy={policy} owner_count={size} owner_commands={owner_commands:?}");
+    let expected: &[(&str, bool)] = match (size, writes) {
+        (0, _) => &[],
+        (_, true) => &[("find", false), ("update", true)],
+        (_, false) => &[("find", false)],
+    };
+    assert_eq!(owner_commands, expected, "{trace:?}");
 }
 
 #[tokio::test]
@@ -486,8 +723,18 @@ async fn one_owner_update_many_for_1_8_9_and_full_capacity() {
     let full = member(INSTANCE).max_owned_agents as usize;
     store.register(member(INSTANCE)).await.unwrap();
     let mut tokens = Vec::new();
+    let tick =
+        std::time::Duration::from_millis(layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS);
+    let mut last_heartbeat = tokio::time::Instant::now();
     for size in [1, 8, 9, full] {
         for index in tokens.len()..size {
+            if last_heartbeat.elapsed() >= tick {
+                store.heartbeat(INSTANCE, false).await.unwrap();
+                assert!(
+                    matches!(store.renew_batch(&tokens).await.unwrap(), RenewalBatch::Committed(ref renewed) if renewed.len() == tokens.len())
+                );
+                last_heartbeat = tokio::time::Instant::now();
+            }
             let id = AgentId(format!("batch-count-{index}"));
             seed_agent(&store, &id, &SandboxId("batch-count-parent".into())).await;
             tokens.push(store.acquire(&id, INSTANCE).await.unwrap().unwrap().token);
@@ -496,13 +743,84 @@ async fn one_owner_update_many_for_1_8_9_and_full_capacity() {
         let RenewalBatch::Committed(leases) = store.renew_batch(&tokens).await.unwrap() else {
             panic!("all exact tokens should match");
         };
-        assert_owner_commands(&commands, size, "store");
+        assert_owner_commands(&commands, size, "store", true);
         assert_eq!(leases.len(), size);
         let now_ms = store.server_now().await.unwrap();
         for (lease, token) in leases.iter().zip(&tokens) {
             assert_eq!(&lease.token, token);
             assert!(lease.expires_at_ms > now_ms);
         }
+    }
+    let extra = AgentId("batch-count-overflow".into());
+    seed_agent(&store, &extra, &SandboxId("batch-count-parent".into())).await;
+    store.heartbeat(INSTANCE, false).await.unwrap();
+    assert!(store.acquire(&extra, INSTANCE).await.unwrap().is_none());
+    let membership = store.membership().await.unwrap();
+    assert_eq!(membership.members[0].owned_agents as usize, full);
+    store.database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
+async fn fully_matched_startup_renewals_share_the_clock_read_and_majority_commit() {
+    use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
+    use mongodb::bson::{deserialize_from_document, serialize_to_document};
+
+    let (store, commands) = monitored_fixture().await;
+    store.register(member(INSTANCE)).await.unwrap();
+    let agents = store.database.collection::<Document>("agents");
+    let before = store.server_now().await.unwrap();
+    let mut claims = Vec::new();
+    for id in ["first", "second"] {
+        let lease = ActiveOpLease::successor(
+            None,
+            format!("start-{id}"),
+            MajorOpKind::StartAgent,
+            INSTANCE.into(),
+            before - 1000,
+        )
+        .unwrap();
+        agents
+            .insert_one(doc! {
+                "_id": id, "status": "starting", "op_lease": serialize_to_document(&lease).unwrap(),
+            })
+            .await
+            .unwrap();
+        claims.push(LifecycleLeaseClaim {
+            resource: LifecycleResource::Agent,
+            resource_id: id.into(),
+            status: "starting".into(),
+            lease,
+        });
+    }
+    commands.lock().unwrap().clear();
+    let renewed = store
+        .renew_lifecycle_leases(INSTANCE, &claims)
+        .await
+        .unwrap();
+    let trace = std::mem::take(&mut *commands.lock().unwrap());
+    assert_eq!(
+        trace,
+        [
+            ("find".into(), MEMBERS.into(), false),
+            ("update".into(), MEMBERS.into(), false),
+            ("update".into(), "agents".into(), true),
+            ("commitTransaction".into(), "".into(), false),
+        ]
+    );
+    assert_eq!(renewed.len(), claims.len());
+    for (mut claim, confirmed) in claims.into_iter().zip(renewed) {
+        let row = agents
+            .find_one(doc! {"_id": &claim.resource_id})
+            .await
+            .unwrap()
+            .unwrap();
+        let durable: ActiveOpLease =
+            deserialize_from_document(row.get_document("op_lease").unwrap().clone()).unwrap();
+        assert!(durable.lease_until_ms > claim.lease.lease_until_ms);
+        claim.lease.lease_until_ms = durable.lease_until_ms;
+        assert_eq!(durable, claim.lease);
+        assert_eq!(claim, confirmed);
     }
     store.database.drop().await.unwrap();
 }
@@ -762,6 +1080,12 @@ async fn assert_lifecycle_bulk_renewal(resource: LifecycleResource, active: &str
     assert_eq!(renewed, &expected);
     let trace = std::mem::take(&mut *commands.lock().unwrap());
     eprintln!("lifecycle_collections={collection_name} mongo_commands={trace:?}");
+    assert!(
+        trace
+            .iter()
+            .any(|(name, collection, _)| { name == "find" && collection == collection_name }),
+        "partial renewal must identify the exact matching leases"
+    );
     assert_eq!(
         trace
             .iter()
@@ -777,6 +1101,29 @@ async fn assert_lifecycle_bulk_renewal(resource: LifecycleResource, active: &str
             Some(original)
         );
     }
+    commands.lock().unwrap().clear();
+    let next = store
+        .renew_lifecycle_leases(INSTANCE, std::slice::from_ref(renewed))
+        .await
+        .unwrap();
+    let trace = std::mem::take(&mut *commands.lock().unwrap());
+    assert_eq!(next.len(), 1);
+    assert!(next[0].lease.renews(&renewed.lease));
+    assert!(
+        !trace
+            .iter()
+            .any(|(name, collection, _)| { name == "find" && collection == collection_name }),
+        "a majority commit for every exact lease is sufficient: {trace:?}"
+    );
+    let persisted = collection
+        .find_one(doc! {"_id": &renewed.resource_id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        persisted.get_document("op_lease").unwrap(),
+        &serialize_to_document(&next[0].lease).unwrap()
+    );
     store.database.drop().await.unwrap();
 }
 
@@ -784,7 +1131,9 @@ async fn assert_lifecycle_bulk_renewal(resource: LifecycleResource, active: &str
 #[ignore = "requires disposable Mongo replica set via CHRONO_TEST_MONGODB_URI"]
 async fn containment_and_default_both_use_bulk_renewal() {
     use crate::config::{AgentManagerReplicas, FeatureFlags};
-    use std::sync::Arc;
+    use layer2_core::agent_ownership::{MaintenanceStep, HEARTBEAT_INTERVAL_MS};
+    use std::{sync::Arc, time::Duration};
+    let tick = Duration::from_millis(HEARTBEAT_INTERVAL_MS);
     for contained in [false, true] {
         let (store, commands) = monitored_fixture().await;
         let peer = "batch-policy-peer";
@@ -827,10 +1176,7 @@ async fn containment_and_default_both_use_bulk_renewal() {
         let mut acquired = 0;
         for size in [0, 1, 8, 9, settings.max_owned_agents as usize] {
             if contained && size > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(
-                    layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
-                ))
-                .await;
+                tokio::time::sleep(tick).await;
             }
             for index in acquired..size {
                 let id = AgentId(format!("batch-policy-{index}"));
@@ -839,15 +1185,51 @@ async fn containment_and_default_both_use_bulk_renewal() {
             }
             acquired = size;
             commands.lock().unwrap().clear();
-            coordinator.maintain().await.unwrap();
-            assert_owner_commands(&commands, size, label);
+            let MaintenanceStep::Confirmed { mut next_at, .. } =
+                coordinator.maintain_step().await.unwrap()
+            else {
+                panic!("expected a confirmed {label} heartbeat for {size} owners");
+            };
+            assert_owner_commands(&commands, size, label, !contained);
+            if contained && size > 0 {
+                let owners = coordinator.owned().await;
+                assert_eq!(owners.len(), size);
+                let deadlines: Vec<_> = owners
+                    .iter()
+                    .map(|o| o.established_deadline().unwrap())
+                    .collect();
+                let due =
+                    *deadlines.iter().min().unwrap() - Duration::from_millis(DEFAULT_LEASE_MS / 2);
+                loop {
+                    // Leave a full heartbeat interval between an observation and the
+                    // due boundary, so Mongo command latency cannot race the assertion.
+                    let due_now = next_at + tick >= due;
+                    tokio::time::sleep_until(if due_now { next_at.max(due) } else { next_at })
+                        .await;
+                    let MaintenanceStep::Confirmed { next_at: next, .. } =
+                        coordinator.maintain_step().await.unwrap()
+                    else {
+                        panic!("unconfirmed scheduled heartbeat for {size} owners");
+                    };
+                    assert_owner_commands(&commands, size, label, due_now);
+                    if due_now {
+                        assert!(owners
+                            .iter()
+                            .zip(&deadlines)
+                            .all(|(owner, old)| owner.established_deadline().unwrap() > *old));
+                        break;
+                    }
+                    assert!(owners
+                        .iter()
+                        .zip(&deadlines)
+                        .all(|(owner, old)| owner.established_deadline() == Some(*old)));
+                    next_at = next;
+                }
+            }
         }
         store.register(member(peer)).await.unwrap();
         if contained {
-            tokio::time::sleep(std::time::Duration::from_millis(
-                layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
-            ))
-            .await;
+            tokio::time::sleep(tick).await;
         }
         let hints = coordinator.maintain().await.unwrap();
         assert_eq!(hints.len(), 4);
@@ -859,7 +1241,7 @@ async fn containment_and_default_both_use_bulk_renewal() {
                 .unwrap()
                 .is_some_and(|preferred| preferred.instance_id == INSTANCE)
         }));
-        for authority in hints {
+        for authority in &hints {
             assert!(authority.is_current());
             let target = authority
                 .placement_target()
@@ -870,6 +1252,29 @@ async fn containment_and_default_both_use_bulk_renewal() {
                 .unwrap()
                 .unwrap();
             assert_eq!(preferred.instance_id, peer);
+        }
+        if contained {
+            // Transfer a live row to its preferred peer without notifying the old coordinator.
+            let old = &hints[0];
+            let id = &old.token.agent_id;
+            store.release(&old.token).await.unwrap();
+            let successor = store.acquire(id, peer).await.unwrap().unwrap();
+            assert_eq!(successor.token.epoch, old.token.epoch + 1);
+            assert_eq!(successor.token.instance_id, peer);
+            tokio::time::sleep(tick).await;
+            commands.lock().unwrap().clear();
+            coordinator.maintain().await.unwrap();
+            assert_owner_commands(&commands, acquired, "fresh after transfer", false);
+            assert!(old.receiver_cancelled() && !old.is_current());
+            let current = coordinator
+                .owned()
+                .await
+                .into_iter()
+                .filter(|owner| owner.is_current())
+                .count();
+            assert_eq!(current, acquired - 1);
+            assert_eq!(store.renew(&old.token).await, Err(OwnershipError::Stale));
+            assert_eq!(store.owner(id).await.unwrap(), Some(successor));
         }
         store.database.drop().await.unwrap();
     }
@@ -1115,3 +1520,6 @@ async fn batch_confirmed_metric_is_zero_on_abort_timeout_failed_and_unconfirmed_
         assert_eq!(batch_confirmed_count(&scrape), 0, "{scrape}");
     }
 }
+
+#[path = "mongo_member_overlap_tests.rs"]
+mod member_overlap;

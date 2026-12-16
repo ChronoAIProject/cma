@@ -20,7 +20,7 @@ use crate::{
             start_read_first_transaction, transient_retry_delay, CommitOutcome,
             TRANSACTION_ATTEMPTS,
         },
-        transaction_terminal::{GuardedTerminal as _, KillOnDrop},
+        transaction_terminal::{GuardedSession, GuardedTerminal as _},
     },
     telemetry::evidence::{Stamp, TxnWindow},
 };
@@ -140,10 +140,10 @@ impl MongoWarmPoolV2Store {
         for attempt in 0..WARM_POOL_TXN_ATTEMPTS {
             let mut session = self.client.start_session().await?;
             start_read_first_transaction(&mut session).await?;
-            let cleanup = KillOnDrop::arm(&session);
+            let mut session = GuardedSession::new(session, true);
             let started = Stamp::now();
             let outcome = body(&mut session, &&()).await;
-            cleanup.disarm();
+            let mut session = session.disarm();
             match outcome {
                 Ok(value) => match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => {
@@ -217,9 +217,9 @@ impl MongoWarmPoolV2Store {
             } else {
                 start_read_first_transaction(&mut session).await?;
             }
-            let cleanup = KillOnDrop::arm(&session);
+            let mut session = GuardedSession::new(session, true);
             let outcome = body(&mut session, &&()).await;
-            cleanup.disarm();
+            let mut session = session.disarm();
             match outcome {
                 Ok(Some(value)) => match commit_transaction(&mut session).await {
                     CommitOutcome::Committed => return Ok(Some(value)),

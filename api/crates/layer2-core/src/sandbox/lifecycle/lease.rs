@@ -28,14 +28,13 @@ impl MajorOpKind {
     pub const fn hard_deadline(self) -> Duration {
         let seconds = match self {
             Self::ClaimPreparedSandbox => 30,
-            Self::ProvisionSandbox => 120,
+            // Each path can require both fresh node placement and a container start.
+            Self::ProvisionSandbox | Self::ReviveSandbox | Self::UpdateSandboxImage => 120,
             Self::CreateWorkspace | Self::RemoveWorkspace => 180,
             Self::StartAgent => 60,
             Self::Turn => 5,
             Self::StopAgent | Self::RestartAgent | Self::DeleteAgent => 45,
             Self::PauseSandbox => 30,
-            Self::ReviveSandbox => 90,
-            Self::UpdateSandboxImage => 120,
             // The attempt can expire while durable cleanup continues to be owed.
             Self::RetireSandbox => 30,
         };
@@ -68,6 +67,7 @@ pub struct ActiveOpLease {
 
 impl ActiveOpLease {
     pub const LEASE_DURATION: Duration = Duration::from_secs(5);
+    pub const RENEWAL_INTERVAL: Duration = Duration::from_secs(1);
 
     /// Build the successor for a new operation. Commit it under the admission
     /// transaction's predecessor status, custody, and fence predicates.

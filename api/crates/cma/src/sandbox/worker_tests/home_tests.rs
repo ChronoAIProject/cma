@@ -251,6 +251,7 @@ async fn lost_allocation_response_restarts_with_the_same_disk_before_install_or_
     let fixture = ColdHomeFixture::new(Vec::new()).await;
     fixture.homes.lose_response.store(true, Ordering::SeqCst);
     assert!(fixture.create(&fixture.claim).await.is_err());
+    assert!(fixture.provider.mint_requests().is_empty());
     let interrupted = fixture.parent().await;
     assert_eq!(interrupted.status, SandboxStatus::Provisioning);
     assert!(interrupted.lifecycle.home.unwrap().receipt.is_none());
@@ -265,6 +266,7 @@ async fn lost_allocation_response_restarts_with_the_same_disk_before_install_or_
     let receipt = fixture.create(&fixture.claim).await.unwrap();
     let active = fixture.publish(&fixture.claim, receipt).await;
     assert_eq!(active.status, SandboxStatus::Active);
+    assert_eq!(fixture.provider.mint_requests().len(), 1);
     assert_eq!(
         active.lifecycle.home.unwrap().attachment(),
         Some(disk.clone())

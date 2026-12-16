@@ -69,8 +69,6 @@ pub(super) async fn startup_ready_case(
     use layer2_core::sandbox::store::{AgentWorkDiscovery, StartupWorkFilter};
     let (client, name, store, admission, command_id) = c3b_startup_fixture(label).await;
     let agent = store.get_agent(&admission.agent_id).await.unwrap().unwrap();
-    let mut parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
-    ensure_startup_runtime(&store, &mut parent).await;
     let buckets = [layer2_core::sandbox_shard_id(agent.sandbox_id.as_str())];
     let scope = WorkScope {
         member_instance_id: "fixture-manager",
@@ -105,39 +103,6 @@ pub(super) async fn startup_ready_case(
         proof,
         layer2_core::rfc3339_at(now),
     )
-}
-
-pub(super) async fn ensure_startup_runtime(store: &MongoSandboxStore, parent: &mut Sandbox) {
-    use layer2_core::sandbox::SandboxHome;
-    use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
-
-    let previous = parent.revision;
-    let runtime = parent.runtime.as_mut().unwrap();
-    runtime.boot_id = Some("c".repeat(32));
-    if parent.lifecycle.home.is_none() {
-        let mut home = SandboxHome::reserve(
-            &parent.id,
-            HomeVolumePolicy {
-                mode: Default::default(),
-                storage_class: "fixture-storage".into(),
-                capacity_gib: 1,
-                template_name: "fixture-template".into(),
-                template_generation: "fixture-generation".into(),
-            },
-        )
-        .unwrap();
-        home.bind(HomeVolumeReceipt {
-            native_authority: None,
-            volume_id: home.request.volume_id.clone(),
-            request_sha256: home.request.computed_sha256(),
-            storage_reference: "fixture-home".into(),
-            storage_generation: "fixture-volume-generation".into(),
-        })
-        .unwrap();
-        parent.lifecycle.home = Some(Box::new(home));
-    }
-    parent.revision += 1;
-    store.save_sandbox(previous, parent.clone()).await.unwrap();
 }
 
 pub(super) async fn prepare_startup_ready(

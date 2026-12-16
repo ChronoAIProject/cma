@@ -161,12 +161,45 @@ impl PreviewBudget {
         offset: u64,
         session: &mut ClientSession,
     ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
+        self.find_raw(source, filter, sort, offset, None, session)
+            .await
+    }
+
+    pub(super) async fn preceding_log_row(
+        &mut self,
+        source: &Collection<Document>,
+        filter: Document,
+        session: &mut ClientSession,
+    ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
+        self.find_raw(
+            source,
+            filter,
+            Some(doc! {"seq": -1}),
+            0,
+            Some(mongodb::options::Hint::Name("agent_log_sequence".into())),
+            session,
+        )
+        .await
+    }
+
+    async fn find_raw(
+        &mut self,
+        source: &Collection<Document>,
+        filter: Document,
+        sort: Option<Document>,
+        offset: u64,
+        hint: Option<mongodb::options::Hint>,
+        session: &mut ClientSession,
+    ) -> Result<Option<RawDocumentBuf>, TransactionLogError> {
         let source = source.clone_with_type::<RawDocumentBuf>();
         let mut read = crate::store::mongo_read_telemetry::Read::find(source.name());
         let mut find = source
             .find_one(filter)
             .projection(self.projection()?)
             .read_concern(ReadConcern::snapshot());
+        if let Some(hint) = hint {
+            find = find.hint(hint);
+        }
         if offset != 0 {
             find = find.skip(offset);
         }

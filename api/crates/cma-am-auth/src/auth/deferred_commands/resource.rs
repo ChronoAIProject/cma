@@ -117,17 +117,23 @@ impl AuthState {
         &self,
         access: &ResourceAccessService,
         envelope: &AgentCommandEnvelope,
-    ) -> Result<CommandExecutionAuthorization, ResourceCommandAuthorizationError> {
+        queued: Option<&layer2_core::sandbox::agent_io::AdmittedAgentCommand>,
+    ) -> Result<QueuedCommandAuthorization, ResourceCommandAuthorizationError> {
         self.require_actor_owner_accounts(&envelope.actor, &envelope.owner)
             .await?;
         if envelope.has_startup_command_authority() {
-            return self.retained_startup_command(access, envelope).await;
+            return self
+                .retained_startup_command(access, envelope)
+                .await
+                .map(QueuedCommandAuthorization::Execute);
         }
         if envelope.authorization.authority_id.starts_with("binding:") {
             let context = self.retained_binding_context(envelope).await?;
-            return Ok(access
-                .authorize_command_execution(&context, "", envelope)
-                .await?);
+            return Ok(QueuedCommandAuthorization::Execute(
+                access
+                    .authorize_command_execution(&context, "", envelope)
+                    .await?,
+            ));
         }
         let mut state = self.retained_command_state_inner(envelope, false).await?;
         let request = self.verify_command_custody(&mut state).await?;
@@ -139,13 +145,26 @@ impl AuthState {
             .delegated_credential
             .as_deref()
             .ok_or(CommandAuthorizationError::Revoked)?;
-        let proof = access
-            .authorize_command_execution(&context, credential, envelope)
-            .await?;
+        let proof = match queued {
+            Some(command) if &command.receipt.envelope == envelope => {
+                access
+                    .authorize_queued_command(&context, credential, command)
+                    .await?
+            }
+            Some(_) => return Err(CommandAuthorizationError::Revoked.into()),
+            None => QueuedCommandAuthorization::Execute(
+                access
+                    .authorize_command_execution(&context, credential, envelope)
+                    .await?,
+            ),
+        };
         // Provider membership and resource IO may overlap token replacement,
         // revocation or another sign-in, including one with the same token text.
         self.require_command_custody(&state).await?;
-        proof.fence().require_current()?;
+        match &proof {
+            QueuedCommandAuthorization::Execute(proof) => proof.fence().require_current()?,
+            QueuedCommandAuthorization::Revive(proof) => proof.require_current()?,
+        }
         Ok(proof)
     }
 }

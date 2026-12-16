@@ -21,6 +21,10 @@ use tokio::sync::Semaphore;
 pub(crate) const PATH: &str = "/internal/agent-manager/v1/binding-holds";
 const MAX_BODY: usize = 256 * 1024;
 const BUDGET: Duration = Duration::from_secs(5);
+const READERS: usize = 8;
+// Reserve two individual samples for incoming peers. Together with those,
+// public collections can retain at most two full reporter sets.
+const SAMPLES: usize = 2 * MAX_REPORTERS - 2;
 
 pub(crate) trait LocalSource: Send + Sync {
     fn sample(&self) -> BindingHoldSample;
@@ -49,6 +53,9 @@ pub(crate) struct BindingDiagnostics {
     authentication: authentication::Authentication,
     client: reqwest::Client,
     slots: Semaphore,
+    readers: Semaphore,
+    samples: Semaphore,
+    waiters: Semaphore,
     peer_slots: Semaphore,
 }
 
@@ -86,6 +93,9 @@ impl BindingDiagnostics {
             authentication: authentication::Authentication::new(key),
             client: transport::client()?,
             slots: Semaphore::new(2),
+            readers: Semaphore::new(READERS),
+            samples: Semaphore::new(SAMPLES),
+            waiters: Semaphore::new(128),
             peer_slots: Semaphore::new(4),
         }))
     }
@@ -106,6 +116,11 @@ impl BindingDiagnostics {
         if page.members.len() > MAX_REPORTERS {
             return Err(BindingDiagnosticsError::Unavailable);
         }
+        let _samples = self
+            .samples
+            .acquire_many(page.members.len() as u32)
+            .await
+            .map_err(|_| BindingDiagnosticsError::Unavailable)?;
         let ids: BTreeSet<_> = page
             .members
             .iter()
@@ -215,13 +230,24 @@ impl BindingHoldSource for BindingDiagnostics {
         if !(self.ready)() || !valid_text(principal.as_str(), 512) {
             return Err(BindingDiagnosticsError::Unavailable);
         }
-        let _slot = self
-            .slots
+        let waiting = self
+            .waiters
             .try_acquire()
             .map_err(|_| BindingDiagnosticsError::Unavailable)?;
-        tokio::time::timeout(BUDGET, self.collect(principal))
-            .await
-            .map_err(|_| BindingDiagnosticsError::Unavailable)?
+        tokio::time::timeout(BUDGET, async {
+            let _reader = self
+                .readers
+                .acquire()
+                .await
+                .map_err(|_| BindingDiagnosticsError::Unavailable)?;
+            drop(waiting);
+            if !(self.ready)() {
+                return Err(BindingDiagnosticsError::Unavailable);
+            }
+            self.collect(principal).await
+        })
+        .await
+        .map_err(|_| BindingDiagnosticsError::Unavailable)?
     }
 }
 

@@ -112,12 +112,22 @@ async fn independent_bearer_success_cannot_seed_browser_cookie_fallback() {
         .await
         .unwrap()
         .is_some());
-    assert_record_erased(&fixture).await;
+    // The independent token may seed a personal poll, never a browser login.
+    assert_eq!(fixture.auth.fixture_active_receipts(), 1);
     fixture.control.userinfo.write().await.status = StatusCode::SERVICE_UNAVAILABLE;
+    for path in ["/auth/session", "/api/v1/agents/agt_fixture"] {
+        let before = fixture.control.userinfo_requests.load(Ordering::SeqCst);
+        let (status, body) = call(&app, &login, path).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["code"], "identity_unavailable");
+        assert!(fixture.control.userinfo_requests.load(Ordering::SeqCst) > before);
+    }
+    fixture.control.userinfo.write().await.status = StatusCode::UNAUTHORIZED;
     assert_eq!(
         call(&app, &login, "/auth/session").await.0,
-        StatusCode::SERVICE_UNAVAILABLE
+        StatusCode::UNAUTHORIZED
     );
+    assert_record_erased(&fixture).await;
 }
 
 #[tokio::test]

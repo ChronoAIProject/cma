@@ -1,3 +1,4 @@
+use crate::account_deletion::OpeningAccountStanding;
 use crate::ids::{AgentCommandId, AgentResponseId};
 use crate::resource_access::{
     AccessError, AccessPurpose, AuthorizedResource, CallerContext, ResourceAccessError,
@@ -152,14 +153,15 @@ impl AgentCommandService {
         context: &CallerContext,
         credential: Option<&str>,
         id: &AgentResponseId,
+        opening: Option<&OpeningAccountStanding>,
     ) -> Result<CommandStatusView, CommandAdmissionError> {
-        bounded(self.access.authorize_read_caller(context)).await??;
+        bounded(self.access.authorize_read_caller(context, opening)).await??;
         let record = self
             .response_record(id)
             .await
             .map_err(conceal_read_failure)?;
         let (target, authorized) = self
-            .authorize_record(context, credential, &record)
+            .authorize_record(context, credential, &record, opening)
             .await
             .map_err(conceal_read_failure)?;
         let (record, review_required) = self
@@ -191,7 +193,7 @@ impl AgentCommandService {
         original: AdmittedAgentCommand,
     ) -> Result<(AdmittedAgentCommand, bool), CommandAdmissionError> {
         let (target, authorized) = self
-            .authorize_record(context, credential, &original)
+            .authorize_record(context, credential, &original, None)
             .await?;
         self.read_authorized_record(original, &target, &authorized)
             .await
@@ -202,18 +204,20 @@ impl AgentCommandService {
         context: &CallerContext,
         credential: Option<&str>,
         original: &AdmittedAgentCommand,
+        opening: Option<&OpeningAccountStanding>,
     ) -> Result<(ResourceTarget, AuthorizedResource), CommandAdmissionError> {
         original.validate()?;
         let target = ResourceTarget::Agent {
             agent_id: original.receipt.envelope.agent_id.clone(),
         };
         let capability = ResourceCapability::ViewHistory;
-        let authorized = bounded(self.access.authorize(
+        let authorized = bounded(self.access.authorize_for_purpose_with_opening_standing(
             context,
             credential,
             &target,
             capability,
             AccessPurpose::Read,
+            opening,
         ))
         .await??;
         if original.receipt.envelope.owner

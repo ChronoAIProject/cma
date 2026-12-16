@@ -10,6 +10,32 @@ fn batch_error(errors: serde_json::Value, concern: serde_json::Value) -> Error {
 }
 
 #[test]
+fn failed_activity_writes_never_forward_driver_details() {
+    let details = "synthetic-private-field";
+    let batch = batch_error(
+        serde_json::json!([{"index":0,"code":121,"errmsg":details}]),
+        serde_json::Value::Null,
+    );
+    let interrupted = ErrorKind::Command(
+        mongodb::bson::deserialize_from_document(doc! {
+            "code": 11601, "codeName": "Interrupted", "errmsg": details,
+        })
+        .unwrap(),
+    )
+    .into();
+    for error in [
+        batch,
+        interrupted,
+        Error::from(std::io::Error::other(details)),
+    ] {
+        assert!(matches!(
+            write_failure("update", error),
+            StoreError::Unavailable(message) if message == "activity write unconfirmed"
+        ));
+    }
+}
+
+#[test]
 fn only_duplicate_only_batches_without_write_concern_errors_are_successful() {
     let duplicate = serde_json::json!({"index":0,"code":11000,"errmsg":"duplicate"});
     let invalid = serde_json::json!({"index":1,"code":121,"errmsg":"validation"});

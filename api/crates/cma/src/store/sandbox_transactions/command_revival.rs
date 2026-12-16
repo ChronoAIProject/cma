@@ -15,6 +15,20 @@ pub(super) struct Receipt {
     marker: String,
 }
 
+impl MongoSandboxStore {
+    pub(super) fn command_revival_member(
+        &self,
+        current: &Sandbox,
+    ) -> Result<Option<String>, SandboxStoreError> {
+        if current.status != layer2_core::sandbox::SandboxStatus::Paused
+            || self.sandbox_admission_routing().is_none()
+        {
+            return Ok(None);
+        }
+        self.sandbox_admission_member(&current.id).map(Some)
+    }
+}
+
 pub(super) async fn fence(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
@@ -37,7 +51,10 @@ pub(super) async fn fence(
         })?;
     proof.validate_snapshot(&snapshot).map_err(|_| conflict())?;
     let current = &snapshot.lineage.sandbox;
-    validate_command_revival_transition(current, candidate, at, event)
+    let member = store
+        .command_revival_member(current)
+        .map_err(ApplyError::Domain)?;
+    validate_command_revival_transition(current, candidate, at, event, member)
         .map_err(ApplyError::Domain)?;
     let command_id = proof.command().receipt.envelope.command_id.clone();
     let document = store

@@ -25,6 +25,63 @@ pub(super) fn recover_installation_phase(
 }
 
 impl Supervisor {
+    pub(super) async fn execute_on_serving_home(
+        &self,
+        request: layer3_adapter::wire::RequestFrame,
+    ) -> Result<layer3_adapter::wire::ResponseFrame> {
+        use layer3_adapter::wire::RequestFrame;
+
+        let observed_path = match &request {
+            RequestFrame::ListAgentFiles(r) => Some((&r.path, &r.protected_paths)),
+            RequestFrame::ReadAgentFile(r) if r.home_identity.is_some() => {
+                Some((&r.path, &r.protected_paths))
+            }
+            _ => None,
+        };
+        // Owner-only control and staging files can change inside a slot effect.
+        // Only ordinary published paths can overlap that effect.
+        let bound_read = self.has_retained_home()
+            && observed_path.is_some_and(|(path, protected)| {
+                crate::agent_filesystem::check_scope(&self.config, false, protected, path, false)
+                    .is_ok()
+            });
+        if bound_read {
+            let _operation = self.operation_gate.read().await;
+            let _writer = self.removal_writer_shared_guard()?;
+            let _worktree = self.worktree_gate.lock().await;
+            self.mutations.require_serving().await?;
+            if self.file_home_is_settled()? {
+                return self.execute(request).await;
+            }
+        }
+        let _operation = self.operation_gate.write().await;
+        self.recover_journals_locked().await?;
+        // Recovery can require the exclusive writer. Recheck our boot after
+        // reacquiring the gate and hold its claim through access to the bytes.
+        let _writer = if bound_read {
+            self.removal_writer_shared_guard()?
+        } else {
+            None
+        };
+        self.execute(request).await
+    }
+
+    // Installation replacement, legacy Workspace journals and conflicting
+    // worktree cleanup can change published files. Reconcile them exclusively.
+    fn file_home_is_settled(&self) -> Result<bool> {
+        let home = self.require_bootstrap_binding()?;
+        let Ok(installation) = install_state::inspect(&self.config) else {
+            return Ok(false);
+        };
+        Ok(home.installation_ready(installation.as_ref())?
+            && crate::workspace_journal::is_absent(&self.config.state_root)
+            && self.pending_conflicting_worktree_bindings(None)?.is_empty()
+            && super::agent_validation::conflict_evidence::collect_unbound_conflict_evidence(
+                &self.config,
+            )?
+            .is_empty())
+    }
+
     pub(super) async fn recover_journals(&self) -> Result<()> {
         let _operation = self.operation_gate.write().await;
         self.recover_journals_locked().await

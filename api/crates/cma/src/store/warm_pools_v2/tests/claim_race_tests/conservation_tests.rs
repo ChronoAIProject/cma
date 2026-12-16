@@ -302,6 +302,7 @@ async fn hundred_concurrent_claim_operations_conserve_active_claims() {
     }
 
     // Phase B drains every cleanup concurrently; each settlement is replayed once.
+    let before_cleanup = redrives.load(Ordering::SeqCst);
     let cleanups: Vec<_> = operations
         .iter()
         .filter(|op| op.variant.cleans_up())
@@ -357,6 +358,11 @@ async fn hundred_concurrent_claim_operations_conserve_active_claims() {
     }
     done.store(true, Ordering::SeqCst);
     let samples = observer.await.unwrap();
+    assert_eq!(
+        redrives.load(Ordering::SeqCst),
+        before_cleanup,
+        "settling distinct Claims on one local pool must not require caller retries"
+    );
 
     // Census and per-claim exactly-once counting.
     let mut roster = BTreeMap::new();

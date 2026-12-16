@@ -112,13 +112,13 @@ impl OpenTrace {
     }
 
     #[track_caller]
-    pub(super) fn opened(&self, response: &Response, owner: &OwnershipToken) {
+    pub(super) fn opened(&self, response: &Response, owner: Option<&OwnershipToken>) {
         if self.submit {
             self.record(
                 "handled",
                 "public_handler_returned",
                 response.status(),
-                Some(owner),
+                owner,
                 None,
             );
         } else if !self.has_peer_proof
@@ -128,7 +128,7 @@ impl OpenTrace {
                 .get(axum::http::header::CONTENT_TYPE)
                 .is_some_and(|value| value == "text/event-stream")
         {
-            self.record("opened", "sse_opened", StatusCode::OK, Some(owner), None);
+            self.record("opened", "sse_opened", StatusCode::OK, owner, None);
         }
     }
 
@@ -152,7 +152,7 @@ impl OpenTrace {
                 None,
             );
         } else {
-            self.opened(response, owner);
+            self.opened(response, Some(owner));
         }
     }
 

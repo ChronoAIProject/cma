@@ -98,6 +98,48 @@ fn handler(
     )
 }
 
+#[tokio::test(start_paused = true)]
+async fn repeated_commands_share_the_pending_recovery_until_publication() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    struct Router(AtomicUsize, u64);
+    #[async_trait::async_trait]
+    impl CapacityRecoveryReconnect for Router {
+        async fn route(&self, _: &AgentId) -> Result<ReconnectAction, RecoveryError> {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            Ok(ReconnectAction::Ordinary {
+                expected_revision: self.1,
+            })
+        }
+    }
+
+    let store = Arc::new(InMemorySandboxStore::default());
+    let registry = LiveAgentRegistry::default();
+    let (agent, target) = working_agent(&store).await;
+    let router = Arc::new(Router(AtomicUsize::new(0), agent.revision));
+    let route: Arc<dyn CapacityRecoveryReconnect> = router.clone();
+    let demand = Arc::new(OnDemandAttachments::new(Arc::default()));
+    let handler = DurableAgentConnectionLossHandler::with_capacity_and_on_demand(
+        store,
+        Arc::new(OnceLock::from(route)),
+        Some(demand.clone()),
+        None,
+    );
+    for _ in 0..100 {
+        handler.missing_attachment(&target, &registry).await;
+    }
+    assert!(demand.is_requested(&agent.id));
+    assert_eq!(router.0.load(Ordering::Relaxed), 1);
+    demand.clear(&agent.id);
+    handler.missing_attachment(&target, &registry).await;
+    assert_eq!(router.0.load(Ordering::Relaxed), 2);
+    tokio::time::advance(ON_DEMAND_ATTACHMENT_TTL - Duration::from_secs(1)).await;
+    handler.missing_attachment(&target, &registry).await;
+    assert_eq!(router.0.load(Ordering::Relaxed), 2);
+    tokio::time::advance(Duration::from_secs(1)).await;
+    handler.missing_attachment(&target, &registry).await;
+    assert_eq!(router.0.load(Ordering::Relaxed), 3);
+}
+
 #[tokio::test]
 async fn schedule_missing_binds_ordinary_revision_and_distinguishes_recovery_errors() {
     let store = Arc::new(InMemorySandboxStore::default());

@@ -59,12 +59,15 @@ async fn runtime_policy_toggles_hold_reporting_without_changing_protection() {
     };
     let handle = recorder.recorder.handle();
     let _recording = metrics::set_default_local_recorder(&recorder);
-    let (store, reconciler) = setup(1, Duration::ZERO).await;
+    let (_, reconciler) = setup(1, Duration::ZERO).await;
     let reconciler = reconciler.with_runtime_policy(policy.clone());
-    let id = SandboxId("sbx_000".into());
-    store.fail("get", "sbx_000", Failure::Unavailable);
+    let row = sandbox(0);
+    reconciler
+        .binding_holds
+        .begin(&row, &[])
+        .unwrap()
+        .unavailable();
     flip(1, false);
-    let mut expected_reads = vec![("get", id.as_str())];
     for (index, (enabled, next)) in [
         (false, Some((2, true))),
         (true, Some((3, false))),
@@ -74,24 +77,13 @@ async fn runtime_policy_toggles_hold_reporting_without_changing_protection() {
     .enumerate()
     {
         recorder.next.set(next);
-        complete(&reconciler).await;
+        drop(reconciler.binding_holds.report_on_drop());
         assert!(recorder.next.get().is_none());
-        assert!(reconciler.binding_is_held(&id));
-        // A binding retry would read before the maintenance candidate scan.
-        // Manual update reconciliation independently reads the row after it.
-        expected_reads.extend([("candidates", "start"), ("get", id.as_str())]);
-        {
-            let calls = store.calls.lock().unwrap();
-            let reads: Vec<_> = calls
-                .iter()
-                .filter(|(phase, _)| matches!(phase.as_str(), "get" | "candidates"))
-                .map(|(phase, key)| (phase.as_str(), key.as_str()))
-                .collect();
-            assert_eq!(
-                reads, expected_reads,
-                "the hold must keep its retry deadline"
-            );
-        }
+        assert!(reconciler.binding_is_held(&row.id));
+        assert!(
+            reconciler.binding_holds.begin(&row, &[]).is_none(),
+            "sampling hold metrics must preserve the retry deadline"
+        );
         let metrics = handle.render();
         let available = u8::from(enabled);
         assert!(
@@ -109,8 +101,13 @@ async fn runtime_policy_toggles_hold_reporting_without_changing_protection() {
         }
     }
     tokio::time::advance(Duration::from_secs(30)).await;
-    complete(&reconciler).await;
-    assert!(!reconciler.binding_is_held(&id));
+    reconciler
+        .binding_holds
+        .begin(&row, &[])
+        .unwrap()
+        .complete();
+    drop(reconciler.binding_holds.report_on_drop());
+    assert!(!reconciler.binding_is_held(&row.id));
     assert!(handle
         .render()
         .lines()

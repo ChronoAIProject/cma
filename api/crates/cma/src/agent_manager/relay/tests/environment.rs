@@ -5,7 +5,7 @@ use std::{io::Write, sync::Mutex};
 use tokio::sync::Notify;
 use tracing::instrument::WithSubscriber;
 
-const DIAGNOSTIC_TARGET: &str = "cma::agent_manager::environment_relay";
+const DIAGNOSTIC_TARGET: &str = "cma::agent_manager::skills_relay";
 
 #[derive(Clone, Default)]
 struct RelayLog(Arc<Mutex<Vec<u8>>>);
@@ -76,8 +76,8 @@ async fn probe_ready_fixture(instance: &Instance, id: &AgentId) -> reqwest::Resp
         assert_eq!(body["completed_turn"], true);
     }
     client
-        .get(format!("{base}/environment"))
-        .header("x-request-id", "synthetic-environment-request")
+        .get(format!("{base}/skills"))
+        .header("x-request-id", "synthetic-skills-request")
         .bearer_auth("synthetic-authorized")
         .send()
         .await
@@ -93,7 +93,7 @@ async fn fixture_owner_unavailable(response: reqwest::Response) -> serde_json::V
 }
 
 #[tokio::test]
-async fn environment_read_refusals_keep_the_public_contract_and_recover_after_handoff() {
+async fn skills_reads_keep_durable_status_during_handoff_and_recover_live_support() {
     let log = RelayLog::default();
     let output = log.clone();
     let tracing = tracing::Dispatch::new(
@@ -129,6 +129,7 @@ async fn environment_read_refusals_keep_the_public_contract_and_recover_after_ha
     assert_eq!(before.status(), StatusCode::OK);
     let body: serde_json::Value = before.json().await.unwrap();
     assert_eq!(body["epoch"], first.token.epoch);
+    assert_eq!(body["retained_skills"], false);
 
     // Hold the signed hop at the receiver and reacquire on a newer epoch.
     gate.waiting
@@ -184,10 +185,11 @@ async fn environment_read_refusals_keep_the_public_contract_and_recover_after_ha
         .members
         .iter()
         .any(|member| { member.instance_id == first.token.instance_id && member.draining }));
-    assert!(instances[peer].relay.destination(&id).await.is_err());
-    let refused_member =
-        fixture_owner_unavailable(probe_ready_fixture(&instances[peer], &id).await).await;
-    assert_eq!(refused_member, refused_forward);
+    assert!(matches!(
+        instances[peer].relay.destination(&id).await,
+        Err(Refusal::OwnerMemberUnavailable)
+    ));
+    retained_read_only(&instances[peer], &id).await;
 
     // No runtime receiver was registered in this transport-only fixture.
     instances[owner]
@@ -196,9 +198,11 @@ async fn environment_read_refusals_keep_the_public_contract_and_recover_after_ha
         .await
         .unwrap();
     assert!(store.owner(&id).await.unwrap().is_none());
-    let refused_owner =
-        fixture_owner_unavailable(probe_ready_fixture(&instances[peer], &id).await).await;
-    assert_eq!(refused_owner, refused_forward);
+    assert!(matches!(
+        instances[peer].relay.destination(&id).await,
+        Err(Refusal::OwnerMissing)
+    ));
+    retained_read_only(&instances[peer], &id).await;
 
     let (next_owner, second) = acquire(&store, &instances, &id).await;
     assert_eq!(next_owner, peer);
@@ -207,9 +211,10 @@ async fn environment_read_refusals_keep_the_public_contract_and_recover_after_ha
     assert_eq!(recovered.status(), StatusCode::OK);
     let body: serde_json::Value = recovered.json().await.unwrap();
     assert_eq!(body["epoch"], second.token.epoch);
+    assert_eq!(body["retained_skills"], false);
     let unauthenticated = client()
         .get(format!(
-            "{}/api/v1/agents/{id}/environment",
+            "{}/api/v1/agents/{id}/skills",
             instances[peer].address
         ))
         .send()
@@ -224,13 +229,7 @@ async fn environment_read_refusals_keep_the_public_contract_and_recover_after_ha
         .collect();
     assert_eq!(
         reasons,
-        [
-            "authority_changed",
-            "peer_response",
-            "peer_transport",
-            "owner_member_unavailable",
-            "owner_missing",
-        ]
+        ["authority_changed", "peer_response", "peer_transport"]
     );
     assert_eq!(records[0]["hop_hash"], records[1]["hop_hash"]);
     assert_eq!(records[1]["hop_hash"].as_str().unwrap().len(), 64);
@@ -238,11 +237,109 @@ async fn environment_read_refusals_keep_the_public_contract_and_recover_after_ha
     assert_eq!(records[1]["request_hash"].as_str().unwrap().len(), 64);
     let recorded = serde_json::to_string(&records).unwrap();
     for secret in [
-        "synthetic-environment-request",
+        "synthetic-skills-request",
         "synthetic-authorized",
         id.as_str(),
         "instance-",
     ] {
         assert!(!recorded.contains(secret));
     }
+}
+
+async fn retained_read_only(instance: &Instance, id: &AgentId) {
+    let read = probe_ready_fixture(instance, id).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    let body: Value = read.json().await.unwrap();
+    assert_eq!(body["retained_skills"], true);
+    assert!(body["epoch"].is_null());
+    let path = format!("{}/api/v1/agents/{id}/skills", instance.address);
+    let head = client()
+        .head(&path)
+        .bearer_auth("synthetic-authorized")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(head.status(), StatusCode::OK);
+    assert_eq!(
+        client().get(path).send().await.unwrap().status(),
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, body) = owner_routed(instance, Method::POST, id, "skills").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(body["code"], "agent_owner_unavailable");
+}
+
+#[tokio::test]
+async fn public_environment_reads_survive_handoff_and_signed_reads_require_the_current_owner() {
+    let (store, instances) = cluster(2).await;
+    let id = AgentId("agt-environment".into());
+    let (owner, first) = acquire(&store, &instances, &id).await;
+    let peer = &instances[1 - owner];
+    let uri: Uri = format!("/api/v1/agents/{id}/environment").parse().unwrap();
+    let signed = |uri: &Uri| {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "authorization",
+            "Bearer synthetic-authorized".parse().unwrap(),
+        );
+        headers.insert("x-request-id", SAME_REQUEST.parse().unwrap());
+        let headers = peer
+            .relay
+            .authentication
+            .signed_headers(
+                &peer.coordinator.instance_id,
+                &first.token,
+                &Method::GET,
+                uri,
+                headers,
+                &[],
+            )
+            .unwrap();
+        client()
+            .get(format!("{}{uri}", instances[owner].address))
+            .headers(headers)
+    };
+
+    let live = signed(&uri).send().await.unwrap();
+    assert_eq!(live.status(), StatusCode::OK);
+    assert_eq!(
+        live.json::<Value>().await.unwrap()["epoch"],
+        first.token.epoch
+    );
+    let stale = signed(&uri);
+    let skills: Uri = format!("/api/v1/agents/{id}/skills").parse().unwrap();
+    let stale_skills = signed(&skills);
+    instances[owner]
+        .coordinator
+        .handoff(&first, first.revoke_transports())
+        .await
+        .unwrap();
+    assert!(store.owner(&id).await.unwrap().is_none());
+    for instance in &instances {
+        let (status, body) = owner_routed(instance, Method::GET, &id, "environment").await;
+        assert_eq!(
+            status,
+            StatusCode::OK,
+            "retained descriptor must survive owner loss"
+        );
+        assert_eq!(body["epoch"], Value::Null);
+        assert_eq!(
+            client()
+                .get(format!("{}{uri}", instance.address))
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    fixture_owner_unavailable(signed(&uri).send().await.unwrap()).await;
+    fixture_owner_unavailable(signed(&skills).send().await.unwrap()).await;
+    let (_, second) = acquire(&store, &instances, &id).await;
+    assert!(second.token.epoch > first.token.epoch);
+    fixture_owner_unavailable(stale.send().await.unwrap()).await;
+    fixture_owner_unavailable(stale_skills.send().await.unwrap()).await;
+    let (status, body) = owner_routed(peer, Method::GET, &id, "environment").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["instance"], Value::Null);
 }

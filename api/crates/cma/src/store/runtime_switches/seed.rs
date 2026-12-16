@@ -107,7 +107,7 @@ impl SeedPlan {
             CommitResolution::Committed => Ok(receipt),
             CommitResolution::Retry(error) => Err(unavailable("seed_commit_retry", &error)),
             CommitResolution::Unknown(_) | CommitResolution::Failed(_) => {
-                Ok(store.resolve_commit(&session, id, &digest).await?.receipt)
+                Ok(store.resolve_commit(session, id, &digest).await?.receipt)
             }
         }
     }

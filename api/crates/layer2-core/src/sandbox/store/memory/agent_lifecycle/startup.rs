@@ -141,7 +141,9 @@ pub(super) fn claim(
             now_ms,
         )
         .map(|mut lease| {
-            lease.deadline_at_ms = previous.deadline_at_ms;
+            if !worktree.base_commit.is_empty() {
+                lease.deadline_at_ms = previous.deadline_at_ms;
+            }
             lease
         })
     } else if previous.owner_member == scope.member_instance_id {

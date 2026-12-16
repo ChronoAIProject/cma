@@ -123,7 +123,10 @@ impl Fixture {
     }
 }
 
-struct ResourceAuthority;
+struct ResourceAuthority {
+    paused: bool,
+    checks: AtomicUsize,
+}
 #[async_trait::async_trait]
 impl AgentCommandAuthorizer for ResourceAuthority {
     async fn authorize_command(
@@ -137,15 +140,32 @@ impl AgentCommandAuthorizer for ResourceAuthority {
         access: &ResourceAccessService,
         envelope: &AgentCommandEnvelope,
     ) -> Result<CommandExecutionAuthorization, ResourceCommandAuthorizationError> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
         Ok(access
             .authorize_command_execution(&context(), "fixture-credential", envelope)
             .await?)
+    }
+    async fn authorize_queued_command(
+        &self,
+        access: &ResourceAccessService,
+        command: &AdmittedAgentCommand,
+    ) -> Result<QueuedCommandAuthorization, ResourceCommandAuthorizationError> {
+        if self.paused {
+            self.authorize_command_revival(access, command)
+                .await
+                .map(QueuedCommandAuthorization::Revive)
+        } else {
+            self.authorize_resource_command(access, &command.receipt.envelope)
+                .await
+                .map(QueuedCommandAuthorization::Execute)
+        }
     }
     async fn authorize_command_revival(
         &self,
         access: &ResourceAccessService,
         command: &AdmittedAgentCommand,
     ) -> Result<Arc<CommandRevivalAuthorization>, ResourceCommandAuthorizationError> {
+        self.checks.fetch_add(1, Ordering::SeqCst);
         Ok(access
             .authorize_command_revival(&context(), "fixture-credential", command)
             .await?)
@@ -162,6 +182,72 @@ fn production_shared_preparation_revives_once_without_sending_or_rewriting_comma
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 fn operator_stop_keeps_admitted_command_revival_exactly_once() {
     crate::dependency_test_support::on_test_stack(|| run_shared_revival(true));
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn message_revive_commits_the_routed_owner_without_a_second_claim() {
+    let (client, name) = database("command_revival_owner").await;
+    let mut fixture = Fixture::new(&client, &name).await;
+    let revision = fixture.agent.revision;
+    fixture.agent.status = AgentStatus::Paused;
+    fixture.agent.revision += 1;
+    fixture
+        .store
+        .save_agent(revision, fixture.agent.clone())
+        .await
+        .unwrap();
+    let store = &fixture.store;
+    let before = fixture.documents().await;
+    let stale = fixture.mutation(fixture.proof(MAX_MEMBERSHIP_AGE).await);
+    store.install_sandbox_admission_routing_fixture().unwrap();
+    assert_eq!(store.commit(stale).await, Err(SandboxStoreError::Conflict));
+    assert_eq!(fixture.documents().await, before);
+    let proof = fixture.proof(MAX_MEMBERSHIP_AGE).await;
+    let SandboxLifecycleCommandResult::Accepted(result) =
+        store.schedule_command_revival(proof).await.unwrap()
+    else {
+        panic!("a paused agent must schedule one revive");
+    };
+    let stored = store
+        .get_sandbox(&fixture.parent.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let lease = stored.in_flight_operation().unwrap();
+    let committed = fixture.documents().await;
+    let replay = store
+        .schedule_command_revival(fixture.proof(MAX_MEMBERSHIP_AGE).await)
+        .await
+        .unwrap();
+    assert!(
+        matches!(replay, SandboxLifecycleCommandResult::Accepted(ref outcome)
+        if outcome.disposition == SandboxLifecycleCommandDisposition::AlreadyScheduled)
+    );
+    assert_eq!(fixture.documents().await, committed);
+    let (parent, command, _) = committed;
+    client.database(&name).drop().await.unwrap();
+    assert_eq!(result.sandbox, stored);
+    assert_eq!(lease.owner_member, "fixture-member");
+    assert_eq!(lease.op_fence, 1);
+    assert_eq!(
+        parent
+            .unwrap()
+            .get_document("op_lease")
+            .unwrap()
+            .get_str("owner_member")
+            .unwrap(),
+        "fixture-member"
+    );
+    assert_eq!(
+        command
+            .unwrap()
+            .get_document("revive_operation")
+            .unwrap()
+            .get_i64("op_fence")
+            .unwrap(),
+        1
+    );
 }
 
 async fn run_shared_revival(stopped: bool) {
@@ -211,9 +297,13 @@ async fn run_shared_revival(stopped: bool) {
             Some(first)
         );
     }
+    let authority = Arc::new(ResourceAuthority {
+        paused: !stopped,
+        checks: AtomicUsize::new(0),
+    });
     let execution = Arc::new(crate::commands::ResourceCommandExecution {
         source_guard: None,
-        authority: Arc::new(ResourceAuthority),
+        authority: authority.clone(),
         access: Arc::new(ResourceAccessService::new(
             fixture.store.clone(),
             Arc::new(Membership(MAX_MEMBERSHIP_AGE)),
@@ -224,8 +314,13 @@ async fn run_shared_revival(stopped: bool) {
     });
     assert_eq!(
         execution.check_queued(&fixture.command).await,
-        CommandReadiness::Ready
+        if stopped {
+            CommandReadiness::Ready
+        } else {
+            CommandReadiness::NeedsPreparation
+        }
     );
+    authority.checks.store(0, Ordering::SeqCst);
     let worker = AgentCommandWorker::new(
         fixture.store.clone(),
         execution.clone(),
@@ -236,6 +331,9 @@ async fn run_shared_revival(stopped: bool) {
         .run_one(&fixture.command.receipt.envelope.command_id)
         .await
         .unwrap();
+    if !stopped {
+        assert_eq!(authority.checks.load(Ordering::SeqCst), 1);
+    }
     let first = fixture
         .store
         .get_sandbox(&fixture.parent.id)

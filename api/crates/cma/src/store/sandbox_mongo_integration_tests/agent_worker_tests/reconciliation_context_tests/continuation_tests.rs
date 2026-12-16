@@ -7,6 +7,284 @@ use tokio::sync::Notify;
 #[path = "owner_page_tests.rs"]
 mod owner_page;
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retained_replay_spanning_five_seconds_keeps_original_conversation() {
+    use crate::sandbox::binding_lifecycle_test_support::OnDemandAttachments;
+    use layer2_core::sandbox::{AgentRuntimeRegistry, AgentRuntimeTarget};
+
+    let (client, name) = database("retained_replay").await;
+    let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let agent = retained_connection_agent(&fixture, "001_replay", AgentStatus::Ready).await;
+    let fast = retained_connection_agent(&fixture, "002_fast", AgentStatus::Ready).await;
+    let (store, owner) = manager(&fixture, "replay-owner").await;
+    let registry = Arc::new(LiveAgentRegistry::default());
+    registry.install_ownership(owner.clone());
+    let adapter = Arc::new(ReconnectAdapter {
+        replay_delay: Some((
+            format!("runtime-{}", agent.sandbox_id),
+            Duration::from_millis(5_250),
+        )),
+        ..Default::default()
+    });
+    let demand = Arc::new(OnDemandAttachments::new(Arc::new(Notify::new())));
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: adapter.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            updates: DurableAgentUpdateRecorder::new(store.clone()),
+            operations: AgentOperationService::new(store.clone(), registry.clone()),
+            registry: registry.clone(),
+        },
+        AgentWorkerConfig::new("replay-owner", "replay-owner")
+            .with_ownership(Some(owner.clone()))
+            .with_lazy_idle_attachments(demand.clone()),
+    );
+    let connections = worker.scoped_connections(store.clone());
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "replay-owner",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let target = AgentRuntimeTarget {
+        agent_id: agent.id.clone(),
+        conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+        runtime_generation: agent.conversation.runtime_generation.unwrap(),
+    };
+    let authority = owner.acquire(&agent.id).await.unwrap().unwrap();
+    authority
+        .run(registry.recover_missing_attachment(&target))
+        .await
+        .unwrap();
+    assert!(demand.is_requested(&agent.id));
+    demand.request(&fast.id);
+    for expected in [2, 0] {
+        let reconcile = connections.reconcile_in(&scope, SystemTime::now());
+        tokio::pin!(reconcile);
+        let started = tokio::time::Instant::now();
+        let installed = loop {
+            tokio::select! {
+                result = &mut reconcile => break result.unwrap(),
+                _ = tokio::time::sleep(Duration::from_secs(1)) => {
+                    owner.maintain().await.unwrap();
+                    if started.elapsed() >= Duration::from_secs(3) {
+                        assert_recording(&registry, &fast);
+                    }
+                }
+            }
+        };
+        assert_eq!(installed, expected);
+        assert_recording(&registry, &agent);
+        assert!(records_under(&registry, &agent, &authority.token));
+        assert!(!demand.is_requested(&agent.id));
+        assert_recording(&registry, &fast);
+        assert!(!demand.is_requested(&fast.id));
+        assert_eq!(adapter.streams.lock().unwrap().len(), 2);
+        assert_eq!(
+            store.get_agent(&agent.id).await.unwrap().as_ref(),
+            Some(&agent)
+        );
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn retained_handshake_drains_a_full_journal_before_publishing_the_receiver() {
+    let (client, name) = database("retained_open_drain").await;
+    let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let agent = retained_connection_agent(&fixture, "001_drain", AgentStatus::Ready).await;
+    let (store, owner) = manager(&fixture, "drain-owner").await;
+    let registry = Arc::new(LiveAgentRegistry::default());
+    registry.install_ownership(owner.clone());
+    let stream = uuid::Uuid::new_v4();
+    let adapter = Arc::new(ReconnectAdapter {
+        replay_stream: Some(stream),
+        ..Default::default()
+    });
+    let mut config =
+        AgentWorkerConfig::new("drain-owner", "drain-owner").with_ownership(Some(owner.clone()));
+    config.open_timeout = Duration::from_secs(2);
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: adapter.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            updates: DurableAgentUpdateRecorder::new(store.clone()),
+            operations: AgentOperationService::new(store.clone(), registry.clone()),
+            registry: registry.clone(),
+        },
+        config,
+    );
+    let connections = worker.scoped_connections(store.clone());
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "drain-owner",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let authority = owner.acquire(&agent.id).await.unwrap().unwrap();
+    for expected in [1, 0] {
+        assert_eq!(
+            connections
+                .reconcile_in(&scope, SystemTime::now())
+                .await
+                .unwrap(),
+            expected
+        );
+        assert_recording(&registry, &agent);
+        assert!(records_under(&registry, &agent, &authority.token));
+        assert_eq!(adapter.streams.lock().unwrap().len(), 1);
+        let current = store
+            .read_runtime_attachment(&authority.token, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(current.attachment.stream_id, Some(stream));
+        assert_eq!(current.agent.conversation, agent.conversation);
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn rejected_reconnect_does_not_block_a_later_requested_attachment() {
+    use crate::sandbox::binding_lifecycle_test_support::OnDemandAttachments;
+    use crate::store::agent_failure_pacing::ConnectionRetryAdmission;
+    use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
+    use layer2_core::sandbox::{AgentRuntimeRegistry, AgentRuntimeTarget};
+
+    let (client, name) = database("reconnect_refusal").await;
+    let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let blocked = retained_connection_agent(&fixture, "001_blocked", AgentStatus::Working).await;
+    let stalled = retained_connection_agent(&fixture, "001_stalled", AgentStatus::Working).await;
+    let unverified =
+        retained_connection_agent(&fixture, "002_unverified", AgentStatus::Working).await;
+    let ready = retained_connection_agent(&fixture, "003_idle", AgentStatus::Ready).await;
+    let (store, owner) = manager(&fixture, "reconnect-owner").await;
+    let registry = Arc::new(LiveAgentRegistry::default());
+    registry.install_ownership(owner.clone());
+    let adapter = Arc::new(ReconnectAdapter {
+        missing_status: Some(format!("runtime-{}", unverified.sandbox_id)),
+        stalled_runtime: Some(format!("runtime-{}", stalled.sandbox_id)),
+        ..Default::default()
+    });
+    let runtime = format!("runtime-{}", blocked.sandbox_id);
+    *adapter.fail_once.lock().unwrap() = Some((
+        runtime.clone(),
+        layer3_adapter::AdapterError::Rejected("retained tool authority refused".into()),
+    ));
+    let demand = Arc::new(OnDemandAttachments::new(Arc::new(Notify::new())));
+    let mut config = AgentWorkerConfig::new("reconcile-ownership", "reconcile-ownership")
+        .with_ownership(Some(owner.clone()))
+        .with_lazy_idle_attachments(demand.clone());
+    config.retry_delay = Duration::from_secs(60);
+    config.open_timeout = Duration::from_millis(200);
+    let worker = AgentWorker::new(
+        AgentWorkerDependencies {
+            store: store.clone(),
+            adapter: adapter.clone(),
+            skills: Arc::new(EmptyAgentSkillResolver),
+            updates: DurableAgentUpdateRecorder::new(store.clone()),
+            operations: AgentOperationService::new(store.clone(), registry.clone()),
+            registry: registry.clone(),
+        },
+        config,
+    );
+    let connections = worker.scoped_connections(store.clone());
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "reconnect-owner",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let target = AgentRuntimeTarget {
+        agent_id: ready.id.clone(),
+        conversation_id: ready.conversation.conversation_id.clone().unwrap(),
+        runtime_generation: ready.conversation.runtime_generation.unwrap(),
+    };
+    let authority = owner.acquire(&ready.id).await.unwrap().unwrap();
+    authority
+        .run(registry.recover_missing_attachment(&target))
+        .await
+        .unwrap();
+    assert!(demand.is_requested(&ready.id));
+    let mut sweep = ConnectionSweep::default();
+    for _ in 0..3 {
+        if connections
+            .reconcile_slice_in(&scope, SystemTime::now(), &mut sweep)
+            .await
+            .unwrap()
+        {
+            break;
+        }
+    }
+    assert!(adapter.fail_once.lock().unwrap().is_none());
+    assert_recording(&registry, &ready);
+    assert!(records_under(&registry, &ready, &authority.token));
+    assert!(!demand.is_requested(&ready.id));
+    for agent in [&blocked, &stalled, &unverified] {
+        let candidate = AgentConnectionRecoveryCandidate::from_agent(agent).unwrap();
+        assert!(matches!(
+            store
+                .admit_connection_retry(&candidate, SystemTime::now())
+                .await
+                .unwrap(),
+            ConnectionRetryAdmission::Held
+        ));
+    }
+    assert_eq!(
+        connections
+            .reconcile_in(&scope, SystemTime::now())
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(adapter.streams.lock().unwrap().len(), 1);
+    // A new admission invalidates the failed observation without waiting for
+    // the retry deadline or replacing the other Agent's existing receiver.
+    fixture
+        .agents
+        .update_one(
+            doc! {"_id": blocked.id.as_str()},
+            doc! {"$inc": {"agent_command_admission_fence": 1_i64}},
+        )
+        .await
+        .unwrap();
+    *adapter.fail_once.lock().unwrap() = Some((
+        runtime,
+        layer3_adapter::AdapterError::Unavailable("tool store unavailable".into()),
+    ));
+    assert!(matches!(
+        connections.reconcile_in(&scope, SystemTime::now()).await,
+        Err(layer2_core::sandbox::store::SandboxStoreError::Unavailable(
+            _
+        ))
+    ));
+    assert_eq!(
+        connections
+            .reconcile_in(&scope, SystemTime::now())
+            .await
+            .unwrap(),
+        1
+    );
+    assert_recording(&registry, &blocked);
+    assert!(records_under(&registry, &ready, &authority.token));
+    assert_eq!(adapter.streams.lock().unwrap().len(), 2);
+    for agent in [&blocked, &stalled, &unverified, &ready] {
+        assert_eq!(
+            fixture.get_agent(&agent.id).await.unwrap().as_ref(),
+            Some(agent)
+        );
+    }
+    client.database(&name).drop().await.unwrap();
+}
+
 #[derive(Default)]
 struct PrefixProbe {
     visits: AtomicU64,
@@ -75,6 +353,78 @@ fn sliced_work(budget: Arc<BackgroundBudget>, deadline: Duration) -> BackgroundW
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn claimed_command_reattaches_before_unrelated_maintenance_blocks_the_sweep() {
+    use crate::sandbox::binding_lifecycle_test_support::OnDemandAttachments;
+    use layer2_core::sandbox::{AgentRuntimeRegistry, AgentRuntimeTarget};
+
+    let (client, name) = database("claimed_reattachment").await;
+    let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let blocked = attached_prefix(&fixture, "001_blocked").await;
+    let active = retained_connection_agent(&fixture, "900_active", AgentStatus::Working).await;
+    let (store, owner) = manager(&fixture, "claimed-owner").await;
+    let registry = Arc::new(LiveAgentRegistry::default());
+    let demand = Arc::new(OnDemandAttachments::new(Arc::new(Notify::new())));
+    let (wake, mut commands) = tokio::sync::broadcast::channel(4);
+    let worker = configured_worker(
+        store.clone(),
+        registry.clone(),
+        AgentWorkerConfig::new("claimed-owner", "claimed-owner")
+            .with_ownership(Some(owner.clone()))
+            .with_lazy_idle_attachments(demand.clone())
+            .with_command_wake(wake)
+            .with_managed_documents(true),
+    );
+    let probe = Arc::new(PrefixProbe::default());
+    probe.blocked.store(true, Ordering::Relaxed);
+    let _sender = attach_probes(&registry, &owner, [(&blocked, &probe)]).await;
+    let target = AgentRuntimeTarget {
+        agent_id: active.id.clone(),
+        conversation_id: active.conversation.conversation_id.clone().unwrap(),
+        runtime_generation: active.conversation.runtime_generation.unwrap(),
+    };
+    let authority = owner.acquire(&active.id).await.unwrap().unwrap();
+    authority
+        .run(registry.recover_missing_attachment(&target))
+        .await
+        .unwrap();
+    assert!(demand.is_requested(&active.id));
+    let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
+    let scope = WorkScope {
+        member_instance_id: "claimed-owner",
+        protocol: PROTOCOL_VERSION,
+        buckets: &buckets,
+        placement_revision: 1,
+    };
+    let connections = worker.scoped_connections(store.clone());
+    let mut sweep = ConnectionSweep::default();
+    {
+        let run = connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep);
+        tokio::pin!(run);
+        tokio::select! {
+            result = &mut run => panic!("maintenance should still be blocked: {result:?}"),
+            () = probe.entered_when_blocked.notified() => {}
+        }
+        assert!(
+            records_under(&registry, &active, &authority.token),
+            "the claimed command is still missing its receiver"
+        );
+        assert_eq!(commands.try_recv().unwrap(), active.id);
+        assert!(!demand.is_requested(&active.id));
+    }
+    // Cancelling the slice must leave the earlier Agent eligible on resume.
+    probe.blocked.store(false, Ordering::Relaxed);
+    finish_connection_sweep(&worker, store, &scope, SystemTime::now(), &mut sweep, 2).await;
+    assert_eq!(probe.visits.load(Ordering::Relaxed), 2);
+    assert!(matches!(
+        commands.try_recv(),
+        Err(tokio::sync::broadcast::error::TryRecvError::Empty)
+    ));
+    assert_eq!(fixture.get_agent(&active.id).await.unwrap(), Some(active));
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
     let (client, name) = database("connection_continuation").await;
     let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
@@ -96,16 +446,12 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
     let first_probe = Arc::new(PrefixProbe::default());
     let slow_probe = Arc::new(PrefixProbe::default());
     slow_probe.blocked.store(true, Ordering::Relaxed);
-    let _senders = [(&first, &first_probe), (&slow, &slow_probe)].map(|(agent, probe)| {
-        attach(
-            &registry,
-            agent,
-            0,
-            true,
-            ConversationInputSender::spawn(1, |_| async { Ok(()) })
-                .with_settings_support(probe.clone()),
-        )
-    });
+    let _senders = attach_probes(
+        &registry,
+        &owner,
+        [(&first, &first_probe), (&slow, &slow_probe)],
+    )
+    .await;
     let now = SystemTime::now();
     let budget = BackgroundBudget::with_concurrency(1);
     let deadline = Duration::from_secs(1);
@@ -117,6 +463,8 @@ async fn agent_reconciliation_continuation_survives_cancellation_and_wraps() {
             .is_err());
         assert_eq!(first_probe.visits.load(Ordering::Relaxed), expected);
         assert_eq!(slow_probe.visits.load(Ordering::Relaxed), expected);
+        // The three deliberate timeouts can outlive this manager's membership.
+        owner.maintain().await.unwrap();
         assert_eq!(
             fixture.get_agent(&tail.id).await.unwrap().as_ref(),
             Some(&tail)
@@ -225,37 +573,61 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
     let first_probe = Arc::new(PrefixProbe::default());
     let blocked_probe = Arc::new(PrefixProbe::default());
     blocked_probe.blocked.store(true, Ordering::Relaxed);
-    let _senders = [(&first, &first_probe), (&blocked, &blocked_probe)].map(|(agent, probe)| {
-        attach(
-            &registry,
-            agent,
-            0,
-            true,
-            ConversationInputSender::spawn(1, |_| async { Ok(()) })
-                .with_settings_support(probe.clone()),
-        )
-    });
+    let _senders = attach_probes(
+        &registry,
+        &owner,
+        [(&first, &first_probe), (&blocked, &blocked_probe)],
+    )
+    .await;
     let budget = BackgroundBudget::with_concurrency(1);
     let mut sweep = ConnectionSweep::default();
     let work = sliced_work(budget.clone(), Duration::from_secs(1));
-    assert!(work
-        .run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep))
-        .await
-        .is_err());
+    let deadline = Err(layer2_core::sandbox::store::SandboxStoreError::Unavailable(
+        "agent_reconciliation_test background deadline exceeded".into(),
+    ));
+    assert_eq!(
+        work.run_resumable(|| connections.reconcile_slice_in(
+            &scope,
+            SystemTime::now(),
+            &mut sweep
+        ))
+        .await,
+        deadline
+    );
     assert_eq!(first_probe.visits.load(Ordering::Relaxed), 1);
+    assert_eq!(blocked_probe.visits.load(Ordering::Relaxed), 1);
     let inserted = retained_connection_agent(&fixture, "000_inserted", AgentStatus::Ready).await;
 
-    for expected in 2..=3 {
-        owner.maintain().await.unwrap();
+    // Reconciliation backoff can exceed the member lease. Keep the normal
+    // independent maintenance loop alive while the probe blocks each slice.
+    let heartbeat = async {
+        loop {
+            owner.maintain().await.unwrap();
+            tokio::time::sleep(Duration::from_secs(1)).await;
+        }
+    };
+    tokio::pin!(heartbeat);
+    for expected in 2..=4 {
         let started = tokio::time::Instant::now();
         let next = work.next_run_at();
         assert!(started < next, "a stalled admission must retain backoff");
-        assert!(work
-            .run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep))
-            .await
-            .is_err());
+        let result = tokio::select! {
+            result = work.run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep)) => result,
+            () = &mut heartbeat => unreachable!(),
+        };
+        let (pages, candidates) = sweep.visited();
+        eprintln!(
+            "RECONCILIATION_STALL attempt={expected} elapsed_ms={} pages={pages} candidates={candidates} prefix_visits={} blocked_visits={}",
+            next.elapsed().as_millis(),
+            first_probe.visits.load(Ordering::Relaxed),
+            blocked_probe.visits.load(Ordering::Relaxed)
+        );
+        assert_eq!(result, deadline);
         assert!(tokio::time::Instant::now() >= next);
-        assert_eq!(first_probe.visits.load(Ordering::Relaxed), 1);
+        assert_eq!(
+            first_probe.visits.load(Ordering::Relaxed),
+            if expected == 4 { 2 } else { 1 }
+        );
         assert_eq!(blocked_probe.visits.load(Ordering::Relaxed), expected);
         assert_eq!(
             fixture.get_agent(&inserted.id).await.unwrap().as_ref(),
@@ -263,13 +635,6 @@ async fn agent_reconciliation_continuation_revisits_prefix_after_repeated_stalls
         );
     }
 
-    owner.maintain().await.unwrap();
-    assert!(work
-        .run_resumable(|| connections.reconcile_slice_in(&scope, SystemTime::now(), &mut sweep))
-        .await
-        .is_err());
-    assert_eq!(first_probe.visits.load(Ordering::Relaxed), 2);
-    assert_eq!(blocked_probe.visits.load(Ordering::Relaxed), 4);
     let saved = fixture.get_agent(&inserted.id).await.unwrap().unwrap();
     assert_eq!(saved, inserted);
     let observed = owner.store.owner(&inserted.id).await.unwrap().unwrap();
@@ -404,7 +769,8 @@ async fn agent_reconciliation_continuation_fences_one_tail_recovery_across_manag
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn agent_reconciliation_continuation_keeps_transport_limit_after_cancellation() {
     let (client, name) = database("connection_transport_continuation").await;
-    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let fixture = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (store, owner) = manager(&fixture, "continuation-migration").await;
     let registry = Arc::new(LiveAgentRegistry::default());
     let first = attached_prefix(&store, "001_migrate").await;
     const PAUSED_ROWS: usize = 32;
@@ -413,30 +779,12 @@ async fn agent_reconciliation_continuation_keeps_transport_limit_after_cancellat
     let third = attached_prefix(&store, "201_migrate").await;
     let probes = [(); 3].map(|_| Arc::new(PrefixProbe::default()));
     probes[0].blocked.store(true, Ordering::Relaxed);
-    let _senders: Vec<_> = [&first, &second, &third]
-        .into_iter()
-        .zip(&probes)
-        .map(|(agent, probe)| {
-            attach(
-                &registry,
-                agent,
-                0,
-                true,
-                ConversationInputSender::spawn(1, |_| async { Ok(()) })
-                    .with_settings_support(probe.clone()),
-            )
-        })
-        .collect();
-    let worker = AgentWorker::new(
-        AgentWorkerDependencies {
-            store: store.clone(),
-            adapter: Arc::new(ReconnectAdapter::default()),
-            skills: Arc::new(EmptyAgentSkillResolver),
-            registry: registry.clone(),
-            updates: DurableAgentUpdateRecorder::new(store.clone()),
-            operations: AgentOperationService::new(store.clone(), registry),
-        },
+    let worker = configured_worker(
+        store.clone(),
+        registry.clone(),
         AgentWorkerConfig::new("continuation-migration", "continuation-migration")
+            .with_ownership(Some(owner.clone()))
+            .with_skip_ineligible_reconciliation(true)
             .with_managed_documents(true)
             .with_access_transport_migration(Some(crate::config::AgentAccessMigration {
                 revision: 2,
@@ -446,6 +794,12 @@ async fn agent_reconciliation_continuation_keeps_transport_limit_after_cancellat
                     .to_vec(),
             })),
     );
+    let _senders = attach_probes(
+        &registry,
+        &owner,
+        [&first, &second, &third].into_iter().zip(&probes),
+    )
+    .await;
     let connections = worker.scoped_connections(store.clone());
     let buckets: Vec<_> = (0..layer2_core::SHARD_BUCKET_COUNT).collect();
     let scope = WorkScope {
@@ -502,6 +856,20 @@ async fn agent_reconciliation_continuation_keeps_transport_limit_after_cancellat
     .await;
     assert_eq!(probes[2].visits.load(Ordering::Relaxed), 1);
     client.database(&name).drop().await.unwrap();
+}
+
+async fn attach_probes<'a>(
+    registry: &Arc<LiveAgentRegistry>,
+    owner: &Arc<OwnershipCoordinator>,
+    probes: impl IntoIterator<Item = (&'a Agent, &'a Arc<PrefixProbe>)>,
+) -> Vec<mpsc::Sender<ConversationUpdate>> {
+    let mut senders = Vec::new();
+    for (agent, probe) in probes {
+        let input = ConversationInputSender::spawn(1, |_| async { Ok(()) })
+            .with_settings_support(probe.clone());
+        senders.push(attach_owned(registry, owner, agent, input).await);
+    }
+    senders
 }
 
 async fn finish_connection_sweep(

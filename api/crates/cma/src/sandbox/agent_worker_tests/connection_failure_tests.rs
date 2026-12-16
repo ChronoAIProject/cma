@@ -274,6 +274,22 @@ async fn retained_after_metadata() -> (
         logs[0].kind,
         AgentLogKind::AvailableCommandsSet { .. }
     ));
+    // Startup already published a live stream. End that exact recording so
+    // the next sweep must reattach rather than reuse a healthy connection.
+    let target = Harness::target(&updated);
+    let recording = harness.registry.published_attachment(&target).unwrap();
+    assert!(harness.registry.target_is_attached(&target));
+    assert_eq!(
+        receiver.count(super::ledger_hold_tests::ReceiverEffect::Attach),
+        1
+    );
+    harness
+        .registry
+        .connection_ended(recording.identity())
+        .await;
+    assert!(!harness.registry.target_is_attached(&target));
+    assert!(harness.registry.resolve(&target).is_none());
+    assert_eq!(harness.stored(&updated.id).await, updated);
     (fixture, receiver, updated)
 }
 
@@ -295,15 +311,19 @@ async fn runtime_capacity_retry_preserves_reopen_receipts_and_resumes_the_same_c
                 reason: RuntimeCapacityReason::Exhausted,
             }),
         );
-        let _ = fixture.reconcile().await;
-        assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+        let result = fixture.reconcile().await;
+        assert!(!matches!(result, Ok(count) if count > 0));
+        assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
         assert!(harness.registry.resolve(&target).is_none());
         assert_eq!(harness.stored(&updated.id).await, updated);
         assert_eq!(fixture.settled_fence(&updated.id).await, original);
         assert_eq!(fixture.reconcile().await.unwrap(), 1);
-        assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
+        assert_eq!(receiver.count(ReceiverEffect::Attach), 3);
         assert_eq!(harness.stored(&updated.id).await, updated);
-        assert!(harness.registry.resolve(&target).is_some());
+        assert_eq!(fixture.settled_fence(&updated.id).await, original);
+        assert!(harness.registry.target_is_attached(&target));
+        assert_eq!(fixture.reconcile().await.unwrap(), 0);
+        assert_eq!(receiver.count(ReceiverEffect::Attach), 3);
         assert_eq!(receiver.count(ReceiverEffect::Open), 1);
         fixture.scope.database.drop().await.unwrap();
     }
@@ -321,15 +341,18 @@ async fn reconnect_failure_after_recorded_metadata_retries_without_losing_progre
         ReceiverEffect::Attach,
         AdapterError::Unavailable("reconnect did not complete".into()),
     );
-    let _ = fixture.reconcile().await;
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 1);
+    let result = fixture.reconcile().await;
+    assert!(!matches!(result, Ok(count) if count > 0));
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
     assert_eq!(harness.stored(&updated.id).await, updated);
     assert!(harness.registry.resolve(&target).is_none());
     assert_eq!(fixture.settled_fence(&updated.id).await, original);
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 2);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), 3);
     assert_eq!(harness.stored(&updated.id).await, updated);
-    assert!(harness.registry.resolve(&target).is_some());
+    assert_eq!(fixture.settled_fence(&updated.id).await, original);
+    assert!(harness.registry.target_is_attached(&target));
+    assert_eq!(receiver.count(ReceiverEffect::Open), 1);
     fixture.scope.database.drop().await.unwrap();
 }
 
@@ -388,7 +411,7 @@ async fn reconnect_failure_cannot_release_expired_or_replaced_authority() {
         assert_eq!(fixture.scope.row(&updated.id).await, expected);
         assert_eq!(
             receiver.count(super::ledger_hold_tests::ReceiverEffect::Attach),
-            0
+            1
         );
         fixture.scope.database.drop().await.unwrap();
     }

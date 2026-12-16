@@ -13,7 +13,6 @@ use crate::store::sandbox_mongo::{
     transient_retry_delay, CommitOutcome, MongoSandboxStore,
 };
 use crate::store::sandbox_transactions::{ApplyError, MongoSandboxPhases, SandboxTerminalWrite};
-use crate::store::transaction_terminal::GuardedTerminal as _;
 use crate::store::MongoSandboxCredentialStore;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::{
@@ -134,9 +133,12 @@ impl MongoSandboxStore {
                     return Err(unavailable(error));
                 }
                 other => {
-                    // The guarded abort can suppress a failure: the record
-                    // stays until a later attempt proves the parent free.
-                    session.abort_guarded().await.map_err(unavailable)?;
+                    if !confirm_precommit_abort(session).await {
+                        return Err(SandboxStoreError::Unavailable(
+                            "Create publication abort is unconfirmed".into(),
+                        ));
+                    }
+                    self.clear_publication_session(ctx, &recorded).await;
                     return other.map_err(|err| match err {
                         ApplyError::Domain(error) => error,
                         ApplyError::Driver(error) => unavailable(error),

@@ -102,6 +102,57 @@ pub(super) fn is_untrusted_stop(frame: &[u8]) -> bool {
 }
 
 impl Bridge {
+    pub(crate) async fn decline_unwritten(
+        &self,
+        target: &StaleTurnTarget,
+        receipt: &str,
+    ) -> Result<StaleTurnSeal, StaleTurnHold> {
+        if self.stale_turn.is_none() {
+            return Err(StaleTurnHold::Unsupported);
+        }
+        if !target.is_valid()
+            || self.is_ended()
+            || self.output_mode.load(Ordering::Acquire) != OUTPUT_ACKNOWLEDGED
+            || receipt.len() != 64
+            || !receipt
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+            || target
+                .stream_id
+                .as_deref()
+                .and_then(|s| uuid::Uuid::parse_str(s).ok())
+                != Some(self.retained_output.stream_id())
+        {
+            return Err(StaleTurnHold::Unconfirmed);
+        }
+        let mut observed = self
+            .observation
+            .as_ref()
+            .ok_or(StaleTurnHold::Unsupported)?
+            .lock()
+            .await;
+        if observed.pending_output
+            || observed.conversation_id.as_deref() != Some(target.conversation_id.as_str())
+            || observed.native_state != Some(ConfirmedAgentState::Idle)
+        {
+            return Err(StaleTurnHold::Unconfirmed);
+        }
+        let output = self.sealed_output(target, None).await?;
+        // The same observation lock admits ordinary input, so a prompt can
+        // never both enter the input queue and acquire an unwritten receipt.
+        let prompt = target.prompt();
+        if !observed.decline_unwritten(prompt.clone()) {
+            return Err(StaleTurnHold::Unconfirmed);
+        }
+        Ok(StaleTurnSeal {
+            version: layer3_adapter::stale_turn::UNWRITTEN_VERSION,
+            target: target.clone(),
+            prompt_id: prompt.as_str().into(),
+            stop_receipt_id: receipt.to_owned(),
+            output,
+        })
+    }
+
     pub(crate) async fn request_stale_turn_stop(
         &self,
         target: &StaleTurnTarget,
@@ -207,12 +258,27 @@ impl Bridge {
         {
             return Err(StaleTurnHold::Unconfirmed);
         }
+        Ok(StaleTurnSeal {
+            version: SEAL_VERSION,
+            target: target.clone(),
+            prompt_id: stop.prompt.clone(),
+            stop_receipt_id: stop.receipt.clone(),
+            output: self.sealed_output(target, Some(cursor)).await?,
+        })
+    }
+
+    async fn sealed_output(
+        &self,
+        target: &StaleTurnTarget,
+        required: Option<u64>,
+    ) -> Result<SealedOutput, StaleTurnHold> {
         let evidence = self
             .retained_output
             .recovery_evidence()
             .await
             .ok_or(StaleTurnHold::Unconfirmed)?;
-        if evidence.boundary.acknowledged_through != cursor
+        let cursor = evidence.boundary.acknowledged_through;
+        if required.is_some_and(|expected| expected != cursor)
             || evidence.boundary.observed_through != cursor
         {
             return Err(StaleTurnHold::Unconfirmed);
@@ -233,13 +299,7 @@ impl Bridge {
                 },
             }
         };
-        Ok(StaleTurnSeal {
-            version: SEAL_VERSION,
-            target: target.clone(),
-            prompt_id: stop.prompt.clone(),
-            stop_receipt_id: stop.receipt.clone(),
-            output,
-        })
+        Ok(output)
     }
 }
 

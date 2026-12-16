@@ -22,6 +22,8 @@ use std::sync::{
 mod home;
 #[path = "file_handoff/owner_admission.rs"]
 mod owner_admission;
+#[path = "file_handoff/preview.rs"]
+mod preview;
 #[path = "file_handoff/runtime.rs"]
 mod runtime;
 #[path = "file_handoff/traces.rs"]
@@ -218,6 +220,10 @@ impl Replica {
         let router = layer1_public::rest::agent_filesystem_router(AgentFileService::new(
             access,
             runtime.clone(),
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            crate::expensive_reads::ReadBudget::new(true),
+            crate::expensive_reads::enforce,
         ));
         let probe = Arc::new(PeerProbe::default());
         let observed_peer = probe.clone();

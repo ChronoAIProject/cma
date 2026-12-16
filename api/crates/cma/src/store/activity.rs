@@ -158,8 +158,20 @@ impl ActivityStore for MongoActivityStore {
         self.entries
             .insert_one(ActivityDoc::from_record(record))
             .await
-            .map_err(|error| StoreError::Unavailable(format!("append activity: {error}")))?;
+            .map_err(|error| write_failure("append", error))?;
         Ok(())
+    }
+
+    async fn reserve_attempts(&self, records: &[ActivityRecord]) -> Result<(), StoreError> {
+        if records.is_empty() {
+            return Ok(());
+        }
+        self.entries
+            .insert_many(records.iter().map(ActivityDoc::from_record))
+            .ordered(false)
+            .await
+            .map(|_| ())
+            .map_err(|error| write_failure("reserve", error))
     }
 
     async fn attempt(&self, id: &ActivityId) -> Result<Option<ActivityRecord>, StoreError> {
@@ -172,6 +184,31 @@ impl ActivityStore for MongoActivityStore {
                 Ok(entry.record)
             })
             .transpose()
+    }
+
+    async fn attempts(&self, ids: &[ActivityId]) -> Result<Vec<ActivityRecord>, StoreError> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let keys: Vec<_> = ids.iter().map(|id| id.0.as_str()).collect();
+        let mut cursor = self
+            .entries
+            .find(doc! {"_id": {"$in": keys}})
+            .await
+            .map_err(|_| StoreError::Unavailable("activity lookup unavailable".into()))?;
+        let mut records = Vec::with_capacity(ids.len());
+        while let Some(entry) = cursor
+            .try_next()
+            .await
+            .map_err(|_| StoreError::Unavailable("activity lookup unavailable".into()))?
+        {
+            if entry.id == entry.record.id.0
+                && document_schema::require_current(entry.document_schema_version).is_ok()
+            {
+                records.push(entry.record);
+            }
+        }
+        Ok(records)
     }
 
     async fn identify_attempt(&self, record: &ActivityRecord) -> Result<(), StoreError> {
@@ -202,14 +239,20 @@ impl ActivityStore for MongoActivityStore {
         outcome: &ActivityOutcome,
         status: u16,
     ) -> Result<(), StoreError> {
-        let outcome = mongodb::bson::serialize_to_bson(outcome)
-            .map_err(|error| StoreError::Malformed(error.to_string()))?;
+        self.update_attempt(open_attempt(id), disposition(outcome, status, None)?)
+            .await
+    }
+
+    async fn finish_timed_attempt(
+        &self,
+        id: &ActivityId,
+        outcome: &ActivityOutcome,
+        status: u16,
+        duration: Duration,
+    ) -> Result<(), StoreError> {
         self.update_attempt(
             open_attempt(id),
-            doc! {
-                "record.outcome": outcome,
-                "record.detail.http_status": status.to_string(),
-            },
+            disposition(outcome, status, Some(duration))?,
         )
         .await
     }
@@ -226,9 +269,7 @@ impl ActivityStore for MongoActivityStore {
         {
             Ok(_) => Ok(()),
             Err(error) if duplicate_batch(&error) => Ok(()),
-            Err(error) => Err(StoreError::Unavailable(format!(
-                "append activity batch: {error}"
-            ))),
+            Err(error) => Err(write_failure("batch", error)),
         }
     }
 
@@ -240,7 +281,8 @@ impl ActivityStore for MongoActivityStore {
         &self,
         query: &ActivityQuery,
     ) -> Result<Page<ActivitySummary>, StoreError> {
-        self.read_page(query, Some(summary_projection())).await
+        self.read_page(query, Some(summary_projection(query.requests_only)))
+            .await
     }
 }
 
@@ -251,12 +293,37 @@ fn open_attempt(id: &ActivityId) -> Document {
     "record.outcome.code": ACTIVITY_OUTCOME_UNCONFIRMED}
 }
 
-fn summary_projection() -> Document {
-    doc! {"_id":1,"document_schema_version":1,"recorded_at":1,
+fn disposition(
+    outcome: &ActivityOutcome,
+    status: u16,
+    duration: Option<Duration>,
+) -> Result<Document, StoreError> {
+    let outcome = mongodb::bson::serialize_to_bson(outcome)
+        .map_err(|error| StoreError::Malformed(error.to_string()))?;
+    let mut update = doc! {
+        "record.outcome": outcome,
+        "record.detail.http_status": status.to_string(),
+    };
+    if let Some(duration) = duration {
+        update.insert(
+            "record.detail.duration_ms",
+            duration.as_millis().to_string(),
+        );
+    }
+    Ok(update)
+}
+
+fn summary_projection(requests_only: bool) -> Document {
+    let mut projection = doc! {"_id":1,"document_schema_version":1,"recorded_at":1,
     "record.id":1,"record.at":1,"record.actor":1,"record.action":1,
-    "record.target":1,"record.outcome":1,"record.detail.activity_channel":1,
-    "record.detail.request_id":1,"record.detail.request_method":1,"record.detail.request_route":1,
-    "record.detail.credential_kind":1,"record.detail.actor_scope":1,"record.detail.http_status":1}
+    "record.outcome":1,"record.detail.activity_channel":1,
+    "record.detail.request_method":1,"record.detail.request_route":1,
+    "record.detail.http_status":1,"record.detail.duration_ms":1};
+    if !requests_only {
+        projection.extend(doc! {"record.target":1,"record.detail.request_id":1,
+        "record.detail.credential_kind":1,"record.detail.actor_scope":1});
+    }
+    projection
 }
 
 impl MongoActivityStore {
@@ -265,9 +332,7 @@ impl MongoActivityStore {
             .entries
             .update_one(filter, doc! {"$set": update})
             .await
-            .map_err(|error| {
-                StoreError::Unavailable(format!("update activity attempt: {error}"))
-            })?;
+            .map_err(|error| write_failure("update", error))?;
         if result.matched_count == 1 {
             Ok(())
         } else {
@@ -310,6 +375,12 @@ impl MongoActivityStore {
         let mut clauses = Vec::<Document>::new();
         if let Some(actor) = &query.actor {
             clauses.push(doc! { "record.actor": actor.as_str() });
+        }
+        if query.requests_only {
+            clauses.push(doc! {
+                "record.detail.request_method": {"$in": ["GET","HEAD","POST","PUT","PATCH","DELETE"]},
+                "record.detail.request_route": {"$type": "string"},
+            });
         }
         if let Some(action) = query.action {
             clauses.push(doc! { "record.action": action_bson(action)? });
@@ -450,6 +521,19 @@ impl MongoActivityStore {
             next_cursor,
         ))
     }
+}
+
+fn write_failure(operation: &'static str, error: mongodb::error::Error) -> StoreError {
+    let driver_code = match error.kind.as_ref() {
+        mongodb::error::ErrorKind::InsertMany(batch) => batch
+            .write_concern_error
+            .as_ref()
+            .map(|e| e.code)
+            .or_else(|| batch.write_errors.as_ref()?.first().map(|e| e.code)),
+        _ => super::driver_code(&error),
+    };
+    tracing::warn!(operation, driver_code, "Activity write unconfirmed");
+    StoreError::Unavailable("activity write unconfirmed".into())
 }
 
 fn duplicate_batch(error: &mongodb::error::Error) -> bool {

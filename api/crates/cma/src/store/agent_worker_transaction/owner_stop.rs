@@ -167,8 +167,11 @@ impl MongoSandboxStore {
                             .control_snapshot(store, &AgentControlTarget::from(agent))
                             .await
                             .map_err(stop_lineage_error)?;
-                        if current.agent != *agent
-                            || current.sandbox.revision != parents.sandbox_revision
+                        if !crate::store::agent_control_transaction::same_agent_with_renewed_lease(
+                            &current.agent,
+                            agent,
+                            lease,
+                        ) || current.sandbox.revision != parents.sandbox_revision
                             || current.workspace.revision != parents.workspace_revision
                             || current.worktree.revision != parents.worktree_revision
                             || !matches_retained_runtime(
@@ -244,12 +247,6 @@ impl MongoSandboxStore {
                         let sequence = signed(agent.conversation.last_seq, "Agent log sequence")
                             .map_err(SandboxStoreError::Corrupt)?;
                         let mut predicate = settlement_predicate(agent, lease)?;
-                        if !has_conversation {
-                            predicate.insert(
-                                "op_lease",
-                                record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-                            );
-                        }
                         predicate.insert("last_seq", sequence);
                         predicate.insert("record.conversation.last_seq", sequence);
                         let filter = lifecycle_admission_filter(
@@ -337,8 +334,16 @@ impl MongoSandboxStore {
             Completion::Committed(_) => Ok(TransitionOutcome::Applied),
             Completion::Unknown {
                 write: (settled, finality, stopped),
-                ..
+                operation_time,
+                error,
             } => {
+                let at = operation_time.ok_or_else(|| scoped_unavailable(error))?;
+                let mut session = self
+                    .client
+                    .start_session()
+                    .await
+                    .map_err(scoped_unavailable)?;
+                session.advance_operation_time(at);
                 let row = self
                     .agents
                     .find_one(doc! {
@@ -351,6 +356,10 @@ impl MongoSandboxStore {
                         "agent_stop_finality": finality,
                     })
                     .read_concern(mongodb::options::ReadConcern::majority())
+                    .max_time(std::time::Duration::from_millis(
+                        layer2_core::agent_ownership::STORE_DEADLINE_MS,
+                    ))
+                    .session(&mut session)
                     .await
                     .map_err(scoped_unavailable)?;
                 let recorded = row

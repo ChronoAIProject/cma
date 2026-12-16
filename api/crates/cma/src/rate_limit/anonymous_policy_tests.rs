@@ -59,10 +59,13 @@ fn request(method: &str, path: &str, peer: u8, cookie: bool) -> Request {
     request
 }
 
+fn public_paths() -> BTreeSet<&'static str> {
+    PUBLIC.iter().map(|(_, path)| *path).collect()
+}
+
 fn router(limits: Arc<RateLimiters>) -> Router {
     let mut app = Router::new();
-    let paths: BTreeSet<_> = PUBLIC.iter().map(|(_, path)| *path).collect();
-    for path in paths {
+    for path in public_paths() {
         let path = path
             .replace("pub_one", "{public_id}")
             .replace("plc_one", "{placement_id}");
@@ -127,10 +130,12 @@ async fn every_public_route_shares_one_budget_across_networks_and_ambient_identi
 
 #[tokio::test]
 async fn trigger_navigation_shares_public_reads_and_preserves_launch_capacity() {
-    let app = router(local(false, 100, 3));
+    let app = router(local(false, 100, 5));
     let entry = "/api/v1/triggers/public/pub_one/entry-intent";
     let launch = "/api/v1/triggers/public/pub_one/launches";
     for (method, path, cookie) in [
+        ("GET", PUBLIC[0].1, false),
+        ("POST", entry, true),
         (
             "GET",
             "/api/v1/triggers/public/pub_one/button/plc_one",
@@ -276,3 +281,7 @@ fn malformed_or_unrelated_paths_are_outside_the_anonymous_policy() {
         assert!(!is_anonymous_public_route(path), "{path}");
     }
 }
+
+#[cfg(test)]
+#[path = "anonymous_queue_tests.rs"]
+mod queue;

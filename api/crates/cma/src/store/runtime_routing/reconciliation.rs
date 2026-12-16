@@ -4,7 +4,6 @@ use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use std::collections::{HashMap, HashSet};
 use tokio::time::Instant;
 
-const CUTOVER_BATCH: u32 = 128;
 const CUTOVER_RENEWAL_INTERVAL: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
@@ -26,6 +25,8 @@ impl CutoverProof {
 }
 
 impl MongoRuntimeRouting {
+    pub(crate) const CUTOVER_BATCH: u32 = 128;
+
     pub(super) async fn reconcile_retained_rows(
         &self,
         allocate_new: bool,
@@ -34,7 +35,7 @@ impl MongoRuntimeRouting {
         let initialized = self.initialized().await?;
         let cutover = allocate_new && !initialized && pause.is_none();
         let batch_size = if cutover {
-            CUTOVER_BATCH
+            Self::CUTOVER_BATCH
         } else {
             RECONCILE_BATCH
         };

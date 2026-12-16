@@ -463,6 +463,10 @@ async fn non_owner_stop_admission_does_not_claim_remote_attachment_termination()
     // The public Stop fence ran on the ingress-local empty registry. The
     // remote owner's attachment remains until its valid worker executes.
     assert!(f.h.registry.resolve(&target).is_some());
+    assert!(f
+        .h
+        .registry
+        .owned_target_is_recording(&target, &f.authority.token));
     assert_eq!(f.h.backend.requests().await.len(), before);
     let pending = f.h.stored(&f.agent.id).await;
     assert_eq!(pending.status, AgentStatus::Stopping);

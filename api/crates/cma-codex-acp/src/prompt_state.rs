@@ -118,12 +118,6 @@ impl PromptOutputBuffer {
             .collect()
     }
 
-    pub fn cancel_pending(&mut self) {
-        if self.awaiting_start {
-            self.close();
-        }
-    }
-
     pub fn has_lost_output(&self) -> bool {
         self.overflowed
     }
@@ -393,21 +387,22 @@ pub fn maybe_publish_prompt_title(
     );
 }
 
-pub async fn handle_cancel(state: &std::sync::Arc<crate::session::BridgeState>, params: &Value) {
+pub fn handle_cancel(state: &std::sync::Arc<crate::session::BridgeState>, params: &Value) {
     let Some(session_id) = params.get("sessionId").and_then(Value::as_str) else {
         return;
     };
-    if let (Some(tid), Ok(codex)) = (
-        state.prompts.mark_cancelled(session_id),
-        state.require_codex().await,
-    ) {
-        let _ = codex
-            .send_request(
-                "turn/interrupt",
-                json!({ "threadId": session_id, "turnId": tid }),
-            )
-            .await;
-    }
+    // Capture the exact turn in input order, before yielding to another prompt.
+    let Some(tid) = state.prompts.mark_cancelled(session_id) else {
+        return;
+    };
+    let state = Arc::clone(state);
+    let session_id = session_id.to_owned();
+    tokio::spawn(async move {
+        let Ok(codex) = state.require_codex().await else {
+            return;
+        };
+        codex.interrupt_turn(&session_id, &tid);
+    });
 }
 
 pub async fn handle_steer(

@@ -21,16 +21,29 @@ pub(super) async fn with_mongo(scenario: Scenario) {
         let agent = fixture.stored(&admitted.id).await;
         assert_eq!(agent.status, AgentStatus::Ready);
         let authority = fixture.authority(&agent).await;
-        authority
-            .run(exercise(
-                fixture.harness,
-                &client,
-                database.name(),
-                agent,
-                scenario,
-            ))
-            .await
-            .unwrap();
+        let coordinator = fixture.coordinator;
+        let run = authority.run(exercise(
+            fixture.harness,
+            &client,
+            database.name(),
+            agent,
+            scenario,
+            coordinator.clone(),
+        ));
+        tokio::pin!(run);
+        if matches!(scenario, Scenario::ControlPickup { .. }) {
+            let mut heartbeat = tokio::time::interval(Duration::from_millis(500));
+            loop {
+                tokio::select! {
+                    result = &mut run => break result.unwrap(),
+                    _ = heartbeat.tick() => {
+                        assert!(coordinator.maintain().await.unwrap().is_empty());
+                    }
+                }
+            }
+        } else {
+            run.await.unwrap();
+        }
     })
     .catch_unwind()
     .await;

@@ -6,6 +6,7 @@ import {performance} from 'node:perf_hooks';
 import {API, check, hash, id, normalizeConfig, runtimeBindings, assertRuntimeBindings, poll, other, assertOwner, assertRecovery, assertResponse, assertOracle, observeServingDuringRestart, observeTwoAmServingHold, awaitInitialIdle, wait, terminal, lineage, safeError} from './core.mjs';
 import {NonOwnerRouter} from '../routing.mjs';
 import {observeHeldCommand, verifyRecoveredReceipt} from '../features/conversation_ingress.mjs';
+import {interruptAcrossOwnerLoss} from '../features/interrupt_owner_loss.mjs';
 import {desktopFrame, closeDesktop} from './desktop.mjs';
 import {cleanupFixture} from './cleanup.mjs';
 import {pollLifecycleOperation} from './lifecycle_operation.mjs';
@@ -210,7 +211,7 @@ export async function runJourney(raw, {adoptionHook, featureHook, heldTurnHook, 
       return {both_am_details_and_transcripts: true, agent_sha256: hash(record.agentId)};
     } finally { api.routingEnabled = routed; }
   }
-  async function sendHeld(record, am, kind) {
+  async function sendHeld(record, am, kind, reader = other(am)) {
     const caseId = 'ws4-' + kind + '-' + randomUUID(); const marker = 'WS4_' + randomUUID().replaceAll('-', '');
     await retainTurn('case_preparing', {case_id:caseId, kind, am, agent_id:record.agentId});
     await adapter.prepareTurn({caseId, kind, marker}); turns.push(caseId);
@@ -219,7 +220,7 @@ export async function runJourney(raw, {adoptionHook, featureHook, heldTurnHook, 
     await retainTurn('send_receipt', {case_id:caseId, response_id:stream.responseId});
     const path = `/api/v2/agents/${record.agentId}/responses/${stream.responseId}/controls`;
     const controls = await poll(async () => {
-      const {body} = await api.request(other(am), 'GET', path);
+      const {body} = await api.request(reader, 'GET', path);
       check(body?.response?.receipt?.agent_id === record.agentId && body.response.receipt.response_id === stream.responseId, 'controls_receipt_mismatch');
       check(!terminal(body.response), 'held_turn_completed_early'); return body;
     }, value => value.target_active === true && Number.isSafeInteger(value.target?.turn_sequence), {timeout: 60000, code: 'held_turn_not_active'});
@@ -414,6 +415,14 @@ export async function runJourney(raw, {adoptionHook, featureHook, heldTurnHook, 
     killedAm = null;
     return restored;
   }
+  const stopDuringLoss = record => interruptAcrossOwnerLoss({
+    api, adapter, record, sendHeld, observeOracle, retainTurn, restoreKilledAm,
+    async killOwner(owner) {
+      const killed = await adapter.killAm({agentId: record.agentId, owner});
+      killedAm = owner.am;
+      return killed;
+    },
+  });
   try {
     await step('two_am_shared_database', async () => {
       const t = await adapter.topology();
@@ -463,6 +472,7 @@ export async function runJourney(raw, {adoptionHook, featureHook, heldTurnHook, 
     }));
     await step('plain_send_and_interrupt_after_restart',
       () => interrupt(plain, 'b', 'after_restart', recovered.owner_epoch_after));
+    await step('plain_interrupt_across_owner_loss', () => stopDuringLoss(plain));
     await step('owner_drain_and_readiness', () => drainOwnerCase({adapter, api, record: plain, config}));
     await step('ready_autoscaler_two_three_two', () => scaleManagerCase({adapter, api, record: plain}));
     await step('never_ready_third_manager', () => neverReadyManagerCase({adapter, api, record: plain}));
@@ -506,6 +516,7 @@ export async function runJourney(raw, {adoptionHook, featureHook, heldTurnHook, 
       navigationHook({config, active: machine, retired: plain}));
     await step('desktop_frames_and_cross_am_admission', () => desktop(machine));
     await step('desktop_send_and_interrupt_non_owner', () => interrupt(machine, 'b'));
+    await step('desktop_interrupt_across_owner_loss', () => stopDuringLoss(machine));
     await step('both_am_serving_hold_10_minutes', () => holdBothServing(machine));
     await step('desktop_public_stop_retire', async () => {await cleanup(machine); return {retired: true};});
     result.verdict = 'LOCAL_TWO_AM_JOURNEY_PASS';

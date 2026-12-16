@@ -77,8 +77,23 @@ pub(super) fn platform_settings(
     stores: &MongoStores,
     activity: &Arc<ActivityService>,
 ) -> Arc<PlatformSettingsService> {
+    use layer3_adapter::agent_sandbox::RuntimeCapacityConfig;
+    let capacity = config.runtime.capacity;
     Arc::new(
         PlatformSettingsService::new(stores.settings.clone(), Arc::clone(activity))
+            .with_sandbox_quotas(stores.sandbox_model.clone())
+            .with_ordinary_relay_default(config.relay_capacity.ordinary_limit)
+            .with_runtime_limits(layer2_core::platform_service::RuntimeLimits {
+                streams: capacity.stream_limit,
+                stream_reserve: capacity.stream_reserve,
+                requests: capacity.request_limit,
+                request_reserve: capacity.request_reserve,
+                unpooled_request_reserve: capacity.unpooled_request_reserve(),
+                connections: capacity.native_http_session_limit,
+                connection_reserve: RuntimeCapacityConfig::effective_session_reserve(
+                    capacity.native_http_session_reserve,
+                ),
+            })
             .with_model_budget_writes_enabled(config.features.model_budget_writes_enabled)
             .with_owner_day_timezone_catalog_enabled(
                 config.features.owner_day_timezone_catalog_enabled,

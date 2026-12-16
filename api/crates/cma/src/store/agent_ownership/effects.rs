@@ -12,7 +12,7 @@ pub(in crate::store) enum CapturedFenceError {
     Fence(FenceError),
 }
 
-async fn fence_captured_tokens(
+pub(super) async fn fence_captured_tokens(
     ownership: &MongoAgentOwnership,
     mut tokens: Vec<OwnershipToken>,
     session: &mut ClientSession,
@@ -39,10 +39,13 @@ async fn fence_captured_tokens(
     if !missing.is_empty() {
         return Err(CapturedFenceError::NeedMembers(missing));
     }
-    for token in &tokens {
+    // One member fence per captured group. The owner update still matches every
+    // exact epoch, and a partial match aborts the entire caller transaction.
+    for group in tokens.chunk_by(|a, b| a.instance_id == b.instance_id) {
         ownership
-            .fence_transaction_typed(token, session)
+            .fence_transaction_observed(group, session)
             .await
+            .map_err(ObservedFenceError::into_fence_error)
             .map_err(CapturedFenceError::Fence)?;
     }
     Ok(())
@@ -152,16 +155,18 @@ impl MongoSandboxStore {
     pub(in crate::store) fn admitted_owner_member(&self, agent_id: &AgentId) -> Option<String> {
         let ownership = self.agent_ownership.as_deref()?;
         let owner = execution_owner()?;
-        (owner.agent_id == *agent_id && ownership.uses_member_admission(&owner.instance_id))
-            .then_some(owner.instance_id)
+        (owner.agent_id == *agent_id
+            && ownership.uses_member_admission(&owner.instance_id)
+            && !ownership.local_effect(&owner.instance_id))
+        .then_some(owner.instance_id)
     }
 
     pub(in crate::store) fn admitted_current_owner_member(&self) -> Option<String> {
         let ownership = self.agent_ownership.as_deref()?;
         let owner = execution_owner()?;
-        ownership
-            .uses_member_admission(&owner.instance_id)
-            .then_some(owner.instance_id)
+        (ownership.uses_member_admission(&owner.instance_id)
+            && !ownership.local_effect(&owner.instance_id))
+        .then_some(owner.instance_id)
     }
 
     pub(in crate::store) async fn open_admitted_session(
@@ -171,7 +176,7 @@ impl MongoSandboxStore {
         operation: &'static str,
     ) -> Result<
         (
-            ClientSession,
+            crate::store::transaction_terminal::GuardedSession,
             Option<crate::store::transaction_terminal::AdmittedTransaction>,
         ),
         super::admission::AdmittedOpenError,
@@ -193,7 +198,7 @@ impl MongoSandboxStore {
         operation: &'static str,
     ) -> Result<
         (
-            ClientSession,
+            crate::store::transaction_terminal::GuardedSession,
             Option<crate::store::transaction_terminal::AdmittedTransaction>,
         ),
         super::admission::AdmittedOpenError,
@@ -227,6 +232,7 @@ impl MongoSandboxStore {
         let mut ownership =
             MongoAgentOwnership::open_existing(&self.client, &self.agents.namespace().db)?;
         ownership.startup_document_containment = self.startup_document_containment;
+        ownership.heartbeat_client = self.heartbeat_client.take();
         if member_write_admission {
             ownership.admission = Some(std::sync::Arc::new(
                 super::admission::MemberAdmission::new(instance.clone()),
@@ -260,7 +266,9 @@ impl MongoSandboxStore {
             .ok_or(ObservedFenceError::Fence(FenceError::Domain(
                 SandboxStoreError::Conflict,
             )))?;
-        store.fence_transaction_observed(&token, session).await
+        store
+            .fence_transaction_observed(std::slice::from_ref(&token), session)
+            .await
     }
 
     /// Revalidate the task's captured owner epoch inside a snapshot transaction

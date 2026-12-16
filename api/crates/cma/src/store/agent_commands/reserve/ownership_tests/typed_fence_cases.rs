@@ -430,7 +430,9 @@ async fn targeted_interrupt_preserves_uncertain_predecessor_park() {
             pair::replace_runtime_generation(&f.store, &prior).await;
             "stop_response_runtime_replaced"
         } else {
-            pair::finish_naturally(&f.store, &prior, false, None).await;
+            // Execution was observed, so the normal end conflicts with this Stop.
+            let observed = layer2_core::sandbox::AgentOperationDelivery::ExecutionObserved;
+            pair::finish_naturally(&f.store, &prior, false, Some(observed)).await;
             "stop_response_turn_changed"
         };
         let id = &control.binding.command_id;
@@ -479,6 +481,10 @@ async fn targeted_interrupt_preserves_uncertain_predecessor_park() {
         assert_eq!(
             saved.remove("stop_response_failure_checked"),
             Some(true.into())
+        );
+        assert_eq!(
+            saved.remove("stop_response_recheck_reason"),
+            Some(reason.into())
         );
         if deferred {
             assert_eq!(saved.get_str("reason").unwrap(), reason);

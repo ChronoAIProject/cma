@@ -102,7 +102,8 @@ struct CommandTrace {
 mod common_fixtures;
 use common_fixtures::*;
 pub(super) use common_fixtures::{
-    encryption_key, ready_conversation_fixture, ready_workspace, sandbox,
+    encryption_key, publish_fixture_workspace_ready, ready_conversation_fixture, ready_workspace,
+    sandbox,
 };
 
 mod agent_capacity_recovery_tests;
@@ -110,7 +111,7 @@ mod agent_log_read_tests;
 mod agent_segment_tests;
 mod agent_title_tests;
 pub(super) mod agent_transaction_tests;
-mod agent_worker_tests;
+pub(in crate::store) mod agent_worker_tests;
 mod checkpoint_capture_tests;
 mod execution_tests;
 mod launch_command_tests;

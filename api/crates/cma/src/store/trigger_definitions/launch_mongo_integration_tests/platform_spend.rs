@@ -29,7 +29,6 @@ async fn configure(seed: &Seeded, revision: u64, closures: &[ClosureReason]) {
         crate::store::MongoPlatformSettingsStore::open(&seed.client, &seed.database)
             .await
             .unwrap();
-    use layer2_core::PlatformSettingsStore;
     let mut settings = layer2_core::PlatformSettings::default();
     settings.limits.visitor_max_launches_per_day = 1;
     settings.model_budget = BudgetSettings {

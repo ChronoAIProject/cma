@@ -10,6 +10,31 @@ pub(in crate::sandbox) use super::sdk_conformance_tests::command_worker_for_reta
 use crate::store::MongoSandboxStore;
 
 #[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn scoped_startup_registers_after_workspace_setup() {
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use std::sync::OnceLock;
+
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = mongodb::options::ClientOptions::parse(uri).await.unwrap();
+    let first_insert = Arc::new(OnceLock::new());
+    let observed = first_insert.clone();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if let Ok(collection @ ("workspaces" | "cma_agent_manager_members")) =
+                event.command.get_str("insert")
+            {
+                observed.get_or_init(|| collection.to_owned());
+            }
+        }
+    }));
+    let fixture = scoped_startup::Fixture::new(Client::with_options(options).unwrap()).await;
+    assert_eq!(first_insert.get().map(String::as_str), Some("workspaces"));
+    assert!(fixture.coordinator.is_ready());
+    fixture.database.drop().await.unwrap();
+}
+
+#[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn first_message_write_conflicts_retry_without_retaining_eighteen_minute_lease() {
     super::startup_scheduling_tests::first_message_write_conflicts_retry_without_retaining_eighteen_minute_lease().await;
@@ -203,7 +228,7 @@ pub(in crate::sandbox) mod scoped_startup {
             let name = format!("cma_scoped_startup_{}", uuid::Uuid::new_v4().simple());
             let database = client.database(&name);
             let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
-            let coordinator = OwnershipCoordinator::register(
+            let coordinator = OwnershipCoordinator::prepare(
                 ownership.clone(),
                 Member {
                     instance_id: MEMBER.into(),
@@ -214,9 +239,7 @@ pub(in crate::sandbox) mod scoped_startup {
                     owned_agents: 0,
                     max_owned_agents: 8,
                 },
-            )
-            .await
-            .unwrap();
+            );
             let store = Arc::new(
                 MongoSandboxStore::open(&client, &name)
                     .await
@@ -266,6 +289,7 @@ pub(in crate::sandbox) mod scoped_startup {
                     layer3_adapter::codex::CodexConfig::default(),
                 )
                 .unwrap();
+            coordinator.activate().await.unwrap();
             Self {
                 harness,
                 database,

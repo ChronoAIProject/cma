@@ -149,8 +149,15 @@ async fn metadata_is_private_and_completion_is_once_with_unknowns_explicit() {
     span.end();
     drop(span);
     let mut failed = start(&provider);
+    failed.set_attribute(KeyValue::new("exception.type", "Command"));
+    failed.set_attribute(KeyValue::new("db.response.status_code", "112"));
     failed.set_status(Status::error("private-failure"));
     drop(failed);
+    let mut unknown = start(&provider);
+    unknown.set_attribute(KeyValue::new("exception.type", "private-driver-error"));
+    unknown.set_attribute(KeyValue::new("db.response.status_code", "112-private"));
+    unknown.set_status(Status::error("private"));
+    drop(unknown);
     let mut cancelled = start(&provider);
     cancelled.started -= super::super::SLOW;
     drop(cancelled);
@@ -159,7 +166,13 @@ async fn metadata_is_private_and_completion_is_once_with_unknowns_explicit() {
     assert!(!logs.contains("private"));
     assert!(!logs.contains("12345"));
     assert_eq!(logs.matches("event=\"succeeded\"").count(), 1);
-    assert_eq!(logs.matches("event=\"failed\"").count(), 1);
+    assert_eq!(logs.matches("event=\"failed\"").count(), 2);
+    assert_eq!(logs.matches("driver_code=").count(), 1);
+    assert_eq!(logs.matches("driver_kind=").count(), 2);
+    assert!(logs.lines().any(|line| line.contains("event=\"failed\"")
+        && line.contains("driver_kind=\"command\"")
+        && line.contains("driver_code=112")));
+    assert!(logs.contains("driver_kind=\"other\""));
     assert_eq!(logs.matches("event=\"completed\"").count(), 1);
     assert!(logs.contains("worker=\"scheduler\""));
     assert!(logs.contains("phase=\"probe\""));

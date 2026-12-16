@@ -14,10 +14,12 @@ use super::support::runtime_options;
 use super::support::{AgentContext, WorkerFailure};
 #[cfg(test)]
 use crate::sandbox::live_agents::LiveAgentRegistryError;
-use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget};
+use crate::sandbox::live_agents::{LiveAgentRegistry, LiveAgentTarget, RetainedOutput};
 use crate::store::MongoSandboxStore;
 
 pub(super) const UPDATE_BUFFER: usize = 256;
+// Leave time in the 30s reconciliation deadline for admission and publication.
+const RETAINED_ATTACH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
 
 #[cfg(test)]
 pub(super) fn valid_conversation_id(id: Option<String>) -> Result<String, WorkerFailure> {
@@ -85,7 +87,7 @@ fn attachment_refusal(error: AdapterError) -> SandboxStoreError {
 
 pub(super) enum AttachmentFailure {
     Store(SandboxStoreError),
-    InspectionUnavailable(SandboxStoreError),
+    RetryAttachment(SandboxStoreError),
 }
 
 impl From<SandboxStoreError> for AttachmentFailure {
@@ -97,9 +99,7 @@ impl From<SandboxStoreError> for AttachmentFailure {
 impl From<AttachmentFailure> for SandboxStoreError {
     fn from(error: AttachmentFailure) -> Self {
         match error {
-            AttachmentFailure::Store(error) | AttachmentFailure::InspectionUnavailable(error) => {
-                error
-            }
+            AttachmentFailure::Store(error) | AttachmentFailure::RetryAttachment(error) => error,
         }
     }
 }
@@ -128,7 +128,7 @@ impl super::AgentWorker {
                 .await
                 .map_err(|_| SandboxStoreError::Conflict)?;
         }
-        let observed = store
+        let mut observed = store
             .read_runtime_attachment(&authority.token, startup)
             .await?
             .ok_or(SandboxStoreError::Conflict)?;
@@ -148,10 +148,18 @@ impl super::AgentWorker {
             {
                 return Err(SandboxStoreError::Conflict.into());
             }
-            let (updates, receive) = mpsc::channel(UPDATE_BUFFER);
+            let (updates, mut receive) = mpsc::channel(UPDATE_BUFFER);
+            let mut stream = observed.attachment.stream_id;
+            let output = RetainedOutput {
+                updates: &mut receive,
+                stream: &mut stream,
+            };
+            let replay = startup.is_none().then_some((output, target));
             let channel = self
-                .reconnect_runtime_witness(authority, &observed, updates, startup.is_some())
+                .reconnect_runtime_witness(authority, &observed, updates, replay)
                 .await?;
+            // The first committed receipt can pin a previously unknown stream.
+            observed.attachment.stream_id = stream;
             if channel.conversation_id.as_deref() != Some(target.conversation_id.as_str()) {
                 return Err(SandboxStoreError::Conflict.into());
             }
@@ -178,6 +186,21 @@ impl super::AgentWorker {
                 }
                 current
             };
+            // A replacement writer must settle the admitted absolute settings
+            // before the new route is published to the command scheduler.
+            if witness.agent.settings_pending() {
+                Box::pin(
+                    self.dependencies
+                        .operations
+                        .restore_pending_settings(&witness.agent, &channel.input),
+                )
+                .await
+                .map_err(|_| {
+                    AttachmentFailure::RetryAttachment(SandboxStoreError::Unavailable(
+                        "Retained Agent settings are not confirmed".into(),
+                    ))
+                })?;
+            }
             registry
                 .attach_verified_runtime(
                     &witness,
@@ -199,11 +222,12 @@ impl super::AgentWorker {
         authority: &Authority,
         observed: &crate::store::agent_runtime_attachment::RuntimeAttachmentWitness,
         updates: mpsc::Sender<layer3_adapter::ConversationUpdate>,
-        skip_inspection: bool,
+        replay: Option<(RetainedOutput<'_>, &LiveAgentTarget)>,
     ) -> Result<layer3_adapter::ConversationChannel, AttachmentFailure> {
         use layer3_adapter::hosted::{with_hosted_attachment_identity, HostedAttachmentIdentity};
 
         let receipt = &observed.attachment;
+        let startup = replay.is_none();
         let offered =
             super::support::runtime_capabilities(self.dependencies.adapter.capabilities());
         offered
@@ -213,7 +237,7 @@ impl super::AgentWorker {
                     "startup receiver does not provide admitted capabilities",
                 )
             })?;
-        let runtime = if skip_inspection {
+        let runtime = if startup {
             layer3_adapter::RuntimeHandle(receipt.runtime_id.clone())
         } else {
             let (runtime, _) = crate::sandbox::runtime_attachment::inspect_bound_runtime_after(
@@ -224,8 +248,11 @@ impl super::AgentWorker {
             )
             .await
             .map_err(|error| {
-                if matches!(error, AdapterError::Unavailable(_)) {
-                    AttachmentFailure::InspectionUnavailable(attachment_refusal(error))
+                if matches!(
+                    error,
+                    AdapterError::Unavailable(_) | AdapterError::Rejected(_)
+                ) {
+                    AttachmentFailure::RetryAttachment(attachment_refusal(error))
                 } else {
                     AttachmentFailure::Store(attachment_refusal(error))
                 }
@@ -271,12 +298,43 @@ impl super::AgentWorker {
                 updates,
             ),
         );
-        tokio::time::timeout(self.config.open_timeout, attach)
+        let replay = replay.filter(|_| observed.agent.conversation.active_turn.is_none());
+        let attach = async {
+            match replay {
+                Some((output, target)) => {
+                    output
+                        .while_opening(attach, self.dependencies.updates.as_ref(), target)
+                        .await
+                }
+                None => attach.await,
+            }
+        };
+        let timeout = if startup {
+            self.config.open_timeout
+        } else {
+            self.config.open_timeout.min(RETAINED_ATTACH_TIMEOUT)
+        };
+        tokio::time::timeout(timeout, attach)
             .await
             .map_err(|_| {
-                SandboxStoreError::Unavailable("Startup conversation reattachment timed out".into())
+                if startup {
+                    AttachmentFailure::Store(SandboxStoreError::Unavailable(
+                        "Startup conversation reattachment timed out".into(),
+                    ))
+                } else {
+                    AttachmentFailure::RetryAttachment(SandboxStoreError::Unavailable(
+                        "Retained conversation reattachment timed out".into(),
+                    ))
+                }
             })?
-            .map_err(|error| attachment_refusal(error).into())
+            .map_err(|error| match error {
+                // A refusal belongs to this retained conversation. Preserve the
+                // sweep's shared backoff for store and dependency failures.
+                AdapterError::Rejected(_) => {
+                    AttachmentFailure::RetryAttachment(attachment_refusal(error))
+                }
+                _ => attachment_refusal(error).into(),
+            })
     }
 }
 

@@ -192,6 +192,7 @@ mod tests {
                 Instant::now() + std::time::Duration::from_secs(15),
                 store.client(),
                 MaintenancePolicy::ContainFailures,
+                None,
             )
         };
         let old = make_owner("old");

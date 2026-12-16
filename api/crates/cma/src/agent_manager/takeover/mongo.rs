@@ -40,12 +40,12 @@ impl MongoOperationGrant {
         scope: &WorkScope<'_>,
         ctx: &OperationContext,
     ) -> Result<Option<ReceiverGrant>, SandboxStoreError> {
-        let Some((persisted, until)) = self.operation_deadline(scope, ctx).await? else {
+        let Some((persisted, until, row)) = self.operation_deadline(scope, ctx).await? else {
             return Ok(None);
         };
         let ctx = &persisted;
         let target = match (&ctx.quiescence_target, ctx.lease.op_kind, ctx.lease.phase) {
-            (_, MajorOpKind::ReviveSandbox, _) => self.observe_revive(ctx).await?,
+            (_, MajorOpKind::ReviveSandbox, _) => self.observe_revive(ctx, &row).await?,
             (QuiescenceTarget::RetainedRuntime { .. }, _, _) => {
                 ReceiverTarget::retained_operation(ctx)
             }
@@ -57,25 +57,21 @@ impl MongoOperationGrant {
                 },
                 MajorOpKind::ProvisionSandbox,
                 _,
-            ) => self.observe_cold_create(ctx).await?,
+            ) => match MongoSandboxStore::cold_create_receiver_from_row(ctx, &row)? {
+                Some(parent) => ReceiverTarget::cold_native_create(ctx, &parent),
+                None => ReceiverTarget::allocated_operation(
+                    ctx,
+                    &MongoSandboxStore::create_receiver_from_row(ctx, &row)?,
+                ),
+            },
             (
                 QuiescenceTarget::Allocation { .. },
                 MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox,
-                OpExecPhase::Executing,
-            ) => self
-                .store
-                .read_executing_create(ctx)
-                .await?
-                .and_then(|parent| ReceiverTarget::allocated_operation(ctx, &parent)),
-            (
-                QuiescenceTarget::Allocation { .. },
-                MajorOpKind::ProvisionSandbox | MajorOpKind::ClaimPreparedSandbox,
-                OpExecPhase::FencingRollback,
-            ) => self
-                .store
-                .read_rollback_create(ctx)
-                .await?
-                .and_then(|(parent, _)| ReceiverTarget::allocated_operation(ctx, &parent)),
+                _,
+            ) => ReceiverTarget::allocated_operation(
+                ctx,
+                &MongoSandboxStore::create_receiver_from_row(ctx, &row)?,
+            ),
             (QuiescenceTarget::Allocation { .. }, MajorOpKind::UpdateSandboxImage, _) => {
                 return self.observe_image_update(scope, ctx, until).await;
             }
@@ -86,33 +82,17 @@ impl MongoOperationGrant {
             .and_then(|target| self.clamped_grant(scope, shard, target, ctx.lease.op_fence, until)))
     }
 
-    async fn observe_cold_create(
-        &self,
-        ctx: &OperationContext,
-    ) -> Result<Option<ReceiverTarget>, SandboxStoreError> {
-        let native = match ctx.lease.phase {
-            OpExecPhase::Executing => self.store.read_executing_cold_create_receiver(ctx).await?,
-            OpExecPhase::FencingRollback => self.store.read_cold_create_receiver(ctx).await?,
-        };
-        if let Some(parent) = native {
-            return Ok(ReceiverTarget::cold_native_create(ctx, &parent));
-        }
-        let parent = match ctx.lease.phase {
-            OpExecPhase::Executing => self.store.read_executing_create(ctx).await?,
-            OpExecPhase::FencingRollback => self
-                .store
-                .read_rollback_create(ctx)
-                .await?
-                .map(|(parent, _)| parent),
-        };
-        Ok(parent.and_then(|parent| ReceiverTarget::allocated_operation(ctx, &parent)))
-    }
-
     async fn observe_revive(
         &self,
         ctx: &OperationContext,
+        row: &mongodb::bson::Document,
     ) -> Result<Option<ReceiverTarget>, SandboxStoreError> {
-        if let Some(dispatch) = self.store.read_revive_receiver_dispatch(ctx).await? {
+        let dispatch = if ctx.lease.phase == OpExecPhase::Executing {
+            MongoSandboxStore::revive_dispatch_from_row(ctx, row)?
+        } else {
+            None
+        };
+        if let Some(dispatch) = dispatch {
             let handle = layer3_adapter::RuntimeHandle::new(&dispatch.runtime_id);
             let runtime = layer3_adapter::wire::v4::RuntimeIdentity {
                 sandbox_id: ctx.sandbox_id.to_string(),
@@ -120,11 +100,7 @@ impl MongoOperationGrant {
                 boot_id: dispatch.boot_id.clone(),
                 home_identity: dispatch.home_identity.clone(),
             };
-            if !self
-                .store
-                .bound_receiver_matches(ctx, &handle, &runtime)
-                .await?
-            {
+            if !MongoSandboxStore::bound_receiver_matches_row(row, ctx, &handle, &runtime)? {
                 return Ok(None);
             }
             return Ok(ReceiverTarget::revive_replacement(
@@ -179,7 +155,8 @@ impl MongoOperationGrant {
         &self,
         scope: &WorkScope<'_>,
         ctx: &OperationContext,
-    ) -> Result<Option<(OperationContext, Instant)>, SandboxStoreError> {
+    ) -> Result<Option<(OperationContext, Instant, mongodb::bson::Document)>, SandboxStoreError>
+    {
         let shard = sandbox_shard_id(ctx.sandbox_id.as_str());
         if ctx.resource != OperationResource::Sandbox
             || ctx.owner_epoch == 0
@@ -188,19 +165,15 @@ impl MongoOperationGrant {
         {
             return Ok(None);
         }
-        let phases = self
-            .store
-            .sandbox_phases(persisted_sandbox_status(ctx.lease.op_kind)?.as_str());
         let started = Instant::now();
-        let now_ms = phases.server_time_ms().await?;
-        let Some(persisted) = self
-            .store
-            .read_admitted_sandbox_operation(&ctx.sandbox_id, shard)
-            .await?
-            .filter(|persisted| renews_operation(persisted, ctx))
+        let Some((persisted, now_ms, held)) =
+            self.store.receiver_operation_observation(ctx).await?
         else {
             return Ok(None);
         };
+        if !renews_operation(&persisted, ctx) {
+            return Ok(None);
+        }
         let expires_at_ms = match persisted.lease.phase {
             OpExecPhase::Executing => persisted
                 .lease
@@ -208,20 +181,24 @@ impl MongoOperationGrant {
                 .min(persisted.lease.deadline_at_ms),
             _ => persisted.lease.lease_until_ms,
         };
-        if expires_at_ms <= now_ms
-            || !matches!(
-                phases.confirm_claim(&persisted).await?,
-                Confirmed::Applied(()) | Confirmed::Replayed(())
-            )
-        {
+        if expires_at_ms <= now_ms {
             return Ok(None);
         }
+        let Some(row) = held else {
+            // Preserve the phase store's stale-fence and malformed-record diagnostics.
+            self.store
+                .sandbox_phases(persisted_sandbox_status(ctx.lease.op_kind)?.as_str())
+                .confirm_claim(&persisted)
+                .await?;
+            return Ok(None);
+        };
         Ok(self
             .active_deadline(scope, shard, started, now_ms, expires_at_ms)
             .map(|until| {
                 (
                     persisted,
                     until.min(started + ActiveOpLease::LEASE_DURATION),
+                    row,
                 )
             }))
     }
@@ -395,7 +372,7 @@ impl ReceiverGrantStore for MongoOperationGrant {
         {
             return Ok(None);
         }
-        let Some((persisted, until)) = self.operation_deadline(scope, ctx).await? else {
+        let Some((persisted, until, _)) = self.operation_deadline(scope, ctx).await? else {
             return Ok(None);
         };
         let proven = match persisted.lease.phase {

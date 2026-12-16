@@ -25,6 +25,33 @@ mod fixture;
 mod sw04_cancel;
 use fixture::{seed, Replica};
 
+async fn confirm_runtime_interrupt(store: &Arc<MongoSandboxStore>, command: &AdmittedAgentCommand) {
+    use layer3_adapter::{ConversationUpdate, PromptResponse, TurnStopReason};
+    let envelope = &command.receipt.envelope;
+    if envelope.command != AgentCommand::Interrupt {
+        return;
+    }
+    // A successful transport write alone cannot settle a targeted interrupt.
+    let written = store
+        .get_command(&envelope.command_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(written.status, AgentResponseStatus::InProgress);
+    let dispatch = written.work.dispatch.as_ref().unwrap();
+    assert_eq!(Some(dispatch.turn_sequence), command.target_turn);
+    DurableAgentUpdateRecorder::new(store.clone())
+        .record_update(
+            &envelope.agent_id,
+            dispatch.runtime_generation,
+            &mut AgentMessageAssembly::default(),
+            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::Cancelled)),
+            layer2_core::now_rfc3339(),
+        )
+        .await
+        .unwrap();
+}
+
 async fn acquire(replicas: &[Replica], id: &AgentId) -> (usize, Arc<Authority>) {
     let store = &replicas.last().unwrap().coordinator.store;
     let preferred = crate::agent_manager::relay::tests::preferred_member(store.as_ref(), id).await;

@@ -156,7 +156,7 @@ async fn model_proxy_strips_provider_routing_authority_before_upstream() {
     let state = ProxyState {
         target: TargetBase::parse(&origin).unwrap(),
         credential,
-        client: reqwest::Client::new(),
+        client: transport::Client::Default(reqwest::Client::new()),
         github_client: None,
         allowed_host: None,
         model_proxy: true,

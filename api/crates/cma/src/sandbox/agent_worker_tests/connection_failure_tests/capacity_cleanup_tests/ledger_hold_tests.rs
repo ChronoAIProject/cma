@@ -41,12 +41,18 @@ async fn ledger_hold_mongo_all_paths_preserve_pending_work_at_full_history_and_t
         let requests_before = receiver.mutations().len();
         let mut last_fence = origin.op_fence;
         for (index, delay) in [30, 60, 120, 240, 300].into_iter().enumerate() {
+            scope.coordinator.maintain().await.unwrap();
             receiver.refuse(effect, ledger_hold());
             assert_eq!(scope.run(&candidate).await, ScheduleOutcome::Completed);
             let held = h.stored(&initial.id).await;
             let lease = scope.lease(&initial.id).await;
             assert_eq!(held.status, full.status);
-            assert_eq!(held.conversation, full.conversation);
+            if operation == MajorOpKind::StartAgent {
+                assert_eq!(held.conversation, full.conversation);
+            } else {
+                assert_capacity_retry(&full, &held);
+                assert_capacity_marker(&h.store, &held).await;
+            }
             assert_eq!(held.work.receipts, full.work.receipts);
             assert_eq!(held.work.cleanup_debt, full.work.cleanup_debt);
             assert_eq!(held.work.attempts, index as u32 + 1);
@@ -99,6 +105,8 @@ async fn ledger_hold_mongo_all_paths_preserve_pending_work_at_full_history_and_t
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt() {
+    use crate::sandbox::agent_worker_tests::cleanup_scheduling_tests::ScopedDeleteFixture;
+
     let (scope, receiver) = hold::scoped_receiver().await;
     let fixture = RetainedConnectionFixture::from_scope(scope);
     let h = &fixture.scope.harness;
@@ -114,6 +122,8 @@ async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt()
     let current = fill_history(&client, fixture.scope.database.name(), h, &id).await;
     let target = Harness::target(&current);
     let fence = fixture.settled_fence(&id).await;
+    let row = fixture.scope.row(&id).await;
+    let attachment = row.get_document("runtime_attachment").unwrap();
     let mut assembly = serde_json::to_value(AgentMessageAssembly::default()).unwrap();
     assembly["message_id"] = serde_json::json!("synthetic-message");
     assembly["content"] = serde_json::json!("synthetic partial output");
@@ -122,7 +132,7 @@ async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt()
         update_id: uuid::Uuid::new_v4().to_string(),
         update_fingerprint: "a".repeat(64),
         output: Some(layer3_adapter::RuntimeOutputSource {
-            stream_id: uuid::Uuid::new_v4().to_string(),
+            stream_id: ScopedDeleteFixture::startup_output_stream(attachment, &id).to_string(),
             cursor: 17,
             native_conversation_id: current.conversation.conversation_id.clone().unwrap(),
             payload_sha256: "b".repeat(64),
@@ -137,15 +147,24 @@ async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt()
             turn_closed: false,
         },
     };
-    h.store
-        .commit_agent_message_update(current.clone(), None, checkpoint.clone(), None)
+    let owner = fixture.scope.coordinator.local(&id).await.unwrap();
+    owner
+        .run(
+            h.store
+                .commit_agent_message_update(current.clone(), None, checkpoint.clone(), None),
+        )
         .await
+        .unwrap()
         .unwrap();
+    h.registry.detach_owner(&owner.token);
+    assert!(!h.registry.target_is_attached(&target));
+    let startup = receiver.count(ReceiverEffect::Attach);
+    assert_eq!(startup, 1);
     for attempt in 1..=3 {
         receiver.refuse(ReceiverEffect::Attach, ledger_hold());
         let attached = fixture.reconcile().await;
         assert!(!matches!(attached, Ok(count) if count > 0));
-        assert_eq!(receiver.count(ReceiverEffect::Attach), attempt);
+        assert_eq!(receiver.count(ReceiverEffect::Attach), startup + attempt);
         let held = h.stored(&id).await;
         assert_eq!(held, current);
         assert!(held.conversation.active_turn.is_some());
@@ -168,8 +187,12 @@ async fn ledger_hold_mongo_keeps_active_turn_partial_answer_and_output_receipt()
     }
     assert_eq!(fixture.reconcile().await.unwrap(), 1);
     assert!(h.registry.resolve(&target).is_some());
-    assert_eq!(receiver.count(ReceiverEffect::Attach), 4);
+    assert_eq!(receiver.count(ReceiverEffect::Attach), startup + 4);
     assert_eq!(h.stored(&id).await, current);
+    assert_eq!(
+        h.store.agent_message_checkpoint(&id).await.unwrap(),
+        Some(checkpoint)
+    );
     assert_eq!(fixture.settled_fence(&id).await, fence);
     fixture.scope.database.drop().await.unwrap();
 }
@@ -210,10 +233,10 @@ async fn ledger_hold_mongo_refuses_unproved_empty_retry_changed_state_and_stale_
     ] {
         assert_eq!(
             fixture.retry(store, &changed).await,
-            Err(SandboxStoreError::SequenceConflict)
+            Ok(TransitionOutcome::Superseded)
         );
+        assert_eq!(fixture.scope.row(&initial.id).await, row);
     }
-    assert_eq!(fixture.scope.row(&initial.id).await, row);
 
     make_retry_due(&fixture.scope, &initial.id).await;
     let replacement = fixture.claim(&initial.id).await;

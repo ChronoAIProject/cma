@@ -7,7 +7,7 @@ pub(crate) trait HomeRetirementAuthority: Send + Sync {
     async fn release_dispatched(
         &self,
         _debt: &DebtCandidate,
-        _target: &crate::store::outbox_debts::DispatchedHome,
+        _target: &HomeReleaseTarget,
         _storage: &dyn HomeVolumeStore,
         _current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<layer3_adapter::HomeFinalityReceipt, HomeReleaseFailure> {

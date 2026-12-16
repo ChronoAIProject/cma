@@ -40,10 +40,12 @@ impl PlatformSettingsStore for Settings {
             settings,
         })
     }
-    async fn replace(
+    async fn replace_audited(
         &self,
         _: u64,
         _: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         panic!("session reads must never write settings")
     }

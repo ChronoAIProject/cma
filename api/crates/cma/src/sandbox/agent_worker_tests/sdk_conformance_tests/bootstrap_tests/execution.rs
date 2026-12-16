@@ -101,10 +101,8 @@ async fn bootstrap_stop_supersedes_wait_and_delete_finishes_without_runtime_effe
             }
         }
     }));
-    let fixture = super::claims::ScopedBootstrap::with_client(
-        mongodb::Client::with_options(options).unwrap(),
-    )
-    .await;
+    let client = mongodb::Client::with_options(options).unwrap();
+    let fixture = super::claims::ScopedBootstrap::with_client(client.clone()).await;
     let h = &fixture.bootstrap.harness;
     let agent = fixture.bootstrap.admit(None).await;
     let _owner = fixture.authority(&agent).await;
@@ -173,6 +171,7 @@ async fn bootstrap_stop_supersedes_wait_and_delete_finishes_without_runtime_effe
     );
     assert_eq!(h.backend.requests().await.len(), before);
     fixture.database.drop().await.unwrap();
+    client.shutdown().await;
 }
 
 use crate::sandbox::agent_worker_tests::first_message_contention_tests::scoped_startup::Fixture as StartupFixture;

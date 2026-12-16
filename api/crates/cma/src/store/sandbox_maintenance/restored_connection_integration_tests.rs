@@ -43,7 +43,7 @@ async fn runtime_update_mongo_claims_only_proven_restored_connections() {
             "stopped",
         ] {
             let (client, name, store) = database().await;
-            let mut sandbox = active_sandbox(&format!("sbx_restore_{publish}_{scenario}"));
+            let mut sandbox = MongoSandboxStore::retained_pause_fixture_sandbox();
             restored_rotation(&mut sandbox, publish);
             let mut agent = ready_agent(&sandbox, &format!("agt_restore_{publish}_{scenario}"));
             let conversation = agent.conversation.conversation_id.clone().unwrap();

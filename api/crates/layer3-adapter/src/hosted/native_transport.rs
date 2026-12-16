@@ -278,7 +278,10 @@ impl ProviderHostedControlTransport {
                 lease.connection.take();
             }
             if lease.connection.is_some() {
+                // A pinned stream can stay live while its Pod changes controller.
+                // Stop and purge must prove the named binding even without a wait.
                 if lane == native_pool::NativeHttpLane::Ownership
+                    || endpoint.requires_slot_binding()
                     || (queued && endpoint.expects_mutation_response())
                 {
                     let (RuntimeDiscovery::AgentSandbox(client), Some((handle, binding))) =

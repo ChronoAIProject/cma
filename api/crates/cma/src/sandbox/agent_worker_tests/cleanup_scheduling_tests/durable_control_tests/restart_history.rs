@@ -53,17 +53,7 @@ pub(super) async fn exercise(segmented: bool) {
     assert_format(&harness.store, &agent.id, segmented).await;
     let startup_row = fixture.row(&agent.id).await;
     let startup_attachment = startup_row.get_document("runtime_attachment").unwrap();
-    // The in-memory runtime allocates its output stream from the process identity.
-    let previous_stream = uuid::Uuid::new_v5(
-        &uuid::Uuid::NAMESPACE_OID,
-        format!(
-            "{}\0{}\0{}",
-            startup_attachment.get_str("boot_id").unwrap(),
-            startup_attachment.get_str("rt_op_id").unwrap(),
-            agent.id.as_str(),
-        )
-        .as_bytes(),
-    );
+    let previous_stream = ScopedDeleteFixture::startup_output_stream(startup_attachment, &agent.id);
     let checkpoint = AgentMessageCheckpoint {
         version: 1,
         update_id: uuid::Uuid::new_v4().to_string(),

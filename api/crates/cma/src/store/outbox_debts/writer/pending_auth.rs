@@ -1,7 +1,7 @@
 //! Authorization matrix for `OutboxDebtStore::upsert_pending`.
 
 use super::{require_lease, CREATE_KINDS, RETIRE_KIND};
-use crate::store::outbox_debts::{DebtResource, PendingIntent, WriterError};
+use crate::store::outbox_debts::{DebtResource, HomeReleaseTarget, PendingIntent, WriterError};
 use mongodb::bson::Document;
 
 const REVIVE_KIND: &[&str] = &["revive_sandbox"];
@@ -12,6 +12,29 @@ pub(super) fn authorize_pending(
     intent: &PendingIntent,
 ) -> Result<(), WriterError> {
     match (resource, intent) {
+        (DebtResource::Sandbox(id), PendingIntent::HomeReleaseGroup(targets))
+            if row.get_str("status").ok() == Some("failed") =>
+        {
+            use crate::store::sandbox_admission::atomic_create::{
+                single_home_dispatch, HOME_DISPATCH, HOME_SINGLE_SEND_ORIGIN,
+            };
+            require_lease(row, &["failed"], &["provision_sandbox"], "fencing_rollback")?;
+            let [HomeReleaseTarget::Dispatched(original)] = targets.as_slice() else {
+                return Err(WriterError::Superseded);
+            };
+            let marker = single_home_dispatch(original.marker()?);
+            let release = row
+                .get_document("owner_slot_release_origin")
+                .map_err(|_| WriterError::Superseded)?;
+            if original.request.sandbox_id != id.as_str()
+                || release.get_str("op_id").ok() != Some(original.operation_id.as_str())
+                || release.get_i64("op_fence").ok() != i64::try_from(original.origin_fence).ok()
+                || row.get_document(HOME_DISPATCH).ok() != Some(&marker)
+                || row.get_document(HOME_SINGLE_SEND_ORIGIN).ok() != Some(&marker)
+            {
+                return Err(WriterError::Superseded);
+            }
+        }
         (
             DebtResource::Sandbox(_),
             PendingIntent::HomeStorageRelease(_) | PendingIntent::HomeReservationRelease(_),

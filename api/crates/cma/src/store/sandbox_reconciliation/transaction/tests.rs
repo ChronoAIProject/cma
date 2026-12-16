@@ -21,6 +21,19 @@ async fn native_runtime_loss_publishes_discoverable_revive_authority() {
         let (client, name, store) = database().await;
         let active = MongoSandboxStore::retained_pause_fixture_sandbox();
         store.create_sandbox(active.clone()).await.unwrap();
+        // The active fixture has an installed receiver. Recovery retains its epoch.
+        assert_eq!(
+            store
+                .sandboxes
+                .update_one(
+                    doc! {"_id": active.id.as_str()},
+                    doc! {"$set": {"owner_epoch": 1_i64}}
+                )
+                .await
+                .unwrap()
+                .matched_count,
+            1
+        );
         let mut children = Vec::new();
         for index in 0..child_count {
             let mut agent = ready_agent(&active, &format!("agt-retained-loss-{index}"));
@@ -31,7 +44,7 @@ async fn native_runtime_loss_publishes_discoverable_revive_authority() {
                 store.install_segmented_control_fixture(&agent).await;
             }
             if index == 0 {
-                // An already settled numbered predecessor must retain its fence.
+                // A settled child allocates the next fence when recovery parks it.
                 let update = store
                     .agents
                     .update_one(
@@ -69,6 +82,7 @@ async fn native_runtime_loss_publishes_discoverable_revive_authority() {
         let request = SandboxRuntimeLossRequest {
             sandbox_id: active.id.clone(),
             expected_revision: active.revision,
+            expected_lease: active.operation_lease().cloned(),
             expected_runtime: active.runtime.clone(),
             native_retirement_finality: false,
             retain_runtime: true,
@@ -151,23 +165,18 @@ async fn native_runtime_loss_publishes_discoverable_revive_authority() {
                 children[index].conversation.conversation_id
             );
             assert!(agent.conversation.runtime_generation.unwrap() < ctx.runtime_generation);
-            if index == 0 {
-                assert_eq!(agent.operation_fence(), 7);
-                assert!(agent.operation_lease().is_none());
-            } else {
-                assert_eq!(agent.operation_fence(), 1);
-                let duration =
-                    i64::try_from(ctx.lease.op_kind.hard_deadline().as_millis()).unwrap();
-                let expected = ActiveOpLease::successor(
-                    None,
-                    ctx.lease.op_id.clone(),
-                    ctx.lease.op_kind,
-                    ctx.lease.owner_member.clone(),
-                    ctx.lease.deadline_at_ms - duration,
-                )
-                .unwrap();
-                assert_eq!(agent.operation_lease(), Some(&expected));
-            }
+            let duration = i64::try_from(ctx.lease.op_kind.hard_deadline().as_millis()).unwrap();
+            let mut expected = ActiveOpLease::successor(
+                None,
+                ctx.lease.op_id.clone(),
+                ctx.lease.op_kind,
+                ctx.lease.owner_member.clone(),
+                ctx.lease.deadline_at_ms - duration,
+            )
+            .unwrap();
+            expected.op_fence = children[index].operation_fence() + 1;
+            assert_eq!(agent.operation_fence(), expected.op_fence);
+            assert_eq!(agent.operation_lease(), Some(&expected));
         }
         if children.is_empty() {
             assert!(inputs.slots.is_empty());
@@ -263,7 +272,9 @@ async fn publish_reopened(
                         from: AgentStatus::Paused,
                         to: AgentStatus::Ready,
                     });
-                    expected.push((child.clone(), logs.clone()));
+                    let mut settled = child.clone();
+                    settled.hydrate_operation_lease(None);
+                    expected.push((settled, logs.clone()));
                     agents.push(SandboxLifecycleAgentMutation {
                         expected_revision: original.revision,
                         agent: child,
@@ -407,6 +418,7 @@ async fn non_native_runtime_loss_revive_stamps_routing_fields_for_discovery_and_
         let request = SandboxRuntimeLossRequest {
             sandbox_id: sandbox.id.clone(),
             expected_revision: sandbox.revision,
+            expected_lease: sandbox.operation_lease().cloned(),
             expected_runtime: sandbox.runtime.clone(),
             native_retirement_finality: false,
             retain_runtime: false,

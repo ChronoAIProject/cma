@@ -4,7 +4,7 @@ use layer2_core::{
     sandbox::{
         agent_io::{AdmittedAgentCommand, AgentResponseStatus, CommandDispatch},
         store::{AgentMessageSnapshot, StaleTurnSettlement},
-        AgentOperationDelivery, AgentOperationKind, AgentStatus, Sandbox, SandboxStatus,
+        AgentOperationKind, AgentStatus, Sandbox, SandboxStatus,
     },
     seconds_from_rfc3339, AgentId,
 };
@@ -17,7 +17,9 @@ use super::{scan::QUERY_DEADLINE, ProofBudget, ScanError, StaleTurnStore};
 use crate::{
     sandbox::LiveAgentTarget,
     store::{
-        agent_commands::records, agent_conversation_store::checkpoint, agents::read_agent,
+        agent_commands::{records, targeted_control},
+        agent_conversation_store::checkpoint,
+        agents::read_agent,
         sandboxes::read_sandbox,
     },
 };
@@ -26,12 +28,15 @@ pub(super) mod progress;
 use progress::Progress;
 
 const NO_PROGRESS_SECONDS: u64 = 15 * 60;
+// This grace period only schedules a probe. Only the producer seal can end the turn.
+const STOP_GRACE_SECONDS: u64 = 15;
 pub(super) const MAX_DOCUMENT_BYTES: i64 = 128 * 1024;
 pub(super) const MAX_TURN_ROWS: u64 = progress::MAX_ROWS;
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Candidate {
     pub command: AgentCommandId,
+    pub interrupt: Option<AgentCommandId>,
     agent: AgentId,
     turn: u64,
     generation: u64,
@@ -48,6 +53,7 @@ pub(crate) enum Observation {
 }
 
 pub(crate) struct QuietTurn {
+    pub prewrite_only: bool,
     pub snapshot: AgentMessageSnapshot,
     pub parent: Sandbox,
     pub command: AdmittedAgentCommand,
@@ -61,47 +67,70 @@ impl Candidate {
             .ok()?
             .get_document("envelope")
             .ok()?;
-        if envelope
+        let kind = envelope
             .get_document("command")
             .ok()?
             .get_str("type")
-            .ok()?
-            != "message"
-        {
-            return None;
-        }
-        let dispatch = record
-            .get_document("work")
-            .ok()?
-            .get_document("dispatch")
             .ok()?;
+        let work = record.get_document("work").ok()?;
+        let dispatch = work.get_document("dispatch").ok()?;
         let started = seconds_from_rfc3339(dispatch.get_str("fenced_at").ok()?)?;
-        if clock_seconds(now).checked_sub(started)? < NO_PROGRESS_SECONDS {
-            return None;
-        }
         let turn = positive(dispatch, "turn_sequence")?;
         let generation = positive(dispatch, "runtime_generation")?;
+        let age = clock_seconds(now).checked_sub(started)?;
+        let id = AgentCommandId(bounded_key(row, "_id")?);
+        let (command, interrupt) = match kind {
+            "message" if age >= NO_PROGRESS_SECONDS => (id, None),
+            "message" if age >= STOP_GRACE_SECONDS && delivery(work) == Some("dispatch_fenced") => {
+                (id, None)
+            }
+            "interrupt"
+                if age >= STOP_GRACE_SECONDS
+                    && row.get_str("status").ok()? == "in_progress"
+                    // Stop is recorded as dispatch_fenced in the command ledger.
+                    // The Agent operation must independently prove WriteConfirmed.
+                    && matches!(delivery(work), Some("dispatch_fenced" | "write_confirmed"))
+                    && positive(row.get_document("turn_cancel").ok()?, "turn_sequence")?
+                        == turn =>
+            {
+                let target = bounded_key(
+                    row.get_document("explicit_control").ok()?,
+                    "response_command_id",
+                )?;
+                if target == id.as_str() {
+                    return None;
+                }
+                (AgentCommandId(target), Some(id))
+            }
+            _ => return None,
+        };
         Some(Self {
-            command: AgentCommandId(bounded_key(row, "_id")?),
+            command,
+            interrupt,
             agent: AgentId(bounded_key(row, "agent_id")?),
             turn,
             generation,
         })
     }
 
-    pub(crate) fn early_hold(row: &Document) -> Option<&'static str> {
+    pub(crate) fn early_hold(row: &Document, terminal_enabled: bool) -> Option<&'static str> {
         if row.get_str("status").ok() == Some("waiting_action") {
             return Some("approval_pending");
         }
         let work = row.get_document("record").ok()?.get_document("work").ok()?;
-        let delivery = work
-            .get_document("observation")
-            .ok()
-            .and_then(|observation| observation.get_str("delivery").ok())
-            .or_else(|| work.get_document("dispatch").ok()?.get_str("delivery").ok());
-        (!matches!(delivery, Some("write_confirmed" | "execution_observed")))
-            .then_some("delivery_uncertain")
+        match delivery(work) {
+            Some("write_confirmed" | "execution_observed") => None,
+            Some("dispatch_fenced") if terminal_enabled => None,
+            _ => Some("delivery_uncertain"),
+        }
     }
+}
+
+fn delivery(work: &Document) -> Option<&str> {
+    work.get_document("observation")
+        .ok()
+        .and_then(|observation| observation.get_str("delivery").ok())
+        .or_else(|| work.get_document("dispatch").ok()?.get_str("delivery").ok())
 }
 
 impl StaleTurnStore {
@@ -161,19 +190,6 @@ impl StaleTurnStore {
         if command.status == AgentResponseStatus::WaitingAction {
             return Ok(Observation::Hold("approval_pending"));
         }
-        if command.status != AgentResponseStatus::InProgress
-            || !matches!(
-                command
-                    .work
-                    .observation
-                    .as_ref()
-                    .map_or(dispatch.delivery, |value| value.delivery),
-                AgentOperationDelivery::WriteConfirmed | AgentOperationDelivery::ExecutionObserved
-            )
-        {
-            return Ok(Observation::Hold("delivery_uncertain"));
-        }
-
         let Some(row) = self
             .store
             .agents
@@ -188,6 +204,11 @@ impl StaleTurnStore {
         };
         let row = budget.take_row(row)?;
         let agent = read_agent(&row)?;
+        if command.status != AgentResponseStatus::InProgress
+            || !StaleTurnSettlement::delivery_allows_probe(&agent, &command, dispatch)
+        {
+            return Ok(Observation::Hold("delivery_uncertain"));
+        }
         let conversation = &agent.conversation;
         if conversation.active_turn != Some(candidate.turn)
             || conversation.runtime_generation != Some(candidate.generation)
@@ -210,15 +231,38 @@ impl StaleTurnStore {
         {
             return Ok(Observation::Hold("agent_control_pending"));
         }
+        if let Some(id) = &candidate.interrupt {
+            if !read_existing_seal {
+                return Ok(Observation::Hold("agent_control_pending"));
+            }
+            let Some(control) = self
+                .store
+                .agent_commands
+                .find_one(doc! {"_id": id.as_str()})
+                .projection(budget.projection(MAX_DOCUMENT_BYTES))
+                .read_concern(ReadConcern::snapshot())
+                .session(&mut snapshot)
+                .max_time(QUERY_DEADLINE)
+                .await?
+            else {
+                return Ok(Observation::Hold("identity_changed"));
+            };
+            if !targeted_control::matches_requested_stop(
+                &budget.take_row(control)?,
+                &agent,
+                &command,
+                id,
+            ) {
+                return Ok(Observation::Hold("agent_control_pending"));
+            }
+        }
         let pending_control = self
             .store
             .agent_commands
-            .find_one(doc! {
-                "agent_id": candidate.agent.as_str(),
-                "_id": {"$ne": candidate.command.as_str()},
-                "status": {"$in": ["queued", "in_progress", "waiting_action"]},
-                "record.receipt.envelope.command.type": {"$ne": "message"},
-            })
+            .find_one(other_controls(
+                &candidate.agent,
+                candidate.interrupt.as_ref(),
+            ))
             .projection(doc! {"_id": 0, "found": {"$literal": true}})
             .read_concern(ReadConcern::snapshot())
             .session(&mut snapshot)
@@ -299,7 +343,18 @@ impl StaleTurnStore {
             progress.observe(&row)?;
         }
         let age = match progress.finish(head, clock_seconds(now)) {
-            Ok(age) if age >= NO_PROGRESS_SECONDS => age,
+            Ok(age)
+                if age >= NO_PROGRESS_SECONDS
+                    || candidate.interrupt.is_some()
+                    || (age >= STOP_GRACE_SECONDS
+                        && read_existing_seal
+                        && StaleTurnSettlement::awaiting_input(&agent, &command)
+                        && checkpoint
+                            .as_ref()
+                            .is_some_and(|cp| cp.output.is_some() && cp.assembly.is_empty())) =>
+            {
+                age
+            }
             Ok(_) => return Ok(Observation::Progressing),
             Err(reason) => return Ok(Observation::Hold(reason)),
         };
@@ -311,12 +366,25 @@ impl StaleTurnStore {
             },
             age,
             evidence: Box::new(QuietTurn {
+                prewrite_only: age < NO_PROGRESS_SECONDS && candidate.interrupt.is_none(),
                 snapshot: AgentMessageSnapshot { agent, checkpoint },
                 parent,
                 command,
             }),
         })
     }
+}
+
+pub(super) fn other_controls(agent: &AgentId, stop: Option<&AgentCommandId>) -> Document {
+    let mut query = doc! {
+        "agent_id": agent.as_str(),
+        "status": {"$in": ["queued", "in_progress", "waiting_action"]},
+        "record.receipt.envelope.command.type": {"$ne": "message"},
+    };
+    if let Some(id) = stop {
+        query.insert("_id", doc! {"$ne": id.as_str()});
+    }
+    query
 }
 
 impl Candidate {
@@ -344,4 +412,88 @@ fn bounded_key(row: &Document, field: &str) -> Option<String> {
 
 fn clock_seconds(now: DateTime) -> u64 {
     u64::try_from(now.timestamp_millis().max(0)).unwrap_or(0) / 1000
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_targeted_stop_can_probe_before_the_idle_timeout() {
+        let row = |kind: &str, delivery: &str, turn: i64| {
+            doc! {
+                "_id": "control", "agent_id": "agent", "status": "in_progress",
+                "record": {
+                    "receipt": {"envelope": {"command": {"type": kind}}},
+                    "work": {"dispatch": {
+                        "fenced_at": "2026-01-01T00:00:00Z", "delivery": "dispatch_fenced",
+                        "turn_sequence": 21, "runtime_generation": 3,
+                    }, "observation": {"delivery": delivery}},
+                },
+                "explicit_control": {"response_command_id": "source"},
+                "turn_cancel": {"turn_sequence": turn},
+            }
+        };
+        let now = |age| {
+            DateTime::from_millis(
+                (seconds_from_rfc3339("2026-01-01T00:00:00Z").unwrap() + age) as i64 * 1000,
+            )
+        };
+        let mut stop = row("interrupt", "write_confirmed", 21);
+        stop.get_document_mut("record")
+            .unwrap()
+            .get_document_mut("work")
+            .unwrap()
+            .remove("observation");
+        assert!(Candidate::from_row(&stop, now(STOP_GRACE_SECONDS - 1)).is_none());
+        let probe = now(STOP_GRACE_SECONDS);
+        let candidate = Candidate::from_row(&stop, probe).unwrap();
+        assert_eq!(candidate.command.as_str(), "source");
+        assert_eq!(candidate.interrupt.unwrap().as_str(), "control");
+        assert_eq!((candidate.turn, candidate.generation), (21, 3));
+        for other in [
+            row("message", "write_confirmed", 21),
+            row("interrupt", "write_confirmed", 20),
+            row("interrupt", "pre_write_failed", 21),
+            row("interrupt", "recovery_required", 21),
+            row("steer", "write_confirmed", 21),
+        ] {
+            assert!(Candidate::from_row(&other, probe).is_none());
+        }
+        let pending = row("message", "dispatch_fenced", 21);
+        assert!(Candidate::from_row(&pending, now(STOP_GRACE_SECONDS - 1)).is_none());
+        assert!(Candidate::from_row(&pending, probe).is_some());
+        stop.remove("turn_cancel");
+        assert!(Candidate::from_row(&stop, probe).is_none());
+    }
+
+    #[test]
+    fn an_unacknowledged_dispatch_can_seek_proof_only_with_terminal_reconciliation() {
+        let projected = |status: &str, observation: &str| {
+            doc! {
+                "status": status,
+                "record": {"work": {"dispatch": {"delivery": "dispatch_fenced"},
+                    "observation": {"delivery": observation}}}
+            }
+        };
+        let fenced = projected("in_progress", "dispatch_fenced");
+        assert_eq!(Candidate::early_hold(&fenced, true), None);
+        assert_eq!(
+            Candidate::early_hold(&fenced, false),
+            Some("delivery_uncertain")
+        );
+        let no_observation = doc! {"status": "in_progress", "record": {"work": {
+        "dispatch": {"delivery": "dispatch_fenced"}}}};
+        assert_eq!(Candidate::early_hold(&no_observation, true), None);
+        assert_eq!(
+            Candidate::early_hold(&projected("waiting_action", "dispatch_fenced"), true),
+            Some("approval_pending")
+        );
+        for state in ["recovery_required", "pre_write_failed", "runtime_lost"] {
+            assert_eq!(
+                Candidate::early_hold(&projected("in_progress", state), true),
+                Some("delivery_uncertain")
+            );
+        }
+    }
 }

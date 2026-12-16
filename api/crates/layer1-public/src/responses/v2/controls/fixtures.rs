@@ -25,7 +25,7 @@ pub(crate) use super::super::tests::{context, Fixture};
 pub(crate) const PATH: &str = "/api/v2/agents/agt_fixture/responses/resp_control_source/controls";
 pub(crate) const SOURCE: &str = "cmd_control_source";
 
-struct Runtime;
+pub(in crate::responses::v2) struct Runtime;
 #[async_trait]
 impl AgentRuntimeRegistry for Runtime {
     async fn resolve(

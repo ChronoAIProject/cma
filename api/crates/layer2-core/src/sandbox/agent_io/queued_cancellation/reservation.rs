@@ -10,8 +10,7 @@ use super::{AdmittedQueuedCancellation, QueuedCancellationBinding, QueuedCancell
 pub struct QueuedCancellationReservation {
     pub command: CommandReservation,
     pub target: QueuedCancellationTarget,
-    pub observed_agent_revision: u64,
-    pub agent_created_at: String,
+    pub observed_agent: std::sync::Arc<Agent>,
 }
 
 /// A live lease alone is not runtime dispatch. The transaction invalidates the
@@ -38,8 +37,8 @@ impl QueuedCancellationReservation {
         self.target.fingerprint(&self.command.envelope.agent_id)?;
         if self.command.envelope.command != AgentCommand::Interrupt
             || self.command.response_id.is_some()
-            || !(1..=i64::MAX as u64).contains(&self.observed_agent_revision)
-            || crate::seconds_from_rfc3339(&self.agent_created_at).is_none()
+            || !(1..=i64::MAX as u64).contains(&self.observed_agent.revision)
+            || crate::seconds_from_rfc3339(&self.observed_agent.created_at).is_none()
         {
             return Err(CommandLedgerError::Invalid);
         }
@@ -52,14 +51,24 @@ impl QueuedCancellationReservation {
         parent: &Sandbox,
     ) -> Result<(), CommandLedgerError> {
         self.validate_current_identity(agent, parent)?;
-        if !self.current_observation_matches(agent, parent) {
+        if !self.withdrawal_observation_matches(agent, parent) {
             return Err(CommandLedgerError::Conflict);
         }
         Ok(())
     }
 
+    pub fn withdrawal_observation_matches(&self, agent: &Agent, parent: &Sandbox) -> bool {
+        self.command.parent == SandboxMutationGuard::capture(parent)
+            && (self.observed_agent.revision == agent.revision
+                || (self.command.binding.is_none()
+                    && parent.status == crate::sandbox::SandboxStatus::Active
+                    && self.observed_agent.conversation.first_message
+                        == agent.conversation.first_message
+                    && self.observed_agent.same_turn_progress(agent)))
+    }
+
     pub fn current_observation_matches(&self, agent: &Agent, parent: &Sandbox) -> bool {
-        self.observed_agent_revision == agent.revision
+        self.observed_agent.revision == agent.revision
             && self.command.parent == SandboxMutationGuard::capture(parent)
     }
 
@@ -77,7 +86,7 @@ impl QueuedCancellationReservation {
             || owner != &agent.owner
             || parent.id != agent.sandbox_id
             || parent.owner != agent.owner
-            || self.agent_created_at != agent.created_at
+            || self.observed_agent.created_at != agent.created_at
         {
             return Err(CommandLedgerError::NotFound);
         }
@@ -145,7 +154,7 @@ impl QueuedCancellationReservation {
             command_id: record.receipt.envelope.command_id.clone(),
             target: self.target.clone(),
             request_fingerprint: self.target.fingerprint(&self.command.envelope.agent_id)?,
-            agent_created_at: self.agent_created_at.clone(),
+            agent_created_at: self.observed_agent.created_at.clone(),
         };
         binding.validate_response(&record, &response)?;
         Ok(AdmittedQueuedCancellation {
@@ -169,7 +178,7 @@ impl QueuedCancellationReservation {
         {
             return Err(CommandLedgerError::IdempotencyConflict);
         }
-        if binding.agent_created_at != self.agent_created_at {
+        if binding.agent_created_at != self.observed_agent.created_at {
             return Err(CommandLedgerError::NotFound);
         }
         Ok(AdmittedQueuedCancellation {

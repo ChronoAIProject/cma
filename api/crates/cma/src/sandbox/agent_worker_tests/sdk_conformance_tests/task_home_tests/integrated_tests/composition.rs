@@ -158,7 +158,11 @@ pub(super) async fn router_with_policy(
                 credentials,
             )
             .unwrap(),
-            crate::agent_models::CachedModelSupport::wrap(harness.adapter.clone(), false),
+            crate::agent_models::CachedModelSupport::wrap(
+                harness.adapter.clone(),
+                DEPLOYMENT_ID,
+                false,
+            ),
         ))
         .merge(rest::agent_source_router(
             services.reads(),

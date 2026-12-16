@@ -166,15 +166,20 @@ impl StaleTurnStore {
         if locked.matched_count != 1 {
             return Err(CONFLICT);
         }
+        if let Some(stop) = proof.interrupt() {
+            let row = read_scoped(scope, &self.store.agent_commands, stop.as_str(), budget)
+                .await?
+                .ok_or(CONFLICT)?;
+            if !crate::store::agent_commands::targeted_control::matches_requested_stop(
+                &row, agent, command, stop,
+            ) {
+                return Err(CONFLICT);
+            }
+        }
         let pending = scope
             .find_projected(
                 &self.store.agent_commands,
-                doc! {
-                    "agent_id": agent.id.as_str(),
-                    "_id": {"$ne": id.as_str()},
-                    "status": {"$in": ["queued", "in_progress", "waiting_action"]},
-                    "record.receipt.envelope.command.type": {"$ne": "message"},
-                },
+                super::evidence::other_controls(&agent.id, proof.interrupt()),
                 doc! {"_id": 0, "found": {"$literal": true}},
             )
             .await
@@ -252,9 +257,15 @@ impl StaleTurnStore {
         };
         let receipt = mongodb::bson::serialize_to_document(&receipt).map_err(|_| CONFLICT)?;
         // Ledger transitions $set their own fields and preserve this sidecar.
+        // The same transaction settles the targeted cancellation and advances
+        // its original response exactly once before attaching this receipt.
+        let revision = command
+            .revision
+            .checked_add(u64::from(proof.interrupt().is_some()))
+            .ok_or(CONFLICT)?;
         let updated = scope.update_one(&self.store.agent_commands, doc! {
             "_id": id.as_str(),
-            "revision": signed(command.revision, "stale-turn command revision").map_err(|_| CONFLICT)?,
+            "revision": signed(revision, "stale-turn command revision").map_err(|_| CONFLICT)?,
             RECEIPT: {"$exists": false},
             "channel_history_seal": {"$exists": false},
         }, doc! {"$set": {RECEIPT: receipt}}).await.map_err(ApplyError::Driver)?;
@@ -470,10 +481,14 @@ fn terminal_event(proof: &StaleTurnSettlement) -> Result<(u64, &AgentLogEntry), 
         .outcome
         .appended
         .iter()
-        .find(|event| {
-            matches!(
-                &event.kind, AgentLogKind::TurnFailed {turn_sequence, ..} if *turn_sequence == turn
-            )
+        .find(|event| match &event.kind {
+            AgentLogKind::TurnFailed { turn_sequence, .. } => {
+                proof.interrupt().is_none() && *turn_sequence == turn
+            }
+            AgentLogKind::TurnInterrupted { turn_sequence } => {
+                proof.interrupt().is_some() && *turn_sequence == turn
+            }
+            _ => false,
         })
         .map(|event| (turn, event))
         .ok_or(CONFLICT)

@@ -2,7 +2,7 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use crate::store::transaction_terminal::{GuardedTerminal as _, KillOnDrop};
+use crate::store::transaction_terminal::{GuardedSession, GuardedTerminal as _};
 use layer2_core::sandbox::agent_io::{
     current_outer_completion_needs_fallback, current_outer_operation_completion,
     CommandLedgerError, CommandReservation, CommandReservationResult, OuterOperationCompletion,
@@ -230,7 +230,7 @@ impl CommandAdmissionRetries {
 pub(super) async fn reserve_command(
     store: &MongoSandboxStore,
     request: &CommandReservation,
-    sandbox_fence: Option<u64>,
+    guard: reserve::ReservationGuard<'_>,
 ) -> Result<CommandReservationResult, CommandLedgerError> {
     let mut retries = CommandAdmissionRetries::new(request.authority_deadline);
     let mut transient_abort = false;
@@ -253,21 +253,14 @@ pub(super) async fn reserve_command(
         }
         // Without a separate barrier command, a cancelled first read can still
         // open the server transaction before the driver marks it started.
-        let cleanup = read_first.then(|| KillOnDrop::arm(&session));
-        let reservation = match sandbox_fence {
-            Some(fence) => {
-                reserve::apply_at_sandbox_fence(store, request, fence, &mut session).await
-            }
-            None => reserve::apply(store, request, &mut session).await,
-        };
+        let mut session = GuardedSession::new(session, read_first);
+        let reservation = reserve::apply_guarded(store, request, guard, &mut session).await;
         let result = match reservation {
-            Ok(result) => result,
+            Ok((result, _)) => result,
             Err(ApplyError::Domain(error)) => {
                 if current_outer_completion_needs_fallback(&request.key_sha256) {
                     let _ = session.abort_guarded().await;
-                    if let Some(cleanup) = cleanup {
-                        cleanup.disarm();
-                    }
+                    session.disarm();
                     return Err(CommandLedgerError::Conflict);
                 }
                 if error == CommandLedgerError::Conflict
@@ -275,9 +268,7 @@ pub(super) async fn reserve_command(
                     && request.envelope.continuation.is_none()
                 {
                     let aborted = abort_with_acknowledgment(&mut session).await;
-                    if let Some(cleanup) = cleanup {
-                        cleanup.disarm();
-                    }
+                    session.disarm();
                     aborted.map_err(|_| CommandLedgerError::Unavailable)?;
                     tracing::info!(agent_hash = %request.admission_agent_hash(),
                         transaction_disposition = "precommit_abort_acknowledged",
@@ -285,16 +276,12 @@ pub(super) async fn reserve_command(
                     return Err(CommandLedgerError::KnownAborted);
                 }
                 let _ = session.abort_guarded().await;
-                if let Some(cleanup) = cleanup {
-                    cleanup.disarm();
-                }
+                session.disarm();
                 return Err(error);
             }
             Err(ApplyError::Driver(error)) => {
                 let _ = session.abort_guarded().await;
-                if let Some(cleanup) = cleanup {
-                    cleanup.disarm();
-                }
+                session.disarm();
                 if is_confirmed_body_retry(&error) {
                     if is_duplicate_key(&error)
                         && store.response_identity_conflicts(request).await?
@@ -315,14 +302,10 @@ pub(super) async fn reserve_command(
         };
         if let Err(error) = request.require_current_authority() {
             let _ = session.abort_guarded().await;
-            if let Some(cleanup) = cleanup {
-                cleanup.disarm();
-            }
+            session.disarm();
             return Err(error);
         }
-        if let Some(cleanup) = cleanup {
-            cleanup.disarm();
-        }
+        let mut session = session.disarm();
         match commit_transaction(&mut session).await {
             CommitOutcome::Committed => {
                 let (command, disposition) = match &result {

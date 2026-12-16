@@ -1,5 +1,6 @@
 //! Additive diagnostics outside the predecessor reader's authority projection.
 use super::*;
+use futures_util::FutureExt;
 use layer2_core::agent_ownership::bounded;
 use mongodb::bson::Bson;
 use sha2::{Digest, Sha256};
@@ -17,6 +18,17 @@ impl MongoAgentOwnership {
         }
         let filter = token_filter(token)?;
         let update = failure_update(token, failure)?;
+        // Diagnostics share the owner row with fenced renewals. Revocation
+        // waits for this attempt, so never queue behind an active writer.
+        let _permit = self
+            .admit_member_write(
+                &token.instance_id,
+                super::admission::store_deadline(),
+                "receiver_failure",
+            )
+            .now_or_never()
+            .ok_or_else(|| unavailable("owner busy during diagnostic write"))?
+            .map_err(unavailable)?;
         bounded(async {
             let result = self
                 .owners

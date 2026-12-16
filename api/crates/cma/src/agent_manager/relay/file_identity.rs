@@ -97,7 +97,7 @@ pub(super) async fn receive(
     }
     let mut request = Request::from_parts(parts, Body::empty());
     let mut diagnostic = RelayDiagnostic::from_request(&request);
-    let verified = match relay
+    let (verified, membership) = match relay
         .verify_peer(&request, &[], &id, diagnostic.as_mut())
         .await
     {
@@ -110,7 +110,10 @@ pub(super) async fn receive(
     if relay.coordinator.is_draining() {
         return file_read::refusal(diagnostic.as_ref(), Refusal::CoordinatorNotReady);
     }
-    let destination = match relay.destination(&id).await {
+    let destination = match relay
+        .destination_for_request(&id, None, Some(membership))
+        .await
+    {
         Ok(destination) if destination.token == verified.owner => destination,
         Ok(_) => {
             return file_read::refusal(
@@ -118,7 +121,7 @@ pub(super) async fn receive(
                 Refusal::AuthorityChanged(AuthorityCheck::FilePreviewIdentity),
             )
         }
-        Err(reason @ (Refusal::OwnerMissing | Refusal::OwnerMemberUnavailable)) => {
+        Err(reason) if file_read::destination_changed(reason) => {
             return file_read::refusal(diagnostic.as_ref(), reason);
         }
         Err(reason) => return http::unavailable_with(diagnostic.as_ref(), reason),
@@ -148,7 +151,8 @@ impl Relay {
         bytes: &[u8],
         id: &AgentId,
         mut diagnostic: Option<&'a mut RelayDiagnostic>,
-    ) -> impl std::future::Future<Output = Result<authentication::Proof, Response>> + use<'a> {
+    ) -> impl std::future::Future<Output = Result<(authentication::Proof, MembershipSample), Response>>
+           + use<'a> {
         let proof = (|| {
             let mut headers = request.headers().get_all(PROOF).iter();
             let raw = headers.next().filter(|_| headers.next().is_none())?;
@@ -182,6 +186,7 @@ impl Relay {
                     Refusal::AuthorityChanged(AuthorityCheck::SignedReceiver),
                 ));
             }
+            let started = tokio::time::Instant::now();
             let membership = match bounded(self.coordinator.store.membership()).await {
                 Ok(membership) => membership,
                 Err(_) => {
@@ -203,7 +208,7 @@ impl Relay {
                 }
                 return Err(StatusCode::FORBIDDEN.into_response());
             }
-            Ok(verified)
+            Ok((verified, (started, membership)))
         }
     }
 }

@@ -99,7 +99,10 @@ async fn stop_bound_turn(f: &Fixture, assembly: &mut AgentMessageAssembly) {
         idempotency_key: "first-message-stop".into(),
     };
     let mut stale = request.clone();
-    stale.expected_agent_revision -= 1;
+    // The immediately preceding revision can still be valid during text output.
+    // Use the Ready snapshot from before this turn started.
+    stale.expected_agent_revision = f.agent.revision;
+    assert!(stale.expected_agent_revision < observed.agent_revision);
     assert!(f
         .service
         .admit_response_control(&f.owner, "fixture", CommandSubmissionSource::Api, stale)

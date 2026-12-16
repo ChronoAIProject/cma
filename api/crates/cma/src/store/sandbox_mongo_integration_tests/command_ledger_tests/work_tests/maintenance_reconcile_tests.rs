@@ -26,16 +26,19 @@ async fn held_sandbox_preserves_unprojected_command_completion() {
     let id = &admitted.receipt.envelope.command_id;
     let original = store.reconcile_command(id).await.unwrap();
     assert_eq!(original.status, AgentResponseStatus::InProgress);
-    layer2_core::sandbox::DurableAgentUpdateRecorder::new(std::sync::Arc::new(store.clone()))
-        .record_update(
-            &agent.id,
-            1,
-            &mut layer2_core::sandbox::AgentMessageAssembly::default(),
-            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
-            layer2_core::now_rfc3339(),
-        )
-        .await
-        .unwrap();
+    super::with_legacy_command_rows(&store, id, async {
+        layer2_core::sandbox::DurableAgentUpdateRecorder::new(std::sync::Arc::new(store.clone()))
+            .record_update(
+                &agent.id,
+                1,
+                &mut layer2_core::sandbox::AgentMessageAssembly::default(),
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                layer2_core::now_rfc3339(),
+            )
+            .await
+            .unwrap();
+    })
+    .await;
     let replica = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();

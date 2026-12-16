@@ -5,7 +5,8 @@ use std::{
     sync::Arc,
     time::{Duration, SystemTime},
 };
-use tokio::time::{timeout, Instant};
+use tokio::sync::SemaphorePermit;
+use tokio::time::{timeout_at, Instant};
 
 use super::{
     identity::{self, VerifiedSubject},
@@ -16,8 +17,75 @@ use super::{
 };
 
 pub const DEADLINE: Duration = Duration::from_millis(2500);
-const ATTEMPT: Duration = Duration::from_millis(750);
+pub use super::inventory_admission::SubmissionDeadline;
+const MIN_THROTTLE_BUDGET: Duration = Duration::from_millis(125);
 const ATTEMPTS: u32 = 3;
+pub(super) const MAX_VERIFICATIONS: usize = 64;
+
+pub(super) fn capacity_failure() -> VerificationFailure {
+    use super::verification_diagnostics::{record, Endpoint, Reason, Stage};
+    let error = Error::Unavailable("identity verification capacity exhausted".into());
+    record(
+        Endpoint::Verification,
+        Stage::Admission,
+        Reason::VerificationCapacity,
+        None,
+        &error,
+    );
+    VerificationFailure::new(error, VerificationCause::Capacity)
+}
+
+pub(super) async fn verification_slot(
+    auth: &AuthState,
+    stop: Instant,
+) -> Result<SemaphorePermit<'_>, VerificationFailure> {
+    if let Ok(slot) = auth.verification_slots.try_acquire() {
+        return Ok(slot);
+    }
+    // One bounded batch may wait inside the existing verification deadline.
+    let _waiting = auth
+        .verification_waiters
+        .try_acquire()
+        .map_err(|_| capacity_failure())?;
+    timeout_at(stop, auth.verification_slots.acquire())
+        .await
+        .ok()
+        .and_then(Result::ok)
+        // A delayed task can see both the permit and the timer ready.
+        .filter(|_| Instant::now() < stop)
+        .ok_or_else(capacity_failure)
+}
+
+fn retry_delay(last: &Error, attempt: u32, remaining: Duration, sample: u8) -> Option<Duration> {
+    let backoff = Duration::from_millis(40 << (attempt - 1));
+    let (minimum, spread, check_budget) = match last {
+        // Spread callers *after* the provider's floor. Taking max(hint, jittered
+        // backoff) sends the whole batch back at the same instant.
+        Error::RateLimited(hint) => (
+            hint.remaining().max(backoff),
+            Duration::from_millis(200),
+            MIN_THROTTLE_BUDGET,
+        ),
+        _ => (
+            backoff,
+            Duration::from_millis(30),
+            Duration::from_millis(750),
+        ),
+    };
+    let slack = remaining.checked_sub(check_budget)?.checked_sub(minimum)?;
+    if slack.is_zero() {
+        return None;
+    }
+    let mut spread = spread.min(slack / 2);
+    if attempt == 1 && minimum > backoff {
+        // If the same throttle fits twice, leave a backoff window for the
+        // final retry without synchronizing the first batch on a tight budget.
+        if let Some(extra) = slack.checked_sub(minimum + check_budget) {
+            spread = spread.min(extra.saturating_sub(backoff).max(backoff));
+        }
+    }
+    Some(minimum + spread * u32::from(sample) / 255)
+}
 
 #[cfg(any(test, feature = "test-support"))]
 pub async fn verify(
@@ -33,6 +101,7 @@ pub async fn verify(
         .map_err(|failure| failure.error)
 }
 
+#[cfg(any(test, feature = "test-support"))]
 pub(super) async fn verify_detailed(
     auth: &AuthState,
     metadata: Option<&ProviderMetadata>,
@@ -62,23 +131,10 @@ pub(super) async fn verify_detailed_with_profile(
     budget: Duration,
     need_profile: bool,
 ) -> Result<Arc<VerifiedSubject>, VerificationFailure> {
-    // No queue of distinct-token verifications accumulates during an outage.
-    // Local overload is not evidence of provider unavailability and cannot fall back.
     use super::verification_diagnostics::{record, Endpoint, Reason, Stage};
-    let _slot = auth
-        .verification_slots
-        .try_acquire()
-        .map_err(|_| Error::Unavailable("identity verification capacity exhausted".into()))
-        .inspect_err(|error| {
-            record(
-                Endpoint::Verification,
-                Stage::Admission,
-                Reason::VerificationCapacity,
-                None,
-                error,
-            )
-        })
-        .map_err(|error| VerificationFailure::new(error, VerificationCause::Capacity))?;
+    let start = Instant::now();
+    let stop = start + budget.min(DEADLINE);
+    let _slot = verification_slot(auth, stop).await?;
     let live_key = auth.identity_store.key(token);
     let token_epoch = auth.identity_store.token_epoch(&live_key).ok_or_else(|| {
         let error = Error::Unavailable("identity verification fence capacity exhausted".into());
@@ -91,27 +147,24 @@ pub(super) async fn verify_detailed_with_profile(
         );
         VerificationFailure::new(error, VerificationCause::FenceCapacity)
     })?;
-    let stop = Instant::now() + budget.min(DEADLINE);
-    let result = timeout(budget.min(DEADLINE), async {
+    // Let an in-flight exchange use the full provider deadline. A shorter
+    // caller budget still cancels the whole verification and fences evidence.
+    let deadline = start + DEADLINE;
+    let result = timeout_at(stop, async {
         let mut last = Error::Transient("deadline");
         for attempt in 0..ATTEMPTS {
             if attempt > 0 {
-                let jitter = u64::from(uuid::Uuid::new_v4().as_bytes()[0]) % 31;
-                let backoff = Duration::from_millis(40 * (1 << (attempt - 1)) + jitter);
-                let delay = match &last {
-                    Error::RateLimited(hint) => hint.remaining().max(backoff),
-                    _ => backoff,
-                };
-                // Reserve a complete attempt inside the caller budget. Starting
-                // a partial attempt at its edge can lose the typed throttle to
-                // the outer caller deadline before projecting Retry-After.
-                if delay.saturating_add(ATTEMPT) >= stop.saturating_duration_since(Instant::now()) {
+                let Some(delay) = retry_delay(
+                    &last,
+                    attempt,
+                    stop.saturating_duration_since(Instant::now()),
+                    uuid::Uuid::new_v4().as_bytes()[0],
+                ) else {
                     return Err(last);
-                }
+                };
                 tokio::time::sleep(delay).await;
             }
             let started = Instant::now();
-            let deadline = started + ATTEMPT;
             let result = async {
                 let metadata = match metadata {
                     Some(metadata) => Cow::Borrowed(metadata),
@@ -198,16 +251,115 @@ pub(super) async fn verify_detailed_with_profile(
         }
         Err(error) => Err(error),
     };
-    if result
-        .as_ref()
-        .err()
-        .is_some_and(|failure| failure.error.invalidates_evidence())
-    {
-        auth.identity_store.invalidate_key(&live_key, token);
+    if let Err(failure) = &result {
+        // A refusal revokes the credential. An inconclusive old lookup can
+        // only invalidate the authority it captured before the provider call.
+        if matches!(failure.error, Error::Rejected(_)) {
+            auth.identity_store.invalidate_token(token);
+        } else if failure.error.invalidates_evidence() {
+            auth.identity_store
+                .invalidate_epoch(&live_key, &token_epoch);
+        }
     }
     result
 }
 
 pub(super) fn unavailable() -> layer2_core::StoreError {
     layer2_core::StoreError::Unavailable("identity_provider_unavailable".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::auth::identity_throttle::RetryAfter;
+    use reqwest::header::{HeaderMap, RETRY_AFTER};
+
+    #[tokio::test(start_paused = true)]
+    async fn queued_slot_ready_after_deadline_does_not_start_verification() {
+        let auth = crate::auth::test_support::contract_auth("http://identity.invalid");
+        let held = auth.verification_slots.acquire_many(64).await.unwrap();
+        let pending = verification_slot(&auth, Instant::now() + DEADLINE);
+        tokio::pin!(pending);
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        tokio::time::advance(DEADLINE + Duration::from_millis(1)).await;
+        drop(held);
+        assert!(matches!(
+            pending.await,
+            Err(VerificationFailure {
+                cause: VerificationCause::Capacity,
+                ..
+            })
+        ));
+        assert_eq!(auth.verification_slots.available_permits(), 64);
+        assert_eq!(auth.verification_waiters.available_permits(), 64);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn two_throttles_leave_room_for_a_final_live_check() {
+        let mut headers = HeaderMap::new();
+        headers.insert(RETRY_AFTER, "1".parse().unwrap());
+        let limited = Error::RateLimited(RetryAfter::from_headers(&headers));
+        for (first_ms, second_ms) in [(60, 65), (125, 125), (150, 150)] {
+            let first = DEADLINE - Duration::from_millis(first_ms);
+            let low = retry_delay(&limited, 1, first, 0).unwrap();
+            let high = retry_delay(&limited, 1, first, u8::MAX).unwrap();
+            assert!(high - low >= Duration::from_millis(40));
+            for sample in 0..=u8::MAX {
+                let wait = retry_delay(&limited, 1, first, sample).unwrap();
+                assert!(wait >= Duration::from_secs(1));
+                let second = first - wait - Duration::from_millis(second_ms);
+                let wait = retry_delay(&limited, 2, second, u8::MAX)
+                    .expect("a final live verification still fits the original deadline");
+                assert!(wait >= Duration::from_secs(1));
+                assert!(wait + MIN_THROTTLE_BUDGET < second);
+            }
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_single_remaining_retry_keeps_its_spread_and_respects_long_floors() {
+        let mut headers = HeaderMap::new();
+        headers.insert(RETRY_AFTER, "2".parse().unwrap());
+        let limited = Error::RateLimited(RetryAfter::from_headers(&headers));
+        let floor = Duration::from_secs(2);
+        let slack = DEADLINE - floor - MIN_THROTTLE_BUDGET;
+        for attempt in [1, 2] {
+            assert_eq!(
+                retry_delay(&limited, attempt, DEADLINE, u8::MAX),
+                Some(floor + slack / 2)
+            );
+        }
+        headers.insert(RETRY_AFTER, "3".parse().unwrap());
+        let limited = Error::RateLimited(RetryAfter::from_headers(&headers));
+        assert_eq!(retry_delay(&limited, 1, DEADLINE, 0), None);
+
+        tokio::time::advance(Duration::from_secs(3)).await;
+        let remaining = Duration::from_millis(400);
+        let slack = remaining - MIN_THROTTLE_BUDGET - Duration::from_millis(40);
+        assert_eq!(
+            retry_delay(&limited, 1, remaining, u8::MAX),
+            Some(Duration::from_millis(40) + slack / 2)
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn simultaneous_throttles_spread_without_shortening_retry_after() {
+        let mut headers = HeaderMap::new();
+        headers.insert(RETRY_AFTER, "1".parse().unwrap());
+        let limited = Error::RateLimited(RetryAfter::from_headers(&headers));
+        let mut buckets = std::collections::BTreeSet::new();
+        for sample in 0..100 {
+            let delay = retry_delay(&limited, 1, DEADLINE, sample * 2).unwrap();
+            assert!(delay >= Duration::from_secs(1));
+            assert!(delay + MIN_THROTTLE_BUDGET < DEADLINE);
+            buckets.insert(delay.as_millis() / 50);
+        }
+        assert!(buckets.len() >= 4, "a batch must not retry in lockstep");
+
+        let tight = Duration::from_secs(1) + MIN_THROTTLE_BUDGET;
+        assert_eq!(retry_delay(&limited, 1, tight, 0), None);
+        let budget = tight + Duration::from_millis(10);
+        let delay = retry_delay(&limited, 1, budget, u8::MAX).unwrap();
+        assert!(delay >= Duration::from_secs(1) && delay + MIN_THROTTLE_BUDGET < budget);
+    }
 }

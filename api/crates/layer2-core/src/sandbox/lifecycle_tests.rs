@@ -82,6 +82,28 @@ fn revive_retains_the_exact_suspended_runtime_and_home() {
 }
 
 #[test]
+fn revive_after_an_unlaunched_rollback_uses_the_suspended_generation() {
+    let mut value = paused_sandbox();
+    value.lifecycle.home_recovery = value.lifecycle.select_home_recovery().unwrap();
+    let stopped = value
+        .lifecycle
+        .suspended_runtime
+        .as_ref()
+        .unwrap()
+        .provision_generation;
+    value.lifecycle.runtime_generation_high_water += 1;
+    value.validate().unwrap();
+
+    let admitted = lease(None, "readmitted-revive", MajorOpKind::ReviveSandbox, NOW);
+    value.begin_revive(NOW.into(), admitted).unwrap();
+    assert_eq!(
+        Some(value.retained_home_recovery().unwrap().source_generation),
+        stopped,
+        "Revive must name the stopped predecessor after an unlaunched reservation"
+    );
+}
+
+#[test]
 fn image_rotation_preserves_its_target_and_rollback_image_under_one_operation() {
     let mut value = native();
     let original = value.runtime.as_ref().unwrap().runtime_version.clone();

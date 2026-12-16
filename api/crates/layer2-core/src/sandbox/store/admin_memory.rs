@@ -23,6 +23,14 @@ fn live_agent_count(state: &State, sandbox_id: &SandboxId) -> u64 {
 
 #[async_trait]
 impl SandboxAdminStore for InMemorySandboxStore {
+    async fn sandbox_overview(&self) -> Result<crate::sandbox::SandboxOverview, SandboxStoreError> {
+        let mut counts = crate::sandbox::SandboxOverview::default();
+        for sandbox in self.lock().sandboxes.values() {
+            counts.include(sandbox.status, 1)?;
+        }
+        Ok(counts)
+    }
+
     async fn list_admin_sandboxes(
         &self,
         query: &SandboxAdminQuery,

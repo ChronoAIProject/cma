@@ -74,8 +74,8 @@ fn assert_settlement(event: &Value, attempt: usize, confirmation: &str, outcome:
 async fn run_dispatched_with_fault(times: i32, mut fault: Document) -> Vec<Value> {
     let (client, app, name) = fault_client().await;
     let (store, agent, command, execution) = working(&client, &name, 40, false).await;
-    publish_terminal(&store, &agent, &command).await;
     let id = &command.receipt.envelope.command_id;
+    with_legacy_command_rows(&store, id, publish_terminal(&store, &agent, &command)).await;
     let worker = AgentCommandWorker::new(store.clone(), execution, "retry-trace".into()).unwrap();
     fault.insert("appName", app);
     let admin = client.database("admin");
@@ -163,8 +163,8 @@ async fn lost_commit_acknowledgement_logs_durable_settlement() {
 async fn only_terminal_readback_logs_and_peer_settlement_keeps_unknown_attribution() {
     let (client, name) = database("reconcile_peer_readback").await;
     let (store, agent, command, _) = working(&client, &name, 40, false).await;
-    publish_terminal(&store, &agent, &command).await;
     let id = &command.receipt.envelope.command_id;
+    with_legacy_command_rows(&store, id, publish_terminal(&store, &agent, &command)).await;
     let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
     let expected = reconcile::apply(&store, id, &mut session).await.unwrap();

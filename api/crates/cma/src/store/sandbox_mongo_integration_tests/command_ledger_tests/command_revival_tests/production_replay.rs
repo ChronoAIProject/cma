@@ -67,6 +67,15 @@ impl MongoSandboxStore {
             .await
             .unwrap();
         let before = Snapshot::read(&reopened, &claim.sandbox_id, agent_id, command_id).await;
+        // Resume binds a new receiver after the retry claim is read. Only
+        // the bound owner may replay the terminal publication.
+        let mut committed = claim.clone();
+        let owner = before
+            .parent
+            .get_document("sandbox_receiver_owner")
+            .unwrap();
+        committed.owner_epoch = u64::try_from(owner.get_i64("epoch").unwrap()).unwrap();
+        assert_eq!(committed.owner_epoch, claim.owner_epoch + 1);
         let dispatch = before
             .parent
             .get_document("op_revive_dispatch")
@@ -84,8 +93,9 @@ impl MongoSandboxStore {
         assert_eq!(old_claim.lease.op_id, claim.lease.op_id);
         assert_eq!(old_claim.lease.op_fence + 1, claim.lease.op_fence);
         for (context, receipt, expected) in [
-            (claim, receipt, Confirmed::Replayed(())),
-            (claim, changed_receipt.as_str(), Confirmed::Superseded),
+            (&committed, receipt, Confirmed::Replayed(())),
+            (&committed, changed_receipt.as_str(), Confirmed::Superseded),
+            (claim, receipt, Confirmed::Superseded),
             (old_claim, receipt, Confirmed::StaleFence),
         ] {
             assert_eq!(

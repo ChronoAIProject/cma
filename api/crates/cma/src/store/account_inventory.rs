@@ -178,7 +178,7 @@ impl PersonalAgentInventory for MongoAccountStores {
             .require(Capability::UseOwnSandboxes)
             .map_err(|_| AgentReadError::Forbidden)?;
         let agents = majority_collection(&self.database, AGENTS);
-        let result = query_owned_agents(&agents, false, &caller.subject, query, page)
+        let result = query_owned_agents(&agents, &caller.subject, query, page)
             .await
             .map_err(|error| match error {
                 SandboxStoreError::InvalidPage => AgentReadError::InvalidPage,

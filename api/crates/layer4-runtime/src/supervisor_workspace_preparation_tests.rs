@@ -478,3 +478,36 @@ async fn v4_workspace_supervisor_removal_joins_real_slots() {
     drop(supervisor);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[tokio::test]
+async fn list_recovers_a_pending_workspace_before_exposing_the_home() {
+    use layer3_adapter::{
+        wire::{RequestFrame, ResponseFrame},
+        AgentFileListRequest,
+    };
+
+    let fixture = Fixture::new();
+    let supervisor = fixture.start().await;
+    super::bootstrap_home(&supervisor, vec![]).await;
+    let pending = request(WorkspaceSource::Init);
+    assert!(matches!(journal(&fixture, &pending), Begin::New(_)));
+    let listing = RequestFrame::ListAgentFiles(AgentFileListRequest {
+        owner_access: true,
+        protected_paths: Vec::new(),
+        sandbox_id: fixture.config.sandbox_id.clone(),
+        runtime_generation: fixture.config.generation,
+        boot_id: supervisor.boot_id().into(),
+        path: String::new(),
+    });
+    let shared = supervisor.operation_gate.read().await;
+    let result = supervisor.dispatch(listing);
+    tokio::pin!(result);
+    assert!(futures_util::poll!(&mut result).is_pending());
+    assert!(!fixture.config.home.join("project").exists());
+    drop(shared);
+    let ResponseFrame::ListAgentFiles(receipt) = result.await else {
+        panic!("pending Workspace recovery must precede listing");
+    };
+    assert!(receipt.entries.iter().any(|entry| entry.name == "project"));
+    assert!(matches!(journal(&fixture, &pending), Begin::Completed(_)));
+}

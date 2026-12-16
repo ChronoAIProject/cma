@@ -5,10 +5,10 @@ use layer2_core::budget::{
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 
-pub(super) fn present<'de, D: serde::Deserializer<'de>>(
+pub(super) fn present<'de, D: serde::Deserializer<'de>, T: Deserialize<'de>>(
     deserializer: D,
-) -> Result<Option<BudgetSettingsBody>, D::Error> {
-    BudgetSettingsBody::deserialize(deserializer).map(Some)
+) -> Result<Option<T>, D::Error> {
+    T::deserialize(deserializer).map(Some)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, ToSchema)]

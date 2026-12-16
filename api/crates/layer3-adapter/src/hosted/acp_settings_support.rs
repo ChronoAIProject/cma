@@ -2,6 +2,10 @@ use super::{AdapterError, Bridge, SettingsRequest, CALL_DEADLINE};
 
 #[async_trait::async_trait]
 impl crate::ConversationSettingsSupport for Bridge {
+    fn input_readiness(&self) -> Option<&dyn crate::ConversationInputGuard> {
+        self.subscription.as_ref()?.input_readiness()
+    }
+
     async fn delivery_observation(&self) -> crate::ingress_budget::DeliveryObservation {
         crate::ingress_budget::DeliveryObservation {
             progress: self.output_observation().await,

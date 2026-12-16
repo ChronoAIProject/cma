@@ -405,6 +405,118 @@ fn claimed_by_a(routing: &DispatchRouting) -> ScopedCandidate<SandboxId> {
     candidate
 }
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn renewal_reads_only_the_three_live_grants_and_cached_proof_still_checks_custody() {
+    use crate::agent_manager::takeover::{DurableSandboxReceiverCustody, MongoOperationGrant};
+    use mongodb::{
+        bson::{self, doc, DateTime, Document},
+        event::{command::CommandEvent, EventHandler},
+        options::ClientOptions,
+    };
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = ClientOptions::parse(&uri).await.unwrap();
+    let reads = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let observed = reads.clone();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            if matches!(event.command_name.as_str(), "find" | "aggregate") {
+                observed.lock().unwrap().push(event.command_name);
+            }
+        }
+    }));
+    let client = mongodb::Client::with_options(options).unwrap();
+    let name = format!("cma_receiver_reads_{}", uuid::Uuid::new_v4().simple());
+    let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
+    let db = client.database(&name);
+    let rows = db.collection::<Document>("sandboxes");
+    let (router, routing) = DispatchRouting::fixture_router("a");
+    publish_placement(&router, 1, &["a"]);
+    let candidate = claimed_by_a(&routing);
+    let handle = RuntimeHandle::new("fixture-runtime");
+    let mut owner = fixture_owner(1);
+    owner.instance_id = "a".into();
+    owner.runtime.sandbox_id = candidate.id.to_string();
+    let claim = OperationContext {
+        sandbox_id: candidate.id.clone(),
+        resource: OperationResource::Sandbox,
+        lease: ActiveOpLease::successor(
+            None,
+            "fixture-pause".into(),
+            MajorOpKind::PauseSandbox,
+            owner.instance_id.clone(),
+            DateTime::now().timestamp_millis(),
+        )
+        .unwrap(),
+        owner_epoch: owner.epoch,
+        runtime_generation: owner.runtime.generation,
+        attempt: 0,
+        quiescence_target: QuiescenceTarget::RetainedRuntime {
+            runtime_id: handle.0.clone(),
+            boot_id: owner.runtime.boot_id.clone(),
+            home_identity: owner.runtime.home_identity.clone(),
+        },
+    };
+    rows.insert_one(doc! {
+        "_id": candidate.id.as_str(), "status": "pausing",
+        "shard_id": i32::from(candidate.shard_id), "owner_epoch": 1_i64,
+        "runtime_generation": 1_i64,
+        "op_lease": bson::serialize_to_document(&claim.lease).unwrap(),
+        "op_quiescence_target": bson::serialize_to_document(&claim.quiescence_target).unwrap(),
+    })
+    .await
+    .unwrap();
+    let port = Arc::new(ReceiverGatePort::new(handle.clone()));
+    let pinned = confirm_on_port(&port, &handle, &owner).await;
+    let custody = Arc::new(DurableSandboxReceiverCustody::new(
+        Arc::new(MongoOperationGrant {
+            store: store.clone(),
+            routing: routing.clone(),
+        }),
+        port,
+    ));
+    let scope = ReceiverScope {
+        routing,
+        candidate,
+        claim: claim.clone(),
+        store,
+        custody,
+        stopped: None,
+        provider_replay: None,
+        initial_receiver: Arc::default(),
+    };
+    reads.lock().unwrap().clear();
+    let renewed = scope
+        .renew_receiver(&claim, &pinned, pinned.valid_until)
+        .await
+        .unwrap();
+    assert!(renewed > pinned.valid_until);
+    assert_eq!(
+        *reads.lock().unwrap(),
+        ["aggregate", "aggregate", "aggregate"]
+    );
+
+    rows.update_one(
+        doc! {"_id": claim.sandbox_id.as_str()},
+        doc! {"$inc": {"owner_epoch": 1_i64}},
+    )
+    .await
+    .unwrap();
+    *scope.initial_receiver.lock().unwrap() = Some(pinned);
+    assert!(scope
+        .take_initial_receiver(&claim, &handle, &owner.runtime)
+        .await
+        .unwrap()
+        .is_none());
+    assert!(scope.initial_receiver.lock().unwrap().is_none());
+    assert!(scope
+        .confirm_committed_receiver(&claim, &handle, &owner.runtime)
+        .await
+        .unwrap()
+        .is_none());
+    db.drop().await.unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn running_effect_outlives_a_new_revision_that_keeps_its_shard() {
     let (router, routing) = DispatchRouting::fixture_router("a");

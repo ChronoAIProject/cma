@@ -226,8 +226,11 @@ impl Fixture {
         let t = self.trace.lock().unwrap();
         (t.hits, t.commands.clone(), t.failures.clone())
     }
-    pub async fn cleanup(&self) {
+    pub async fn cleanup(self) {
         self.admin.database(&self.name).drop().await.unwrap();
+        // Drain endSessions before Tokio tears down the pool workers.
+        self.store.client.shutdown().await;
+        self.admin.shutdown().await;
     }
 
     pub async fn release_park(&self, id: &str) {

@@ -1,5 +1,5 @@
 use layer2_core::sandbox::lifecycle::MajorOpKind;
-use layer2_core::sandbox::{Sandbox, SandboxStatus, SandboxStoreError};
+use layer2_core::sandbox::{Sandbox, SandboxHome, SandboxStatus, SandboxStoreError};
 use mongodb::bson::{self, Bson, Document};
 
 use super::adapter_contract::DetachedHomeAuthority;
@@ -17,6 +17,35 @@ pub(crate) struct V2ClaimGuardRecord {
     pub op_id: String,
     pub origin_fence: u64,
     pub runtime_generation: u64,
+}
+
+/// The caller has validated the original provisioning row. Retirement still
+/// verifies its adopted Claim and creates the release debt in the same commit.
+pub(in crate::store) fn unbound_for_retirement(
+    row: &Document,
+    sandbox: &Sandbox,
+) -> Result<Option<SandboxHome>, SandboxStoreError> {
+    if sandbox.status != SandboxStatus::Provisioning
+        || sandbox
+            .lifecycle
+            .home
+            .as_deref()
+            .is_some_and(|h| h.receipt.is_some())
+        || !row.contains_key(DETACHED_AUTHORITY)
+    {
+        return Ok(None);
+    }
+    let marker = row
+        .get_document(DETACHED_AUTHORITY)
+        .map_err(|_| invalid())?;
+    let authority: DetachedHomeAuthority =
+        bson::deserialize_from_document(marker.clone()).map_err(|_| invalid())?;
+    Ok(Some(SandboxHome {
+        request: authority.home_attachment.request,
+        receipt: Some(authority.home_receipt),
+        released: false,
+        native_pool: None,
+    }))
 }
 
 pub(crate) fn validate_row(row: &Document, sandbox: &Sandbox) -> Result<(), SandboxStoreError> {
@@ -59,22 +88,47 @@ pub(crate) fn validate_row(row: &Document, sandbox: &Sandbox) -> Result<(), Sand
     }
     if !detached_receipt {
         // Adoption writes its authority before Create attaches the Home.
-        let awaiting_attachment = sandbox.status == SandboxStatus::Provisioning
-            && sandbox.runtime.is_none()
-            && home.is_none_or(|home| {
-                !home.released
-                    && home.native_pool.is_none()
-                    && home.receipt.is_none()
-                    && home.request == attachment.request
+        if sandbox.runtime.is_some()
+            || home.is_some_and(|home| {
+                home.released
+                    || home.native_pool.is_some()
+                    || home.receipt.is_some()
+                    || home.request != attachment.request
             })
-            && sandbox
-                .operation_lease()
-                .is_some_and(|lease| lease.op_kind == MajorOpKind::ProvisionSandbox);
-        return if awaiting_attachment {
-            Ok(())
-        } else {
-            Err(invalid())
-        };
+        {
+            return Err(invalid());
+        }
+        let lease = sandbox.operation_lease().ok_or_else(invalid)?;
+        if sandbox.status == SandboxStatus::Provisioning
+            && lease.op_kind == MajorOpKind::ProvisionSandbox
+        {
+            return Ok(());
+        }
+        // Older seals persisted the release debt before attaching the receipt.
+        if matches!(
+            sandbox.status,
+            SandboxStatus::Retiring | SandboxStatus::Retired
+        ) {
+            use crate::store::sandbox_transactions::atomic_retire::Seal;
+            let seal =
+                Seal::read(row, &sandbox.id, &sandbox.owner, lease).map_err(|_| invalid())?;
+            let dispatch = row
+                .get_document("op_create_allocation_dispatch")
+                .map_err(|_| invalid())?;
+            let allocation =
+                layer2_core::DeterministicKeyTree::runtime_allocation_name(sandbox.id.as_str());
+            if seal.owns_home_release()
+                && dispatch.get_str("allocation_id").ok() == Some(allocation.as_str())
+                && dispatch.get_i64("runtime_generation").ok()
+                    == i64::try_from(claim.request.runtime_generation).ok()
+                && dispatch
+                    .get_i64("origin_fence")
+                    .is_ok_and(|f| f > 0 && (f as u64) < seal.receipt.op_fence)
+            {
+                return Ok(());
+            }
+        }
+        return Err(invalid());
     }
     let home = home.ok_or_else(invalid)?;
     if home.request != attachment.request || home.receipt.as_ref() != Some(receipt) {

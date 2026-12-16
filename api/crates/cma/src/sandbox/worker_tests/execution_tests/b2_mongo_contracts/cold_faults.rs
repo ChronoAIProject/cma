@@ -66,10 +66,10 @@ pub(super) async fn cold_home_reply_loss_recovers_the_original_scoped_allocation
     let custody = Arc::new(store.create_credential_custody_fixture().await);
     let credentials = RoutedCredentialProvider::new(custody.clone()).await;
     let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
-    let at = layer2_core::now_rfc3339();
     let sandboxes = database.collection::<Document>("sandboxes");
     for scoped in [false, true] {
         let mut sandbox = harness.create().await;
+        let at = sandbox.created_at.clone();
         let binding = bootstrap::stage_binding(&database, &*custody, &mut sandbox, &at).await;
         let ctx = bootstrap::admit_with_binding(&store, sandbox, &at, Some(&binding)).await;
         store.begin_cold_create_allocation(&ctx).await.unwrap();
@@ -177,7 +177,9 @@ pub(super) async fn cold_home_reply_loss_recovers_the_original_scoped_allocation
                                 .capture_create_rollback(&store, fenced, proof)
                                 .await?
                                 .expect("original storage recovers the lost receipt");
-                            assert_eq!(receipt.observed_home.as_ref(), Some(&original.receipt));
+                            assert!(matches!(&receipt.observed_home,
+                                Some(crate::sandbox::worker::native_create::RollbackHome::Observed(home))
+                                    if **home == original.receipt));
                             Ok(Some((proof, (fenced.clone(), receipt))))
                         },
                         async |()| panic!("a changed provider cannot publish Active"),
@@ -271,6 +273,13 @@ pub(super) async fn third_crash_releases_owner_slot_with_both_debts() {
         cma_am_mongo_primitives::guarded::TransitionOutcome::Applied,
     );
 
+    // A predecessor can have minted before the runtime was bound. Recovery
+    // must still revoke that credential when every startup attempt fails.
+    credentials
+        .controller
+        .issue_for_create(&custody, &parent, &context, std::time::SystemTime::now())
+        .await
+        .unwrap();
     let backend = StartupCrashes::default();
     let image = format!("registry.example/runtime@sha256:{}", "a".repeat(64));
     let worker = |member: &str| {
@@ -334,8 +343,11 @@ pub(super) async fn third_crash_releases_owner_slot_with_both_debts() {
         if crash < 3 {
             assert_eq!(current.get_i64("op_attempt").unwrap(), crash);
             let retry_at = current.get_i64("op_retry_at_ms").unwrap();
-            let delay = retry_at.saturating_sub(now_ms()).max(0);
-            tokio::time::sleep(Duration::from_millis(delay as u64 + 5)).await;
+            // The admitted read evaluates retry_at against MongoDB's clock.
+            let delay = retry_at
+                .saturating_sub(phases.server_time_ms().await.unwrap())
+                .max(0);
+            tokio::time::sleep(Duration::from_millis(delay as u64)).await;
             let shard = layer2_core::sandbox_shard_id(id.as_str());
             context = store
                 .read_admitted_sandbox_operation(&id, shard)

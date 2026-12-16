@@ -11,10 +11,8 @@ async fn parked_response_reads_and_buffered_frames_require_review() {
     .await;
     let command_store = Arc::new(BindingStore {
         inner: data.store.clone(),
-        bind_after_response_reads: 1,
         bound: AtomicBool::new(true),
         review_required: AtomicBool::new(false),
-        response_reads: AtomicUsize::new(0),
     });
     let commands = layer2_core::sandbox::agent_io::AgentCommandService::new(
         command_store.clone(),

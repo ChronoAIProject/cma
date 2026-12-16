@@ -86,7 +86,7 @@ impl AuthState {
             let Some(auth) = check_auth.upgrade() else {
                 return false;
             };
-            !expires_at.is_some_and(|expiry| expiry <= SystemTime::now())
+            expires_at.is_none_or(|expiry| expiry > SystemTime::now())
                 && super::super::identity_lifetime::current(&auth, &check_evidence)
         });
         let confirm_auth = Arc::downgrade(&auth_arc);

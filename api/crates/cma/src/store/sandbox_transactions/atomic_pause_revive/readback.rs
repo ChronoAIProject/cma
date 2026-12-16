@@ -2,7 +2,6 @@ use crate::sandbox::worker::fenced_timeout::OperationContext;
 use crate::store::sandbox_mongo::MongoSandboxStore;
 use crate::store::sandbox_transactions::ApplyError;
 use crate::store::sandboxes::read_sandbox;
-use cma_am_mongo_primitives::guarded::{check_fence, FenceCheck};
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
 use layer2_core::sandbox::{Agent, RuntimeBinding, Sandbox};
@@ -10,8 +9,8 @@ use mongodb::bson::{self, doc, Document};
 use mongodb::ClientSession;
 
 use super::{
-    conflict, corrupt, db_unavailable, domain_error, guarded_error, RetainedReviveInputs,
-    ReviveBatchDispatch, ReviveCredentialRenewal,
+    conflict, corrupt, db_unavailable, domain_error, RetainedReviveInputs, ReviveBatchDispatch,
+    ReviveCredentialRenewal,
 };
 
 impl MongoSandboxStore {
@@ -213,18 +212,7 @@ impl MongoSandboxStore {
             .await
             .map_err(db_unavailable)?;
         let captured = async {
-            if check_fence(
-                &self.sandboxes,
-                &mut session,
-                ctx.resource_id(),
-                ctx.lease.op_fence,
-            )
-            .await
-            .map_err(guarded_error)?
-                != FenceCheck::Current
-            {
-                return Ok(None);
-            }
+            // Check the fence with the rest of the live operation in one snapshot read.
             let mut predicate = sandbox_phase_filter(
                 SandboxStatus::Reviving.as_str(),
                 ctx,
@@ -232,12 +220,7 @@ impl MongoSandboxStore {
                 true,
             )
             .map_err(ApplyError::Domain)?;
-            predicate.insert(
-                "$and",
-                [doc! {
-                    "$expr": { "$lt": [{ "$toLong": "$$NOW" }, "$op_lease.deadline_at_ms"] }
-                }],
-            );
+            predicate.insert("$and", [super::executing_before_deadline()]);
             let Some(row) = self
                 .sandboxes
                 .find_one(predicate)

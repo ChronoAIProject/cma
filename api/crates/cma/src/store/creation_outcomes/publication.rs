@@ -35,6 +35,8 @@ pub(in crate::store) fn live_claim(id: &str, token: &str) -> Document {
     "op_lease.holder": holder, "op_lease.op_fence": fence,
     "document_schema_version": schema::DOCUMENT_SCHEMA_VERSION,
     "$expr": { "$and": [
+        // Numeric equality alone would also match a double or an array element.
+        { "$in": [{ "$type": "$op_lease.op_fence" }, ["int", "long"]] },
         { "$eq": [{ "$type": "$lease_expires_at" }, "date"] },
         { "$gt": ["$lease_expires_at", "$$NOW"] },
     ] } }

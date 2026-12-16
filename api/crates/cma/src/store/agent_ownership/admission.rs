@@ -2,9 +2,9 @@
 
 use super::MongoAgentOwnership;
 use crate::store::member_write_diagnostics::AdmissionTiming;
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
-use tokio::sync::watch;
+use tokio::sync::Notify;
 use tokio::time::{timeout_at, Instant};
 
 tokio::task_local! {
@@ -17,23 +17,75 @@ tokio::task_local! {
 const MAX_CONSECUTIVE_PRIORITY_TURNS: usize = 2;
 const MAX_CACHED_MEMBER_LANES: usize = 64;
 
+#[derive(Clone, Copy)]
+enum Priority {
+    Maintenance,
+    Interrupt,
+}
+
 #[derive(Default)]
 struct State {
     held: bool,
-    maintenance_waiting: usize,
+    priority: [BTreeMap<(Instant, u64), Arc<Notify>>; 2],
     next_ticket: u64,
-    normal_queue: VecDeque<u64>,
+    normal_queue: BTreeMap<u64, (Instant, Arc<Notify>)>,
     consecutive_priority_turns: usize,
+    interrupt_due: bool,
+}
+
+impl State {
+    fn next(&mut self, now: Instant) -> Option<(u64, &Arc<Notify>)> {
+        // Expired normal writes cannot consume a fairness turn while their
+        // timeout tasks wait to be scheduled.
+        while self
+            .normal_queue
+            .first_key_value()
+            .is_some_and(|(_, (until, _))| *until <= now)
+        {
+            self.normal_queue.pop_first();
+        }
+        let normal = self
+            .normal_queue
+            .first_key_value()
+            .map(|(&ticket, (_, ready))| (ticket, ready));
+        if normal.is_some() && self.consecutive_priority_turns >= MAX_CONSECUTIVE_PRIORITY_TURNS {
+            return normal;
+        }
+        // Give maintenance the first turn, then alternate while both classes
+        // wait. Neither a renewal burst nor a stream of Stops can starve the other.
+        let first = usize::from(self.interrupt_due);
+        [first, 1 - first]
+            .into_iter()
+            .find_map(|index| {
+                self.priority[index]
+                    .range((
+                        std::ops::Bound::Excluded((now, u64::MAX)),
+                        std::ops::Bound::Unbounded,
+                    ))
+                    .next()
+                    .map(|(&(_, ticket), ready)| (ticket, ready))
+            })
+            .or(normal)
+    }
+
+    // Wake only the next writer and never invoke its waker under the queue lock.
+    fn handoff(mut state: std::sync::MutexGuard<'_, Self>) {
+        if let Some((_, ready)) = state.next(Instant::now()) {
+            let ready = Arc::clone(ready);
+            drop(state);
+            ready.notify_one();
+        }
+    }
 }
 
 struct MemberQueue {
-    state: watch::Sender<State>,
+    state: Mutex<State>,
 }
 
 impl MemberQueue {
     fn new() -> Self {
         Self {
-            state: watch::channel(State::default()).0,
+            state: Mutex::default(),
         }
     }
 
@@ -41,63 +93,35 @@ impl MemberQueue {
         self: &Arc<Self>,
         member: &str,
         deadline: Instant,
-        maintenance: bool,
+        priority: Option<Priority>,
     ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
-        let mut normal = (!maintenance).then(|| NormalWaiter::new(self));
-        let _maintenance = maintenance.then(|| MaintenanceWaiter::new(self));
-        let mut changes = self.state.subscribe();
+        let waiter = Waiter::new(self, deadline, priority);
         timeout_at(deadline, async {
             loop {
-                let ticket = normal.as_ref().and_then(|waiter| waiter.ticket);
-                if Instant::now() < deadline
-                    && self.state.send_if_modified(|state| {
-                        if state.held {
-                            return false;
-                        }
-                        if maintenance {
-                            if !state.normal_queue.is_empty()
-                                && state.consecutive_priority_turns
-                                    >= MAX_CONSECUTIVE_PRIORITY_TURNS
-                            {
-                                return false;
-                            }
-                            state.held = true;
-                            state.consecutive_priority_turns =
-                                state.consecutive_priority_turns.saturating_add(1);
-                            return true;
-                        }
-                        let Some(ticket) = ticket else {
-                            return false;
-                        };
-                        let priority_must_yield =
-                            state.consecutive_priority_turns >= MAX_CONSECUTIVE_PRIORITY_TURNS;
-                        if state.normal_queue.front() != Some(&ticket)
-                            || (state.maintenance_waiting > 0 && !priority_must_yield)
-                        {
-                            return false;
-                        }
-                        state.held = true;
-                        state.normal_queue.pop_front();
-                        state.consecutive_priority_turns = 0;
-                        true
-                    })
                 {
-                    if let Some(waiter) = &mut normal {
-                        waiter.ticket = None;
+                    let mut state = self.state.lock().unwrap();
+                    if !state.held
+                        && state
+                            .next(Instant::now())
+                            .is_some_and(|(ticket, _)| ticket == waiter.ticket)
+                    {
+                        state.held = true;
+                        state.interrupt_due = matches!(priority, Some(Priority::Maintenance))
+                            && !state.priority[Priority::Interrupt as usize].is_empty();
+                        state.consecutive_priority_turns =
+                            if priority.is_some() && !state.normal_queue.is_empty() {
+                                state.consecutive_priority_turns.saturating_add(1)
+                            } else {
+                                0
+                            };
+                        return MemberPermit {
+                            member: member.to_owned(),
+                            queue: self.clone(),
+                            timing: None,
+                        };
                     }
-                    return MemberPermit {
-                        member: member.to_owned(),
-                        queue: self.clone(),
-                        timing: None,
-                    };
                 }
-                if Instant::now() >= deadline {
-                    std::future::pending::<()>().await;
-                }
-                changes
-                    .changed()
-                    .await
-                    .expect("member admission still owns the sender");
+                waiter.ready.notified().await;
             }
         })
         .await
@@ -106,7 +130,9 @@ impl MemberQueue {
 
 pub(crate) struct MemberAdmission {
     member: String,
+    heartbeat: Arc<MemberQueue>,
     lanes: Mutex<BTreeMap<String, Arc<MemberQueue>>>,
+    pub(super) challenges: super::renewal_batch::Challenges,
 }
 
 impl MemberAdmission {
@@ -117,7 +143,9 @@ impl MemberAdmission {
         }
         Self {
             member,
+            heartbeat: Arc::new(MemberQueue::new()),
             lanes: Mutex::new(lanes),
+            challenges: Default::default(),
         }
     }
 
@@ -138,25 +166,6 @@ impl MemberAdmission {
         queue
     }
 
-    #[cfg(test)]
-    async fn acquire(
-        self: &Arc<Self>,
-        deadline: Instant,
-        maintenance: bool,
-    ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
-        self.acquire_for(&self.member, deadline, maintenance).await
-    }
-
-    async fn acquire_for(
-        &self,
-        member: &str,
-        deadline: Instant,
-        maintenance: bool,
-    ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
-        let queue = self.lane(member);
-        queue.acquire(member, deadline, maintenance).await
-    }
-
     pub(crate) async fn admit_member(
         &self,
         member: &str,
@@ -165,8 +174,15 @@ impl MemberAdmission {
     ) -> Result<MemberPermit, tokio::time::error::Elapsed> {
         let started = Instant::now();
         let mut timing = AdmissionTiming::start(member, operation, started, deadline);
-        let maintenance = is_priority_operation(operation);
-        let mut permit = self.acquire_for(member, deadline, maintenance).await;
+        // Only the local heartbeat is a standalone, conditional lease extension.
+        // It must wait for its own ambiguous writes, never for a business permit.
+        // MongoDB still fences it against concurrent drain or expiry on the row.
+        let queue = if operation == "heartbeat" && member == self.member {
+            Arc::clone(&self.heartbeat)
+        } else {
+            self.lane(member)
+        };
+        let mut permit = queue.acquire(member, deadline, priority(operation)).await;
         if let Ok(permit) = &mut permit {
             if let Some(timing) = &mut timing {
                 timing.acquired(Instant::now());
@@ -203,60 +219,64 @@ impl MemberAdmission {
     }
 }
 
-fn is_priority_operation(operation: &str) -> bool {
-    matches!(
-        operation,
-        "heartbeat" | "drain" | "renew" | "renew_batch" | "renew_lifecycle"
-    )
-}
-
-struct MaintenanceWaiter<'a>(&'a MemberQueue);
-
-impl<'a> MaintenanceWaiter<'a> {
-    fn new(queue: &'a MemberQueue) -> Self {
-        queue
-            .state
-            .send_modify(|state| state.maintenance_waiting += 1);
-        Self(queue)
+fn priority(operation: &str) -> Option<Priority> {
+    match operation {
+        "heartbeat" | "drain" | "renew" | "renew_batch" | "renew_lifecycle" => {
+            Some(Priority::Maintenance)
+        }
+        "agent_interrupt" => Some(Priority::Interrupt),
+        _ => None,
     }
 }
 
-impl Drop for MaintenanceWaiter<'_> {
-    fn drop(&mut self) {
-        self.0
-            .state
-            .send_modify(|state| state.maintenance_waiting -= 1);
-    }
-}
-
-struct NormalWaiter<'a> {
+// Normal writes keep FIFO order. Each priority uses its actual store deadline
+// and an arrival ticket, independent of the order in which tasks wake up.
+struct Waiter<'a> {
     queue: &'a MemberQueue,
-    ticket: Option<u64>,
+    ready: Arc<Notify>,
+    ticket: u64,
+    deadline: Instant,
+    priority: Option<Priority>,
 }
 
-impl<'a> NormalWaiter<'a> {
-    fn new(queue: &'a MemberQueue) -> Self {
-        let mut assigned = 0;
-        queue.state.send_modify(|state| {
-            assigned = state.next_ticket;
-            state.next_ticket = state.next_ticket.wrapping_add(1);
-            state.normal_queue.push_back(assigned);
-        });
+impl<'a> Waiter<'a> {
+    fn new(queue: &'a MemberQueue, deadline: Instant, priority: Option<Priority>) -> Self {
+        let ready = Arc::new(Notify::new());
+        let mut state = queue.state.lock().unwrap();
+        let ticket = state.next_ticket;
+        state.next_ticket = ticket.wrapping_add(1);
+        if let Some(priority) = priority {
+            state.priority[priority as usize].insert((deadline, ticket), ready.clone());
+        } else {
+            state.normal_queue.insert(ticket, (deadline, ready.clone()));
+        }
         Self {
             queue,
-            ticket: Some(assigned),
+            ready,
+            ticket,
+            deadline,
+            priority,
         }
     }
 }
 
-impl Drop for NormalWaiter<'_> {
+impl Drop for Waiter<'_> {
     fn drop(&mut self) {
-        if let Some(ticket) = self.ticket.take() {
-            self.queue.state.send_if_modified(|state| {
-                let before = state.normal_queue.len();
-                state.normal_queue.retain(|queued| *queued != ticket);
-                state.normal_queue.len() != before
-            });
+        let mut state = self.queue.state.lock().unwrap();
+        // A selected waiter can be cancelled or expire before it polls again.
+        let now = Instant::now();
+        let wake = !state.held
+            && (self.deadline <= now
+                || state
+                    .next(now)
+                    .is_some_and(|(ticket, _)| ticket == self.ticket));
+        if let Some(priority) = self.priority {
+            state.priority[priority as usize].remove(&(self.deadline, self.ticket));
+        } else {
+            state.normal_queue.remove(&self.ticket);
+        }
+        if wake {
+            State::handoff(state);
         }
     }
 }
@@ -268,6 +288,12 @@ pub(crate) struct MemberPermit {
 }
 
 impl MemberPermit {
+    #[cfg(test)]
+    pub(in crate::store) fn waiting_writers(&self) -> usize {
+        let state = self.queue.state.lock().unwrap();
+        state.normal_queue.len() + state.priority.iter().map(BTreeMap::len).sum::<usize>()
+    }
+
     pub(in crate::store) fn member(&self) -> &str {
         &self.member
     }
@@ -279,7 +305,9 @@ impl MemberPermit {
 
 impl Drop for MemberPermit {
     fn drop(&mut self) {
-        self.queue.state.send_modify(|state| state.held = false);
+        let mut state = self.queue.state.lock().unwrap();
+        state.held = false;
+        State::handoff(state);
     }
 }
 
@@ -366,7 +394,7 @@ pub(crate) async fn admit_session(
     operation: &'static str,
 ) -> Result<
     (
-        mongodb::ClientSession,
+        crate::store::transaction_terminal::GuardedSession,
         Option<crate::store::transaction_terminal::AdmittedTransaction>,
     ),
     AdmittedOpenError,
@@ -390,7 +418,7 @@ pub(crate) async fn admit_session_members(
     operation: &'static str,
 ) -> Result<
     (
-        mongodb::ClientSession,
+        crate::store::transaction_terminal::GuardedSession,
         Option<crate::store::transaction_terminal::AdmittedTransaction>,
     ),
     AdmittedOpenError,
@@ -411,7 +439,7 @@ pub(crate) async fn admit_session_with_permits(
     deadline: Instant,
 ) -> Result<
     (
-        mongodb::ClientSession,
+        crate::store::transaction_terminal::GuardedSession,
         Option<crate::store::transaction_terminal::AdmittedTransaction>,
     ),
     AdmittedOpenError,
@@ -427,6 +455,7 @@ pub(crate) async fn admit_session_with_permits(
             .await
             .map_err(AdmittedOpenError::Driver)?
     };
+    let session = crate::store::transaction_terminal::GuardedSession::from(session);
     let admission = (!permits.is_empty()).then(|| {
         crate::store::transaction_terminal::AdmittedTransaction::with_permits(permits, &session)
     });
@@ -440,6 +469,14 @@ impl MongoAgentOwnership {
 
     pub(crate) fn uses_member_admission(&self, member: &str) -> bool {
         self.admission.is_some() && !member.is_empty()
+    }
+
+    pub(super) fn local_effect(&self, member: &str) -> bool {
+        !member.is_empty()
+            && self
+                .admission
+                .as_ref()
+                .is_some_and(|gate| gate.member == member)
     }
 
     pub(crate) async fn admit_member_write(
