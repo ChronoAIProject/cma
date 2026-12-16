@@ -23,20 +23,37 @@ export function AccessSuccessNotice({
   readonly conversation: ConversationState;
   readonly receiptDisplayed: boolean;
 }) {
-  const last = conversation.messages.at(-1);
-  const activity = JSON.stringify([last?.renderKey ?? last?.id, conversation.latestTurnId]);
-  // An approval already in progress on mount has no known conversation boundary.
-  const [approvalActivity, setApprovalActivity] = useState<string>();
-  if (observing && !historyLoading && approvalActivity !== activity) {
-    setApprovalActivity(activity);
-  } else if (
+  const turn = Number(conversation.latestTurnId);
+  const sequence = Number.isSafeInteger(turn)
+    ? Math.max(conversation.cursor, turn)
+    : conversation.cursor;
+  const liveProgress = conversation.lastLiveProgress ?? 0;
+  // The replay cursor covers older pages even when their rows have yet to load.
+  const [beforeApproval, setBeforeApproval] = useState<{
+    readonly sequence: number;
+    readonly liveProgress: number;
+  }>();
+  const advanced =
     !observing &&
-    approvalActivity !== undefined &&
-    (receiptDisplayed || (!historyLoading && approvalActivity !== activity))
+    beforeApproval !== undefined &&
+    ((Number.isSafeInteger(turn) && turn > beforeApproval.sequence) ||
+      conversation.messages.some(
+        (message) =>
+          message.role === 'assistant' &&
+          ((!message.liveOnly && (message.sequence ?? 0) > beforeApproval.sequence) ||
+            (message.liveProgress?.received ?? 0) > beforeApproval.liveProgress),
+      ));
+
+  if (
+    observing &&
+    !historyLoading &&
+    (beforeApproval?.sequence !== sequence || beforeApproval.liveProgress !== liveProgress)
   ) {
-    setApprovalActivity(undefined);
+    setBeforeApproval({ sequence, liveProgress });
+  } else if (!observing && beforeApproval && (receiptDisplayed || advanced)) {
+    setBeforeApproval(undefined);
   }
-  if (status !== 'succeeded' || historyLoading || receiptDisplayed || approvalActivity !== activity)
+  if (status !== 'succeeded' || historyLoading || !beforeApproval || receiptDisplayed || advanced)
     return null;
   return (
     <div className={timeline.accessSuccessSlot}>
