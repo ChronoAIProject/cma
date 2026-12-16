@@ -20,8 +20,8 @@ jobs:
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
         with:
-          ref: 12e7144bde79f5a7d60509771ae509c0c7076a53
-          fetch-depth: 2
+          ref: 7c71edbc9e1b5184d57c06bba435a1d65b4402bf
+          fetch-depth: 3
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
         with:
@@ -31,7 +31,7 @@ jobs:
       - name: Reproduce both findings at the previous revision
         if: matrix.check == 'regressions'
         run: |
-          git restore --source=HEAD^ src/agent/ThinkingProgress.tsx src/agent/liveMessage.ts src/agent/liveReasoning.ts src/agent/model.ts
+          git restore --source=b3d7fa018ede321e783456286aec712a99fdf4d2 src/agent/ThinkingProgress.tsx src/agent/liveMessage.ts src/agent/liveReasoning.ts src/agent/model.ts
           if npm test -- --maxWorkers=2 src/agent/Thinking.progress.test.tsx -t 'uses the sequence|older chunk arrives late' > /tmp/activity-before.log 2>&1; then
             cat /tmp/activity-before.log
             exit 1
