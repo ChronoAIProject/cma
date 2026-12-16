@@ -24,6 +24,7 @@ use sha2::{Digest, Sha256};
 use super::{clock::Clock, oidc::EndpointCell, revoke::Revoker, subject_hash_prefix, token::*};
 use crate::{telemetry::names, ConsoleConfig};
 
+mod admission;
 mod codec;
 mod local;
 mod refresh;

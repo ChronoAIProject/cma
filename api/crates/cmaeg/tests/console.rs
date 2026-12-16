@@ -58,6 +58,8 @@ mod summary_bounds;
 #[path = "console/support.rs"]
 pub mod support;
 
+#[path = "console/shared_admission.rs"]
+mod shared_admission;
 #[path = "console/shared_faults.rs"]
 mod shared_faults;
 #[path = "console/shared_outcomes.rs"]

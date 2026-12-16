@@ -1,12 +1,13 @@
 //! Durable operations never consult the compatibility map for authority.
+use super::admission::{Admission, Permit};
 use super::codec::{self, Data};
 use super::*;
 
 pub(super) struct SharedSessions {
     pub backend: Arc<dyn SessionBackend>,
     pub keys: Arc<MasterKeyRing>,
-    pub requests: Arc<tokio::sync::Semaphore>,
-    pub refreshes: tokio::sync::Semaphore,
+    pub requests: Admission,
+    pub refreshes: Admission,
 }
 
 impl SessionStore {
@@ -18,27 +19,24 @@ impl SessionStore {
         self.shared = Some(SharedSessions {
             backend,
             keys,
-            requests: Arc::new(tokio::sync::Semaphore::new(64)),
-            refreshes: tokio::sync::Semaphore::new(16),
+            requests: Admission::new(64, 64),
+            refreshes: Admission::new(16, 48),
         });
         self
     }
 
-    /// Refuse excess work immediately; independent snapshots must not create
-    /// an unbounded queue of durable-authority reads or refresh waiters.
-    pub(crate) fn try_request(
+    pub(crate) async fn request_permit(
         &self,
-    ) -> Result<Option<tokio::sync::OwnedSemaphorePermit>, StoreError> {
-        self.shared
-            .as_ref()
-            .map(|shared| {
-                shared
-                    .requests
-                    .clone()
-                    .try_acquire_owned()
-                    .map_err(|_| StoreError::Unavailable)
-            })
-            .transpose()
+        sid: Option<&str>,
+    ) -> Result<Option<Permit<'_>>, StoreError> {
+        let Some(shared) = &self.shared else {
+            return Ok(None);
+        };
+        // A cookie-shaped value may wait for lookup. Only the lookup and the
+        // handler's final admission can establish a live session and owner.
+        let key = sid.filter(|sid| sid.len() == 43).map(digest);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+        shared.requests.acquire(key, deadline).await.map(Some)
     }
 
     pub async fn create_session(
