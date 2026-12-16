@@ -337,7 +337,7 @@ for (const theme of ['light', 'dark']) {
         exact: true,
       });
       const unverifiedSuffix = page.getByText('Unverified synthetic reply suffix', { exact: true });
-      await expect(partialNotice).toBeVisible();
+      await expect(partialNotice).toHaveCount(0);
       await expect(unverifiedSuffix).toHaveCount(0);
       await expect(progress).toHaveCount(0);
       const recoverySlot = page.locator('.message-stream__live-recovery-slot');
@@ -345,7 +345,7 @@ for (const theme of ['light', 'dark']) {
         'Live reply may be incomplete. Waiting for recorded output.',
         { exact: true },
       );
-      await expect(refreshing).toBeVisible();
+      await expect(refreshing).toHaveCount(0);
       fixture.gap(1);
       await expect(refreshing).toHaveCount(1);
       await expect(refreshing).toBeVisible();

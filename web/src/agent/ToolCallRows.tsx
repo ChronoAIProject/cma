@@ -23,18 +23,14 @@ interface ToolDetailsControl {
   readonly onOpen: (tool: ToolCall) => void;
 }
 
-export function RunningCommandRows({
-  tools,
+export function LiveCommandRow({
+  tool,
   activeRunId,
 }: {
-  readonly tools: readonly ToolCall[];
+  readonly tool: ToolCall;
   readonly activeRunId?: string;
 }) {
-  return tools
-    .filter((tool) => tool.kind === 'execute' && toolOutcome(tool, activeRunId) === 'running')
-    .map((tool) => (
-      <ToolCallLine key={tool.id} tool={tool} activeRunId={activeRunId} livePreview />
-    ));
+  return <ToolCallLine tool={tool} activeRunId={activeRunId} livePreview />;
 }
 
 function ToolCallLine({
@@ -59,10 +55,11 @@ function ToolCallLine({
   const outcomeLabel = toolOutcomeWord(outcome, tool.status);
   const failed = outcome === 'failed';
   const running = outcome === 'running';
-  const inlineOpen = running && open === 'inline';
+  const inline = running || livePreview;
+  const inlineOpen = inline && open === 'inline';
   const triggerId = details?.selectedId === tool.id ? details.triggerId : undefined;
   const showDetails = () => {
-    if (running) setOpen(inlineOpen ? undefined : 'inline');
+    if (inline) setOpen(inlineOpen ? undefined : 'inline');
     else if (details) details.onOpen(tool);
     else setOpen('dialog');
   };
@@ -111,9 +108,9 @@ function ToolCallLine({
           <PressButton
             id={triggerId}
             placement={styles.detailsPlacement}
-            title={running ? undefined : 'Show output'}
-            aria-haspopup={running ? undefined : 'dialog'}
-            aria-expanded={running ? inlineOpen : undefined}
+            title={inline ? undefined : 'Show output'}
+            aria-haspopup={inline ? undefined : 'dialog'}
+            aria-expanded={inline ? inlineOpen : undefined}
             aria-controls={inlineOpen ? inlineId : undefined}
             onPress={showDetails}
           >
@@ -146,7 +143,8 @@ function ToolCallLine({
       )}
       {livePreview && !screen && !inlineOpen ? (
         <pre className={styles.liveOutput} aria-live="off" aria-label="Latest recorded output">
-          {tool.output?.text.slice(-2000) || 'Waiting for command output'}
+          {tool.output?.text.slice(-2000) ||
+            (running ? 'Waiting for command output' : 'No recorded output')}
         </pre>
       ) : null}
       {inlineOpen ? (

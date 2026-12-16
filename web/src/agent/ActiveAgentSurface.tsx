@@ -14,7 +14,6 @@ import { settingsApplyBlock } from './settingsApplyBlock';
 import { modelCatalogReady } from './modelReadiness';
 import { OwnerMessageStream } from './OwnerMessageStream';
 import timeline from './TurnLayout.module.css';
-import { RunningCommandRows } from './ToolCallRows';
 import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
 import { agentHeaderActionHandler } from './headerActions';
@@ -327,6 +326,7 @@ export function ActiveAgentSurface(
             user={user}
             viewPosition={viewPosition}
             historyLoading={historyIncomplete}
+            showLiveCommands={currentHistory}
             conversation={conversation}
             stopping={!readOnly && stopping}
             stopPresentation={stopDisplay}
@@ -348,9 +348,6 @@ export function ActiveAgentSurface(
               enabled: !readOnly && viewerId !== undefined,
             }}
           >
-            {currentHistory && (
-              <RunningCommandRows tools={conversation.toolCalls} activeRunId={activeRunId} />
-            )}
             <AgentCommandNotices
               key={JSON.stringify([agentId, viewerId])}
               controller={controller}

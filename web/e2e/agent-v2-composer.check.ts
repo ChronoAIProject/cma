@@ -224,10 +224,11 @@ for (const theme of ['light', 'dark']) {
       fixture.append({ type: 'message', role: 'assistant', content: 'The command failed.' });
       fixture.append({ type: 'turn_completed', turn_sequence: 1 });
       await page.setViewportSize({ width: 195, height: 422 });
-      const failedSummary = transcript.getByRole('button', {
-        name: 'Ran 1 command <0.1s · 1 failed',
-        exact: true,
+      const failedCommand = transcript.getByRole('article', {
+        name: 'Tool call: Continue original work',
       });
+      await expect(failedCommand.getByRole('img', { name: 'Failed' })).toBeVisible();
+      const failedSummary = failedCommand.getByRole('button', { name: /Continue original work/ });
       await failedSummary.focus();
       await expect(failedSummary).toBeFocused();
       await failedSummary.scrollIntoViewIfNeeded();

@@ -53,7 +53,7 @@ function StreamEntryView({
 }: {
   readonly footerMode?: ReplyFooterMode;
   readonly retained?: boolean;
-  readonly entry: Entry;
+  readonly entry: Exclude<Entry, { kind: 'command' }>;
   readonly approvalBusy: boolean;
   readonly hideApprovalCharacter?: boolean;
   readonly approvalReadOnly?: boolean;
@@ -75,9 +75,7 @@ function StreamEntryView({
 }) {
   if (entry.kind === 'message') {
     const message = entry.item;
-    const unverifiedReply = message.role === 'assistant' && message.livePrefixUnverified === true;
-    if (unverifiedReply && (message.runId === undefined || message.runId !== activeRunId))
-      return null;
+    if (message.role === 'assistant' && message.livePrefixUnverified) return null;
     const userMessage =
       message.role === 'user'
         ? presentUserMessage(
@@ -89,16 +87,10 @@ function StreamEntryView({
     const canDeliver = footerMode === 'final' && message.finalAnswer === true && committed;
     const assistant = message.role === 'assistant';
     const canVote =
-      assistant &&
-      canDeliver &&
-      feedback !== undefined &&
-      !retained &&
-      !message.retainedPartial &&
-      !message.livePrefixUnverified;
+      assistant && canDeliver && feedback !== undefined && !retained && !message.retainedPartial;
     const intermediate = assistant && footerMode === 'copy';
-    const delivery = unverifiedReply
-      ? undefined
-      : message.role === 'assistant' && !message.retainedPartial
+    const delivery =
+      message.role === 'assistant' && !message.retainedPartial
         ? answerProse(message.content, message.status === 'streaming')
         : { content: message.content, references: 0 };
     const author = messageAuthor(message.role, user, unknownUserName);
@@ -118,11 +110,7 @@ function StreamEntryView({
           {message.retainedPartial ? (
             <p className="message__delivery">Retained partial output · Failed turn</p>
           ) : null}
-          {delivery === undefined ? (
-            <AsyncStatus as="p" live="polite" className="message__delivery">
-              Partial reply · The beginning may be missing.
-            </AsyncStatus>
-          ) : userMessage !== undefined ? (
+          {userMessage !== undefined ? (
             <UserMessage message={userMessage} />
           ) : (
             <MessageContent
@@ -130,7 +118,7 @@ function StreamEntryView({
               streaming={!retained && message.status === 'streaming'}
             />
           )}
-          {canDeliver && delivery?.references ? (
+          {canDeliver && delivery.references ? (
             <AnswerDeliverables
               answerId={message.id}
               references={delivery.references}
@@ -156,7 +144,7 @@ function StreamEntryView({
               </Button>
             </AsyncStatus>
           ) : null}
-          {delivery === undefined || footerMode === 'hidden' ? null : (
+          {footerMode === 'hidden' ? null : (
             <MessageFooter
               id={message.id}
               userMessage={userMessage !== undefined}
@@ -274,7 +262,6 @@ export const StreamEntry = memo(StreamEntryView, (previous, next) => {
     return false;
   if (next.entry.kind === 'message')
     return (
-      (!next.entry.item.livePrefixUnverified || previous.activeRunId === next.activeRunId) &&
       previous.footerMode === next.footerMode &&
       previous.user === next.user &&
       previous.unknownUserName === next.unknownUserName &&
