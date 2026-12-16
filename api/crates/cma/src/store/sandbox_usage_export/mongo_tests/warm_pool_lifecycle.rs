@@ -5,6 +5,7 @@ use crate::sandbox::native_retire::{
 use crate::sandbox::worker::fenced_timeout::{constructed, Confirmed};
 use crate::store::native_prepared::tests::billing_fixture::BillingAdoption;
 use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, DebtPayload, WriteDisposition};
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::store::{SandboxTransaction, SandboxTransactionStore};
 use layer2_core::sandbox::SandboxCheckpointRef;
 use layer2_core::sandbox_usage::{timestamp, UsageEventKind};
@@ -42,7 +43,6 @@ async fn warm_pool_full_lifecycle_usage_continuity_holds_a_real_gap() {
 
     // Simulate a historical writer that committed a parent without its usage observation.
     let previous = parent.revision;
-    parent.name = "fixture-with-unmetered-change".into();
     parent.revision += 1;
     parent.updated_at = MINUTE.into();
     let updated = fixture
@@ -154,6 +154,7 @@ async fn verify_lifecycle(disk_seconds: u64, milli_credits: u64, case: &str) {
             next.runtime = None;
             next.credential.current = None;
             next.credential.delivered = false;
+            next.lifecycle.home_recovery = None;
             next.lifecycle.checkpoints.latest = Some(
                 SandboxCheckpointRef::seal(
                     &layer3_adapter::CheckpointReceipt {
@@ -197,6 +198,7 @@ async fn verify_lifecycle(disk_seconds: u64, milli_credits: u64, case: &str) {
         SandboxStatus::Active,
         TWO_MINUTES,
         |next| {
+            next.lifecycle.home_recovery = None;
             next.runtime = Some(RuntimeBinding {
                 bound_at: TWO_MINUTES.into(),
                 ..runtime
@@ -382,7 +384,28 @@ async fn transition(
 ) {
     let mut next = current.clone();
     change(&mut next);
-    next.transition(status, at.into(), None).unwrap();
+    if matches!(status, SandboxStatus::Pausing | SandboxStatus::Reviving) {
+        let kind = if status == SandboxStatus::Pausing {
+            MajorOpKind::PauseSandbox
+        } else {
+            MajorOpKind::ReviveSandbox
+        };
+        let lease = ActiveOpLease::successor(
+            current.operation_lease(),
+            format!("fixture-{}", status.as_str()),
+            kind,
+            "fixture-billing-retirement".into(),
+            i64::try_from(timestamp(at).unwrap() * 1_000).unwrap(),
+        )
+        .unwrap();
+        if status == SandboxStatus::Pausing {
+            next.begin_pause(at.into(), None, lease).unwrap();
+        } else {
+            next.begin_revive(at.into(), lease).unwrap();
+        }
+    } else {
+        next.transition(status, at.into(), None).unwrap();
+    }
     constructed(|| {
         fixture
             .store
