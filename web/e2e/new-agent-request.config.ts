@@ -31,6 +31,8 @@ export default defineConfig({
     'home-simplification.check.ts',
     'preparation-simplification.check.ts',
     'preparation-geometry.check.ts',
+    'agent-opening-toolbar.check.ts',
+    'contextual-preparation-draft.check.ts',
     'preparation-route-transition.check.ts',
     'preparation-timeline.check.ts',
     'workspace-agent-creation.check.ts',

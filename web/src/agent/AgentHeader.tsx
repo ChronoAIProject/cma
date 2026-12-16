@@ -1,4 +1,3 @@
-import { SidebarContext } from '../shell/sidebarContext';
 import { useContext, useEffect, useState, type Ref } from 'react';
 import type { AgentStatus } from '../api/types';
 import { AgentMascot } from '../brand/AgentMascot';
@@ -18,14 +17,12 @@ import {
   IconBranchOutline16,
   IconCodeBracketsOutline16,
   IconEllipsisOutline16,
-  IconPanelLeftOutline16,
   IconComputerOutline16,
   IconFolderOpenOutline16,
   IconShareOutline16,
 } from '../ui/icons';
-import './AgentHeader.css';
 import headerStyles from './AgentHeader.module.css';
-import frame from '../preparation/PreparationFrame.module.css';
+import { AgentToolbarFrame } from './AgentToolbarFrame';
 import timeline from './TurnLayout.module.css';
 import { OPEN_RUNTIME_UPDATE, OPEN_SANDBOX_TO_RESUME } from '../shell/treeActions';
 import { taskWords } from '../shell/taskStatus';
@@ -34,7 +31,7 @@ import { statusLabel } from '../vocabulary/status';
 /** The conversation's compact, always-visible toolbar. Panels never own the stream. */
 export function AgentHeader({
   title,
-  taskFrame = false,
+  ownerLayout,
   status,
   parentSandbox,
   environmentHref,
@@ -63,7 +60,7 @@ export function AgentHeader({
   onReviewEnvironment,
 }: {
   readonly title: string;
-  readonly taskFrame?: boolean;
+  readonly ownerLayout?: 'task' | 'agent';
   readonly status: AgentStatus;
   readonly parentSandbox?: SandboxStatusObservation;
   readonly environmentHref?: string;
@@ -129,7 +126,6 @@ export function AgentHeader({
     setMenuOpen(value);
     onActionsOpenChange?.(value);
   };
-  const sidebar = useContext(SidebarContext);
   const remove = moreActions.find((item) => item.id === 'delete_agent');
   const removeEnvironment = moreActions.find((item) => item.id === 'delete_sandbox');
   const stop = moreActions.find((item) => item.id === 'stop_agent' && !('type' in item));
@@ -179,47 +175,33 @@ export function AgentHeader({
   const taskItemIds = new Set(taskItems.map(({ id }) => id));
   const suppliedItems = menu.filter(({ id }) => !taskItemIds.has(id));
   return (
-    <header
-      className={
-        taskFrame ? `agent-toolbar ${frame.taskHeader} ${frame.activeHeader}` : 'agent-toolbar'
-      }
-      data-agent-toolbar=""
-    >
-      <div
-        className={
-          taskFrame ? `agent-toolbar__identity ${frame.identity}` : 'agent-toolbar__identity'
-        }
-      >
-        {sidebar?.collapsed ? (
-          <Button
-            size="sm"
-            icon={<IconPanelLeftOutline16 />}
-            aria-label="Show sidebar"
-            title="Show sidebar"
-            onClick={sidebar.toggle}
-          />
-        ) : null}
-        <AgentMascot visual={visual} size={taskFrame ? 48 : 32} decorative />
-        <h1 ref={headingRef} tabIndex={-1} className="agent-toolbar__heading" aria-label={title}>
-          <span className={headerStyles.titlePlacement}>
-            <span className="agent-toolbar__title" title={title}>
-              {title}
-            </span>
-          </span>
-          {repository ? (
-            <small
-              className="agent-toolbar__repository"
-              title={[repository, branch].filter(Boolean).join(' · ')}
-            >
-              <IconBranchOutline16 size={13} />
-              <span>
-                {repository}
-                {branch ? ` · ${branch}` : ''}
+    <AgentToolbarFrame
+      ownerLayout={ownerLayout !== undefined}
+      identity={
+        <>
+          <AgentMascot visual={visual} size={ownerLayout === 'task' ? 48 : 32} decorative />
+          <h1 ref={headingRef} tabIndex={-1} className="agent-toolbar__heading" aria-label={title}>
+            <span className={headerStyles.titlePlacement}>
+              <span className="agent-toolbar__title" title={title}>
+                {title}
               </span>
-            </small>
-          ) : null}
-        </h1>
-      </div>
+            </span>
+            {repository ? (
+              <small
+                className="agent-toolbar__repository"
+                title={[repository, branch].filter(Boolean).join(' · ')}
+              >
+                <IconBranchOutline16 size={13} />
+                <span>
+                  {repository}
+                  {branch ? ` · ${branch}` : ''}
+                </span>
+              </small>
+            ) : null}
+          </h1>
+        </>
+      }
+    >
       <div className="agent-toolbar__status" title={accessProgress ?? visual.detail}>
         <span
           className={`agent-toolbar__pill ${styles.activityStatus} ${timeline.activePhase}`}
@@ -352,6 +334,6 @@ export function AgentHeader({
           }}
         />
       </div>
-    </header>
+    </AgentToolbarFrame>
   );
 }
