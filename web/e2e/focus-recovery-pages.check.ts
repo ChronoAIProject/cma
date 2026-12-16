@@ -130,12 +130,16 @@ test('LOCAL Agents inventory keeps valid rows alongside unfamiliar statuses', as
   expect(await inventory.ariaSnapshot()).not.toContain('future_agent_state');
 });
 
-test('LOCAL Agents inventory retry recovers to Scope while reading', async ({ page, baseURL }) => {
+test('LOCAL Agents inventory retry recovers to Refresh while reading', async ({
+  page,
+  baseURL,
+}) => {
   const fixture = new LocalStartup();
   await fixture.route(page, baseURL!);
   const retry = await holdInventoryRetry(page);
   await page.goto('/agents');
   const inventory = page.getByRole('region', { name: 'Personal tasks', exact: true });
+  const refresh = inventory.getByRole('button', { name: 'Refresh', exact: true });
   const scope = inventory.getByRole('button', { name: 'Scope', exact: true });
   await retry.expectStarted(1);
   await retry.expectCompleted(1);
@@ -143,15 +147,11 @@ test('LOCAL Agents inventory retry recovers to Scope while reading', async ({ pa
   await retry.expectStarted(2);
   await retry.expectCompleted(1);
   await expect(inventory.getByRole('status', { name: 'Loading tasks' })).toBeVisible();
-  await expectFocusAndNextTab(
-    page,
-    scope,
-    inventory.getByRole('button', { name: 'Creation origin' }),
-  );
+  await expectFocusAndNextTab(page, refresh, scope);
   retry.release();
   await retry.expectCompleted(2);
   const tryAgain = inventory.getByRole('button', { name: 'Try again', exact: true });
-  await expect(inventory.getByRole('button', { name: 'Creation origin' })).toBeFocused();
+  await expect(scope).toBeFocused();
   await expect(tryAgain).toBeEnabled();
   await retry.expectStarted(2);
   await tryAgain.focus();
@@ -160,11 +160,7 @@ test('LOCAL Agents inventory retry recovers to Scope while reading', async ({ pa
   await retry.expectStarted(3);
   await retry.expectCompleted(3);
   await expect(inventory.getByText('No tasks', { exact: true })).toBeVisible();
-  await expectFocusAndNextTab(
-    page,
-    scope,
-    inventory.getByRole('button', { name: 'Creation origin' }),
-  );
+  await expectFocusAndNextTab(page, refresh, scope);
 });
 
 test('LOCAL Account export keeps More Agents focused until the final page', async ({

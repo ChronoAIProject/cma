@@ -119,7 +119,7 @@
         {
           "config": "e2e/ui-primitives.config.ts",
           "spec": "e2e/focus-recovery-pages.check.ts",
-          "title": "LOCAL Agents inventory retry recovers to Scope while reading",
+          "title": "LOCAL Agents inventory retry recovers to Refresh while reading",
           "cases": "viewport-color"
         },
         {

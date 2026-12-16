@@ -81,19 +81,14 @@ function expectMasked(state: ReturnType<typeof useAgentInventoryList>['state']) 
 it('restores a re-granted Agent through the real Inventory control and SDK', async () => {
   const cache = createQueryClient();
   const target = rows[0]!;
-  const available = rows[1]!;
   const held = deferred<Response>();
   const readDetail = vi.fn(() => held.promise);
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     expect(init?.method ?? 'GET').toBe('GET');
     const path = new URL(String(input)).pathname;
     if (path.endsWith('/organizations')) return Response.json({ items: [] });
-    if (path.endsWith('/agents/provenance')) return Response.json({ items: [target, available] });
-    if (
-      path.endsWith(`/resource-access/agent/${target.agent_id}`) ||
-      path.endsWith(`/resource-access/agent/${available.agent_id}`)
-    )
-      return Response.json(allowed);
+    if (path.endsWith('/agents/provenance')) return Response.json({ items: [target] });
+    if (path.endsWith(`/resource-access/agent/${target.agent_id}`)) return Response.json(allowed);
     if (path.endsWith(`/agents/${target.agent_id}`)) return readDetail();
     throw new Error('Unexpected fixture endpoint.');
   });
@@ -105,7 +100,7 @@ it('restores a re-granted Agent through the real Inventory control and SDK', asy
       <AgentInventory client={client} onNavigate={vi.fn()} />
     </QueryClientProvider>,
   );
-  await screen.findByRole('link', { name: available.title });
+  await screen.findByText('No tasks');
   expect(readDetail).not.toHaveBeenCalled();
   const refresh = screen.getByRole('button', { name: 'Refresh' });
   refresh.focus();

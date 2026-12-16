@@ -97,7 +97,7 @@ function Inventory({
   const refresh = useAgentInventoryRefresh(scope, inventory.reload, inventory.refreshExplicitly);
   const page = inventory.state.status === 'ready' ? inventory.state.value : undefined;
   const emptyPage = page?.items.length === 0;
-  const showRefresh = page !== undefined && !emptyPage;
+  const showRefresh = scope === '' || (page !== undefined && !emptyPage);
   const scopeButton = useRef<HTMLButtonElement>(null);
   const { itemRef } = useFocusRecovery({
     rootRef: focusRoot,

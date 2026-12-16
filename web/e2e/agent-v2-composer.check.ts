@@ -10,7 +10,7 @@ for (const { theme, textSize } of [
   { theme: 'dark', textSize: 'large' },
 ]) {
   const larger = textSize === 'large';
-  test(`LOCAL ${theme}${larger ? ' Larger text' : ''}: long draft scrolls inside the fixed box without moving its controls or covering history`, async ({
+  test(`LOCAL ${theme}${larger ? ' Larger text' : ''}: long draft grows and scrolls without moving its controls or covering history`, async ({
     page,
     baseURL,
   }, info) => {
@@ -47,22 +47,33 @@ for (const { theme, textSize } of [
         const initial = await field.boundingBox();
         const control = await send.boundingBox();
         const box = page.locator('.agent-composer__box');
-        const seat = await box.boundingBox();
-        if (larger && width <= 390) expect(initial?.height).toBeGreaterThan(72);
-        else expect(initial?.height).toBe(72);
+        const toolbar = page.locator('.agent-composer__controls');
+        const actions = await toolbar.boundingBox();
+        const inset = await box.evaluate((element) =>
+          parseFloat(getComputedStyle(element).paddingTop),
+        );
+        expect(inset).toBe(12);
+        expect(initial).not.toBeNull();
+        const initialHeight = initial!.height + inset;
+        if (larger && width <= 390) expect(initialHeight).toBeGreaterThan(72);
+        else expect(initialHeight).toBe(72);
         expect(control?.height).toBe(width > 480 ? 34 : 44);
         const padding = await field.evaluate((element) => {
           const style = getComputedStyle(element);
           return [style.paddingTop, style.paddingBottom];
         });
-        expect(padding).toEqual(['12px', '6px']);
+        expect(padding).toEqual(['0px', '12px']);
         const text = Array.from(
           { length: 25 },
           (_, index) => `Line ${index + 1}: keep my draft.`,
         ).join('\n');
         await field.fill(text);
-        expect(await field.boundingBox()).toEqual(initial);
-        expect(await box.boundingBox()).toEqual(seat);
+        await expect.poll(async () => (await field.boundingBox())?.height).toBe(228);
+        const grown = await field.boundingBox();
+        const seat = await box.boundingBox();
+        expect(grown!.height + inset).toBe(240);
+        expect(grown!.height + inset).toBeGreaterThan(initialHeight);
+        expect(await toolbar.boundingBox()).toEqual(actions);
         expect(await send.boundingBox()).toEqual(control);
         expect(
           await field.evaluate((element: HTMLTextAreaElement) => {
@@ -78,7 +89,7 @@ for (const { theme, textSize } of [
         });
         await page.mouse.move(0, 0);
         // A multi-line draft keeps its height when the box loses focus.
-        expect(await field.boundingBox()).toEqual(initial);
+        expect(await field.boundingBox()).toEqual(grown);
         expect(
           await field.evaluate((element: HTMLTextAreaElement) => [
             element.selectionStart,
@@ -86,6 +97,7 @@ for (const { theme, textSize } of [
           ]),
         ).toEqual([8, 12]);
         await expect(field).toHaveValue(text);
+        expect(await toolbar.boundingBox()).toEqual(actions);
         expect(await send.boundingBox()).toEqual(control);
         expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
           true,
