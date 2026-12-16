@@ -21,6 +21,10 @@ pub(crate) struct InlineTriggerProfileMaterializer {
     profiles: Arc<PrivateProfileCreationService>,
     capacity: layer3_adapter::SandboxCapacity,
     image_resolver: Arc<dyn ImageResolver>,
+    machine_source: Option<(
+        mongodb::Database,
+        Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
+    )>,
 }
 
 impl InlineTriggerProfileMaterializer {
@@ -35,7 +39,41 @@ impl InlineTriggerProfileMaterializer {
             profiles: PrivateProfileCreationService::new(profile_store, bounds, scanner),
             capacity,
             image_resolver,
+            machine_source: None,
         })
+    }
+
+    pub(crate) fn with_machine_source(
+        mut self: Arc<Self>,
+        database: mongodb::Database,
+        released: Arc<dyn layer3_adapter::ReleasedRuntimeSource>,
+    ) -> Arc<Self> {
+        Arc::get_mut(&mut self)
+            .expect("Trigger composition owns the materializer")
+            .machine_source = Some((database, released));
+        self
+    }
+
+    async fn machine_capacity(
+        &self,
+    ) -> Result<layer3_adapter::SandboxCapacity, TriggerReferenceError> {
+        use layer2_core::warm_pool::WarmPoolLane;
+        let missing = || unavailable("target.inline.machine_included");
+        let (database, released) = self.machine_source.as_ref().ok_or_else(missing)?;
+        let selected =
+            crate::store::warm_pools_v2::selection::read(database, WarmPoolLane::Machine)
+                .await
+                .map_err(|_| missing())?;
+        let (image, capacity) = match selected {
+            Some(pool) => (pool.image, pool.capacity),
+            None => (
+                released.snapshot().machine.ok_or_else(missing)?,
+                self.capacity,
+            ),
+        };
+        crate::agent_lifecycle::valid_immutable_image(&image)
+            .then_some(capacity)
+            .ok_or_else(missing)
     }
 }
 
@@ -94,6 +132,9 @@ impl InlineTriggerProfileMaterializer {
         let Some(inline) = &target.inline else {
             return Ok(target.clone());
         };
+        if inline.machine_included && inline.image.is_some() {
+            return Err(unavailable("target.inline.image"));
+        }
         let mut inline = inline.clone();
         if let Some(image) = inline.image.as_mut() {
             let selection = AgentLifecycleImageReference {
@@ -124,8 +165,13 @@ impl InlineTriggerProfileMaterializer {
         inline
             .validate()
             .map_err(|error| unavailable(error.field))?;
+        let capacity = if inline.machine_included {
+            self.machine_capacity().await?
+        } else {
+            self.capacity
+        };
         let key_digest =
-            content_digest(&(&inline, self.capacity)).map_err(|_| unavailable("target.inline"))?;
+            content_digest(&(&inline, capacity)).map_err(|_| unavailable("target.inline"))?;
         let key = format!("trigger-inline:{key_digest}");
         let agent = self
             .profiles
@@ -184,8 +230,8 @@ impl InlineTriggerProfileMaterializer {
                 "Inline Trigger Sandbox".into(),
                 "Internal Agent Manager Trigger sandbox configuration".into(),
                 SandboxProfileContent {
-                    cpu_millis: self.capacity.cpu_millis,
-                    memory_mib: self.capacity.memory_mib,
+                    cpu_millis: capacity.cpu_millis,
+                    memory_mib: capacity.memory_mib,
                     runtime_image: inline
                         .image
                         .as_ref()
@@ -224,6 +270,8 @@ fn retains_image_settings(
     // Clients can omit the server-resolved digest while resending identical
     // settings. An explicit digest must agree with the stored one.
     pin.reference.is_some()
+        && !requested.machine_included
+        && !saved.machine_included
         && image.id == pin.id
         && image.version == pin.version
         && image

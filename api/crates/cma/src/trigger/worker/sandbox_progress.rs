@@ -240,6 +240,9 @@ fn valid_sandbox(
         && sandbox.profile.revision == profile.revision
         && sandbox.profile.digest == profile.digest
         && sandbox.profile.content == profile.content
+        && (context.revision.publisher_deleted
+            || sandbox.trigger_machine_image().is_some()
+                == context.revision.content.target.machine_included())
         && origin_valid
 }
 

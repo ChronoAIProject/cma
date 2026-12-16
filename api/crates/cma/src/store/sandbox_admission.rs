@@ -31,6 +31,7 @@ pub(super) use replay::origin_filter;
 use replay::unique_origin_replay;
 use replay::{durable_origin_replay, durable_replay, replay_in_transaction};
 mod runtime_image_origin;
+mod trigger_machine;
 
 pub(super) enum AdmissionError {
     Domain(SandboxStoreError),
@@ -190,9 +191,8 @@ where
         session,
     )
     .await?;
-    if catalogue {
-        catalogue::admit(&database, &admission.sandbox, session).await?;
-    }
+    let trigger_machine =
+        catalogue && catalogue::admit(&database, &admission.sandbox, session).await?;
     if retrying
         && admission.admission_cause() == layer2_core::admission::AdmissionCause::Fresh
         && super::launch_home_capacity::precheck_fresh_home(
@@ -277,6 +277,9 @@ where
     image_admission
         .record_origin(store, &mut sandbox, session)
         .await?;
+    if trigger_machine {
+        trigger_machine::admit(store, &database, &mut sandbox, session).await?;
+    }
     sandbox.name = names::choose_name(store, session, owner, &admission.name).await?;
     let (prepared_outcome, warm_receiver_fence) =
         if let canary::ImageAdmission::Canary(lease) = image_admission {

@@ -81,7 +81,7 @@ fn live_policy(store: Arc<CountedSettings>) -> LiveLaunchPolicy {
         store,
         ActivityService::new(Arc::new(NoopActivity)),
     ));
-    LiveLaunchPolicy::new(settings)
+    LiveLaunchPolicy::new(settings, Default::default())
 }
 
 #[tokio::test]

@@ -288,6 +288,13 @@ fn reference_problem(error: TriggerReferenceError) -> ProblemParts {
         _ => StatusCode::UNPROCESSABLE_ENTITY,
     };
     let (code, detail, field) = match error {
+        TriggerReferenceError::Unavailable {
+            field: field @ "target.inline.machine_included",
+        } => (
+            "trigger_machine_unavailable",
+            "A managed Machine is unavailable for this Trigger.",
+            field,
+        ),
         TriggerReferenceError::Unavailable { field } => (
             "trigger_reference_unavailable",
             "A referenced profile revision is unavailable to this publisher.",

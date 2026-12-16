@@ -51,6 +51,7 @@ pub(super) async fn apply(
     let current = read_sandbox(&aggregate).map_err(ApplyError::Domain)?;
     if current.revision != expected_revision
         || current.lifecycle.runtime_image_origin != sandbox.lifecycle.runtime_image_origin
+        || current.lifecycle.trigger_machine_image != sandbox.lifecycle.trigger_machine_image
     {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
