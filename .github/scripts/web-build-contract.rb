@@ -14,7 +14,16 @@ end
 
 def validate(ci, publish, dockerfile)
   check_web_preview(ci.fetch("web_workflows"))
-  images = ci.fetch("jobs").fetch("images").fetch("steps")
+  image_job = ci.fetch("jobs").fetch("images")
+  strategy = image_job.fetch("strategy")
+  matrix = strategy.fetch("matrix")
+  raise "required image architecture missing" unless matrix["architecture"] == ["amd64"] &&
+    matrix["include"] == %q(${{ fromJSON(contains(fromJSON(inputs.components), 'web') && '[{"component":"web","architecture":"arm64"}]' || '[]') }})
+  raise "Web images must use native runners" unless image_job["runs-on"] ==
+    %q(${{ matrix.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }})
+  raise "both image legs must report" unless strategy["fail-fast"] == false &&
+    !image_job.key?("if") && !image_job.key?("continue-on-error")
+  images = image_job.fetch("steps")
   candidate = images.find { |step| step["id"] == "build-identity" }
   raise "candidate identity missing" unless candidate && candidate["run"] == 'echo "version=git-${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"'
   # CI only qualifies the build. The staging publisher verifies the packaged
@@ -27,6 +36,7 @@ def validate(ci, publish, dockerfile)
     raise "image qualification bypassed" if step.key?("if") || step.key?("continue-on-error")
   end
   options = build.fetch("with")
+  raise "build must target its runner architecture" unless options["platforms"] == 'linux/${{ matrix.architecture }}'
   raise "CI must only populate the build cache" unless options["push"] == false &&
     options.fetch("load", false) == false && options["outputs"] == "type=cacheonly"
   args = options.fetch("build-args").lines.map(&:strip)
@@ -74,6 +84,10 @@ mutations = [
   ->(c, _p, _d) { build_step.call(c)["with"]["push"] = true },
   ->(c, _p, _d) { build_step.call(c)["with"]["load"] = true },
   ->(c, _p, _d) { build_step.call(c)["with"]["outputs"] = "type=registry" },
+  ->(c, _p, _d) { c["jobs"]["images"]["strategy"]["matrix"].delete("include") },
+  ->(c, _p, _d) { c["jobs"]["images"]["runs-on"] = "ubuntu-24.04" },
+  ->(c, _p, _d) { c["jobs"]["images"]["continue-on-error"] = true },
+  ->(c, _p, _d) { build_step.call(c)["with"]["platforms"] = "linux/amd64" },
   ->(_c, p, _d) { p["jobs"]["images"]["steps"] << { "uses" => "docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8" } },
   ->(_c, _p, d) { d.gsub!("CHRONO_BUILD_SHA=$CHRONO_BUILD_SHA", "MISSING_SHA=yes") },
   ->(_c, _p, d) { d.gsub!("CHRONO_BUILD_ARTIFACT=promotable", "CHRONO_BUILD_ARTIFACT=local") },

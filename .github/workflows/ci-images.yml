@@ -15,21 +15,24 @@ jobs:
     concurrency:
       # Develop writes one BuildKit scope per component. Serialize writers to
       # the same scope while letting independent image checks run in parallel.
-      group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && format('cma-develop-ci-image-{0}', matrix.component) || format('ci-image-{0}-{1}-{2}', github.run_id, github.run_attempt, matrix.component) }}
+      group: ${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' && format('cma-develop-ci-image-{0}', matrix.component) || format('ci-image-{0}-{1}-{2}', github.run_id, github.run_attempt, matrix.component) }}${{ matrix.architecture == 'arm64' && '-arm64' || '' }}
       queue: max
       cancel-in-progress: false
-    name: "Image (${{ matrix.component }})"
-    runs-on: "ubuntu-24.04"
+    name: "Image (${{ matrix.component }}${{ matrix.architecture == 'arm64' && ', ARM64' || '' }})"
+    runs-on: "${{ matrix.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}"
     timeout-minutes: 95
     strategy:
       fail-fast: false
       matrix:
         component: "${{ fromJSON(inputs.components) }}"
+        architecture: ["amd64"]
+        include: "${{ fromJSON(contains(fromJSON(inputs.components), 'web') && '[{\"component\":\"web\",\"architecture\":\"arm64\"}]' || '[]') }}"
     steps:
       -
         uses: "actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09"
       -
         uses: "docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130"
+        if: "matrix.component != 'web'"
         with:
           cache-image: "${{ github.event_name == 'push' && github.ref == 'refs/heads/develop' }}"
       -
@@ -95,12 +98,12 @@ jobs:
         timeout-minutes: 5
         run: python3 -B .github/scripts/buildkit_cache_archive.py restore "$RUNNER_TEMP/cma-layer-cache/restored" "$RUNNER_TEMP/cma-layer-cache/archive.tar"
       -
-        name: "Build image for all target platforms"
+        name: "Build image for target platform"
         uses: "docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8"
         with:
           context: "."
           file: "${{ matrix.component == 'web' && 'web/Dockerfile' || matrix.component == 'api' && 'api/crates/cma/Dockerfile' || matrix.component == 'cmaeg' && 'api/crates/cmaeg/Dockerfile' || 'api/crates/layer4-runtime/Dockerfile' }}"
-          platforms: "${{ matrix.component == 'web' && 'linux/amd64,linux/arm64' || 'linux/amd64' }}"
+          platforms: "linux/${{ matrix.architecture }}"
           push: false
           outputs: "type=cacheonly"
           build-args: |
