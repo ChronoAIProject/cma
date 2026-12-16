@@ -208,19 +208,6 @@
 .channel-form-section > button {
   justify-self: start;
 }
-.channel-form-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  margin-top: 12px;
-}
-.channel-field-hint:has(.button) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-}
 
 .channel-advanced > summary {
   cursor: pointer;

@@ -9,6 +9,7 @@ import {
 } from '@cma/client';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
+import actions from '../ServiceActions.module.css';
 import { Form } from '../../ui/Form';
 import { recoverFocus } from '../../ui/plate';
 import { object, records, text, type Fields } from '../channelForm/model';
@@ -353,14 +354,9 @@ export function Wizard({
                     </AsyncStatus>
                   )}
                   {['missing', 'unavailable'].includes(defaultModel.status) && (
-                    <AsyncStatus as="div" live="polite">
+                    <AsyncStatus as="div" live="polite" className={actions.retryNotice}>
                       Choose a model to continue.
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        placement="studio-discovery-retry"
-                        onClick={defaultModel.retry}
-                      >
+                      <Button variant="outline" size="sm" onClick={defaultModel.retry}>
                         Retry default model
                       </Button>
                     </AsyncStatus>

@@ -4,6 +4,7 @@ import { isServiceDenial } from '../data/services/adapter';
 import type { useDeleteChannel } from '../data/services/channels/delete';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import actions from './ServiceActions.module.css';
 import type { Channel } from './channelTypes';
 import type { Denied } from './client';
 export function DeleteChannel({
@@ -31,7 +32,7 @@ export function DeleteChannel({
             Delete {channel.definition.name}? This disconnects its provider and stops incoming event
             delivery. Cleanup can be refused; the record is kept until deletion is confirmed.
           </p>
-          <div className="channel-form-actions">
+          <div className={actions.formActions}>
             <Button
               variant="danger"
               size="sm"

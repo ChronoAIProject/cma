@@ -1,5 +1,6 @@
 import { useRef, type ReactNode } from 'react';
 import { Button } from '../../ui/Button';
+import actions from '../ServiceActions.module.css';
 import { Form } from '../../ui/Form';
 import { ChannelSaveFeedback } from '../channelForm/ChannelSaveFeedback';
 import { object, records } from '../channelForm/model';
@@ -88,7 +89,7 @@ export function ChannelStudio({ renderEditor, onCancel, createHeader, ...props }
   ) {
     return (
       <Form
-        className="service-form"
+        className={`service-form ${actions.actionGrid}`}
         data-studio-scope={scope === 'channel' ? 'definition' : 'routing'}
         onInvalidCapture={focusInvalidField}
         onSubmit={(event) => {

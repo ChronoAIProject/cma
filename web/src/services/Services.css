@@ -51,9 +51,6 @@
   display: grid;
   gap: 16px;
 }
-.service-form > .button {
-  justify-self: start;
-}
 .service-form label,
 .service-field {
   display: grid;

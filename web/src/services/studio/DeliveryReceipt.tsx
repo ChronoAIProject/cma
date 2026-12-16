@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Alert } from '../../ui/Alert';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
+import actions from '../ServiceActions.module.css';
 import { MediaReview } from './MediaFields';
 import type { OutboundDraft, OutboundIntent } from '../outboundJournal';
 import { outboundStatus } from '../outboundStatus';
@@ -72,7 +73,7 @@ export function PreviousDeliveryReceipt({
       <DeliveryReference id={receipt.delivery_id} />
       {error ? <Alert tone="warning">{error}</Alert> : null}
       {(status.check || status.newMessage) && (
-        <div className="channel-form-actions">
+        <div className={actions.formActions}>
           {status.check ? (
             <Button variant="outline" size="sm" disabled={pending} onClick={() => void check()}>
               Check previous delivery status

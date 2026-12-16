@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from '../../ui/Alert';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
+import actions from '../ServiceActions.module.css';
 import { recoverFocus } from '../../ui/plate';
 import { Presence } from '../../ui/Presence';
 import sizing from '../../ui/AutosizeTextarea.module.css';
@@ -324,7 +325,7 @@ function Composer({
           disabled={pending}
         />
       ) : null}
-      <div className="channel-form-actions">
+      <div className={actions.formActions}>
         {!receipt && (draft || canCompose) ? (
           <Button
             variant={draft ? 'outline' : 'primary'}

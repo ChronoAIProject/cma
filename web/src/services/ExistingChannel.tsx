@@ -1,4 +1,5 @@
 import { Button } from '../ui/Button';
+import actions from './ServiceActions.module.css';
 import { Input } from '../ui/Input';
 import type { ChannelListItem } from './channelTypes';
 import { segment } from './client';
@@ -15,7 +16,7 @@ export function ExistingChannel({
     <>
       <p>This existing channel keeps its original configuration and address.</p>
       <form
-        className="service-form"
+        className={`service-form ${actions.actionGrid}`}
         onSubmit={(event) => {
           event.preventDefault();
           const id = String(new FormData(event.currentTarget).get('channel_id')).trim();

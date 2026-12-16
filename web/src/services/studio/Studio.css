@@ -170,9 +170,6 @@
   gap: 12px;
   padding: 16px;
 }
-.studio-connection > .button {
-  justify-self: start;
-}
 .studio-wizard__footer {
   justify-content: space-between;
   border-top: 1px solid var(--dsw-alias-border-l2);
@@ -289,15 +286,6 @@
   border: 1px solid var(--dsw-alias-border-l2);
   border-radius: 12px;
   padding: 16px;
-}
-.studio-drawer__json > .button {
-  margin-top: 12px;
-}
-p:has(> .studio-discovery-retry) {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
 }
 .studio-map-stack__actions {
   display: flex;

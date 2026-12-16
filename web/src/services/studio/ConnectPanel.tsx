@@ -1,5 +1,6 @@
 import { useRef, type RefObject } from 'react';
 import { Button } from '../../ui/Button';
+import actions from '../ServiceActions.module.css';
 import { recoverFocus } from '../../ui/plate';
 import { ChannelNodeIcon } from '../ChannelNodeIcon';
 import { Choice, Section } from './FieldControls';
@@ -168,7 +169,10 @@ export function ConnectFields({
         </p>
       )}
       {selected && (
-        <section className="studio-connection" aria-label="Connection settings">
+        <section
+          className={`studio-connection ${actions.actionGrid}`}
+          aria-label="Connection settings"
+        >
           <h3>
             {studioPlatforms.find(({ key }) => key === selected)?.label ?? selected} connection
           </h3>

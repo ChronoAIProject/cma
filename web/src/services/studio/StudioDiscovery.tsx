@@ -3,6 +3,7 @@ import { useEffectEvent, useLayoutEffect, useState } from 'react';
 import { useSessionReadSignal } from '../../auth/context';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
+import actions from '../ServiceActions.module.css';
 import { ServiceError, type Denied } from '../client';
 
 type Read<T> =
@@ -81,10 +82,10 @@ export function DiscoveryStatus({
   };
   if (status === 'idle' || status === 'ready' || status === 'legacy') return null;
   return (
-    <AsyncStatus as="p" live="polite">
+    <AsyncStatus as="p" live="polite" className={actions.retryNotice}>
       {messages[status]}{' '}
       {status === 'failed' && (
-        <Button variant="outline" size="sm" placement="studio-discovery-retry" onClick={retry}>
+        <Button variant="outline" size="sm" onClick={retry}>
           Retry
         </Button>
       )}

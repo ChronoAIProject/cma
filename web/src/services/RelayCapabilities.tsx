@@ -1,6 +1,7 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { createContext, useContext, type ReactNode } from 'react';
 import { Button } from '../ui/Button';
+import actions from './ServiceActions.module.css';
 import type { Denied, ServiceSession } from './client';
 import { useGatewayCapabilities, type RelayDiscovery } from '../data/services/capabilities';
 export type {
@@ -29,7 +30,7 @@ export function RelayDiscoveryNotice() {
   const discovery = useRelayCapabilities();
   if (discovery.status === 'ready') return null;
   return (
-    <AsyncStatus as="p" className="channel-field-hint" live="polite">
+    <AsyncStatus as="p" className={`channel-field-hint ${actions.retryNotice}`} live="polite">
       {discovery.status === 'loading'
         ? 'Checking available verification modes…'
         : 'Existing settings are retained. Raw-event verification needs capability confirmation from this gateway.'}
