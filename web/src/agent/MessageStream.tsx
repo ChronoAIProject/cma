@@ -6,28 +6,26 @@ import type { TaskAcceptance } from '@cma/client';
 import type { ApprovalDecision } from './controller';
 import type { ConversationState } from './conversation';
 import { StreamEntry, type ReplyFooterMode } from './StreamEntry';
-import { createStreamTimeline } from './streamTimeline';
+import { createStreamTimeline, messageStreamKey, optimisticStreamKey } from './streamTimeline';
+import { OptimisticMessageRow } from './OptimisticMessageRow';
 import { LiveCommandRow, ToolCallDialog, ToolCallGroup } from './ToolCallRows';
 import type { ToolCall } from './model';
 import { toolOutcome } from './toolStatus';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { AgentViewPosition } from './viewPosition';
 import { useConversationScroll } from './useConversationScroll';
-import { UserMessage } from './UserMessage';
-import { presentUserMessage } from './attachments';
 import { messageAuthor, type MessageUser } from './MessageIdentity';
 import { useMessageArrival } from './messageArrival';
 import { ActiveThinking } from './ActiveThinking';
+import { isIncompleteReplyNotice } from './liveRecovery';
 import timeline from './TurnLayout.module.css';
 import styles from './AgentSurfaceStates.module.css';
-import { MessageFooter } from './MessageFooter';
 import type { MessageFeedbackControls } from './useMessageFeedback';
 import { Button } from '../ui/Button';
 import { MessageMediaContext, type MessageMediaAccess } from './mediaSources';
 import { AnswerDeliveryContext, type AnswerDeliveryScope } from './answerDeliveries';
 import { ConversationEmpty } from './ConversationEmpty';
 import type { ResourceStatus } from '../vocabulary/status';
-import { messageStreamKey } from './streamTimeline';
 import { acceptanceForTurn } from './taskAcceptance';
 import { currentExternalApproval } from './externalApproval';
 import { TurnRetryAction } from './TurnRetryAction';
@@ -150,10 +148,24 @@ export function MessageStream({
     }),
     [detailsTool?.id, detailsTriggerId],
   );
-  const { items, continued } = projectTimeline(
+  const { items, continued, tail } = projectTimeline(
     retained.conversation,
     showLiveCommands && !historyOnly,
+    historyOnly ? undefined : optimisticMessages,
   );
+  const pendingStopRun = stopping || stopPresentation !== undefined ? activeRunId : undefined;
+  const interruptedReplies = new Map<string, string>();
+  for (const entry of items) {
+    if (entry.kind !== 'message') continue;
+    const { item } = entry;
+    if (
+      item.role === 'assistant' &&
+      !item.livePrefixUnverified &&
+      item.runId !== undefined &&
+      (item.runId === pendingStopRun || conversation.turnOutcomes?.[item.runId] === 'interrupted')
+    )
+      interruptedReplies.set(item.runId, item.id);
+  }
   const accessRequests = useContext(AccessNotifications);
   const access = useContext(AccessConversation);
   const accessRows = useMemo(
@@ -196,139 +208,124 @@ export function MessageStream({
         activeRunId === undefined ? (
           <ConversationEmpty message={emptyMessage} status={agentStatus} />
         ) : null}
-        {items.map((entry) =>
-          entry.kind === 'message' && isAccessNotificationMessage(entry.item) ? (
-            <AccessReceipt
-              key={messageStreamKey(entry)}
-              message={entry.item}
-              notice={accessRows.get(entry.item.id)}
-            />
-          ) : entry.kind === 'command' ? (
-            <LiveCommandRow
-              key={messageStreamKey(entry)}
-              tool={entry.item}
-              activeRunId={activeRunId}
-              onInteract={keepLiveCommand}
-            />
-          ) : entry.kind === 'tools' || entry.kind === 'tool' ? (
-            <ToolCallGroup
-              key={entry.kind === 'tools' ? entry.id : `tools:${entry.item.id}`}
-              group={
-                entry.kind === 'tools'
-                  ? entry
-                  : {
-                      kind: 'tools',
-                      id: `tools:${entry.item.id}`,
-                      items: [entry.item],
-                      failed: entry.item.status === 'failed',
-                    }
-              }
-              activeRunId={activeRunId}
-              details={toolDetails}
-            />
-          ) : (
-            <Fragment key={messageStreamKey(entry)}>
-              <StreamEntry
-                retained={historyOnly}
-                entry={entry}
-                approvalBusy={approvalBusy}
-                approvalReadOnly={
-                  approvalReadOnly ||
-                  (entry.kind === 'approval' &&
-                    entry.item.source === 'external' &&
-                    conversation.externalApprovalProjection?.reviewOrigin !== undefined &&
-                    !conversation.externalApprovalProjection.canReview)
-                }
-                onApproval={onApproval}
-                activeRunId={activeRunId}
-                footerMode={
-                  entry.kind === 'message' ? replyFooterMode(entry.item, conversation) : undefined
-                }
-                approvalActive={
-                  entry.kind === 'approval' &&
-                  entry.item.source === 'external' &&
-                  entry.item.runId === activeRunId &&
-                  conversation.turnOutcomes?.[entry.item.runId] === undefined
-                }
-                approvalReviewPolicy={conversation.externalApprovalReviewPolicy}
-                recoveryAction={
-                  entry.kind === 'recovery' ? (
-                    <TurnRetryAction
-                      conversation={conversation}
-                      notice={entry.item}
-                      onPrepare={approvalReadOnly ? undefined : onReviewRetry}
-                    />
-                  ) : undefined
-                }
-                taskAcceptance={
-                  entry.kind === 'message' || entry.kind === 'plan'
-                    ? acceptanceForTurn(taskAcceptance, entry.item.runId)
-                    : undefined
-                }
-                verdictOnAnswer={!verdictOnPlan}
-                onTaskDeliveryConfirmed={onTaskDeliveryConfirmed}
-                planOutcome={
-                  entry.kind === 'plan' && entry.item.runId !== undefined
-                    ? conversation.turnOutcomes?.[entry.item.runId]
-                    : undefined
-                }
-                user={user}
-                unknownUserName={unknownUserName}
-                feedback={feedback}
-                continued={entry.kind === 'message' && continued.has(entry.item.id)}
+        {[
+          ...items.map((entry) =>
+            entry.kind === 'optimistic' ? (
+              <Fragment key={messageStreamKey(entry)}>
+                <OptimisticMessageRow message={entry.item} author={author} />
+              </Fragment>
+            ) : entry.kind === 'message' && isAccessNotificationMessage(entry.item) ? (
+              <AccessReceipt
+                key={messageStreamKey(entry)}
+                message={entry.item}
+                notice={accessRows.get(entry.item.id)}
               />
-            </Fragment>
-          ),
-        )}
-        <div className="message-stream__live-recovery-slot">
-          {(waitingForApproval ? liveNotices.slice(-1) : liveNotices).map((notice) => (
-            <AsyncStatus
-              className="message__delivery"
-              kind="refresh"
-              message={notice.title}
-              key={notice.id}
-            />
-          ))}
-        </div>
-        {optimisticMessages?.map((message) => {
-          const presentation = presentUserMessage(message.content);
-          return (
-            <article
-              className={`message message--user${message.queued ? ' message--queued' : ''}`}
-              aria-label={author}
-              key={`local:${message.id}`}
-              data-message-key={`local:${message.id}`}
-            >
-              <div className="message__body">
-                <UserMessage message={presentation} />
-                <AsyncStatus
-                  as="span"
-                  className="message__delivery"
-                  kind="refresh"
-                  message={
-                    message.state === 'sending'
-                      ? 'Sending…'
-                      : message.state === 'accepted'
-                        ? message.queued
-                          ? 'Queued'
-                          : 'Sent'
-                        : message.state === 'unconfirmed'
-                          ? 'Awaiting confirmation'
-                          : 'Not sent'
+            ) : entry.kind === 'command' ? (
+              <LiveCommandRow
+                key={messageStreamKey(entry)}
+                tool={entry.item}
+                activeRunId={activeRunId}
+                onInteract={keepLiveCommand}
+              />
+            ) : entry.kind === 'tools' || entry.kind === 'tool' ? (
+              <ToolCallGroup
+                key={entry.kind === 'tools' ? entry.id : `tools:${entry.item.id}`}
+                group={
+                  entry.kind === 'tools'
+                    ? entry
+                    : {
+                        kind: 'tools',
+                        id: `tools:${entry.item.id}`,
+                        items: [entry.item],
+                        failed: entry.item.status === 'failed',
+                      }
+                }
+                activeRunId={activeRunId}
+                details={toolDetails}
+              />
+            ) : entry.kind === 'recovery' &&
+              isIncompleteReplyNotice(entry.item) &&
+              entry.item.runId !== undefined &&
+              conversation.turnOutcomes?.[entry.item.runId] === 'interrupted' &&
+              interruptedReplies.has(entry.item.runId) ? null : (
+              <Fragment key={messageStreamKey(entry)}>
+                <StreamEntry
+                  retained={historyOnly}
+                  entry={entry}
+                  approvalBusy={approvalBusy}
+                  approvalReadOnly={
+                    approvalReadOnly ||
+                    (entry.kind === 'approval' &&
+                      entry.item.source === 'external' &&
+                      conversation.externalApprovalProjection?.reviewOrigin !== undefined &&
+                      !conversation.externalApprovalProjection.canReview)
                   }
+                  onApproval={onApproval}
+                  activeRunId={activeRunId}
+                  footerMode={
+                    entry.kind === 'message' ? replyFooterMode(entry.item, conversation) : undefined
+                  }
+                  interruption={
+                    entry.kind === 'message' &&
+                    entry.item.runId !== undefined &&
+                    interruptedReplies.get(entry.item.runId) === entry.item.id
+                      ? entry.item.runId === pendingStopRun
+                        ? 'pending'
+                        : 'confirmed'
+                      : undefined
+                  }
+                  approvalActive={
+                    entry.kind === 'approval' &&
+                    entry.item.source === 'external' &&
+                    entry.item.runId === activeRunId &&
+                    conversation.turnOutcomes?.[entry.item.runId] === undefined
+                  }
+                  approvalReviewPolicy={conversation.externalApprovalReviewPolicy}
+                  recoveryAction={
+                    entry.kind === 'recovery' ? (
+                      <TurnRetryAction
+                        conversation={conversation}
+                        notice={entry.item}
+                        onPrepare={approvalReadOnly ? undefined : onReviewRetry}
+                      />
+                    ) : undefined
+                  }
+                  taskAcceptance={
+                    entry.kind === 'message' || entry.kind === 'plan'
+                      ? acceptanceForTurn(taskAcceptance, entry.item.runId)
+                      : undefined
+                  }
+                  verdictOnAnswer={!verdictOnPlan}
+                  onTaskDeliveryConfirmed={onTaskDeliveryConfirmed}
+                  planOutcome={
+                    entry.kind === 'plan' && entry.item.runId !== undefined
+                      ? conversation.turnOutcomes?.[entry.item.runId]
+                      : undefined
+                  }
+                  user={user}
+                  unknownUserName={unknownUserName}
+                  feedback={feedback}
+                  continued={entry.kind === 'message' && continued.has(entry.item.id)}
                 />
-                <MessageFooter
-                  id={message.id}
-                  userMessage
-                  canVote={false}
-                  at={message.at}
-                  content={presentation.copyText}
-                  committed={false}
-                />
-              </div>
-            </article>
-          );
-        })}
+              </Fragment>
+            ),
+          ),
+          <div key="live-recovery" className="message-stream__live-recovery-slot">
+            {(waitingForApproval ? liveNotices.slice(-1) : liveNotices).map((notice) => (
+              <AsyncStatus
+                className="message__delivery"
+                kind="refresh"
+                message={notice.title}
+                key={notice.id}
+              />
+            ))}
+          </div>,
+          ...(tail?.map((message) => (
+            <Fragment key={optimisticStreamKey(message)}>
+              <OptimisticMessageRow message={message} author={author} />
+            </Fragment>
+          )) ?? []),
+        ]}
         {retained.error ? (
           <div className="message-footer__error">
             <AsyncStatus as="span" kind="refresh" message={retained.error} />

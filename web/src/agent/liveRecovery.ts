@@ -2,6 +2,7 @@ import type { ConversationState, RecoveryNotice } from './model';
 
 export const waitingForRecordedOutput =
   'Live reply may be incomplete. Waiting for recorded output.';
+export const replyIncomplete = 'Reply incomplete';
 
 export function isIncompleteReplyNotice(notice: RecoveryNotice): boolean {
   return notice.id.startsWith('partial-output:');
@@ -33,7 +34,7 @@ export function settleLiveRecovery(state: ConversationState): ConversationState 
     })
     .map((notice) =>
       notice.discardedReply && notice.clearsOn !== undefined && ended(notice.runId)
-        ? { ...notice, clearsOn: undefined, title: 'Reply incomplete' }
+        ? { ...notice, clearsOn: undefined, title: replyIncomplete }
         : notice,
     );
   for (const [runId, replyOrder] of partialRuns) {
@@ -44,7 +45,7 @@ export function settleLiveRecovery(state: ConversationState): ConversationState 
       runId,
       afterSequence: state.cursor,
       order: replyOrder,
-      title: 'Reply incomplete',
+      title: replyIncomplete,
       detail: '',
     });
   }
