@@ -130,6 +130,12 @@ enum AllocatedBuild {
     Held(&'static str),
 }
 
+struct ProjectedPrefix {
+    revision: u64,
+    through: u64,
+    position: Position,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum MinuteOutcome {
     Staged,
@@ -147,12 +153,16 @@ impl CaptureStore {
         session: &mut ClientSession,
         stream: &Stream,
         minute: u64,
-        scope_start: u64,
-        scope_end: u64,
+        scope: std::ops::Range<u64>,
+        prefix: &ProjectedPrefix,
     ) -> Result<AllocatedBuild, TransactionEventError> {
         use TransactionEventError::{Domain, Driver};
-        let revision = stream.last_revision;
-        let projected_through = stream.last_ended_at;
+        let revision = prefix.revision;
+        let projected_through = prefix.through;
+        let std::ops::Range {
+            start: scope_start,
+            end: scope_end,
+        } = scope;
         if projected_through < scope_end {
             return Ok(AllocatedBuild::Retry("projection_incomplete"));
         }
@@ -174,6 +184,7 @@ impl CaptureStore {
             let start = source.started_at.max(scope_start);
             let end = source.ended_at.min(scope_end);
             if capture.source_gap
+                || row.contains_key("projection_hold")
                 || capture.stream_id != stream.id
                 || source.owner.as_str() != stream.owner
                 || source.sandbox_id.as_str() != stream.sandbox_id
@@ -193,6 +204,9 @@ impl CaptureStore {
                     return Ok(AllocatedBuild::Retry("projected_event_missing"));
                 };
             let event = FrozenUsageEvent::read(&event).map_err(Domain)?;
+            if event.sequence > prefix.position.sequence.0 {
+                return Ok(AllocatedBuild::Retry("projected_position_incomplete"));
+            }
             let value: Value =
                 serde_json::from_slice(&event.payload).map_err(|_| Domain(corrupt()))?;
             let interval = Interval {
@@ -278,15 +292,7 @@ impl CaptureStore {
             capture_through_ms: millis(projected_through).map_err(Domain)?,
             measured_mapping_revision: None,
             producer_hold: None,
-            positions: vec![Position {
-                basis: Basis::Allocated,
-                stream_id: stream.id.clone(),
-                sequence: Number(stream.sequence),
-                digest: stream
-                    .previous_digest
-                    .clone()
-                    .ok_or_else(|| Domain(corrupt()))?,
-            }],
+            positions: vec![prefix.position.clone()],
             timeline,
             facts,
             contributions,

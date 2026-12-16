@@ -16,6 +16,8 @@ use serde_json::Value;
 mod continuity;
 #[path = "retirement_continuity.rs"]
 mod retirement;
+#[path = "running_completeness.rs"]
+mod running_completeness;
 #[path = "warm_pool_lifecycle.rs"]
 mod warm_pool_lifecycle;
 
