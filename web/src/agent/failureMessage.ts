@@ -36,46 +36,34 @@ export const turnFailureCategory = defineVocabulary(
   'Unknown failure category',
 );
 
-type FailureHttpStatus = 402 | 503 | 524;
-
-const cards: Record<
-  FailureCategory,
-  { readonly heading: string; readonly detail: string; readonly httpStatus?: FailureHttpStatus }
-> = {
+const cards: Record<FailureCategory, { readonly heading: string; readonly detail: string }> = {
   insufficient_credits: {
     heading: 'Out of model credits',
     detail: 'Add credits in NyxID, then send a message to continue.',
-    httpStatus: 402,
   },
   upstream_unavailable: {
     heading: 'Service temporarily unavailable',
     detail: 'Check what finished in the conversation before sending another message.',
-    httpStatus: 503,
   },
   upstream_timeout: {
     heading: 'Service request timed out',
     detail: 'Check what finished in the conversation before sending another message.',
-    httpStatus: 524,
   },
   owner_budget_exhausted: {
     heading: 'Daily model budget used',
     detail: 'Send a message when the account’s daily model budget is available again.',
-    httpStatus: 402,
   },
   turn_budget_exhausted: {
     heading: 'Turn budget reached',
     detail: 'Send a smaller request when model budget is available.',
-    httpStatus: 402,
   },
   platform_budget_exhausted: {
     heading: 'CMA model budget reached',
     detail: 'Send a message when CMA can accept new work again.',
-    httpStatus: 402,
   },
   budget_unavailable: {
     heading: 'Can’t check model budget',
     detail: 'Wait a moment, then send a new message.',
-    httpStatus: 402,
   },
   permission_denied: {
     heading: 'Permission denied',
@@ -112,7 +100,6 @@ export interface FailureMessage {
   readonly nextStep?: string;
   readonly technicalDetails?: {
     readonly category: FailureCategory;
-    readonly httpStatus?: FailureHttpStatus;
   };
 }
 
@@ -127,10 +114,9 @@ export function runFailureHeading(category: FailureCategory): string {
 // Arbitrary provider bodies can contain recognizable statuses without proving a failure class.
 export function failureMessage(category: unknown): FailureMessage {
   if (isFailureCategory(category)) {
-    const { detail, httpStatus } = cards[category];
     return {
-      detail,
-      technicalDetails: httpStatus === undefined ? { category } : { category, httpStatus },
+      detail: cards[category].detail,
+      technicalDetails: { category },
     };
   }
   return {

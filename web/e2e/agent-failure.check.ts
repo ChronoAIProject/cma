@@ -96,7 +96,8 @@ for (const path of ['live', 'durable', 'transcript'] as const) {
           const card = page.getByRole('article', { name: heading });
           await expect(details).toHaveAttribute('aria-expanded', 'false');
           await details.click();
-          await expect(card.getByText('524', { exact: true })).toBeVisible();
+          await expect(card.getByText('HTTP status', { exact: true })).toHaveCount(0);
+          await expect(card.getByText('524', { exact: true })).toHaveCount(0);
           await expect(card.getByText('Upstream request timed out', { exact: true })).toBeVisible();
         } else {
           await expect(details).toHaveCount(0);

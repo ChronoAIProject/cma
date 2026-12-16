@@ -310,12 +310,6 @@ function RunFailureCard({
                   <dt>Category</dt>
                   <dd>{turnFailureCategory.label(details.category)}</dd>
                 </div>
-                {details.httpStatus === undefined ? null : (
-                  <div className={cardStyles.entry}>
-                    <dt>HTTP status</dt>
-                    <dd>{details.httpStatus}</dd>
-                  </div>
-                )}
               </dl>
             </DisclosurePanel>
           </Disclosure>
