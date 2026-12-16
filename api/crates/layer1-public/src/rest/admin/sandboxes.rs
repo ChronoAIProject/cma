@@ -188,6 +188,7 @@ pub(crate) struct EventParams {
 pub(super) fn routes() -> Router<Arc<AdminState>> {
     Router::new()
         .route("/api/v1/admin/sandboxes", get(list))
+        .route("/api/v1/admin/sandboxes/overview", get(overview))
         .route("/api/v1/admin/sandboxes/{id}", get(read))
         .route("/api/v1/admin/sandboxes/{id}/always-on", post(always_on))
         .route("/api/v1/admin/sandboxes/{id}/events", get(events))
@@ -267,6 +268,34 @@ pub(crate) async fn list(
             })
             .collect(),
         next: page.next,
+    }))
+}
+
+#[derive(Debug, Serialize, ToSchema)]
+pub(crate) struct SandboxOverviewView {
+    observed_at: String,
+    running: u64,
+    paused: u64,
+    transitioning: u64,
+    retiring: u64,
+    failed: u64,
+}
+
+/// All current, non-retired Sandboxes. Only active Sandboxes count as running.
+#[utoipa::path(get, path = "/api/v1/admin/sandboxes/overview", tag = "administration",
+    responses((status = 200, body = SandboxOverviewView), (status = 403, body = crate::rest::ProblemDocument)))]
+pub(crate) async fn overview(
+    State(state): State<Arc<AdminState>>,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+) -> Result<Json<SandboxOverviewView>, CollectionProblem> {
+    let counts = state.sandboxes.sandbox_overview(&caller).await?;
+    Ok(Json(SandboxOverviewView {
+        observed_at: layer2_core::now_rfc3339(),
+        running: counts.running,
+        paused: counts.paused,
+        transitioning: counts.transitioning,
+        retiring: counts.retiring,
+        failed: counts.failed,
     }))
 }
 

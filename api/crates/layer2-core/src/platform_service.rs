@@ -8,7 +8,11 @@ use crate::{
 };
 
 mod changes;
+mod sandbox_quotas;
 pub use changes::{PlatformSettingChange, PlatformSettingChanges};
+pub use sandbox_quotas::{
+    OwnerSandboxQuota, SandboxQuotaOverride, SandboxQuotaStore, MAX_OWNER_QUOTA_REVISION,
+};
 
 const TRIGGER_CAS_ATTEMPTS: usize = 4;
 const SETTINGS_TARGET: &str = "platform_settings";
@@ -42,6 +46,7 @@ pub trait PlatformSettingsStore: Send + Sync {
 
 pub struct PlatformSettingsService {
     store: Arc<dyn PlatformSettingsStore>,
+    sandbox_quotas: Option<Arc<dyn SandboxQuotaStore>>,
     activity: Arc<ActivityService>,
     model_budget_writes_enabled: bool,
     model_request_budget_writes_enabled: bool,
@@ -53,6 +58,7 @@ impl PlatformSettingsService {
     pub fn new(store: Arc<dyn PlatformSettingsStore>, activity: Arc<ActivityService>) -> Self {
         Self {
             store,
+            sandbox_quotas: None,
             activity,
             model_budget_writes_enabled: false,
             model_request_budget_writes_enabled: false,

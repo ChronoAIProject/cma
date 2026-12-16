@@ -79,6 +79,7 @@ pub(super) fn platform_settings(
 ) -> Arc<PlatformSettingsService> {
     Arc::new(
         PlatformSettingsService::new(stores.settings.clone(), Arc::clone(activity))
+            .with_sandbox_quotas(stores.sandbox_model.clone())
             .with_model_budget_writes_enabled(config.features.model_budget_writes_enabled)
             .with_owner_day_timezone_catalog_enabled(
                 config.features.owner_day_timezone_catalog_enabled,

@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "admin-sandbox-overview-200",
+      "operation": "GET /api/v1/admin/sandboxes/overview",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/sandboxes/overview",
+        "headers": {}
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "observed_at": "2026-09-05T00:00:00Z",
+          "running": 1,
+          "paused": 0,
+          "transitioning": 0,
+          "retiring": 0,
+          "failed": 0
+        },
+        "bodyKind": "json"
+      },
+      "captures": {
+        "overview_time": "/observed_at"
+      }
+    },
+    {
+      "id": "admin-sandbox-overview-401",
+      "operation": "GET /api/v1/admin/sandboxes/overview",
+      "scenario": "admin_anonymous",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/sandboxes/overview",
+        "headers": {}
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-overview-403",
+      "operation": "GET /api/v1/admin/sandboxes/overview",
+      "scenario": "admin_forbidden",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/sandboxes/overview",
+        "headers": {}
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-an-operator",
+          "title": "not an operator",
+          "status": 403,
+          "detail": "This operation requires an operator capability this caller does not hold.",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-overview-503",
+      "operation": "GET /api/v1/admin/sandboxes/overview",
+      "scenario": "settings_dependency_unavailable",
+      "request": {
+        "method": "GET",
+        "path": "/api/v1/admin/sandboxes/overview",
+        "headers": {}
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/operator-service-unavailable",
+          "title": "operator service unavailable",
+          "status": 503,
+          "detail": "An operator dependency could not complete this request.",
+          "code": "operator_service_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    }
+  ]
+}

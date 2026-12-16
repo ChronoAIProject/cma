@@ -2,6 +2,7 @@
 use std::collections::BTreeMap;
 
 use super::{service, SandboxService, SandboxServiceError, SandboxStatus};
+use crate::platform_service::SandboxQuotaOverride;
 use crate::{Caller, Capability};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -15,6 +16,7 @@ pub struct SandboxQuotaUsage {
 pub struct SandboxCapacitySnapshot {
     pub counts: Vec<(SandboxStatus, u64)>,
     pub retiring_released: u64,
+    pub quota: SandboxQuotaOverride,
     pub public_owner_limit: Option<u16>,
     pub observed_at: String,
 }
@@ -72,8 +74,9 @@ impl SandboxService {
                 SandboxServiceError::Unavailable("Sandbox capacity overflow".into())
             })?;
         }
-        let owner_limit = policy.max_sandboxes_per_owner;
-        let limit = owner_limit.min(snapshot.public_owner_limit.unwrap_or(owner_limit));
+        let limit = snapshot
+            .quota
+            .effective_limit(policy.max_sandboxes_per_owner, snapshot.public_owner_limit);
         Ok(OwnerSandboxCapacity {
             limit,
             live,

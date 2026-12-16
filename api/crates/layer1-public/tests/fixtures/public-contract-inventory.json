@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 354,
+  "openapi_operations": 357,
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
@@ -355,6 +355,15 @@
       "required_problems": [
         "forbidden",
         "invalid_admin_request",
+        "not_authenticated",
+        "operator_service_unavailable"
+      ]
+    },
+    "GET /api/v1/admin/sandboxes/overview": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/sandboxes.rs# Current Sandbox status counts for operators.",
+      "required_problems": [
+        "forbidden",
         "not_authenticated",
         "operator_service_unavailable"
       ]
@@ -1066,6 +1075,33 @@
     "POST /api/v1/admin/settings/reset": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/admin.rs# Public handler and typed error projection define the operation contract.",
+      "required_problems": [
+        "forbidden",
+        "invalid_request",
+        "malformed_json",
+        "not_authenticated",
+        "request_too_large",
+        "settings_conflict",
+        "settings_unavailable",
+        "unsupported_media_type"
+      ]
+    },
+    "POST /api/v1/admin/settings/sandbox-quotas/lookup": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/settings/sandbox_quotas.rs# Owner quota requests use the platform settings authority and typed problem responses.",
+      "required_problems": [
+        "forbidden",
+        "invalid_request",
+        "malformed_json",
+        "not_authenticated",
+        "request_too_large",
+        "settings_unavailable",
+        "unsupported_media_type"
+      ]
+    },
+    "PUT /api/v1/admin/settings/sandbox-quotas": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/settings/sandbox_quotas.rs# Owner quota requests use the platform settings authority and typed problem responses.",
       "required_problems": [
         "forbidden",
         "invalid_request",

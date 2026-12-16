@@ -88,6 +88,7 @@ unavailable_port!(SandboxLifecycleExecutionStore {
     fn commit_sandbox_lifecycle(mutation: SandboxLifecycleMutation) -> ();
 });
 unavailable_port!(SandboxAdminStore {
+    fn sandbox_overview() -> SandboxOverview;
     fn list_admin_sandboxes(query: &SandboxAdminQuery) -> Page<SandboxAdminSummary>;
     fn read_admin_sandbox(id: &SandboxId) -> Option<SandboxAdminView>;
     fn read_admin_sandbox_events(id: &SandboxId, after: u64, limit: u16) -> Vec<SandboxEvent>;
