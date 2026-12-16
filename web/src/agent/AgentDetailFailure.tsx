@@ -3,7 +3,8 @@ import { useLayoutEffect, useRef } from 'react';
 import { Button } from '../ui/Button';
 import { useDocumentTitle } from '../ui/useDocumentTitle';
 import { RetryNotice } from './RetryNotice';
-import './AgentSurfaceStates.css';
+import styles from './AgentSurfaceStates.module.css';
+import './Agent.css';
 
 export function AgentDetailFailure({
   onRetry,
@@ -23,15 +24,13 @@ export function AgentDetailFailure({
     focusTarget(heading.current, { preventScroll: true });
   }, [retrying]);
   return (
-    <section className="agent-surface agent-surface--error">
+    <section className={`agent-surface ${styles.failure}`}>
       <div>
         <div role={retrying ? 'status' : 'alert'}>
           <h1 ref={heading} tabIndex={-1}>
             {retrying ? 'Opening Agent' : 'Agent unavailable'}
           </h1>
-          {message || !retrying ? (
-            <p>{message ?? 'CMA could not open this Agent. Try again or return to Agents.'}</p>
-          ) : null}
+          {message ? <p>{message}</p> : null}
         </div>
         {retryAt === undefined ? null : <RetryNotice at={retryAt} />}
         <div className="console__empty-actions">

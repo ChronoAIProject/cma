@@ -47,6 +47,66 @@
   padding: 24px 32px;
 }
 
+.shell-loading__rail > .skeleton,
+.shell-loading__page > .skeleton {
+  height: 12px;
+  border-radius: 6px;
+}
+
+.shell-loading__rail > .skeleton:first-child {
+  height: 32px;
+  border-radius: 8px;
+}
+
+.shell-loading__rail > .skeleton:nth-child(2) {
+  height: 36px;
+  border-radius: 8px;
+}
+
+.shell-loading__rail > .skeleton:nth-child(3) {
+  width: 70%;
+}
+.shell-loading__rail > .skeleton:nth-child(4) {
+  width: 55%;
+}
+.shell-loading__rail > .skeleton:nth-child(5) {
+  width: 62%;
+}
+
+.shell-loading__page > .skeleton:nth-child(1) {
+  width: 28%;
+}
+.shell-loading__page > .skeleton:nth-child(2) {
+  width: 45%;
+  height: 24px;
+  border-radius: 8px;
+}
+.shell-loading__page > .skeleton:nth-child(3) {
+  width: 80%;
+}
+.shell-loading__page > .skeleton:nth-child(4) {
+  width: 66%;
+}
+
+.shell-loading__brand {
+  flex: none;
+  padding: 2px 4px 0;
+}
+
+.shell-loading__brand img {
+  display: block;
+}
+.shell-loading__brand [data-dark],
+body[data-ds-dark-theme] .shell-loading__brand [data-light] {
+  display: none;
+}
+body[data-ds-dark-theme] .shell-loading__brand [data-dark] {
+  display: block;
+}
+.shell-loading--branded .skeleton::after {
+  display: none;
+}
+
 /* A phone has no rail (§9), so neither does its outline. */
 @media (max-width: 40rem) {
   .shell-loading__rail {

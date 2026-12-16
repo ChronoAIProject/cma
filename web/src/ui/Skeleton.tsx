@@ -1,4 +1,6 @@
 import { AsyncStatus } from './AsyncStatus';
+import lockupLight from '../assets/brand/pixel/lockup-light.svg?inline';
+import lockupDark from '../assets/brand/pixel/lockup-dark.svg?inline';
 import './Skeleton.css';
 
 /**
@@ -50,21 +52,38 @@ export function SkeletonRows({
  * The console's outline while identity is checked: a sidebar and a page in
  * skeleton, so the frame is already where it will be when the console paints.
  */
-export function ShellLoading({ label }: { readonly label: string }) {
+export function ShellLoading({
+  label,
+  branded = false,
+}: {
+  readonly label: string;
+  readonly branded?: boolean;
+}) {
   return (
-    <AsyncStatus className="shell-loading" live="polite" aria-label={label}>
+    <AsyncStatus
+      className={branded ? 'shell-loading shell-loading--branded' : 'shell-loading'}
+      live="polite"
+      aria-label={label}
+    >
       <div className="shell-loading__rail" aria-hidden="true">
-        <Skeleton height={32} radius={8} />
-        <Skeleton height={36} radius={8} />
-        <Skeleton width="70%" />
-        <Skeleton width="55%" />
-        <Skeleton width="62%" />
+        {branded ? (
+          <div className="shell-loading__brand">
+            <img src={lockupLight} width={128} height={40} alt="" data-light />
+            <img src={lockupDark} width={128} height={40} alt="" data-dark />
+          </div>
+        ) : (
+          <span className="skeleton skeleton-block" />
+        )}
+        <span className="skeleton skeleton-block" />
+        <span className="skeleton skeleton-block" />
+        <span className="skeleton skeleton-block" />
+        <span className="skeleton skeleton-block" />
       </div>
       <div className="shell-loading__page" aria-hidden="true">
-        <Skeleton width="28%" height={12} />
-        <Skeleton width="45%" height={24} radius={8} />
-        <Skeleton width="80%" />
-        <Skeleton width="66%" />
+        <span className="skeleton skeleton-block" />
+        <span className="skeleton skeleton-block" />
+        <span className="skeleton skeleton-block" />
+        <span className="skeleton skeleton-block" />
       </div>
     </AsyncStatus>
   );
