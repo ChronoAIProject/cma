@@ -56,6 +56,7 @@ where
             }
         }
         if target == LIFECYCLE_TARGET
+            || target == layer2_core::sandbox::agent_io::INTERRUPT_TIMING_TARGET
             || target == layer2_core::agent_ownership::receiver_diagnostics::TARGET
             || root.is_some()
         {
@@ -88,4 +89,45 @@ pub fn json() -> PrivacyFormat<format::Format<format::Json, ()>> {
             .with_current_span(false)
             .with_span_list(false),
     }
+}
+
+#[test]
+fn interrupt_timing_json_never_inherits_the_active_request() {
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    let log = Log::default();
+    let writer = log.clone();
+    let subscriber = tracing_subscriber::fmt()
+        .json()
+        .event_format(json())
+        .with_max_level(tracing::Level::DEBUG)
+        .with_writer(move || writer.clone())
+        .finish();
+    tracing::subscriber::with_default(subscriber, || {
+        let _span = tracing::info_span!("request", input = "private-message").entered();
+        tracing::debug!(
+            target: layer2_core::sandbox::agent_io::INTERRUPT_TIMING_TARGET,
+            parent: None,
+            event = "interrupt_timing"
+        );
+        tracing::info!("ordinary");
+    });
+    let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+    let mut lines = text.lines();
+    let timing = lines.next().unwrap();
+    assert!(timing.contains("interrupt_timing"));
+    assert!(!timing.contains("private-message"));
+    assert!(lines.next().unwrap().contains("private-message"));
 }

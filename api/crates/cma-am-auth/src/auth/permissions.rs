@@ -179,6 +179,16 @@ pub(super) async fn fetch_introspection(
 }
 
 impl IntrospectionResponse {
+    pub(super) fn require_live_access(&self) -> Result<(), ProviderVerificationError> {
+        // fetch_introspection already validates every supplied expiry.
+        if self.0["token_type"] != "access" || self.0.get("exp").is_none() {
+            return Err(ProviderVerificationError::Rejected(
+                "retained token requires live access-token evidence".into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub(super) fn subject(&self) -> Result<String, ProviderVerificationError> {
         claims(
             Endpoint::Introspection,

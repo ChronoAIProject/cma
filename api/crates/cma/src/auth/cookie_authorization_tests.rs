@@ -108,6 +108,8 @@ struct ProviderControl {
     organization_token: RwLock<String>,
     organization_requests: AtomicUsize,
     exchange_requests: AtomicUsize,
+    introspection_requests: AtomicUsize,
+    userinfo_requests: AtomicUsize,
     requests: AtomicUsize,
 }
 
@@ -151,10 +153,14 @@ async fn jwks(State(control): State<Arc<ProviderControl>>) -> Response {
 }
 
 async fn userinfo(State(control): State<Arc<ProviderControl>>) -> Response {
+    control.userinfo_requests.fetch_add(1, Ordering::SeqCst);
     respond(&control, &control.userinfo).await
 }
 
 async fn introspection(State(control): State<Arc<ProviderControl>>) -> Response {
+    control
+        .introspection_requests
+        .fetch_add(1, Ordering::SeqCst);
     let gate = control.introspection_arrival.read().await.clone();
     if let Some(gate) = gate {
         gate.reached.notify_one();
@@ -218,6 +224,8 @@ impl Fixture {
             organization_token: RwLock::new("must-not-leak-access-token".into()),
             organization_requests: AtomicUsize::new(0),
             exchange_requests: AtomicUsize::new(0),
+            introspection_requests: AtomicUsize::new(0),
+            userinfo_requests: AtomicUsize::new(0),
             requests: AtomicUsize::new(0),
         });
         let app = Router::new()

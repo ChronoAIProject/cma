@@ -32,6 +32,7 @@ impl AuthState {
         };
         Arc::new(Self {
             standing: Arc::new(layer2_core::account_deletion::AvailableAccounts),
+            standing_reads: Default::default(),
             defer_personal_sandbox_list_standing: false,
             account_deletion_enabled: false,
             privacy_export_enabled: false,
@@ -75,7 +76,13 @@ impl AuthState {
             metadata: RwLock::new(None),
             identity_store: Arc::new(identity_flight::MemoryIdentityStore::default()),
             identity_cooldowns: identity_cooldown::Cooldowns::default(),
-            verification_slots: tokio::sync::Semaphore::new(64),
+            inventory_admission: Default::default(),
+            verification_slots: tokio::sync::Semaphore::new(
+                super::identity_retry::MAX_VERIFICATIONS,
+            ),
+            verification_waiters: tokio::sync::Semaphore::new(
+                super::identity_retry::MAX_VERIFICATIONS,
+            ),
             cookie_verifications: cookie_authorization::VerificationFlights::default(),
             bearer_verifications: bearer_authorization::VerificationFlights::default(),
             signup_options_cache: signup_options::SignupOptionsCache::default(),

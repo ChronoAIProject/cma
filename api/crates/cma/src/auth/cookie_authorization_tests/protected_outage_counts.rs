@@ -78,43 +78,37 @@ async fn late_cancelled_arrival_cannot_inflate_the_next_requests_dispatch_budget
         counted.release.notify_one();
         *fixture.control.introspection_arrival.write().await = None;
 
-        let next_userinfo = Arc::new(Gate::default());
         let next_introspection = Arc::new(Gate::default());
+        fixture.control.introspection.write().await.gate = Some(next_introspection.clone());
+        let next_userinfo = Arc::new(Gate::default());
+        let mut gates = vec![&next_introspection];
         if cookie {
             fixture.control.userinfo.write().await.gate = Some(next_userinfo.clone());
-        }
-        {
-            let mut reply = fixture.control.introspection.write().await;
-            reply.gate = Some(next_introspection.clone());
-            if !cookie {
-                reply.body = "{".into();
-            }
+            gates.push(&next_userinfo);
+        } else {
+            // Unlike the preceding session read, ordinary bearer reads only introspect.
+            fixture.control.introspection.write().await.body = "{".into();
         }
         let second = measured(request(&app, &credentials, Method::GET, READS[1]));
         tokio::pin!(second);
-        if cookie {
-            reached(second.as_mut(), &[&next_userinfo, &next_introspection]).await;
-            next_userinfo.release.notify_one();
-        } else {
-            reached(second.as_mut(), &[&next_introspection]).await;
+        reached(second.as_mut(), &gates).await;
+        for gate in &gates {
+            gate.release.notify_one();
         }
-        next_introspection.release.notify_one();
         let (response, second_metrics) = second.await;
         assert_refused(response);
         let received = fixture.control.requests.load(Ordering::SeqCst) - before;
-        let current = 1 + usize::from(cookie);
         assert_eq!(
             received,
-            1 + current,
+            1 + gates.len(),
             "one late arrival plus current arrivals"
         );
         assert_eq!(
             dispatches(&second_metrics),
-            current as u64,
+            gates.len() as u64,
             "{second_metrics}"
         );
         assert_eq!(calls.load(Ordering::SeqCst), 0);
-        eprintln!("cookie={cookie} prior_dispatches=2 current_dispatches={current} shared_arrival_delta={received}");
     }
 }
 

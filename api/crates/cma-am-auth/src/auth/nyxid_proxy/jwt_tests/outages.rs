@@ -77,6 +77,52 @@ async fn gateway_and_body_failures_preserve_cause_and_cache_floor_for_every_call
         }
     }
 }
+#[tokio::test]
+async fn proxy_callers_retain_the_signing_key_failure_on_fetch_and_cooldown() {
+    use crate::auth::{AuthMode, AuthState};
+    use layer2_core::dependency_diagnostics::{capture, Dependency, Failure, Reason};
+
+    let fetcher = Arc::new(FailureFetcher(
+        TransportFailure::Transient {
+            cause: TransportCause::Http503,
+            retry_after: None,
+        },
+        AtomicUsize::new(0),
+    ));
+    let verifier = Verifier {
+        config: config("https://keys.example.test/jwks".into()),
+        cache: Cache::with_fetcher(
+            signing_keys::Config::new(CACHE_TTL, 1),
+            KeySet::parse,
+            transport_error,
+            fetcher.clone(),
+        ),
+    };
+    let mut auth = AuthState::in_memory(
+        AuthMode::Trusted {
+            subject: "fixture".into(),
+        },
+        None,
+    );
+    Arc::get_mut(&mut auth).unwrap().identity_proxy = Some(verifier);
+    let mut headers = axum::http::HeaderMap::new();
+    let token = Signer::primary().token(&claims(now()), "fixture-key");
+    headers.insert(HEADER, token.parse().unwrap());
+
+    for _ in 0..2 {
+        let (result, failure) = capture(auth.proxy_request(&headers, false)).await;
+        assert!(matches!(result, Err(ref e) if *e == crate::auth::identity_retry::unavailable()));
+        assert_eq!(
+            failure,
+            Some(Failure::new(
+                Dependency::IdentityProvider,
+                Reason::UpstreamUnavailable
+            ))
+        );
+    }
+    assert_eq!(fetcher.1.load(Ordering::SeqCst), 1);
+}
+
 #[tokio::test(start_paused = true)]
 async fn malformed_keys_never_gain_retry_metadata_in_cooldown() {
     let fixture = Fixture::new().await;

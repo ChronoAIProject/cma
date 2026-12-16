@@ -21,9 +21,15 @@ use layer2_core::{
 
 use super::{AuthMode, AuthState, RequestAuth};
 
+mod read_checks;
+pub(super) use read_checks::ReadChecks;
+
 const MAX_SNAPSHOT_AGE: Duration = Duration::from_secs(10);
 const REFRESH_PERIOD: Duration = Duration::from_secs(1);
 const MAX_POINT_READS: usize = 256;
+const MAX_POINT_WAITERS: usize = 2 * MAX_POINT_READS;
+const POINT_READ_BUDGET: Duration = Duration::from_secs(2);
+const STALE_QUEUE_BUDGET: Duration = Duration::from_millis(500);
 const MAX_CACHED_DENIALS: usize = 256;
 
 #[async_trait::async_trait]
@@ -40,12 +46,20 @@ struct Snapshot {
     local: BTreeMap<String, u64>,
 }
 
+impl Snapshot {
+    fn fresh(&self) -> bool {
+        self.refreshed_at
+            .is_some_and(|at| at.elapsed() <= MAX_SNAPSHOT_AGE)
+    }
+}
+
 pub struct ErasingSnapshot {
     source: Arc<dyn SnapshotSource>,
     state: RwLock<Snapshot>,
     refresh_lock: tokio::sync::Mutex<()>,
     denials: Mutex<BTreeMap<String, tokio::time::Instant>>,
     point_reads: tokio::sync::Semaphore,
+    point_waiters: tokio::sync::Semaphore,
 }
 
 impl ErasingSnapshot {
@@ -69,6 +83,7 @@ impl ErasingSnapshot {
             refresh_lock: tokio::sync::Mutex::new(()),
             denials: Mutex::new(BTreeMap::new()),
             point_reads: tokio::sync::Semaphore::new(MAX_POINT_READS),
+            point_waiters: tokio::sync::Semaphore::new(MAX_POINT_WAITERS),
         }
     }
     pub async fn start(self: &Arc<Self>) -> tokio::task::JoinHandle<()> {
@@ -119,11 +134,7 @@ impl ErasingSnapshot {
         if state.local.contains_key(hash) {
             return Some(true);
         }
-        state
-            .refreshed_at
-            .filter(|at| at.elapsed() <= MAX_SNAPSHOT_AGE)
-            .filter(|_| state.hashes.contains(hash))
-            .map(|_| true)
+        (state.fresh() && state.hashes.contains(hash)).then_some(true)
     }
     fn cached_denial(&self, hash: &str) -> bool {
         self.snapshot_result(hash) == Some(true)
@@ -135,13 +146,37 @@ impl ErasingSnapshot {
                 .is_some_and(|at| at.elapsed() < REFRESH_PERIOD)
     }
     async fn point_read(&self, subject: &SubjectId) -> Result<bool, AccountDeletionError> {
-        let _permit = self
-            .point_reads
-            .try_acquire()
-            .map_err(|_| AccountDeletionError::Unavailable)?;
+        use tokio::time::{timeout_at, Instant};
+        let started = Instant::now();
+        let deadline = started + POINT_READ_BUDGET;
+        let _permit = match self.point_reads.try_acquire() {
+            Ok(permit) => permit,
+            Err(_) => {
+                // At most two additional batches can wait inside the original
+                // read budget. Dropping this future releases its queue slot.
+                let _waiting = self
+                    .point_waiters
+                    .try_acquire()
+                    .map_err(|_| AccountDeletionError::Unavailable)?;
+                // Snapshot freshness affects waiting only, never authority.
+                let cutoff = if self.state.read().expect("standing snapshot lock").fresh() {
+                    deadline
+                } else {
+                    started + STALE_QUEUE_BUDGET
+                };
+                timeout_at(cutoff, self.point_reads.acquire())
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .filter(|_| Instant::now() < cutoff)
+                    .ok_or(AccountDeletionError::Unavailable)?
+            }
+        };
         // An invocation cannot join an older read: that read may have observed
         // absence before another replica durably accepted deletion.
-        self.source.erasing(subject).await
+        timeout_at(deadline, self.source.erasing(subject))
+            .await
+            .map_err(|_| AccountDeletionError::Unavailable)?
     }
     fn cache_denial(&self, hash: String) {
         let mut denials = self.denials.lock().expect("standing denial lock");
@@ -303,6 +338,12 @@ impl AuthState {
                         | "/api/v1/sandboxes/{id}"
                         | "/api/v1/workspaces/{id}"
                         | "/api/v1/agents"
+                        | "/api/v1/agents/{id}/transcript"
+                        | "/api/v2/agents/{agent_id}/responses/{response_id}/controls"
+                        | "/api/v2/responses/{response_id}"
+                        | "/api/v2/responses/{response_id}/events"
+                        | "/api/v2/responses/{response_id}/output"
+                        | "/api/v2/agents/{agent_id}/queued-inputs"
                         | "/api/v1/agui/events",
                 ),
             ) | (
@@ -347,7 +388,12 @@ impl AuthState {
         {
             return None;
         }
-        match self.standing.erasing(subject).await {
+        let check = if matches!(method, "GET" | "HEAD") {
+            self.standing_reads.check(&self.standing, subject).await
+        } else {
+            self.standing.erasing(subject).await
+        };
+        match check {
             Ok(false) => None,
             Ok(true) => Some(deletion_problem()),
             Err(_) => Some(unavailable()),

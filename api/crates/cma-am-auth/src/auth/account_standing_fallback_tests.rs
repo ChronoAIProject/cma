@@ -2,6 +2,9 @@ use super::*;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use tokio::sync::{Barrier, Notify, Semaphore};
 
+#[path = "account_standing/read_checks_tests.rs"]
+mod read_checks;
+
 struct FrameSource {
     result: RwLock<Result<bool, AccountDeletionError>>,
     point_reads: AtomicUsize,
@@ -269,6 +272,105 @@ async fn stale_fallback_authoritative_checks_bypass_cached_denials() {
     *source.result.write().unwrap() = Ok(false);
     assert!(!gate.authoritative(&owner).await.unwrap());
     assert_eq!(source.point_reads.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_hundred_owners_opening_seven_routes_each_receive_independent_standing_reads() {
+    let (source, gate) = fixture(Ok(false), true);
+    gate.refresh().await.unwrap();
+    let mut checks = Vec::new();
+    for owner in 0..100 {
+        for _ in 0..7 {
+            let owner = SubjectId::new(format!("owner-{owner}"));
+            let gate = gate.clone();
+            let mut check = Box::pin(async move { gate.erasing(&owner).await });
+            assert!(futures_util::poll!(&mut check).is_pending());
+            checks.push(check);
+        }
+    }
+    assert_eq!(source.resources.load(Ordering::SeqCst), MAX_POINT_READS);
+    source.release.add_permits(700);
+    for check in checks {
+        assert_eq!(check.await, Ok(false));
+    }
+    assert_eq!(source.point_reads.load(Ordering::SeqCst), 700);
+    assert_eq!(source.resources.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_saturated_standing_queue_releases_cancelled_and_expired_waiters() {
+    let (source, gate) = fixture(Ok(false), false);
+    let subject = SubjectId::new("owner");
+    let held = gate
+        .point_reads
+        .acquire_many(MAX_POINT_READS as u32)
+        .await
+        .unwrap();
+    let mut waiting = Vec::new();
+    for _ in 0..MAX_POINT_WAITERS {
+        let mut check = gate.authoritative(&subject);
+        assert!(futures_util::poll!(&mut check).is_pending());
+        waiting.push(check);
+    }
+    assert_eq!(
+        gate.authoritative(&subject).await,
+        Err(AccountDeletionError::Unavailable)
+    );
+    let expired = waiting.pop().unwrap();
+    drop(waiting);
+    assert_eq!(
+        gate.point_waiters.available_permits(),
+        MAX_POINT_WAITERS - 1
+    );
+    tokio::time::advance(STALE_QUEUE_BUDGET).await;
+    drop(held);
+    assert_eq!(expired.await, Err(AccountDeletionError::Unavailable));
+    assert_eq!(source.point_reads.load(Ordering::SeqCst), 0);
+    assert_eq!(gate.point_waiters.available_permits(), MAX_POINT_WAITERS);
+    assert_eq!(gate.authoritative(&subject).await, Ok(false));
+}
+
+#[tokio::test(start_paused = true)]
+async fn queue_and_fresh_read_share_the_same_deadline() {
+    let (source, gate) = fixture(Ok(false), true);
+    gate.refresh().await.unwrap();
+    let held = gate
+        .point_reads
+        .acquire_many(MAX_POINT_READS as u32)
+        .await
+        .unwrap();
+    let subject = SubjectId::new("owner");
+    let started = tokio::time::Instant::now();
+    let mut check = gate.authoritative(&subject);
+    assert!(futures_util::poll!(&mut check).is_pending());
+    tokio::time::advance(POINT_READ_BUDGET * 3 / 4).await;
+    drop(held);
+    assert!(futures_util::poll!(&mut check).is_pending());
+    assert_eq!(check.await, Err(AccountDeletionError::Unavailable));
+    assert_eq!(started.elapsed(), POINT_READ_BUDGET);
+    assert_eq!(source.resources.load(Ordering::SeqCst), 0);
+    assert_eq!(gate.point_reads.available_permits(), MAX_POINT_READS);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_queued_read_observes_account_deletion_accepted_while_waiting() {
+    let (source, gate) = fixture(Ok(false), false);
+    gate.refresh().await.unwrap();
+    let held = gate
+        .point_reads
+        .acquire_many(MAX_POINT_READS as u32)
+        .await
+        .unwrap();
+    let subject = SubjectId::new("owner");
+    let mut check = gate.erasing(&subject);
+    assert!(futures_util::poll!(&mut check).is_pending());
+    tokio::time::advance(Duration::from_millis(1200)).await;
+    assert_eq!(source.point_reads.load(Ordering::SeqCst), 0);
+    *source.result.write().unwrap() = Ok(true);
+    drop(held);
+    assert_eq!(check.await, Ok(true));
+    assert_eq!(source.point_reads.load(Ordering::SeqCst), 1);
+    assert_eq!(gate.point_waiters.available_permits(), MAX_POINT_WAITERS);
 }
 
 #[tokio::test]

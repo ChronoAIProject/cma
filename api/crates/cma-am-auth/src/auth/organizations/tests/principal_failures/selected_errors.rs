@@ -42,6 +42,7 @@ async fn selected_provider_dispositions_keep_known_status_without_private_detail
 async fn local_admission_failure_is_distinct_from_provider_failure() {
     let f = Fixture::new().await;
     let held = f.auth.verification_slots.acquire_many(64).await.unwrap();
+    let queued = f.auth.verification_waiters.acquire_many(64).await.unwrap();
     let ((status, _), events) =
         capture(context("sha256:capacity-fixture").scope(response(&f))).await;
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
@@ -49,6 +50,7 @@ async fn local_admission_failure_is_distinct_from_provider_failure() {
     assert_eq!(field["result"], "unavailable");
     assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     drop(held);
+    drop(queued);
     let epochs: Vec<_> = (0..1024)
         .map(|i| {
             let key = f.auth.identity_store.key(&format!("fixture-{i}"));

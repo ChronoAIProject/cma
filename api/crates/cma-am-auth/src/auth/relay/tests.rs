@@ -15,6 +15,8 @@ use tokio::sync::Notify;
 
 #[cfg(test)]
 mod control_receipt;
+#[cfg(test)]
+mod settings;
 
 #[derive(Default)]
 struct Provider {
@@ -480,6 +482,72 @@ async fn unrelated_browser_logout_preserves_inflight_bearer_verification() {
         .await
         .unwrap()
         .is_none());
+}
+
+#[tokio::test]
+async fn relay_bearer_uses_only_the_current_requests_live_receipt() {
+    use axum::{body::Body, extract::Request};
+    use tower::ServiceExt;
+
+    let f = Fixture::new(false).await;
+    let auth = f.auth.clone();
+    let app = Router::new()
+        .route(
+            "/api/v1/agents/{id}/files/content",
+            get(move |req: Request| async move {
+                let caller = req.extensions().get::<CallerContext>().unwrap();
+                let proof = RelayCaller::verify(
+                    auth.clone(),
+                    req.headers(),
+                    caller,
+                    Some("test-access"),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+                assert!(proof.current().await.is_ok());
+                let mut different = req.headers().clone();
+                different.insert("authorization", "Bearer different".parse().unwrap());
+                let mut reduced = caller.clone();
+                reduced.caller.authorization = Authorization::none();
+                let mut other = caller.clone();
+                other.caller.subject = SubjectId::new("different");
+                for (headers, context) in [
+                    (&different, caller),
+                    (req.headers(), &reduced),
+                    (req.headers(), &other),
+                ] {
+                    assert!(matches!(
+                        RelayCaller::verify(
+                            auth.clone(),
+                            headers,
+                            context,
+                            Some("test-access"),
+                            None,
+                            None,
+                        )
+                        .await,
+                        Err(StatusCode::UNAUTHORIZED)
+                    ));
+                }
+                auth.identity_store.invalidate_token("test-access");
+                assert!(proof.current().await.is_err());
+                StatusCode::OK
+            }),
+        )
+        .layer(axum::middleware::from_fn_with_state(
+            f.auth.clone(),
+            super::super::attach_subject,
+        ));
+    let initial = f.provider_calls().1;
+    for round in 1..=2 {
+        let mut req = Request::builder().uri(PREVIEW).body(Body::empty()).unwrap();
+        *req.headers_mut() = f.headers.clone();
+        let response = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(f.provider_calls().1, initial + round);
+    }
 }
 
 #[tokio::test]

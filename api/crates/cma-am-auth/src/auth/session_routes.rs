@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::State,
-    http::{header, HeaderMap, HeaderValue, StatusCode},
+    extract::{MatchedPath, State},
+    http::{header, HeaderMap, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
     Extension, Json,
 };
@@ -193,25 +193,76 @@ pub(super) async fn logout_confirmation() -> Response {
         .into_response()
 }
 
-pub(super) async fn logout(State(auth): State<Arc<AuthState>>, headers: HeaderMap) -> Response {
+/// The owner of one current browser login, used only to charge an explicit logout.
+#[derive(Clone)]
+pub struct LogoutBudgetOwner(layer2_core::SubjectId);
+
+impl LogoutBudgetOwner {
+    pub fn subject(&self) -> &layer2_core::SubjectId {
+        &self.0
+    }
+}
+
+pub(super) async fn logout_budget_owner(
+    auth: &AuthState,
+    method: &Method,
+    matched: Option<&MatchedPath>,
+    headers: &HeaderMap,
+) -> Option<LogoutBudgetOwner> {
+    if method != Method::POST
+        || matched.map(MatchedPath::as_str) != Some("/auth/logout")
+        || !logout_intent(auth, headers)
+    {
+        return None;
+    }
+    let mut sessions = request_cookies(headers).filter(|(name, _)| *name == AUTH_COOKIE);
+    let (_, value) = sessions.next()?;
+    if sessions.next().is_some() || !crate::token::is_issued_token_format(value) {
+        return None;
+    }
+    let id = super::persistence::SecretDigest::identify(super::AUTH_COOKIE_DOMAIN, value);
+    let login = auth.store.browser_login(&id).await.ok()??;
+    (login.id == id && login.expires_at > std::time::SystemTime::now())
+        .then_some(LogoutBudgetOwner(login.subject))
+}
+
+pub(super) async fn logout(
+    State(auth): State<Arc<AuthState>>,
+    verified: Option<Extension<LogoutBudgetOwner>>,
+    headers: HeaderMap,
+) -> Response {
     if !logout_intent(&auth, &headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
     if crate::request_audit::active() {
-        if let Some(cookie) = request_cookie(&headers, AUTH_COOKIE) {
-            let id = super::persistence::SecretDigest::identify(super::AUTH_COOKIE_DOMAIN, cookie);
-            if let Ok(Some((login, _))) = auth.read_browser_session(&id).await {
-                if crate::request_audit::bind(crate::request_audit::VerifiedActor {
-                    subject: login.subject,
-                    channel: layer2_core::ActivityChannel::Web,
-                    credential: crate::request_audit::Credential::WebSession,
-                    scope: "personal",
-                })
-                .await
-                .is_err()
-                {
-                    return super::middleware::store_failure();
+        let actor = match verified {
+            Some(Extension(owner)) => Some(owner.0),
+            None => match request_cookie(&headers, AUTH_COOKIE) {
+                Some(cookie) => {
+                    let id = super::persistence::SecretDigest::identify(
+                        super::AUTH_COOKIE_DOMAIN,
+                        cookie,
+                    );
+                    auth.read_browser_session(&id)
+                        .await
+                        .ok()
+                        .flatten()
+                        .map(|(login, _)| login.subject)
                 }
+                None => None,
+            },
+        };
+        if let Some(subject) = actor {
+            if crate::request_audit::bind(crate::request_audit::VerifiedActor {
+                subject,
+                channel: layer2_core::ActivityChannel::Web,
+                credential: crate::request_audit::Credential::WebSession,
+                scope: "personal",
+            })
+            .await
+            .is_err()
+            {
+                return super::middleware::store_failure();
             }
         }
     }

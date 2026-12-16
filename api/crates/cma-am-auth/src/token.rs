@@ -12,6 +12,11 @@
 /// a single UUID's 32 would be rejected by a conforming provider.
 const TOKEN_HEX_CHARS: usize = 64;
 
+/// Cheap syntax check before looking up an opaque login. Only its store record proves ownership.
+pub(crate) fn is_issued_token_format(value: &str) -> bool {
+    value.len() == TOKEN_HEX_CHARS && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
 /// A random, unguessable token.
 ///
 /// Used for session cookies, OAuth `state` and PKCE verifiers. Every one of
