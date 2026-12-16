@@ -1,5 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 
+export const compactModelGap = 12;
+
 export async function expectTaskToolbarFits(page: Page, minimumControls = 3) {
   const footer = page.locator('.task-home__footer');
   const controls = footer.getByRole('button');
@@ -11,9 +13,8 @@ export async function expectTaskToolbarFits(page: Page, minimumControls = 3) {
       (element) => element.getClientRects().length > 0,
     );
     const model = models[0]!;
-    const start = node.querySelector('[aria-label="Start task"]')!;
+    const submitGroup = node.querySelector('[data-task-submit-group]')!;
     const input = composer.querySelector('.task-home__input')!;
-    const help = node.closest('[data-task-home]')!.querySelector('.task-help-link')!;
     const rect = (element: Element): DOMRectReadOnly => element.getBoundingClientRect().toJSON();
     surface.scrollTop += Math.max(
       0,
@@ -32,9 +33,8 @@ export async function expectTaskToolbarFits(page: Page, minimumControls = 3) {
       model: rect(model),
       modelCount: models.length,
       modelInline: rect(model).top >= rect(node).top,
-      submitGroup: rect(start.parentElement!),
+      submitGroup: rect(submitGroup),
       modelTextX: rect(model).x + parseFloat(getComputedStyle(model).paddingLeft),
-      help: rect(help),
       inputX: rect(input).x + parseFloat(getComputedStyle(input).paddingLeft),
       viewport: { left: 0, right: innerWidth, top: 0, bottom: innerHeight },
       ranges: [node, composer, surface, document.documentElement].map(range),
@@ -55,7 +55,7 @@ export async function expectTaskToolbarFits(page: Page, minimumControls = 3) {
   expect(geometry.modelCount).toBe(1);
   expect(geometry.modelInline).toBe(!compact);
   if (compact) {
-    expect(geometry.footer.top - geometry.model.bottom).toBe(12);
+    expect(geometry.footer.top - geometry.model.bottom).toBe(compactModelGap);
     expect(geometry.modelTextX).toBe(geometry.inputX);
   } else {
     expect(geometry.model.top + geometry.model.height / 2).toBe(center);
