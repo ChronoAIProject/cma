@@ -118,11 +118,12 @@ impl StreamMonitor {
             )));
         }
         if let Phase::Refused { code } = &state.phase {
-            if state.body.is_none()
-                && matches!(
-                    code.as_str(),
-                    "binding_not_found" | "binding_resources_unavailable"
-                )
+            if code == "sandbox_funding_restricted"
+                || (state.body.is_none()
+                    && matches!(
+                        code.as_str(),
+                        "binding_not_found" | "binding_resources_unavailable"
+                    ))
             {
                 return Ok(Some(super::super::expiry::provider_refusal_problem(code)));
             }

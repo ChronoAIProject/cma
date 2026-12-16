@@ -49,6 +49,7 @@ pub(in crate::sandbox::worker) fn adapter_failure(error: AdapterError) -> Worker
             WorkerFailure::resource_quota("requested sandbox capacity is unavailable")
         }
         AdapterError::Rejected(_)
+        | AdapterError::RuntimePodAuthorityLost
         | AdapterError::InitializeWorkspaceDiscarded(_)
         | AdapterError::AdmittedSandboxSpecDrift
         | AdapterError::NativePoolBindingUidMismatch

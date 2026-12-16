@@ -180,12 +180,13 @@ pub(super) async fn commit_failure(
         session.abort_transaction().await.unwrap();
         return result;
     }
-    let appended = crate::store::sandbox_events::append_in_transaction(
+    let appended = crate::store::sandbox_events::append_and_meter(
         store,
         &mut session,
         &ctx.sandbox_id,
         failed.updated_at.clone(),
         event,
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await;
     assert!(

@@ -23,11 +23,27 @@ impl AgentCommandService {
         };
         let capability = command_capability(&request.command.envelope.command);
         let result = self
-            .with_authority_bound(
-                &authorized,
-                capability,
-                self.store.reserve_targeted_control(request.clone()),
-            )
+            .with_authority_bound(&authorized, capability, async {
+                if self
+                    .financial_for_command(&request.command.envelope.command)
+                    .is_some()
+                {
+                    if let Some(existing) =
+                        self.store.lookup_targeted_control(request.clone()).await?
+                    {
+                        return Ok(existing);
+                    }
+                    self.require_financial_current(
+                        &authorized.snapshot.lineage.sandbox,
+                        &request.command.envelope.command,
+                    )
+                    .await
+                    .map_err(CommandAdmissionError::Input)?;
+                }
+                Ok::<_, CommandAdmissionError>(
+                    self.store.reserve_targeted_control(request.clone()).await?,
+                )
+            })
             .await;
         self.fence(&authorized, &target, capability).await?;
         let result = result??;

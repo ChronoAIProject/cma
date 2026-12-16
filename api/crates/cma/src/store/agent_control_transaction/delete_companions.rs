@@ -271,12 +271,13 @@ pub(in crate::store) async fn settle_delete_companions(
     .into_iter()
     .flatten()
     {
-        crate::store::sandbox_events::append_in_transaction(
+        crate::store::sandbox_events::append_and_meter(
             store,
             tx,
             &current.sandbox_id,
             at.into(),
             event,
+            crate::store::sandbox_events::Metering::Unchanged,
         )
         .await
         .map_err(|error| match error {

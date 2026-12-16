@@ -11,7 +11,7 @@ use mongodb::ClientSession;
 use super::super::agent_log_integrity::{IntegrityFailurePolicy, TransactionLogError};
 use super::super::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
 use super::super::sandbox_events::{
-    append_in_transaction, validate_in_transaction, TransactionEventError,
+    append_and_meter, validate_in_transaction, TransactionEventError,
 };
 use super::super::sandbox_mongo::{signed, unsigned, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
 use super::super::sandboxes::read_sandbox;
@@ -469,12 +469,13 @@ async fn prepare(
     }
     crate::store::sandbox_usage::save::record_saved(store, session, &sandbox, expected_revision)
         .await?;
-    let event = append_in_transaction(
+    let event = append_and_meter(
         store,
         session,
         &current.id,
         request.requested_at().to_owned(),
         event,
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await?;
     Ok(MaintenancePlan::complete(MaintenanceReceipt {

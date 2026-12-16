@@ -51,6 +51,7 @@ pub(super) struct MergedFinishInput<'a> {
     pub prefetched_command_settlement: Option<PrefetchedCommandSettlement>,
     pub prefetched_usage: Option<Option<Document>>,
     pub folded_claim: Option<FoldedClaim<'a>>,
+    pub previous_revision: u64,
 }
 
 pub(super) struct UnmergedFinishInput<'a> {
@@ -69,6 +70,7 @@ pub(super) struct UnmergedFinishInput<'a> {
     pub prefetched_command_settlement: Option<PrefetchedCommandSettlement>,
     pub prefetched_usage: Option<Option<Document>>,
     pub folded_claim: Option<FoldedClaim<'a>>,
+    pub previous_revision: u64,
 }
 
 /// Merge the parent preemption and retirement seal into ONE `sandboxes.update_one`
@@ -96,6 +98,7 @@ pub(super) async fn finish_merged_seal(
         prefetched_command_settlement,
         prefetched_usage,
         folded_claim,
+        previous_revision,
     } = input;
 
     if deferred.previous_seq < 0 || deferred.previous_seq > i64::MAX - event_count {
@@ -150,7 +153,7 @@ pub(super) async fn finish_merged_seal(
         tx,
         &deferred.retiring_sandbox,
         &events,
-        None,
+        previous_revision,
         prefetched_usage,
     )
     .await?;
@@ -241,9 +244,9 @@ pub(super) async fn finish_merged_seal(
     batch.execute(&store.client, tx).await?;
     finish_owned_agents_budget_settlement(store, tx, &settlements, &now, planned_budgets).await?;
     if let (Some(capture), Some(planned)) = (&store.usage_capture, &planned_usage) {
-        for (state, event) in &planned.emitted {
+        for (state, event, prior) in &planned.emitted {
             capture
-                .record(tx, state, event, &deferred.retiring_sandbox)
+                .record(tx, state, event, &deferred.retiring_sandbox, *prior)
                 .await?;
         }
     }
@@ -275,6 +278,7 @@ pub(super) async fn finish_unmerged_seal(
         prefetched_command_settlement,
         prefetched_usage,
         folded_claim,
+        previous_revision,
     } = input;
 
     let mut child_batch = RetirementWriteBatch::default();
@@ -330,6 +334,7 @@ pub(super) async fn finish_unmerged_seal(
         first_seq,
         &now,
         kinds,
+        previous_revision,
         prefetched_usage,
     )
     .await?;

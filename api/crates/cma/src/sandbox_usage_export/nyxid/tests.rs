@@ -3,6 +3,7 @@ use crate::producer_token::oauth::tests::{issued, Server};
 use serde_json::json;
 
 mod compatibility;
+mod golden;
 mod safety;
 
 fn event() -> FrozenUsageEvent {

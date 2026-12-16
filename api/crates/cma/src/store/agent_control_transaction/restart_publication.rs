@@ -346,8 +346,8 @@ impl MongoSandboxStore {
                         if result.matched_count != 1 {
                             return Ok(Body::Unchanged(TransitionOutcome::Superseded));
                         }
-                        use crate::store::sandbox_events::{append_in_transaction, TransactionEventError};
-                        append_in_transaction(
+                        use crate::store::sandbox_events::{append_and_meter, TransactionEventError};
+                        append_and_meter(
                             store,
                             tx,
                             &agent.sandbox_id,
@@ -356,7 +356,7 @@ impl MongoSandboxStore {
                                 agent_id: agent.id.clone(),
                                 from: AgentStatus::Restarting,
                                 to: AgentStatus::Stopped,
-                            },
+                            }, crate::store::sandbox_events::Metering::Unchanged,
                         )
                         .await
                         .map_err(|error| match error {

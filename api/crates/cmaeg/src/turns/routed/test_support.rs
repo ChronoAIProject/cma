@@ -8,15 +8,51 @@ use crate::{
             test_server::Server, AdmittedPlan, Candidate, EventIdentity, StoredTarget,
         },
     },
-    providers::EventContextSnapshot,
+    providers::{EventContextSnapshot, ProviderClient, ProviderRegistry},
 };
 use cmaeg_core::channel::{ProviderBinding, Secret};
 use futures_util::future::BoxFuture;
 use serde_json::json;
-use std::sync::{
-    atomic::{AtomicUsize, Ordering},
-    Arc, Mutex,
+use std::{
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    time::Duration,
 };
+
+impl adapter_test_server::HttpServer {
+    pub(crate) fn client(&self, recovery: bool, timeout: Duration) -> Arc<ProviderClient> {
+        let mut providers = json!([{
+            "slug": "cma_codex",
+            "base_url": self.base,
+            "kind": "responses_http",
+            "max_inflight": 1,
+            "paths": {
+                "agent_card": "/card",
+                "binding": "/bindings/{binding_id}",
+                "conversation": "/bindings/{binding_id}/conversations/{conversation_id}",
+                "responses": "/api/v2/responses"
+            }
+        }]);
+        if recovery {
+            providers[0]["paths"]["recovery"] = json!({
+                "response": "/api/v2/responses/{response_id}",
+                "events": "/api/v2/responses/{response_id}/events"
+            });
+        }
+        Arc::new(
+            ProviderClient::new(
+                ProviderRegistry::parse(&providers.to_string()).unwrap(),
+                Duration::from_secs(1),
+                timeout,
+                1,
+            )
+            .unwrap()
+            .with_funding_checkout("https://identity.example", "https://cma.example"),
+        )
+    }
+}
 
 pub struct Current {
     pub channel: Mutex<Arc<ResolvedChannel>>,

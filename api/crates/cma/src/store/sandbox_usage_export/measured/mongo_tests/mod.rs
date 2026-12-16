@@ -50,6 +50,7 @@ impl Fixture {
             .unwrap();
         let config = crate::config::UsageCaptureConfig {
             completeness_enabled: false,
+            live_checkpoint_seconds: 120,
             namespace: "fixture".into(),
             owner_issuer: "https://identity.example".into(),
         };

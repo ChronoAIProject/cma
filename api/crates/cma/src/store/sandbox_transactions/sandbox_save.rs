@@ -205,13 +205,8 @@ pub(super) async fn apply(
         .session(&mut *session)
         .await
         .map_err(classify_sequence_write)?;
-    crate::store::sandbox_usage::lifecycle_event(
-        store,
-        session,
-        &saved_event,
-        Some(expected_revision),
-    )
-    .await?;
+    crate::store::sandbox_usage::lifecycle_event(store, session, &saved_event, current.revision)
+        .await?;
     Ok(Receipt::SaveSandbox(
         saved_event,
         revival_receipt,

@@ -26,7 +26,8 @@ pub(in crate::responses::v2) fn admission(value: CommandAdmissionError) -> Respo
     match value {
         value @ CommandAdmissionError::Input(
             layer2_core::sandbox::AgentOperationError::ModelFundingUnsupported
-            | layer2_core::sandbox::AgentOperationError::ModelFunding(_),
+            | layer2_core::sandbox::AgentOperationError::ModelFunding(_)
+            | layer2_core::sandbox::AgentOperationError::Financial(_),
         ) => error::admission(value),
         CommandAdmissionError::Ledger(CommandLedgerError::ControlBusy) => error::error(
             StatusCode::SERVICE_UNAVAILABLE,

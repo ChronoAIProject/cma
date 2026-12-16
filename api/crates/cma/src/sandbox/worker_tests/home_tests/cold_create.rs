@@ -56,6 +56,7 @@ impl ColdHomeFixture {
         let custody = Arc::new(store.create_credential_custody_fixture().await);
         let provider = RoutedCredentialProvider::with_services(
             custody.clone(),
+            &seed.owner,
             seed.credential.reaches.clone(),
         )
         .await;

@@ -263,7 +263,7 @@ async fn admit_failure_fixture(store: &MongoSandboxStore, status: SandboxStatus)
         doc! { "$set": fields },
     ).session(&mut session).await.unwrap();
     assert_eq!(wrote.modified_count, 1);
-    let appended = crate::store::sandbox_events::append_in_transaction(
+    let appended = crate::store::sandbox_events::append_and_meter(
         store,
         &mut session,
         &admitted.id,
@@ -272,6 +272,7 @@ async fn admit_failure_fixture(store: &MongoSandboxStore, status: SandboxStatus)
             from: original.status,
             to: status,
         },
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await;
     assert!(

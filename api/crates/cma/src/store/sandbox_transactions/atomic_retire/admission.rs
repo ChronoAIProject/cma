@@ -22,6 +22,7 @@ pub(in crate::store) struct PendingSeal {
     pub(super) retiring_parent: Option<Document>,
     pub(super) deferred_parent: Option<DeferredParentWrite>,
     pub(super) previous_status: SandboxStatus,
+    pub(super) previous_revision: u64,
     pub(super) preceding_pause: Option<RetirementPause>,
     pub(super) preceding_replacement: Option<RetirementReplacement>,
     pub(super) receipt: RetirementReceipt,
@@ -269,6 +270,7 @@ pub(in crate::store) async fn prepare_seal_with_claim(
     };
     let origin = origin(&receipt, lease.op_fence);
 
+    let previous_revision = parent.aggregate.revision;
     let mut fields = status_fields(&parent, SandboxStatus::Retiring, &now)?;
     fields.extend(doc! {
         "owner_slot_released": true,
@@ -395,6 +397,7 @@ pub(in crate::store) async fn prepare_seal_with_claim(
         retiring_parent,
         deferred_parent,
         previous_status: parent.status,
+        previous_revision,
         preceding_pause,
         preceding_replacement,
         receipt,

@@ -13,6 +13,9 @@ const BOUND_AT: &str = "2026-09-05T00:01:00Z";
 const FAILED_AT: &str = "2026-09-05T00:02:00Z";
 type SandboxCorruption = fn(&mut Sandbox);
 
+#[path = "launch_service_tests/financial.rs"]
+mod financial;
+
 #[tokio::test]
 async fn launch_authorities_repair_only_the_exact_post_install_failure() {
     let (service, store) = fixture();

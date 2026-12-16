@@ -9,14 +9,78 @@ use mongodb::ClientSession;
 
 use super::{event_document, TransactionEventError};
 
-pub(in crate::store) async fn append_in_transaction(
+pub(in crate::store) enum Metering<'a> {
+    Created,
+    Unchanged,
+    Transition(&'a Sandbox),
+    AccessGrant,
+    Reopen(Option<Document>),
+    Retirement(
+        &'a Sandbox,
+        layer2_core::sandbox_usage::RetirementUsageLimits,
+    ),
+}
+
+pub(in crate::store) async fn append_and_meter(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
     sandbox_id: &SandboxId,
     appended_at: String,
     kind: SandboxEventKind,
+    metering: Metering<'_>,
 ) -> Result<SandboxEvent, TransactionEventError> {
-    append_with_receipt(store, session, sandbox_id, appended_at, kind, None).await
+    let (metering, receipt) = match metering {
+        Metering::Reopen(receipt) => (Metering::Unchanged, receipt),
+        metering => (metering, None),
+    };
+    let (event, document) =
+        append_event(store, session, sandbox_id, appended_at, kind, receipt).await?;
+    let revision = match &metering {
+        Metering::Transition(before) | Metering::Retirement(before, _) => {
+            if &before.id != sandbox_id {
+                return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
+            }
+            before.revision
+        }
+        _ => document
+            .get_i64("revision")
+            .ok()
+            .and_then(|value| u64::try_from(value).ok())
+            .ok_or_else(|| {
+                TransactionEventError::Domain(SandboxStoreError::Corrupt(
+                    "invalid Sandbox revision".into(),
+                ))
+            })?,
+    };
+    match metering {
+        Metering::Retirement(_, limits) => {
+            Box::pin(crate::store::sandbox_usage::retirement::record(
+                store, session, &document, &event, revision, limits,
+            ))
+            .await?;
+        }
+        Metering::AccessGrant => {
+            crate::store::sandbox_usage::lifecycle_event_for_access_grant_document(
+                store, session, &document, &event, revision,
+            )
+            .await?;
+        }
+        Metering::Created
+        | Metering::Unchanged
+        | Metering::Transition(_)
+        | Metering::Reopen(..) => {
+            if matches!(metering, Metering::Created)
+                && (event.seq != 1 || !matches!(&event.kind, SandboxEventKind::Created))
+            {
+                return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
+            }
+            crate::store::sandbox_usage::lifecycle_event_for_document(
+                store, session, &document, &event, revision,
+            )
+            .await?;
+        }
+    }
+    Ok(event)
 }
 
 fn is_sequence_duplicate_key(error: &mongodb::error::Error) -> bool {
@@ -46,6 +110,7 @@ pub(in crate::store) async fn append_after_sandbox_update(
     first_seq: u64,
     appended_at: &str,
     kinds: Vec<SandboxEventKind>,
+    previous_revision: u64,
     prefetched_usage: Option<Option<Document>>,
 ) -> Result<Sandbox, TransactionEventError> {
     if kinds.is_empty() {
@@ -101,47 +166,10 @@ pub(in crate::store) async fn append_after_sandbox_update(
         session,
         aggregate,
         &events,
-        None,
+        previous_revision,
         prefetched_usage,
     )
     .await
-}
-
-/// Append a validated grant revision using its scoped usage reader.
-pub(in crate::store) async fn append_access_grant_in_transaction(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    sandbox_id: &SandboxId,
-    appended_at: String,
-    kind: SandboxEventKind,
-) -> Result<SandboxEvent, TransactionEventError> {
-    if !matches!(&kind, SandboxEventKind::ServiceAccessRevised { .. }) {
-        return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
-    }
-    let (event, document) =
-        append_event(store, session, sandbox_id, appended_at, kind, None).await?;
-    crate::store::sandbox_usage::lifecycle_event_for_access_grant_document(
-        store, session, &document, &event, None,
-    )
-    .await?;
-    Ok(event)
-}
-
-pub(in crate::store) async fn append_with_receipt(
-    store: &MongoSandboxStore,
-    session: &mut ClientSession,
-    sandbox_id: &SandboxId,
-    appended_at: String,
-    kind: SandboxEventKind,
-    receipt: Option<Document>,
-) -> Result<SandboxEvent, TransactionEventError> {
-    let (event, document) =
-        append_event(store, session, sandbox_id, appended_at, kind, receipt).await?;
-    crate::store::sandbox_usage::lifecycle_event_for_document(
-        store, session, &document, &event, None,
-    )
-    .await?;
-    Ok(event)
 }
 
 async fn append_event(

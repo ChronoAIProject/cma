@@ -67,7 +67,7 @@ fn shared_release_manifest_pins_every_fixture_and_canonical_digest() {
     }
 }
 
-fn golden_capture() -> (Value, records::Captured) {
+pub(super) fn golden_capture() -> (Value, records::Captured) {
     let golden: Value = serde_json::from_slice(include_bytes!(
         "../../../tests/fixtures/cma_usage_v1/allocated.json"
     ))

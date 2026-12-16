@@ -1,4 +1,3 @@
-use crate::providers::{ProviderClient, ProviderRegistry};
 use axum::{
     body::{to_bytes, Body},
     extract::{Request, State},
@@ -39,6 +38,7 @@ pub struct Config {
     pub acceptance_fault: Option<&'static str>,
     pub conversation_status: u16,
     pub conversation_problem: Option<String>,
+    pub conversation_retry_after: Option<&'static str>,
     pub conversation_delay: Duration,
     pub on_conversation: Option<Arc<dyn Fn() + Send + Sync>>,
     pub on_post: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -70,6 +70,7 @@ impl Default for Config {
             acceptance_fault: None,
             conversation_status: 201,
             conversation_problem: None,
+            conversation_retry_after: None,
             conversation_delay: Duration::ZERO,
             on_conversation: None,
             on_post: None,
@@ -116,22 +117,6 @@ impl HttpServer {
             axum::serve(listener, router).await.unwrap();
         });
         Self { base, memory, task }
-    }
-    pub fn client(&self, recovery: bool, timeout: Duration) -> Arc<ProviderClient> {
-        let mut value = json!([{"slug":"cma_codex","base_url":self.base,"kind":"responses_http","max_inflight":1,
-            "paths":{"agent_card":"/card","binding":"/bindings/{binding_id}","conversation":"/bindings/{binding_id}/conversations/{conversation_id}","responses":"/api/v2/responses"}}]);
-        if recovery {
-            value[0]["paths"]["recovery"] = json!({"response":"/api/v2/responses/{response_id}","events":"/api/v2/responses/{response_id}/events"});
-        }
-        Arc::new(
-            ProviderClient::new(
-                ProviderRegistry::parse(&value.to_string()).unwrap(),
-                Duration::from_secs(1),
-                timeout,
-                1,
-            )
-            .unwrap(),
-        )
     }
     pub fn seen(&self) -> Vec<Seen> {
         self.memory.lock().unwrap().seen.clone()
@@ -182,9 +167,13 @@ async fn handle(State(memory): State<Arc<Mutex<Memory>>>, request: Request) -> R
         } else {
             config.conversation_status
         };
-        return Response::builder()
+        let mut response = Response::builder()
             .status(status)
-            .header("content-type", "application/json")
+            .header("content-type", "application/json");
+        if let Some(delay) = config.conversation_retry_after {
+            response = response.header("retry-after", delay);
+        }
+        return response
             .body(Body::from(
                 config.conversation_problem.unwrap_or_else(|| "{}".into()),
             ))

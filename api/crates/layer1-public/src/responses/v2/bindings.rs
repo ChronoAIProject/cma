@@ -74,6 +74,9 @@ fn not_found() -> Box<Response> {
 }
 fn binding_error(error: BindingError) -> Box<Response> {
     match error {
+        BindingError::Financial(error) => {
+            Box::new(crate::rest::sandbox_funding_problem::from_admission(error))
+        }
         BindingError::AdmissionPaused => Box::new(super::error::admission_paused()),
         BindingError::GlobalCapacityReached => Box::new(super::error::home_capacity()),
         BindingError::NotFound | BindingError::Forbidden => not_found(),

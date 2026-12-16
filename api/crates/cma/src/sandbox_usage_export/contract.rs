@@ -21,13 +21,24 @@ pub(crate) enum Custody {
 
 impl Receipt {
     pub(crate) fn validate(&self, event: &FrozenUsageEvent) -> Result<(), TransportError> {
-        let latest = std::time::SystemTime::now()
+        let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_err(|_| TransportError::Invalid)?
-            .as_millis()
-            .saturating_add(30_000);
+            .as_millis();
+        self.validate_at(event, now)
+    }
+
+    pub(super) fn validate_at(
+        &self,
+        event: &FrozenUsageEvent,
+        now_ms: u128,
+    ) -> Result<(), TransportError> {
+        let latest = now_ms.saturating_add(30_000);
         let accepted = integer(&self.accepted_at_ms)?;
-        if !id(&self.receipt_id)
+        if !text(&self.receipt_id, 256)
+            || !id(&self.event_id)
+            || !id(&self.stream_id)
+            || !digest(&self.payload_digest)
             || self.event_id != event.event_id
             || self.stream_id != event.stream_id
             || integer(&self.sequence)? != event.sequence
@@ -102,10 +113,20 @@ pub(super) fn integer(value: &str) -> Result<u64, TransportError> {
     }
     Ok(parsed)
 }
-fn id(value: &str) -> bool {
-    uuid::Uuid::parse_str(value).is_ok_and(|v| v.get_version_num() == 4 && v.to_string() == value)
+pub(super) fn text(value: &str, max: usize) -> bool {
+    !value.is_empty()
+        && value.len() <= max
+        && (max == 4096 || value.trim() == value)
+        && !value.chars().any(char::is_control)
 }
-fn digest(value: &str) -> bool {
+pub(super) fn id(value: &str) -> bool {
+    uuid::Uuid::parse_str(value).is_ok_and(|v| {
+        v.get_version_num() == 4
+            && v.get_variant() == uuid::Variant::RFC4122
+            && v.to_string() == value
+    })
+}
+pub(super) fn digest(value: &str) -> bool {
     value.len() == 64
         && value
             .bytes()

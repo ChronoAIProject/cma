@@ -80,6 +80,7 @@ use collections::SANDBOX_COLLECTIONS;
 #[derive(Clone)]
 pub struct MongoSandboxStore {
     sandbox_admission_routing: Arc<OnceLock<DispatchRouting>>,
+    pub(super) financial_admission_fence: Arc<std::sync::atomic::AtomicBool>,
     pub(super) sandbox_post_commit_wake:
         Arc<OnceLock<crate::agent_manager::relay::WakeAfterCommit>>,
     pub(crate) missing_runtime_stop_enabled: bool,
@@ -265,11 +266,6 @@ impl MongoSandboxStore {
     #[cfg(test)]
     pub(crate) fn install_sandbox_admission_routing_fixture(&self) -> Result<(), &'static str> {
         self.install_sandbox_admission_routing(DispatchRouting::fixture())
-    }
-
-    pub(crate) fn with_managed_runtime_version(mut self, version: String) -> Self {
-        self.managed_runtime_version = Some(version);
-        self
     }
 
     pub(crate) fn with_released_runtime(

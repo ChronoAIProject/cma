@@ -25,6 +25,12 @@ impl SandboxBillingConfig {
                 "NyxID funding requires CHRONO_USAGE_BILLING_ENABLED=false (single emitter)".into(),
             );
         }
+        Self::connection(lookup).map(Some)
+    }
+
+    pub(super) fn connection(
+        lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
+    ) -> Result<Self, String> {
         let base = super::required(lookup, "CHRONO_NYXID_SANDBOX_BILLING_BASE_URL")?;
         let base_url =
             reqwest::Url::parse(&format!("{}/", base.trim_end_matches('/'))).map_err(|_| {
@@ -75,12 +81,12 @@ impl SandboxBillingConfig {
         {
             return Err("CHRONO_NYXID_SANDBOX_BILLING_PRODUCER_ID is invalid".into());
         }
-        Ok(Some(Self {
+        Ok(Self {
             base_url,
             credential_ref,
             client_credentials,
             producer_id,
-        }))
+        })
     }
 }
 

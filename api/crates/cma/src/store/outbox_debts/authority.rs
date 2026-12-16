@@ -147,7 +147,7 @@ impl OutboxDebtStore {
     }
 }
 
-fn claim_filter(claim: &ClaimToken) -> Result<Document, WriterError> {
+pub(super) fn claim_filter(claim: &ClaimToken) -> Result<Document, WriterError> {
     let acquired = claim
         .stored_effect
         .get("claim")

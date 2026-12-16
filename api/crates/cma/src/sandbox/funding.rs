@@ -2,7 +2,7 @@
 use crate::{config::SandboxBillingConfig, store::MongoSandboxStore};
 use async_trait::async_trait;
 use layer2_core::{
-    sandbox::Sandbox,
+    sandbox::{financial_admission::SpendingAction, Sandbox},
     sandbox_usage::{Allocation, UsageEvent},
     SandboxId,
 };
@@ -14,10 +14,15 @@ use std::{
 
 mod admission;
 mod evidence;
+pub(crate) mod financial_authority;
+pub(super) mod lifecycle;
 mod model;
 mod mongo;
 mod nyxid;
+pub(super) mod reconcile;
 mod runtime_scope;
+mod standing;
+mod standing_wire;
 pub(crate) use runtime_scope::{FundedRuntime, FundingRuntime};
 mod recovery;
 #[cfg(test)]
@@ -63,6 +68,18 @@ pub(crate) trait FundingControl: Send + Sync {
 
 #[async_trait]
 pub(crate) trait SandboxFundingAdapter: Send + Sync {
+    fn checks_current_spending(&self) -> bool {
+        false
+    }
+
+    async fn require_spending(
+        &self,
+        _sandbox: &Sandbox,
+        _action: SpendingAction,
+    ) -> Result<(), FundingError> {
+        Ok(())
+    }
+
     /// Returns the confirmed exclusive cutoff for the provider creation/resume.
     async fn ensure_coverage(
         &self,
@@ -319,19 +336,21 @@ pub(crate) fn production(
     adapter: Arc<dyn layer3_adapter::SandboxAdapter>,
     deployment: String,
 ) -> Result<Arc<dyn SandboxFundingAdapter>, String> {
-    let Some(config) = config else {
-        return Ok(Arc::new(NoopFundingAdapter));
+    let legacy: Arc<dyn SandboxFundingAdapter> = if let Some(config) = config {
+        tracing::info!(producer_id = %config.producer_id, "NyxID Sandbox funding enabled");
+        ProviderFundingAdapter::new(
+            NyxIdFundingProvider::new(config)?,
+            Arc::new(mongo::MongoFundingStateStore(store.clone())),
+            Arc::new(mongo::RuntimeControl {
+                store,
+                adapter,
+                deployment,
+            }),
+        )
+    } else {
+        Arc::new(NoopFundingAdapter)
     };
-    tracing::info!(producer_id = %config.producer_id, "NyxID Sandbox funding enabled");
-    Ok(ProviderFundingAdapter::new(
-        NyxIdFundingProvider::new(config)?,
-        Arc::new(mongo::MongoFundingStateStore(store.clone())),
-        Arc::new(mongo::RuntimeControl {
-            store,
-            adapter,
-            deployment,
-        }),
-    ))
+    Ok(legacy)
 }
 
 pub(crate) struct FundingRenewalWorker {

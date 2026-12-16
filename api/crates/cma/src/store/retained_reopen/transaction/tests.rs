@@ -347,7 +347,7 @@ async fn settle_pause_successor(store: &MongoSandboxStore, id: &layer2_core::San
 }
 
 async fn fail_idle_reopen(store: &MongoSandboxStore, id: &layer2_core::SandboxId) {
-    use crate::store::{sandbox_events::append_in_transaction, sandbox_mongo::start_transaction};
+    use crate::store::{sandbox_events::append_and_meter, sandbox_mongo::start_transaction};
     use layer2_core::sandbox::{
         lifecycle::OpExecPhase, store::SandboxStore, SandboxEventKind, SandboxReviveFailureClass,
     };
@@ -380,12 +380,13 @@ async fn fail_idle_reopen(store: &MongoSandboxStore, id: &layer2_core::SandboxId
         .await
         .unwrap();
     assert_eq!(update.matched_count, 1);
-    match append_in_transaction(
+    match append_and_meter(
         store,
         &mut session,
         id,
         at,
         SandboxEventKind::Failed { failure },
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await
     {

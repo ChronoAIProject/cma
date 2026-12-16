@@ -435,7 +435,7 @@ impl MongoSandboxStore {
         .await?;
         crate::store::sandbox_usage::save::record_saved(self, session, &next, current.revision)
             .await?;
-        crate::store::sandbox_events::append_in_transaction(
+        crate::store::sandbox_events::append_and_meter(
             self,
             session,
             &current.id,
@@ -444,6 +444,7 @@ impl MongoSandboxStore {
                 from: current.status,
                 to: next.status,
             },
+            crate::store::sandbox_events::Metering::Unchanged,
         )
         .await?;
         Ok((next, lease, target))

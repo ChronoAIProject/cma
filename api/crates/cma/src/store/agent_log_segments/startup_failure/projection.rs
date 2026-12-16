@@ -107,7 +107,7 @@ impl FailedProjection {
         })
     }
 
-    fn event_kind(&self) -> SandboxEventKind {
+    pub(super) fn event_kind(&self) -> SandboxEventKind {
         SandboxEventKind::AgentStatusChanged {
             agent_id: self.agent.id.clone(),
             from: AgentStatus::Starting,
@@ -120,12 +120,13 @@ impl FailedProjection {
         store: &MongoSandboxStore,
         scope: &mut TransactionScope<'_>,
     ) -> Result<SandboxEvent, ApplyError> {
-        sandbox_events::append_in_transaction(
+        sandbox_events::append_and_meter(
             store,
             scope.session(),
             &self.agent.sandbox_id,
             self.log.appended_at.clone(),
             self.event_kind(),
+            sandbox_events::Metering::Unchanged,
         )
         .await
         .map_err(super::event_error)

@@ -120,6 +120,21 @@ pub(crate) struct SandboxLifecycleComposition {
 }
 
 impl SandboxLifecycleComposition {
+    pub(crate) fn funding_adapter(
+        legacy: Arc<dyn SandboxFundingAdapter>,
+        authority: Option<Arc<super::funding::financial_authority::FinancialAuthority>>,
+        store: Arc<MongoSandboxStore>,
+    ) -> Arc<dyn SandboxFundingAdapter> {
+        let Some(authority) = authority else {
+            return legacy;
+        };
+        use layer2_core::sandbox::financial_admission::hold::FundingControl;
+        let control = authority.admission().map(|_| {
+            Arc::new(super::funding::lifecycle::LifecycleControl(store)) as Arc<dyn FundingControl>
+        });
+        super::funding::reconcile::StandingReconciler::new(legacy, authority, control)
+    }
+
     pub(crate) fn binding_diagnostics(&self) -> Arc<dyn crate::binding_diagnostics::LocalSource> {
         self.reconciliation.binding_diagnostics()
     }

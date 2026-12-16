@@ -2,7 +2,7 @@ use super::*;
 use layer2_core::{profiles::*, sandbox::*, SandboxProfileId, SubjectId};
 const NOW: &str = "2026-09-05T00:30:01Z";
 const IDLE_AT: &str = "2026-09-05T00:15:00Z";
-pub(super) fn sandbox() -> Sandbox {
+pub(in crate::sandbox::funding) fn sandbox() -> Sandbox {
     let mut value = Sandbox {
         id: SandboxId("sbx_0123456789abcdef0123456789abcdef".into()),
         owner: SubjectId("6e660487-dba4-4be9-ae06-4593b41c4a30".into()),

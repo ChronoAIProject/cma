@@ -38,14 +38,19 @@ pub(super) async fn seed_launch(
         .session(&mut session)
         .await
         .unwrap();
-    crate::store::sandbox_usage::lifecycle_event(store, &mut session, &event, None)
-        .await
-        .map_err(|error| match error {
-            crate::store::sandbox_events::TransactionEventError::Domain(error) => error,
-            crate::store::sandbox_events::TransactionEventError::Driver(error) => {
-                SandboxStoreError::Unavailable(error.to_string())
-            }
-        })
-        .unwrap();
+    crate::store::sandbox_usage::lifecycle_event(
+        store,
+        &mut session,
+        &event,
+        admission.sandbox.revision,
+    )
+    .await
+    .map_err(|error| match error {
+        crate::store::sandbox_events::TransactionEventError::Domain(error) => error,
+        crate::store::sandbox_events::TransactionEventError::Driver(error) => {
+            SandboxStoreError::Unavailable(error.to_string())
+        }
+    })
+    .unwrap();
     session.commit_transaction().await.unwrap();
 }

@@ -16,6 +16,7 @@ mod billing_authority;
 mod binding_indexes;
 mod collection_indexes;
 pub(in crate::store) mod command_cohort_index;
+mod command_line;
 mod command_review_index;
 pub(in crate::store) mod home_backup_catalog;
 pub(in crate::store) mod index_inventory;
@@ -36,6 +37,7 @@ mod steps;
 mod turn_policy_index;
 pub(in crate::store) mod usage_projections;
 mod warm_pool_v2;
+pub(crate) use command_line::run_command_line;
 use steps::Step;
 mod authority;
 mod ledger;
@@ -103,30 +105,11 @@ pub(crate) fn is_command(arguments: &[String]) -> bool {
     })
 }
 
-/// Keep CLI output and exit semantics separate from the API startup path.
-pub(crate) async fn run_command_line(arguments: &[String]) {
-    match command(arguments).await {
-        Ok(result) => {
-            println!("{result}");
-            if ["verification_passed", "preflight_passed"]
-                .into_iter()
-                .any(|field| result.get(field).and_then(serde_json::Value::as_bool) == Some(false))
-            {
-                std::process::exit(1);
-            }
-        }
-        Err(reason) => {
-            eprintln!("migration refused: {reason}");
-            std::process::exit(2);
-        }
-    }
-}
-
 pub(crate) async fn command(arguments: &[String]) -> Result<Value> {
     if let Some(result) = super::schema::audit_command(arguments).await {
         return result;
     }
-    if let Some(result) = billing_authority::command(arguments) {
+    if let Some(result) = billing_authority::command(arguments).await {
         return result;
     }
     if let Some(result) = home_backup_catalog::command(arguments) {

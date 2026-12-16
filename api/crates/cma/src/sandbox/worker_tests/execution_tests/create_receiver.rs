@@ -8,8 +8,10 @@ use layer2_core::agent_ownership::{
     ConfirmedMembership, Member, Membership, MembershipUpdate, WorkScope, PROTOCOL_VERSION,
 };
 use layer2_core::sandbox::SandboxStoreError;
+use layer3_adapter::hosted::HostedControlTransport;
 use layer3_adapter::owner_protocol::{
-    SandboxOwnerAcknowledgement, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
+    SandboxOwnerAcknowledgement, SandboxOwnerConfirmation, SandboxTransportOwner,
+    OWNER_PROTOCOL_VERSION,
 };
 use layer3_adapter::wire::v4::RuntimeIdentity;
 use layer3_adapter::RuntimeHandle;
@@ -33,7 +35,24 @@ impl SandboxWorker {
     ) -> BoxFuture<'a, Result<ColdCreateReceipt, PhaseBError>> {
         // Keep the cold Bootstrap future out of the nested receiver scope frames.
         let effect = Box::pin(self.execute_cold_create(store, credentials, custody, claim));
-        Box::pin(with_create_fixture_receiver(store, claim, effect))
+        Box::pin(with_create_fixture_receiver(store, claim, None, effect))
+    }
+
+    pub(in crate::sandbox) fn execute_cold_create_with_runtime_owner_in_fixture_scope<'a>(
+        &'a self,
+        store: &'a MongoSandboxStore,
+        credentials: &'a ManagedSandboxCredentials,
+        custody: &'a MongoSandboxCredentialStore,
+        claim: &'a OperationContext,
+        transport: Arc<dyn HostedControlTransport>,
+    ) -> BoxFuture<'a, Result<ColdCreateReceipt, PhaseBError>> {
+        let effect = Box::pin(self.execute_cold_create(store, Some(credentials), custody, claim));
+        Box::pin(with_create_fixture_receiver(
+            store,
+            claim,
+            Some(transport),
+            effect,
+        ))
     }
 
     pub(in crate::sandbox) fn execute_prepared_create_in_fixture_scope<'a>(
@@ -46,11 +65,14 @@ impl SandboxWorker {
         // Build the prepared Create future in this synchronous frame and pin it,
         // so neither the caller nor the receiver scope reserves it by value.
         let effect = Box::pin(self.execute_prepared_create(store, credentials, custody, claim));
-        Box::pin(with_create_fixture_receiver(store, claim, effect))
+        Box::pin(with_create_fixture_receiver(store, claim, None, effect))
     }
 }
 
-struct CreateFixtureReceiver(MongoSandboxStore);
+struct CreateFixtureReceiver {
+    store: MongoSandboxStore,
+    transport: Option<Arc<dyn HostedControlTransport>>,
+}
 
 #[async_trait::async_trait]
 impl SandboxReceiverCustody for CreateFixtureReceiver {
@@ -60,7 +82,7 @@ impl SandboxReceiverCustody for CreateFixtureReceiver {
         claim: &OperationContext,
     ) -> Result<Option<SandboxOperationAuthority>, SandboxStoreError> {
         assert_eq!(scope.member_instance_id, claim.lease.owner_member);
-        let Some(parent) = self.0.read_executing_create(claim).await? else {
+        let Some(parent) = self.store.read_executing_create(claim).await? else {
             return Ok(None);
         };
         let Some(binding) = parent.runtime.as_ref() else {
@@ -89,11 +111,36 @@ impl SandboxReceiverCustody for CreateFixtureReceiver {
             instance_id: claim.lease.owner_member.clone(),
             epoch: claim.owner_epoch,
         };
+        let handle = RuntimeHandle::new(&binding.runtime_id);
+        let (acknowledgement, valid_until) = if let Some(transport) = &self.transport {
+            let started = Instant::now();
+            let challenge = transport
+                .challenge_sandbox_owner(&handle, &owner)
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            let valid_until = started + Duration::from_millis(challenge.valid_for_ms);
+            let acknowledgement = transport
+                .confirm_sandbox_owner(
+                    &handle,
+                    &SandboxOwnerConfirmation {
+                        owner,
+                        nonce: challenge.nonce,
+                    },
+                )
+                .await
+                .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+            (acknowledgement, valid_until)
+        } else {
+            (
+                SandboxOwnerAcknowledgement { owner },
+                Instant::now() + Duration::from_secs(1),
+            )
+        };
         Ok(Some(SandboxOperationAuthority::Receiver(
             ConfirmedSandboxReceiver {
-                handle: RuntimeHandle::new(&binding.runtime_id),
-                acknowledgement: SandboxOwnerAcknowledgement { owner },
-                valid_until: Instant::now() + Duration::from_secs(1),
+                handle,
+                acknowledgement,
+                valid_until,
             },
         )))
     }
@@ -102,6 +149,7 @@ impl SandboxReceiverCustody for CreateFixtureReceiver {
 async fn with_create_fixture_receiver<F: Future>(
     store: &MongoSandboxStore,
     claim: &OperationContext,
+    transport: Option<Arc<dyn HostedControlTransport>>,
     effect: F,
 ) -> F::Output {
     let member = claim.lease.owner_member.clone();
@@ -135,7 +183,10 @@ async fn with_create_fixture_receiver<F: Future>(
         Arc::new(store.clone()),
         claim,
         routing,
-        Arc::new(CreateFixtureReceiver(store.clone())),
+        Arc::new(CreateFixtureReceiver {
+            store: store.clone(),
+            transport,
+        }),
         None,
         effect,
     )

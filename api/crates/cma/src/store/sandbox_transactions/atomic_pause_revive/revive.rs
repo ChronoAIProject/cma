@@ -318,12 +318,12 @@ impl MongoSandboxStore {
             crate::store::sandbox_usage::save::record_saved(self, session, next, current.revision)
                 .await?;
             for event in mutation.events {
-                crate::store::sandbox_events::append_in_transaction(
+                crate::store::sandbox_events::append_and_meter(
                     self,
                     session,
                     &next.id,
                     mutation.appended_at.clone(),
-                    event,
+                    event, crate::store::sandbox_events::Metering::Unchanged,
                 )
                 .await?;
             }

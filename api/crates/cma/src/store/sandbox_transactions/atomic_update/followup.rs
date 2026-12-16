@@ -81,6 +81,9 @@ impl MongoSandboxStore {
         else {
             return Ok(Attempt::Done(ImageUpdateFollowup::NotPending));
         };
+        if expected.has_financial_hold() {
+            return Ok(Attempt::Done(ImageUpdateFollowup::Deferred));
+        }
         // Admission rechecks this epoch inside the transaction.
         let owner_epoch = match row.get("owner_epoch") {
             Some(Bson::Int32(epoch)) => u64::try_from(*epoch).ok().filter(|epoch| *epoch > 0),

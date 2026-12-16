@@ -15,6 +15,9 @@ mod sandbox_progress;
 mod support;
 mod workspace;
 
+#[cfg(test)]
+pub(super) use driver::sandbox_service_error as project_sandbox_service_error;
+
 #[allow(
     unused_imports,
     reason = "used when the public Launch route composition activates this worker"

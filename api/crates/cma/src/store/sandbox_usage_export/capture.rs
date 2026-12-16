@@ -1,9 +1,13 @@
+use super::super::billing_authority::{self, usage_writer::Writer};
 use super::super::sandbox_events::TransactionEventError;
 use super::{
-    records::{encode, hash, number, Captured},
+    records::{encode, number, Captured},
     *,
 };
-use layer2_core::sandbox_usage::{SandboxUsage, UsageEvent};
+use layer2_core::{
+    sandbox::SandboxStatus,
+    sandbox_usage::{SandboxUsage, UsageEvent, UsageEventKind},
+};
 use mongodb::ClientSession;
 
 impl CaptureStore {
@@ -13,10 +17,17 @@ impl CaptureStore {
         state: &SandboxUsage,
         event: &UsageEvent,
         sandbox: &layer2_core::sandbox::Sandbox,
+        prior_status: Option<SandboxStatus>,
     ) -> Result<(), TransactionEventError> {
         use TransactionEventError::{Domain, Driver};
         layer2_core::sandbox_usage_evidence::project(event, event.started_at)
             .map_err(|_| Domain(corrupt()))?;
+        // Re-read inside the lifecycle transaction so already-running compatible
+        // replicas can switch on the same durable floor.
+        let rows = billing_authority::read_rows(&self.database, session)
+            .await
+            .map_err(Driver)?;
+        let writer = billing_authority::decode(rows).map_err(|_| Domain(corrupt()))?;
         let identity =
             doc! {"namespace":&self.config.namespace,"owner_issuer":&self.config.owner_issuer};
         let parent = self
@@ -44,29 +55,51 @@ impl CaptureStore {
             source_gap: !fresh
                 && (stream.last_revision.checked_add(1) != Some(event.revision)
                     || stream.last_ended_at != event.started_at
-                    || matches!(
-                        event.kind,
-                        layer2_core::sandbox_usage::UsageEventKind::Baseline
-                    )),
+                    || event.kind == UsageEventKind::Baseline),
             tracking_started_at: state.tracking_started_at,
             complete_lifecycle: state.complete_lifecycle,
             resource: stream.resource.clone(),
         };
-        let bytes = serde_json::to_vec(&capture).map_err(|_| Domain(corrupt()))?;
+        let version = if matches!(writer, Writer::V2 { .. })
+            && !capture.source_gap
+            && (prior_status.is_some() && !fresh || event.started_at == event.ended_at)
+        {
+            records_v2::Version::V2(prior_status)
+        } else {
+            records_v2::Version::V1
+        };
+        let digest = version.digest(&capture).map_err(Domain)?;
+        let mut row = doc! {
+            "_id":event.transaction_id(), "document_schema_version":version.number(),
+            "stream_id":&stream.id, "sandbox_id":event.sandbox_id.as_str(),
+            "owner":event.owner.as_str(), "revision":number(event.revision).map_err(Domain)?,
+            "source_digest":digest, "record":encode(&capture).map_err(Domain)?,
+            "next_second":number(event.started_at).map_err(Domain)?, "complete":false,
+        };
+        version.write_prior(&mut row);
         self.collection(CAPTURES)
-            .insert_one(doc! {
-                "_id":event.transaction_id(), "document_schema_version":1_i64,
-                "stream_id":&stream.id, "sandbox_id":event.sandbox_id.as_str(),
-                "owner":event.owner.as_str(), "revision":number(event.revision).map_err(Domain)?,
-                "source_digest":hash(&bytes), "record":encode(&capture).map_err(Domain)?,
-                "next_second":number(event.started_at).map_err(Domain)?, "complete":false,
-            })
+            .insert_one(row)
             .session(&mut *session)
             .await
             .map_err(Driver)?;
         stream.last_revision = event.revision;
         stream.last_ended_at = event.ended_at;
-        stream.resource = records::ResourceSnapshot::from_sandbox(sandbox);
+        if sandbox.status == SandboxStatus::Retired
+            && event.kind == UsageEventKind::ResourcesChanged
+        {
+            // A split retirement uses the final Sandbox for every interval.
+            // Carry forward the recorded binding for each allocation still open.
+            if !event.next_allocation.running {
+                stream.resource.runtime_id = None;
+                stream.resource.runtime_generation = None;
+            }
+            if event.next_allocation.disk_gib == 0 {
+                stream.resource.home_id = None;
+                stream.resource.home_generation = None;
+            }
+        } else {
+            stream.resource = records::ResourceSnapshot::from_sandbox(sandbox);
+        }
         let document = stream.document().map_err(Domain)?;
         if fresh {
             self.collection(STREAMS)

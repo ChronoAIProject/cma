@@ -203,7 +203,7 @@ pub(in crate::store) async fn settle_workspace_removal(
     if outcome != TransitionOutcome::Applied {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    append_in_transaction(
+    append_and_meter(
         store,
         tx,
         &workspace.sandbox_id,
@@ -211,6 +211,7 @@ pub(in crate::store) async fn settle_workspace_removal(
         SandboxEventKind::WorkspaceRemoved {
             workspace_id: workspace.id.clone(),
         },
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await?;
     Ok(workspace)

@@ -17,7 +17,7 @@ use super::{domain, history, unavailable, ApplyError, MongoSandboxStore, FIELD};
 use crate::store::{
     agent_log_integrity::IntegrityFailurePolicy,
     agent_log_segments::transaction_scope::TransactionScope,
-    sandbox_events::{append_with_receipt, reconcile_event_with_snapshot_session},
+    sandbox_events::{append_and_meter, reconcile_event_with_snapshot_session, Metering},
     sandbox_mongo::{record_bson, signed, DOCUMENT_SCHEMA_VERSION},
     sandbox_transactions::{atomic_update::receiver_epoch, ApplyError as AdmissionError},
     sandboxes::{read_sandbox, sandbox_replacement_fields},
@@ -173,13 +173,13 @@ pub(super) async fn apply_scoped(
     require_one(written.matched_count)?;
     crate::store::sandbox_usage::save::record_saved(store, session, &next, expected.revision)
         .await?;
-    let event = append_with_receipt(
+    let event = append_and_meter(
         store,
         session,
         &expected.id,
         request.requested_at.clone(),
         event,
-        event_receipt,
+        Metering::Reopen(event_receipt),
     )
     .await?;
     Ok(Applied::Commit {

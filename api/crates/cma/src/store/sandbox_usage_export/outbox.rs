@@ -1,5 +1,7 @@
 use super::{records::hash, *};
 
+pub(super) const MAX_EVENT_BYTES: usize = 512 * 1024;
+
 /// The retained producer bytes are the transport input, including on retry.
 #[derive(Clone, Debug)]
 pub(crate) struct FrozenUsageEvent {
@@ -17,11 +19,7 @@ impl FrozenUsageEvent {
         let payload = document
             .get_binary_generic("payload")
             .map_err(|_| corrupt())?;
-        if payload.is_empty()
-            || payload.len() > 512 * 1024
-            || document.get_i64("document_schema_version").ok() != Some(1)
-            || document.get_str("charge_disposition").ok() != Some("nonbillable_shadow")
-        {
+        if payload.is_empty() || payload.len() > MAX_EVENT_BYTES {
             return Err(corrupt());
         }
         let value: serde_json::Value = serde_json::from_slice(payload).map_err(|_| corrupt())?;
@@ -41,7 +39,21 @@ impl FrozenUsageEvent {
         let sequence = integer(field("sequence")?)?;
         let produced_at_ms = integer(field("produced_at_ms")?)?;
         let digest = hash(payload);
-        if value["schema_version"] != 1
+        let version_matches = match document.get_i64("document_schema_version").ok() {
+            Some(1) => {
+                value["schema_version"] == 1
+                    && document.get_str("charge_disposition").ok() == Some("nonbillable_shadow")
+            }
+            Some(2) => {
+                value["schema_version"] == 2
+                    && value["basis"] == "allocated"
+                    && value["metric_definition_version"] == "allocated-v1"
+                    && value["algorithm_version"] == "lifecycle-minute-split-v2"
+                    && !document.contains_key("charge_disposition")
+            }
+            _ => false,
+        };
+        if !version_matches
             || sequence == 0
             || document.get_str("_id").ok() != Some(event_id)
             || document.get_str("stream_id").ok() != Some(stream_id)

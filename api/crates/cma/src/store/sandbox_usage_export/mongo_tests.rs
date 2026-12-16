@@ -21,6 +21,7 @@ mod erasure;
 mod inventory;
 mod projection;
 mod safety;
+mod version_rollout;
 
 const NOW: &str = "2026-09-05T00:00:00Z";
 const MINUTE: &str = "2026-09-05T00:01:00Z";
@@ -73,12 +74,16 @@ impl Fixture {
     }
 
     async fn prepare(&self) {
+        Self::prepare_database(&self.db).await;
+    }
+
+    async fn prepare_database(database: &Database) {
         for _ in 0..schema::MAX_STEPS {
-            if !schema::apply_next(&self.db).await.unwrap() {
+            if !schema::apply_next(database).await.unwrap() {
                 break;
             }
         }
-        assert_eq!(schema::pending(&self.db).await.unwrap(), 0);
+        assert_eq!(schema::pending(database).await.unwrap(), 0);
     }
 
     async fn parent(&self, owner: &str) -> Sandbox {
@@ -155,6 +160,7 @@ pub(super) mod shadow_cases;
 fn config() -> UsageCaptureConfig {
     UsageCaptureConfig {
         completeness_enabled: false,
+        live_checkpoint_seconds: 120,
         namespace: "cma-fixture".into(),
         owner_issuer: "https://identity.example".into(),
     }

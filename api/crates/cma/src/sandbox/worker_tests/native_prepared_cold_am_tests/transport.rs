@@ -12,9 +12,10 @@ use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolControl};
 use layer3_adapter::codex::CodexAdapter;
 use layer3_adapter::owner_protocol::{OWNER_HEADER, SANDBOX_OWNER_HEADER};
 use layer3_adapter::wire::v4::{
-    BootstrapPreparedRuntimeRequest, BootstrapPreparedRuntimeResponse, InitializeWorkspaceRequest,
-    InitializeWorkspaceResponse, OpenAgentCompleteReceipt, OpenAgentCompleteRequest,
-    OpenAgentCompleteResponse, INITIALIZE_WORKSPACE_PATH, OPEN_AGENT_COMPLETE_PATH,
+    BootstrapPreparedRuntimeRequest, BootstrapPreparedRuntimeResponse, BootstrapRuntimeRequest,
+    BootstrapRuntimeResponse, InitializeWorkspaceRequest, InitializeWorkspaceResponse,
+    OpenAgentCompleteReceipt, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
+    BOOTSTRAP_RUNTIME_PATH, INITIALIZE_WORKSPACE_PATH, OPEN_AGENT_COMPLETE_PATH,
 };
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{
@@ -260,6 +261,11 @@ async fn forward_http(State(inner): State<Arc<ProxyInner>>, req: Request<Body>) 
         if let Some(barrier) = after {
             barrier.pause().await;
         }
+    } else if status.is_success() && path == BOOTSTRAP_RUNTIME_PATH {
+        let mut parsed: BootstrapRuntimeResponse = serde_json::from_slice(&reply_bytes).unwrap();
+        let workspace = &mut parsed.receipt.default_workspace;
+        workspace.path = normalize_home(&workspace.path, &proc.home_path);
+        reply_bytes = serde_json::to_vec(&parsed).unwrap();
     } else if status.is_success() && path == INITIALIZE_WORKSPACE_PATH {
         let mut parsed: InitializeWorkspaceResponse = serde_json::from_slice(&reply_bytes).unwrap();
         parsed.receipt.workspace.path =
@@ -415,6 +421,13 @@ impl SandboxAdapter for ObservingAdapter {
             }
         }
         outcome
+    }
+    async fn bootstrap_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        request: &BootstrapRuntimeRequest,
+    ) -> layer3_adapter::Result<BootstrapRuntimeResponse> {
+        self.inner.bootstrap_runtime(handle, request).await
     }
     async fn bootstrap_prepared_runtime(
         &self,

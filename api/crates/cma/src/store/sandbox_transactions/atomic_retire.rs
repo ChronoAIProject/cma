@@ -14,10 +14,11 @@ use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
 use serde::Serialize;
 
-use super::{append_in_transaction, ApplyError, MongoSandboxStore};
+use super::{ApplyError, MongoSandboxStore};
 use crate::sandbox::native_retire::{
     retirement_time, RetireTarget, RetirementPublication, RetirementReceipt,
 };
+use crate::store::sandbox_events::{append_and_meter, Metering};
 
 use crate::store::native_retirement_action::{
     debt_writer_error, settled_home_fields, validate_expected_debts,
@@ -269,6 +270,16 @@ pub(in crate::store) async fn publish_in_transaction(
         return Ok(Pending);
     }
 
+    let limits = store
+        .outbox_debts()
+        .retirement_usage_limits(
+            tx,
+            &origin(&seal.receipt, target.write_fence),
+            &seal.debts.home,
+            &parent.aggregate,
+        )
+        .await
+        .map_err(debt_writer_error)?;
     let at = retirement_time(now_ms, Duration::ZERO).map_err(ApplyError::Domain)?;
     let purge_after = retirement_time(now_ms, retention).map_err(ApplyError::Domain)?;
     let mut fields = status_fields(&parent, SandboxStatus::Retired, &at)?;
@@ -307,15 +318,16 @@ pub(in crate::store) async fn publish_in_transaction(
         TransitionOutcome::StaleFence => return Ok(StaleFence),
         TransitionOutcome::Superseded => return Ok(Superseded),
     }
-    append_in_transaction(
+    append_and_meter(
         store,
         tx,
         target.sandbox_id,
         at,
         SandboxEventKind::StatusChanged {
-            from: layer2_core::sandbox::SandboxStatus::Retiring,
-            to: layer2_core::sandbox::SandboxStatus::Retired,
+            from: SandboxStatus::Retiring,
+            to: SandboxStatus::Retired,
         },
+        Metering::Retirement(&parent.aggregate, limits),
     )
     .await?;
     Ok(Retired { purge_after })

@@ -43,6 +43,8 @@ mod outbox;
 mod runtime_policy;
 #[cfg(test)]
 use cma_am_auth::permissions;
+#[cfg(test)]
+mod billing_golden;
 mod producer_token;
 mod profile_authoring;
 mod profile_policy;

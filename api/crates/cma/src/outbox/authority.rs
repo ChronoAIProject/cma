@@ -3,7 +3,7 @@
 use std::{collections::BTreeSet, sync::Arc};
 
 use layer2_core::bots::{Bot, BotError};
-use layer3_adapter::agent_sandbox::NativePoolCleanup;
+use layer3_adapter::agent_sandbox::{NativePoolCleanup, NativePoolControl, NativePoolHomeOrigin};
 use mongodb::bson::Document;
 
 use super::{
@@ -118,6 +118,50 @@ impl HomeRetirementAuthority for StoredHomeAuthority {
             Err(_) => Err(HomeReleaseFailure::Permanent(
                 AttemptError::AuthorityMismatch,
             )),
+        }
+    }
+
+    async fn observe_retirement_usage(
+        &self,
+        debt: &DebtCandidate,
+        claim: &ClaimToken,
+        pools: &dyn NativePoolControl,
+        origin: &NativePoolHomeOrigin,
+    ) -> Result<(), HomeReleaseFailure> {
+        if debt.origin.is_none() {
+            return Ok(());
+        }
+        let observed_ms = match self.store.server_time_ms().await {
+            Ok(at) => at,
+            Err(error) => {
+                tracing::warn!(%error, "retirement usage observation clock unavailable");
+                return Ok(());
+            }
+        };
+        let (runtime_present, disk_present) = match pools.retirement_presence(origin).await {
+            Ok(presence) => presence,
+            Err(error) => {
+                tracing::warn!(%error, "retirement resource presence unavailable");
+                return Ok(());
+            }
+        };
+        match self
+            .store
+            .retain_retirement_usage_observation(
+                claim,
+                origin,
+                observed_ms,
+                runtime_present,
+                disk_present,
+            )
+            .await
+        {
+            Ok(true) => Ok(()),
+            Ok(false) => Err(HomeReleaseFailure::CustodyLost),
+            Err(error) => {
+                tracing::warn!(%error, "retirement usage observation could not be retained");
+                Ok(())
+            }
         }
     }
 }

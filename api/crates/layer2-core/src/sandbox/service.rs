@@ -105,6 +105,8 @@ impl Default for SandboxPolicy {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SandboxServiceError {
+    #[error(transparent)]
+    Financial(#[from] super::financial_admission::FinancialAdmissionError),
     #[error("account deletion is in progress")]
     AccountDeletionInProgress,
     #[error("renewable Sandbox credential setup is required")]
@@ -158,6 +160,7 @@ pub enum SandboxServiceError {
 impl SandboxServiceError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::Financial(error) => error.code(),
             Self::AccountDeletionInProgress => "account_deletion_in_progress",
             Self::CredentialSetupRequired => "sandbox_credential_setup_required",
             Self::ConnectionsRequired { .. } => "connections_required",
@@ -192,6 +195,8 @@ pub struct SandboxService {
     pub(super) policy: Arc<dyn SandboxPolicySource>,
     pub(super) credentials: Arc<dyn SandboxCredentialPrerequisite>,
     pub(super) platform_spend: std::sync::OnceLock<Arc<dyn crate::budget::PlatformSpendLedger>>,
+    financial_admission:
+        std::sync::OnceLock<Arc<dyn super::financial_admission::FinancialAdmission>>,
 }
 
 impl SandboxService {
@@ -250,6 +255,7 @@ impl SandboxService {
             policy,
             credentials,
             platform_spend: std::sync::OnceLock::new(),
+            financial_admission: std::sync::OnceLock::new(),
         })
     }
 
@@ -257,6 +263,26 @@ impl SandboxService {
     /// carries no model liability and the turn admission behind it is exact.
     pub fn attach_platform_spend(&self, spend: Arc<dyn crate::budget::PlatformSpendLedger>) {
         let _ = self.platform_spend.set(spend);
+    }
+
+    pub fn attach_financial_admission(
+        &self,
+        admission: Arc<dyn super::financial_admission::FinancialAdmission>,
+    ) -> Result<(), &'static str> {
+        self.financial_admission
+            .set(admission)
+            .map_err(|_| "Sandbox financial admission is already attached")
+    }
+
+    pub(super) async fn require_financial_admission(
+        &self,
+        payer: super::financial_admission::FinancialPayer<'_>,
+        action: super::financial_admission::SpendingAction,
+    ) -> Result<(), super::financial_admission::FinancialAdmissionError> {
+        if let Some(admission) = self.financial_admission.get() {
+            admission.require_current(payer, action).await?;
+        }
+        Ok(())
     }
 
     pub(super) async fn require_platform_open(

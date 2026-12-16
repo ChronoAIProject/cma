@@ -1,5 +1,6 @@
 use std::time::{Duration, SystemTime};
 
+use layer2_core::sandbox::financial_admission::SpendingAction;
 use layer2_core::sandbox::lifecycle::OpExecPhase;
 use layer2_core::sandbox::Sandbox;
 use layer3_adapter::{
@@ -7,8 +8,9 @@ use layer3_adapter::{
     RuntimeStatus, RuntimeStatusRequest,
 };
 
-use super::{adapter_error, classify_adapter_error, store_error, NativeImageUpdate};
+use super::{store_error, NativeImageUpdate};
 use crate::sandbox::worker::fenced_timeout::{OperationContext, PhaseBError};
+use crate::sandbox::worker::lifecycle::support::spending_phase_b_error;
 use crate::store::{ImageUpdateEffect, ImageUpdatePermit};
 
 impl NativeImageUpdate {
@@ -33,6 +35,10 @@ impl NativeImageUpdate {
         let predecessor = permit.predecessor.as_ref().ok_or(PhaseBError::Fatal)?;
         spec.retained_journal_recovery = Some(predecessor.journal_recovery);
         let mut successor = RuntimeProvisionRequest::new(generation, spec);
+        self.funding
+            .require_spending(sandbox, SpendingAction::ContinueCompute)
+            .await
+            .map_err(spending_phase_b_error)?;
         let mut funding_basis = sandbox.clone();
         funding_basis.runtime = None;
         funding_basis.lifecycle.runtime_generation_high_water = generation;
@@ -86,7 +92,7 @@ impl NativeImageUpdate {
             )
             .await
             .map_err(|error| {
-                let mapped = classify_adapter_error(&error);
+                let mapped = self.adapter_error(&error);
                 if matches!(mapped, PhaseBError::Fatal) {
                     tracing::warn!(
                         sandbox_id = %sandbox.id,
@@ -106,14 +112,14 @@ impl NativeImageUpdate {
             .adapter
             .runtime_status(&runtime)
             .await
-            .map_err(adapter_error)?;
+            .map_err(|error| self.adapter_error(&error))?;
         observed
             .validate_for(&RuntimeStatusRequest {
                 sandbox_id: sandbox.id.to_string(),
                 generation,
                 home_identity: identity,
             })
-            .map_err(adapter_error)?;
+            .map_err(|error| self.adapter_error(&error))?;
         if !observed.installation_ready
             || observed.restore_pending
             || sandbox

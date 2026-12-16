@@ -4,6 +4,8 @@ use crate::RuntimeCapability;
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum AgentOperationError {
     #[error(transparent)]
+    Financial(#[from] crate::sandbox::financial_admission::FinancialAdmissionError),
+    #[error(transparent)]
     Budget(crate::budget::BudgetError),
     #[error("new work is temporarily paused; existing work continues")]
     AdmissionPaused,
@@ -85,6 +87,7 @@ pub enum AgentOperationError {
 impl AgentOperationError {
     pub const fn code(&self) -> &'static str {
         match self {
+            Self::Financial(error) => error.code(),
             Self::Budget(reason) => reason.code(),
             Self::AdmissionPaused => "admission_paused",
             Self::ModelFundingUnsupported => "model_funding_unsupported",

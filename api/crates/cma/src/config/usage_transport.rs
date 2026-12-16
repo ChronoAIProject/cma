@@ -9,7 +9,7 @@ pub(crate) struct UsageExportConfig {
 }
 
 impl UsageExportConfig {
-    pub(super) fn from_lookup(
+    pub(crate) fn from_lookup(
         lookup: &mut impl FnMut(&str) -> Result<Option<String>, String>,
     ) -> Result<Option<Self>, String> {
         match lookup("CHRONO_SANDBOX_USAGE_EXPORT_ENABLED")?.as_deref() {
@@ -114,6 +114,7 @@ mod tests {
                     "CHRONO_SANDBOX_USAGE_EXPORT_ENABLED"
                     | "CHRONO_SANDBOX_USAGE_CAPTURE_ENABLED" => "true",
                     "CHRONO_SANDBOX_USAGE_COMPLETENESS_ENABLED" => "false",
+                    "CHRONO_SANDBOX_USAGE_LIVE_CHECKPOINT_SECONDS" => "120",
                     "CHRONO_SANDBOX_USAGE_PRODUCER_NAMESPACE" => "fixture",
                     "CHRONO_SANDBOX_USAGE_OWNER_ISSUER" => "https://identity.example",
                     "CHRONO_SANDBOX_USAGE_EXPORT_BASE_URL" => base,

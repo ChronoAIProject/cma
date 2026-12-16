@@ -2,6 +2,71 @@ use super::*;
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn sandbox_standing_observation_is_erased_for_its_owner() {
+    let db = database().await;
+    let standing = |subject: &str| {
+        doc! {
+            "_id": {"standing_v2":"cma-sandbox", "issuer":"https://identity.example", "subject":subject, "kind":"user"},
+            "owner_ref": {"issuer":"https://identity.example", "subject":subject, "kind":"user"},
+            "standing_schema_version": 2,
+            "document_schema_version": 1_i64,
+        }
+    };
+    let foreign = standing("other-standing-owner");
+    put(&db, "sandbox_billing_state", standing("standing-owner")).await;
+    put(&db, "sandbox_billing_state", foreign.clone()).await;
+    let deleted = drain(&db, "standing-owner", &mut ErasureInventory::default()).await;
+    assert_eq!(deleted.get("sandbox_billing_state"), Some(&1));
+    assert_eq!(count(&db, "sandbox_billing_state").await, 1);
+    assert_eq!(
+        db.collection::<Document>("sandbox_billing_state")
+            .find_one(doc! {})
+            .await
+            .unwrap(),
+        Some(foreign)
+    );
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn sandbox_financial_intent_erasure_preserves_the_foreign_owner_row() {
+    let db = database().await;
+    let intent = |sandbox: &str, owner: &str| {
+        doc! {
+            "_id": {"funding_intent_v2": sandbox},
+            "funding_schema_version": 2_i32,
+            "document_schema_version": 1_i64,
+            "current": {"sandbox_id": sandbox, "owner": owner},
+        }
+    };
+    let foreign = intent("synthetic-foreign-sandbox", "synthetic-foreign-owner");
+    put(
+        &db,
+        "sandbox_billing_state",
+        intent("synthetic-erased-sandbox", "synthetic-erased-owner"),
+    )
+    .await;
+    put(&db, "sandbox_billing_state", foreign.clone()).await;
+    let deleted = drain(
+        &db,
+        "synthetic-erased-owner",
+        &mut ErasureInventory::default(),
+    )
+    .await;
+    assert_eq!(deleted.get("sandbox_billing_state"), Some(&1));
+    assert_eq!(
+        db.collection::<Document>("sandbox_billing_state")
+            .find_one(doc! {})
+            .await
+            .unwrap(),
+        Some(foreign)
+    );
+    db.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn ordinary_erasure_preserves_pending_and_acknowledged_usage_custody() {
     let db = database().await;
     let rows = [

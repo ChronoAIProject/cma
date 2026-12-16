@@ -177,130 +177,9 @@ impl SandboxCredentialCustody for MemoryCustody {
     }
 }
 
-#[derive(Default)]
-struct ProviderState {
-    mints: Arc<AtomicUsize>,
-    revoke_failures: AtomicUsize,
-    revoked: Mutex<Vec<String>>,
-    mint_requests: Mutex<Vec<serde_json::Value>>,
-    rebound: AtomicBool,
-    seed_services: Option<Vec<ServiceId>>,
-}
-
-async fn services(State(state): State<Arc<ProviderState>>) -> Json<serde_json::Value> {
-    let mut services = vec![
-        serde_json::json!({
-            "id": "provider-service-id",
-            "slug": "service-a",
-            "name": "Service A",
-            "is_active": true
-        }),
-        serde_json::json!({
-            "id": "provider-github-id",
-            "slug": "api-github",
-            "name": "GitHub",
-            "is_active": true
-        }),
-    ];
-    if let Some(seed_services) = &state.seed_services {
-        services.extend(seed_services.iter().map(|service| {
-            serde_json::json!({
-                "id": format!("fixture-provider-{}", service.as_str()),
-                "slug": service.as_str(),
-                "name": service.as_str(),
-                "is_active": true,
-            })
-        }));
-    } else {
-        services.extend([
-            serde_json::json!({
-                "id": "provider-baseline-model-id",
-                "slug": "baseline-model",
-                "name": "Baseline Model",
-                "is_active": true
-            }),
-            serde_json::json!({
-                "id": "provider-chrono-model-id",
-                "slug": "chrono-llm-public",
-                "name": "Public Model",
-                "is_active": true
-            }),
-            serde_json::json!({
-                "id": "provider-profile-service-id",
-                "slug": "profile-service",
-                "name": "Profile Service",
-                "is_active": true
-            }),
-        ]);
-    }
-    Json(serde_json::Value::Array(services))
-}
-
-async fn mint(
-    State(state): State<Arc<ProviderState>>,
-    Json(body): Json<serde_json::Value>,
-) -> Json<serde_json::Value> {
-    state.mint_requests.lock().unwrap().push(body.clone());
-    let number = state.mints.fetch_add(1, Ordering::SeqCst) + 1;
-    Json(serde_json::json!({
-        "id": format!("provider-key-{number}"),
-        "full_key": format!("plaintext-key-{number}"),
-        "scopes": "proxy read",
-        "state_version": number,
-        "allowed_service_ids": body["allowed_service_ids"],
-        "allowed_node_ids": body["allowed_node_ids"],
-        "allow_all_services": false,
-        "allow_all_nodes": false
-    }))
-}
-
-async fn revoke(State(state): State<Arc<ProviderState>>, Path(id): Path<String>) -> StatusCode {
-    state.revoked.lock().expect("revoked lock").push(id);
-    if state
-        .revoke_failures
-        .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |remaining| {
-            remaining.checked_sub(1)
-        })
-        .is_ok()
-    {
-        StatusCode::SERVICE_UNAVAILABLE
-    } else {
-        StatusCode::NO_CONTENT
-    }
-}
-
-async fn provider() -> (String, Arc<ProviderState>, tokio::task::JoinHandle<()>) {
-    provider_with_seed_services(None).await
-}
-
-async fn provider_with_seed_services(
-    seed_services: Option<Vec<ServiceId>>,
-) -> (String, Arc<ProviderState>, tokio::task::JoinHandle<()>) {
-    let state = Arc::new(ProviderState {
-        seed_services,
-        ..Default::default()
-    });
-    let app = Router::new()
-        .route("/api/v1/user-services", get(services))
-        .route("/api/v1/api-keys/scope-plan", post(node_access_tests::plan))
-        .route("/proxy", get(node_access_tests::proxy))
-        .route("/api/v1/api-keys", post(mint))
-        .route("/api/v1/api-keys/{id}", delete(revoke))
-        .with_state(Arc::clone(&state));
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
-        .await
-        .expect("provider fixture binds");
-    let base_url = format!(
-        "http://{}",
-        listener.local_addr().expect("provider address")
-    );
-    let server = tokio::spawn(async move {
-        axum::serve(listener, app)
-            .await
-            .expect("provider fixture serves");
-    });
-    (base_url, state, server)
-}
+#[path = "credential/provider_fixture.rs"]
+mod provider_fixture;
+use provider_fixture::{provider, provider_with_seed_services, ProviderState};
 
 pub(in crate::sandbox) struct RoutedCredentialProvider {
     pub(in crate::sandbox) controller: Arc<ManagedSandboxCredentials>,
@@ -312,21 +191,23 @@ impl RoutedCredentialProvider {
     pub(in crate::sandbox) async fn new(
         custody: Arc<crate::store::MongoSandboxCredentialStore>,
     ) -> Self {
-        Self::with_seed_services(custody, None).await
+        Self::with_seed_services(custody, "owner", None).await
     }
 
     pub(in crate::sandbox) async fn with_services(
         custody: Arc<crate::store::MongoSandboxCredentialStore>,
+        owner: &SubjectId,
         services: Vec<ServiceId>,
     ) -> Self {
-        Self::with_seed_services(custody, Some(services)).await
+        Self::with_seed_services(custody, owner.as_str(), Some(services)).await
     }
 
     async fn with_seed_services(
         custody: Arc<crate::store::MongoSandboxCredentialStore>,
+        actor: &str,
         seed_services: Option<Vec<ServiceId>>,
     ) -> Self {
-        let (base_url, effects, server) = provider_with_seed_services(seed_services).await;
+        let (base_url, effects, server) = provider_with_seed_services(actor, seed_services).await;
         let controller = ManagedSandboxCredentials::new(
             Arc::new(KeyIssuer::new(reqwest::Client::new(), base_url, "test")),
             Arc::new(Tokens::default()),
@@ -349,6 +230,31 @@ impl RoutedCredentialProvider {
 
     pub(in crate::sandbox) fn revoked(&self) -> Vec<String> {
         self.effects.revoked.lock().unwrap().clone()
+    }
+}
+
+impl crate::store::MongoSandboxStore {
+    pub(crate) async fn issue_prepared_billing_fixture_credential(
+        &self,
+        parent: &Sandbox,
+        operation: &crate::sandbox::worker::fenced_timeout::OperationContext,
+    ) -> (
+        Arc<crate::store::MongoSandboxCredentialStore>,
+        SandboxCredentialAuthority,
+    ) {
+        let custody = Arc::new(self.create_credential_custody_fixture().await);
+        let provider = RoutedCredentialProvider::with_seed_services(
+            custody.clone(),
+            parent.owner.as_str(),
+            None,
+        )
+        .await;
+        let material = provider
+            .controller
+            .issue_for_create(&custody, parent, operation, SystemTime::now())
+            .await
+            .unwrap();
+        (custody, material.authority)
     }
 }
 

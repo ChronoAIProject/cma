@@ -439,6 +439,7 @@ mod claim_metadata;
 mod dispatched_home;
 mod fields;
 mod home_state;
+mod retirement_usage;
 use layer2_core::sandbox::RetirementAuthorityVersion;
 mod identity;
 mod pool_claim_guard;

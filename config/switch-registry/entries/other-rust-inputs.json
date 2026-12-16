@@ -113,6 +113,7 @@
     {"key": "CHRONO_SANDBOX_USAGE_EXPORT_CLIENT_ID_REF", "site": {"path": "api/crates/cma/src/config/usage_transport.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_SANDBOX_USAGE_EXPORT_CLIENT_SECRET_REF", "site": {"path": "api/crates/cma/src/config/usage_transport.rs", "symbol": "from_lookup"}, "category": "credential_reference"},
     {"key": "CHRONO_SANDBOX_USAGE_OWNER_ISSUER", "site": {"path": "api/crates/cma/src/store/sandbox_usage_export/measured/cli.rs", "symbol": "command"}, "category": "configuration_parameter"},
+    {"key": "CHRONO_SANDBOX_USAGE_LIVE_CHECKPOINT_SECONDS", "site": {"path": "api/crates/cma/src/config/sandbox_usage_export.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},
     {"key": "CHRONO_SANDBOX_USAGE_PRODUCER_NAMESPACE", "site": {"path": "api/crates/cma/src/store/sandbox_usage_export/measured/cli.rs", "symbol": "command"}, "category": "configuration_parameter"},
     {"key": "CHRONO_SERVER_PUBLIC_URL", "site": {"path": "api/crates/cma/src/store/online_backfill/cli.rs", "symbol": "cohort"}, "category": "configuration_parameter"},
     {"key": "CHRONO_SERVICE_AUTHORIZATION_API_ORIGIN", "site": {"path": "api/crates/cma-am-auth/src/service_config.rs", "symbol": "from_lookup"}, "category": "configuration_parameter"},

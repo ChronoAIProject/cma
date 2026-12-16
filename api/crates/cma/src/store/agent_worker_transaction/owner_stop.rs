@@ -409,7 +409,7 @@ impl MongoSandboxStore {
                 return Ok(TransitionOutcome::Superseded);
             }
         }
-        crate::store::sandbox_events::append_in_transaction(
+        crate::store::sandbox_events::append_and_meter(
             self,
             tx,
             &snapshot.agent.sandbox_id,
@@ -419,6 +419,7 @@ impl MongoSandboxStore {
                 from: AgentStatus::Stopping,
                 to: AgentStatus::Stopped,
             },
+            crate::store::sandbox_events::Metering::Unchanged,
         )
         .await
         .map_err(|error| match error {

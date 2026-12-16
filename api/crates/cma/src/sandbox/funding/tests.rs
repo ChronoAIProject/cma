@@ -9,13 +9,14 @@ use std::{
 };
 mod evidence;
 mod fixture;
+mod hold;
 mod http;
 mod missing_http_tests;
 mod missing_tests;
 pub(crate) mod pilot;
 mod pilot_http;
 mod runtime_controls;
-use fixture::sandbox;
+pub(super) use fixture::sandbox;
 
 fn at(n: u64) -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(n)

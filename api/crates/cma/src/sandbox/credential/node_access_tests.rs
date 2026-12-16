@@ -14,7 +14,7 @@ pub(super) async fn plan(
     Json(body): Json<serde_json::Value>,
 ) -> Json<serde_json::Value> {
     Json(crate::auth::keys::scope_plan_fixture(
-        "owner",
+        &state.actor,
         &body,
         &[node(&state)],
     ))

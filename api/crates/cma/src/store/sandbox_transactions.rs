@@ -1,8 +1,7 @@
 //! Cross-collection transactions required by the sandbox store contract.
 use super::agents::{agent_document, read_agent};
 use super::sandbox_events::{
-    append_in_transaction, event_document, reconcile_event_with_snapshot_session,
-    TransactionEventError,
+    append_and_meter, event_document, reconcile_event_with_snapshot_session, TransactionEventError,
 };
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, signed, start_transaction, unsigned,
@@ -256,12 +255,13 @@ async fn apply_transaction(
                 .session(&mut *session)
                 .await
                 .map_err(classify_write)?;
-            let event = append_in_transaction(
+            let event = append_and_meter(
                 store,
                 session,
                 &worktree.sandbox_id,
                 event_at.clone(),
                 event.clone(),
+                crate::store::sandbox_events::Metering::Unchanged,
             )
             .await?;
             Ok(Receipt::Create(event))
@@ -364,12 +364,13 @@ pub(in crate::store) async fn stage_workspace_aggregate(
     if advanced.matched_count != 1 {
         return Err(ApplyError::Domain(SandboxStoreError::Conflict));
     }
-    let event = append_in_transaction(
+    let event = append_and_meter(
         store,
         session,
         &workspace.sandbox_id,
         event_at.to_owned(),
         event.clone(),
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await?;
     Ok((current, event))

@@ -29,7 +29,7 @@ use super::agent_log_segments::transaction_scope::TransactionScope;
 use super::agents::{agent_replacement_fields, read_agent};
 use super::lifecycle_execution::LifecycleLoadError;
 use super::sandbox_events::{
-    append_in_transaction, reconcile_event_with_snapshot_session, TransactionEventError,
+    append_and_meter, reconcile_event_with_snapshot_session, TransactionEventError,
 };
 use super::sandbox_mongo::{
     commit_transaction, is_duplicate_key, is_transient, signed, wait_for_reconciliation,
@@ -399,12 +399,13 @@ async fn apply_fenced_lifecycle(
     let mut events = Vec::with_capacity(mutation.events.len());
     for kind in &mutation.events {
         events.push(
-            append_in_transaction(
+            append_and_meter(
                 store,
                 session,
                 &current.id,
                 mutation.appended_at.clone(),
                 kind.clone(),
+                crate::store::sandbox_events::Metering::Unchanged,
             )
             .await?,
         );

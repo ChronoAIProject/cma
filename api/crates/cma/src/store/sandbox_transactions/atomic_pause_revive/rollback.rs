@@ -218,12 +218,12 @@ impl MongoSandboxStore {
                 previous.revision,
             )
             .await?;
-            crate::store::sandbox_events::append_in_transaction(
+            crate::store::sandbox_events::append_and_meter(
                 self,
                 &mut session,
                 &next.id,
                 failure.at,
-                event,
+                event, crate::store::sandbox_events::Metering::Unchanged,
             )
             .await?;
             terminal = Some(write);

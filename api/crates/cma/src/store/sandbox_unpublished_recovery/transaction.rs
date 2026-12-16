@@ -18,7 +18,7 @@ use super::super::agent_log_integrity::{
 };
 use super::super::lifecycle_execution::{load_sandbox_agents, LifecycleLoadError};
 use super::super::sandbox_events::{
-    append_in_transaction, reconcile_event_with_snapshot_session, validate_in_transaction,
+    append_and_meter, reconcile_event_with_snapshot_session, validate_in_transaction,
     TransactionEventError,
 };
 use super::super::sandbox_mongo::{signed, unsigned, MongoSandboxStore, DOCUMENT_SCHEMA_VERSION};
@@ -408,12 +408,13 @@ async fn apply_with_sources(
         current.sandbox.revision,
     )
     .await?;
-    let event = append_in_transaction(
+    let event = append_and_meter(
         store,
         session,
         &current.sandbox.id,
         request.requested_at.clone(),
         mutation.event,
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await?;
     Ok(Receipt {

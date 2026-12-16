@@ -183,12 +183,13 @@ pub(super) async fn append_startup_event(
     at: &str,
     session: &mut ClientSession,
 ) -> Result<SandboxEvent, GuardedWriteError> {
-    append_in_transaction(
+    append_and_meter(
         store,
         session,
         &agent.sandbox_id,
         at.to_owned(),
         startup_event(agent),
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await
     .map_err(|error| match error {

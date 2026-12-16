@@ -1,7 +1,7 @@
 //! Transactional lifecycle middleware and retained allocation usage ledger.
 
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind};
+use layer2_core::sandbox::{Sandbox, SandboxEvent, SandboxEventKind, SandboxStatus};
 use layer2_core::sandbox_usage::{
     observe, observe_capture_checkpoint, observe_funded_checkpoint, rebaseline, SandboxUsage,
     UsageEvent,
@@ -22,9 +22,15 @@ pub(super) const EVENTS: &str = "sandbox_usage_events";
 mod batch;
 pub(crate) mod billing;
 pub(in crate::store) mod checkpoint;
+mod checkpoint_finalization;
+pub(in crate::store) mod checkpoint_lease;
+pub(in crate::store) mod checkpoint_schema;
 pub(in crate::store) mod interval_index;
+mod prior;
 pub(in crate::store) mod raw_event;
 mod reads;
+pub(super) mod retirement;
+use prior::prior_lifecycle;
 pub(super) mod save;
 
 pub(super) use batch::{
@@ -66,12 +72,16 @@ pub(super) async fn ensure_indexes(
 }
 
 pub(super) fn state_document(state: &SandboxUsage) -> Result<Document, SandboxStoreError> {
-    Ok(doc! {
+    let mut document = doc! {
         "_id": state.sandbox_id.as_str(), "owner": state.owner.as_str(),
         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
         "revision": signed(state.revision, "usage revision").map_err(SandboxStoreError::Corrupt)?,
         "record": record_bson(state).map_err(SandboxStoreError::Corrupt)?,
-    })
+    };
+    if state.status == "retired" && state.allocation.disk_gib > 0 {
+        document.insert("usage_finalization_pending", true);
+    }
+    Ok(document)
 }
 
 pub(super) fn event_document(event: &UsageEvent) -> Result<Document, SandboxStoreError> {
@@ -126,7 +136,7 @@ pub(super) async fn lifecycle_event(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
     event: &SandboxEvent,
-    expected_revision: Option<u64>,
+    expected_revision: u64,
 ) -> Result<(), TransactionEventError> {
     lifecycle_event_with(
         store,
@@ -143,7 +153,7 @@ pub(super) async fn lifecycle_event_for_document(
     session: &mut ClientSession,
     document: &Document,
     event: &SandboxEvent,
-    expected_revision: Option<u64>,
+    expected_revision: u64,
 ) -> Result<Sandbox, TransactionEventError> {
     lifecycle_event_from_document_with(
         store,
@@ -162,7 +172,7 @@ pub(super) async fn lifecycle_event_for_access_grant_document(
     session: &mut ClientSession,
     document: &Document,
     event: &SandboxEvent,
-    expected_revision: Option<u64>,
+    expected_revision: u64,
 ) -> Result<(), TransactionEventError> {
     if !matches!(&event.kind, SandboxEventKind::ServiceAccessRevised { .. }) {
         return Err(TransactionEventError::Domain(SandboxStoreError::Conflict));
@@ -184,7 +194,7 @@ async fn lifecycle_event_with(
     store: &MongoSandboxStore,
     session: &mut ClientSession,
     event: &SandboxEvent,
-    expected_revision: Option<u64>,
+    expected_revision: u64,
     read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
 ) -> Result<(), TransactionEventError> {
     let document = store
@@ -212,7 +222,7 @@ async fn lifecycle_event_from_document_with(
     session: &mut ClientSession,
     document: &Document,
     event: &SandboxEvent,
-    expected_revision: Option<u64>,
+    expected_revision: u64,
     read_sandbox: fn(&Document) -> Result<Sandbox, SandboxStoreError>,
     prefetched_usage: Option<Option<Document>>,
 ) -> Result<Sandbox, TransactionEventError> {
@@ -223,10 +233,7 @@ async fn lifecycle_event_from_document_with(
         &sandbox,
         event.seq,
         &event.appended_at,
-        (
-            event.seq.saturating_sub(1),
-            expected_revision.unwrap_or(sandbox.revision),
-        ),
+        (event.seq.saturating_sub(1), expected_revision),
         UsageObservation::Lifecycle,
         prefetched_usage,
     )
@@ -296,11 +303,13 @@ async fn record_observation(
         prefetched_current,
     )
     .await?;
-    let Some((state, event)) = recorded else {
+    let Some((state, event, prior_status)) = recorded else {
         return Ok(None);
     };
     if let Some(capture) = &store.usage_capture {
-        capture.record(session, &state, &event, sandbox).await?;
+        capture
+            .record(session, &state, &event, sandbox, prior_status)
+            .await?;
     }
     Ok(Some(event))
 }
@@ -328,6 +337,7 @@ pub(super) async fn record_collections(
         None,
     )
     .await
+    .map(|record| record.map(|(state, event, _)| (state, event)))
 }
 
 async fn load_previous_state(
@@ -406,7 +416,7 @@ async fn record_collections_with_current(
     expected_source: (u64, u64),
     mode: impl Into<UsageObservation>,
     prefetched_current: Option<Option<Document>>,
-) -> Result<Option<(SandboxUsage, UsageEvent)>, TransactionEventError> {
+) -> Result<Option<(SandboxUsage, UsageEvent, Option<SandboxStatus>)>, TransactionEventError> {
     let previous = load_previous_state(collections.0, session, sandbox, prefetched_current).await?;
     // Compare the usage watermark with the aggregate BEFORE this write. Legacy
     // replicas can mutate it during the first rolling overlap; their missing
@@ -451,5 +461,6 @@ async fn record_collections_with_current(
         .session(&mut *session)
         .await
         .map_err(TransactionEventError::Driver)?;
-    Ok(Some((state, event)))
+    let prior_status = prior_lifecycle(previous.as_ref(), &event);
+    Ok(Some((state, event, prior_status)))
 }

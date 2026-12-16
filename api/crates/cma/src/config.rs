@@ -81,6 +81,7 @@ mod browser_session;
 mod documents;
 pub(crate) mod report_views;
 mod sandbox_billing;
+mod sandbox_financial;
 mod sandbox_usage_export;
 pub(crate) use sandbox_usage_export::UsageCaptureConfig;
 pub(crate) mod sandbox_metrics;
@@ -91,6 +92,7 @@ pub(crate) use documents::DocumentStorageConfig;
 pub(crate) use profiles::DefaultProfileConfig;
 pub(crate) use runtime::{canary as runtime_canary, RuntimeConfig};
 pub(crate) use sandbox_billing::SandboxBillingConfig;
+pub(crate) use sandbox_financial::SandboxFinancialConfig;
 pub(crate) use sandbox_metrics::MetricsConfig;
 pub(crate) use usage_billing::UsageBillingConfig;
 pub(crate) use usage_transport::UsageExportConfig;
@@ -243,6 +245,7 @@ pub struct Config {
     pub(crate) usage_metrics: MetricsConfig,
     pub(crate) usage_measured: bool,
     pub sandbox_billing: Option<SandboxBillingConfig>,
+    pub(crate) sandbox_financial: Option<SandboxFinancialConfig>,
     pub bot_father: Option<BotFatherConfig>,
     pub document_storage: Option<DocumentStorageConfig>,
 }
@@ -351,6 +354,13 @@ impl Config {
             crate::runtime_policy::source_mode(lookup("CHRONO_RUNTIME_SWITCH_SOURCE")?.as_deref())?;
         let runtime_switch_writes =
             features::flag(&mut lookup, "CHRONO_RUNTIME_SWITCH_WRITES_ENABLED")?;
+        let nyxid_proxy_issuer = lookup("CHRONO_NYXID_PROXY_ISSUER")?;
+        let sandbox_financial = SandboxFinancialConfig::from_lookup(
+            &mut lookup,
+            &public_url,
+            nyxid_public_url.as_deref(),
+            nyxid_proxy_issuer.as_deref(),
+        )?;
         Ok(Self {
             runtime_policy: Default::default(),
             runtime_switch_source,
@@ -384,7 +394,7 @@ impl Config {
             nyxid_oauth_api_resource: oauth_resource::parse(lookup(
                 "CHRONO_NYXID_OAUTH_API_RESOURCE",
             )?)?,
-            nyxid_proxy_issuer: lookup("CHRONO_NYXID_PROXY_ISSUER")?,
+            nyxid_proxy_issuer,
             nyxid_proxy_jwks_url: lookup("CHRONO_NYXID_PROXY_JWKS_URL")?,
             nyxid_proxy_audience: lookup("CHRONO_NYXID_PROXY_AUDIENCE")?,
             cors_origins,
@@ -438,6 +448,7 @@ impl Config {
             usage_metrics: MetricsConfig::from_lookup(&mut lookup)?,
             usage_measured: sandbox_usage_export::measured_enabled(&mut lookup)?,
             sandbox_billing: SandboxBillingConfig::from_lookup(&mut lookup)?,
+            sandbox_financial,
             bot_father: BotFatherConfig::from_lookup(&mut lookup)?,
             document_storage,
         })

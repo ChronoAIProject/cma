@@ -300,9 +300,7 @@ impl ProviderHostedControlTransport {
                     if current != *binding {
                         NativeHttpObservation::record_origin(SettlementFailure::AuthorityLost);
                         self.discard_native_incarnation(endpoint, &slot).await;
-                        return Err(AdapterError::Rejected(
-                            "Sandbox Pod changed before HTTP reuse".into(),
-                        ));
+                        return Err(AdapterError::RuntimePodAuthorityLost);
                     }
                 }
             } else {

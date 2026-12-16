@@ -129,29 +129,12 @@ impl MongoSandboxStore {
             }
         }
         let predicate = doc! {"$and": predicates};
-        let unavailable =
-            |error: mongodb::error::Error| SandboxStoreError::Unavailable(error.to_string());
-        let Some(release) = release.filter(|_| self.released_lanes.is_some()) else {
-            let mut session = self.client.start_session().await.map_err(unavailable)?;
-            return transition_with_fence_where(
-                &self.sandboxes,
-                &mut session,
-                ctx.sandbox_id.as_str(),
-                ctx.lease.op_fence,
-                "provisioning",
-                predicate,
-                doc! {"$set": fields},
-            )
-            .await
-            .map_err(|error| match error {
-                GuardedWriteError::Mongo(error) => unavailable(error),
-                GuardedWriteError::Invalid(message) => SandboxStoreError::Corrupt(message),
-            });
-        };
         let mut driver = MongoColdCreateProgressDriver {
             store: self,
             ctx,
-            release,
+            release: release.filter(|_| self.released_lanes.is_some()),
+            next,
+            revision,
             predicate,
             fields,
         };
@@ -191,7 +174,9 @@ trait ColdCreateProgressDriver: Send {
 struct MongoColdCreateProgressDriver<'a> {
     store: &'a MongoSandboxStore,
     ctx: &'a OperationContext,
-    release: &'a layer3_adapter::ReleasedRuntime,
+    release: Option<&'a layer3_adapter::ReleasedRuntime>,
+    next: &'a Sandbox,
+    revision: i64,
     predicate: Document,
     fields: Document,
 }
@@ -209,11 +194,20 @@ impl ColdCreateProgressDriver for MongoColdCreateProgressDriver<'_> {
         &mut self,
         session: &mut Self::Session,
     ) -> Result<TransitionOutcome, ProgressApplyError> {
-        self.store
-            .fence_released_admission(self.release, ReleasedLane::Agent, session)
+        if let Some(release) = self.release {
+            self.store
+                .fence_released_admission(release, ReleasedLane::Agent, session)
+                .await
+                .map_err(ProgressApplyError::Domain)?;
+        }
+        let before = self
+            .store
+            .sandboxes
+            .find_one(doc! {"_id": self.next.id.as_str(), "revision": self.revision})
+            .session(&mut *session)
             .await
-            .map_err(ProgressApplyError::Domain)?;
-        transition_with_fence_where(
+            .map_err(ProgressApplyError::Driver)?;
+        let outcome = transition_with_fence_where(
             &self.store.sandboxes,
             session,
             self.ctx.sandbox_id.as_str(),
@@ -228,7 +222,30 @@ impl ColdCreateProgressDriver for MongoColdCreateProgressDriver<'_> {
             GuardedWriteError::Invalid(message) => {
                 ProgressApplyError::Domain(SandboxStoreError::Corrupt(message))
             }
-        })
+        })?;
+        if outcome == TransitionOutcome::Applied {
+            let before = before
+                .as_ref()
+                .ok_or(ProgressApplyError::Domain(SandboxStoreError::Conflict))?;
+            let before = crate::store::sandboxes::read_sandbox(before)
+                .map_err(ProgressApplyError::Domain)?;
+            Box::pin(crate::store::sandbox_usage::save::record_saved(
+                self.store,
+                session,
+                self.next,
+                before.revision,
+            ))
+            .await
+            .map_err(|error| match error {
+                crate::store::sandbox_events::TransactionEventError::Domain(error) => {
+                    ProgressApplyError::Domain(error)
+                }
+                crate::store::sandbox_events::TransactionEventError::Driver(error) => {
+                    ProgressApplyError::Driver(error)
+                }
+            })?;
+        }
+        Ok(outcome)
     }
 
     async fn abort_refusal(

@@ -19,6 +19,9 @@ use layer3_adapter::ConversationInputSender;
 
 use super::super::*;
 
+#[path = "financial.rs"]
+mod financial;
+
 pub(super) const NOW: &str = "2026-09-05T00:00:00Z";
 
 pub(super) fn agent_capabilities() -> RuntimeCapabilities {

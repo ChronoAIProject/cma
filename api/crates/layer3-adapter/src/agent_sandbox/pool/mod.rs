@@ -58,6 +58,7 @@ use crate::{HomeVolumePolicy, Result};
 
 pub use cleanup::{NativePoolCleanup, NativePoolMember};
 pub use control::NativePoolControl;
+mod retirement_presence;
 pub use home_origin::{v2_claim_name, NativePoolHomeOrigin};
 pub use management::NativePoolConfiguration;
 pub use model::{

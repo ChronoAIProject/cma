@@ -224,6 +224,8 @@ impl MongoSandboxStore {
                 FenceCheck::Current => {}
             }
             let persisted = guard_rollback_snapshot(self, &mut scope, parent).await?;
+            let before =
+                crate::store::sandboxes::read_sandbox(&persisted).map_err(ApplyError::Domain)?;
             let _ = replay::validate_cleanup(&persisted, ctx.lease.op_kind, claim_cleanup.as_ref())
                 .map_err(ApplyError::Domain)?;
             let result = scope.publish_sandbox_terminal(&phases, &write).await?;
@@ -240,9 +242,11 @@ impl MongoSandboxStore {
             );
             replay::verify_rollback_home(&persisted, parent, &failed, ctx, detached_home.as_ref())
                 .map_err(ApplyError::Domain)?;
-            if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
-                Box::pin(self.fail_cold_workspace(&mut scope, &persisted, &failed, at)).await?;
-            }
+            let mut events = if ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
+                Box::pin(self.fail_cold_workspace(&mut scope, &persisted, &failed, at)).await?
+            } else {
+                Vec::new()
+            };
             let session = scope.release();
             if let Some(startup) = startup.as_ref() {
                 fail_create_startup(
@@ -264,21 +268,23 @@ impl MongoSandboxStore {
                 mongodb::bson::DateTime::now().timestamp_millis(),
             )
             .await?;
-            let event = crate::store::sandbox_events::append_in_transaction(
-                self,
-                session,
-                &parent.id,
-                at.to_owned(),
-                layer2_core::sandbox::SandboxEventKind::Failed { failure },
-            )
-            .await?;
-            crate::store::sandbox_usage::lifecycle_event(
-                self,
-                session,
-                &event,
-                Some(parent.revision),
-            )
-            .await?;
+            use crate::store::sandbox_events::{append_and_meter, Metering};
+            events.push(layer2_core::sandbox::SandboxEventKind::Failed { failure });
+            for (index, event) in events.into_iter().enumerate() {
+                append_and_meter(
+                    self,
+                    session,
+                    &parent.id,
+                    at.to_owned(),
+                    event,
+                    if index == 0 {
+                        Metering::Transition(&before)
+                    } else {
+                        Metering::Unchanged
+                    },
+                )
+                .await?;
+            }
             Ok(result)
         }
         .await;

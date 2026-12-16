@@ -28,7 +28,7 @@ const AT: &str = "2026-09-05T00:30:00Z";
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn public_idle_replay_requires_the_original_numbered_receipt_after_pause() {
     use crate::store::{
-        sandbox_events::{append_in_transaction, TransactionEventError},
+        sandbox_events::{append_and_meter, TransactionEventError},
         sandbox_mongo::start_transaction,
     };
     use layer2_core::sandbox::{
@@ -84,12 +84,13 @@ async fn public_idle_replay_requires_the_original_numbered_receipt_after_pause()
         .await
         .unwrap();
     assert_eq!(update.modified_count, 1);
-    match append_in_transaction(
+    match append_and_meter(
         &store,
         &mut session,
         &id,
         at,
         SandboxEventKind::Failed { failure },
+        crate::store::sandbox_events::Metering::Unchanged,
     )
     .await
     {

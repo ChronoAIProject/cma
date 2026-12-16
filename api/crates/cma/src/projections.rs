@@ -306,6 +306,7 @@ impl AgentHistoryExporter for AdapterAgentHistoryExporter {
                     AdapterError::Rejected(_)
                     | AdapterError::InitializeWorkspaceDiscarded(_)
                     | AdapterError::StaleFence { .. }
+                    | AdapterError::RuntimePodAuthorityLost
                     | AdapterError::AdmittedSandboxSpecDrift
                     | AdapterError::NativePoolBindingUidMismatch
                     | AdapterError::NativePoolTargetWatermarkDrift
@@ -401,6 +402,7 @@ fn resource_failure(sandbox_id: &str, error: AdapterError) -> SandboxResourceRea
         AdapterError::Rejected(_)
         | AdapterError::InitializeWorkspaceDiscarded(_)
         | AdapterError::StaleFence { .. }
+        | AdapterError::RuntimePodAuthorityLost
         | AdapterError::AdmittedSandboxSpecDrift
         | AdapterError::NativePoolBindingUidMismatch
         | AdapterError::NativePoolTargetWatermarkDrift

@@ -25,9 +25,9 @@ impl MongoSandboxStore {
         stored: &Document,
         parent: &Sandbox,
         at: &str,
-    ) -> Result<(), ApplyError> {
+    ) -> Result<Vec<SandboxEventKind>, ApplyError> {
         let SandboxOrigin::Lifecycle { operation_id } = &parent.origin else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let seed = super::AdmittedColdWorkspace::read(stored).map_err(ApplyError::Domain)?;
         let Some(row) = scope
@@ -35,7 +35,7 @@ impl MongoSandboxStore {
             .await
             .map_err(ApplyError::Driver)?
         else {
-            return Ok(());
+            return Ok(Vec::new());
         };
         let mut reserved = read_workspace(&row).map_err(ApplyError::Domain)?;
         if reserved.owner != parent.owner
@@ -46,7 +46,9 @@ impl MongoSandboxStore {
             return Err(conflict());
         }
         let filter = reservation_filter(&reserved, &row)?;
-        startup_failure::fail_bootstrap(self, scope, parent, &reserved, operation_id, at).await?;
+        let events =
+            startup_failure::fail_bootstrap(self, scope, parent, &reserved, operation_id, at)
+                .await?;
         let failure = parent.failure.as_ref().ok_or_else(conflict)?.clone();
         reserved.work.reset_schedule(at.into());
         reserved
@@ -60,7 +62,7 @@ impl MongoSandboxStore {
         if result.matched_count != 1 {
             return Err(conflict());
         }
-        Ok(())
+        Ok(events)
     }
 
     pub(crate) async fn publish_cold_workspace(

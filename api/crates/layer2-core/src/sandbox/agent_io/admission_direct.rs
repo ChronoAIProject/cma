@@ -29,6 +29,7 @@ impl AgentCommandService {
     /// standing, and outer claim inside one command reservation transaction.
     pub fn supports_direct_personal_admission(&self) -> bool {
         !self.model_credit_required
+            && self.financial_admission.is_none()
             && self.store.supports_folded_outer_claim()
             && self.access.supports_direct_personal_command_admission()
     }

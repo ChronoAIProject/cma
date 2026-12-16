@@ -58,6 +58,14 @@ impl NyxIdUsageTransport {
         Ok(Self { http, base, tokens })
     }
 
+    pub(super) async fn require_v2_receiver(&self) -> Result<(), TransportError> {
+        let bytes = self
+            .send(reqwest::Method::OPTIONS, &["usage-events"], None, &[])
+            .await?
+            .ok_or(TransportError::Invalid)?;
+        wire::capabilities(&bytes)
+    }
+
     async fn send(
         &self,
         method: reqwest::Method,
@@ -169,7 +177,7 @@ impl NyxIdUsageTransport {
                 },
             );
         }
-        if !matches!(status, 200 | 201) || (method == reqwest::Method::GET && status != 200) {
+        if !matches!(status, 200 | 201) || (method != reqwest::Method::POST && status != 200) {
             return Err(TransportError::Invalid);
         }
         Ok(Some(bytes))
@@ -177,20 +185,7 @@ impl NyxIdUsageTransport {
 }
 
 fn completeness_response(bytes: &[u8]) -> Result<CompletenessReceipt, TransportError> {
-    #[derive(serde::Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Response {
-        receipt: CompletenessReceipt,
-        validation: serde_json::Value,
-    }
-    let response: Response = serde_json::from_slice(bytes).map_err(|_| TransportError::Invalid)?;
-    if !matches!(
-        response.validation["status"].as_str(),
-        Some("pending" | "validated" | "superseded" | "rejected")
-    ) {
-        return Err(TransportError::Invalid);
-    }
-    Ok(response.receipt)
+    wire::completeness(bytes)
 }
 
 fn token_error(error: ProducerTokenError) -> TransportError {

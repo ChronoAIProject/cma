@@ -14,6 +14,26 @@ pub(crate) use contract::{Cursor, Receipt};
 pub(crate) use worker::SweepCursor;
 pub(crate) use worker::UsageExporter;
 
+pub(crate) async fn verify_v2_receiver(
+    config: &crate::config::UsageExportConfig,
+) -> Result<(), String> {
+    nyxid::NyxIdUsageTransport::new(config)?
+        .require_v2_receiver()
+        .await
+        .map_err(|_| "NyxID allocated v2 capability unavailable".into())
+}
+
+#[cfg(test)]
+pub(crate) async fn verify_v2_receiver_for_test(
+    base: reqwest::Url,
+    provider: std::sync::Arc<dyn crate::producer_token::ProducerTokenProvider>,
+) -> Result<(), String> {
+    nyxid::NyxIdUsageTransport::with_tokens(base, provider)?
+        .require_v2_receiver()
+        .await
+        .map_err(|_| "NyxID allocated v2 capability unavailable".into())
+}
+
 #[cfg(test)]
 pub(crate) fn http_for_test(
     base: reqwest::Url,

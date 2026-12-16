@@ -98,10 +98,11 @@ async fn original_ordinary_waiter_observes_durable_expiry_without_relay() {
 }
 
 #[tokio::test]
-async fn original_waiter_observes_remote_binding_refusal_before_start() {
+async fn original_waiter_observes_remote_provider_refusal_before_start() {
     for (code, status) in [
         ("binding_not_found", 404),
         ("binding_resources_unavailable", 409),
+        ("sandbox_funding_restricted", 402),
     ] {
         let (setup, monitor, _waiter) = setup().await;
         let mut lease = setup
@@ -125,6 +126,71 @@ async fn original_waiter_observes_remote_binding_refusal_before_start() {
         assert_eq!(problem.detail.as_deref(), Some(code));
         assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), writes);
     }
+}
+
+#[tokio::test]
+async fn original_waiter_receives_durable_frozen_funding_refusal_once() {
+    use crate::turns::routed::{
+        adapter_test_server::HttpServer, provider_start_tests::funding_problem, DispatchOutcome,
+        HttpExecutionPort,
+    };
+
+    let (setup, monitor, waiter) = setup().await;
+    let http = HttpServer::start().await;
+    {
+        let mut server = http.memory.lock().unwrap();
+        server.config.post_status = 402;
+        server.config.post_error_body = Some(funding_problem().to_string());
+    }
+    let port = Arc::new(HttpExecutionPort::new(
+        http.client(true, Duration::from_secs(2)),
+        setup.port.clone(),
+        setup.server.store(),
+        setup.journal().clone(),
+        setup.current.clone(),
+    ));
+    let dispatch = port.dispatcher();
+    for worker in ["remote-provider", "remote-replay"] {
+        let outcome = dispatch
+            .dispatch(&setup.plan.identity, &setup.target().id, worker)
+            .await
+            .unwrap();
+        assert!(
+            matches!(outcome, DispatchOutcome::Terminal(Phase::Refused { code })
+            if code == "sandbox_funding_restricted")
+        );
+    }
+    let state = setup
+        .journal()
+        .read::<TargetState>(&setup.target().id)
+        .await
+        .unwrap()
+        .unwrap()
+        .0;
+    assert!(state.body.is_some());
+    let seen = http.seen();
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].method, "POST");
+    let writes = setup.server.memory.writes.load(Ordering::SeqCst);
+    monitor.start(&setup.plan);
+    let bytes = tokio::time::timeout(
+        Duration::from_secs(3),
+        axum::body::to_bytes(Sse::new(waiter.stream()).into_response().into_body(), 4096),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let stream = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(stream.matches("event: cmaeg.failed").count(), 1);
+    let data = stream
+        .lines()
+        .find_map(|line| line.strip_prefix("data:"))
+        .unwrap();
+    let data: serde_json::Value = serde_json::from_str(data).unwrap();
+    assert_eq!(data["error"]["status"], 402);
+    assert_eq!(data["error"]["detail"], "sandbox_funding_restricted");
+    assert!(monitor.custom.waiters.is_empty());
+    assert_eq!(setup.server.memory.writes.load(Ordering::SeqCst), writes);
 }
 
 #[tokio::test]
