@@ -273,20 +273,23 @@ async fn assert_statement_revision(
     let before = capture.completeness_delivery_page("").await.unwrap();
     let mut session = fixture.client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
-    capture
-        .stage_statement(&mut session, stream, minute, original.0.clone())
-        .await
-        .unwrap();
     let mut corrected = original.0.clone();
     corrected.facts[0].evidence_revision.0 += 1;
-    capture
-        .stage_statement(&mut session, stream, minute, corrected.clone())
-        .await
-        .unwrap();
-    capture
-        .stage_statement(&mut session, stream, minute, corrected)
-        .await
-        .unwrap();
+    for statement in [original.0.clone(), corrected.clone(), corrected] {
+        match capture
+            .stage_statement(&mut session, stream, minute, statement)
+            .await
+        {
+            Ok(crate::store::sandbox_usage_export::completeness::MinuteOutcome::Staged) => {}
+            Ok(outcome) => panic!("unexpected completeness statement outcome: {outcome:?}"),
+            Err(crate::store::sandbox_events::TransactionEventError::Domain(error)) => {
+                panic!("stage completeness statement: {error}");
+            }
+            Err(crate::store::sandbox_events::TransactionEventError::Driver(error)) => {
+                panic!("stage completeness statement: {error}");
+            }
+        }
+    }
     assert!(matches!(
         commit_transaction(&mut session).await,
         CommitOutcome::Committed
