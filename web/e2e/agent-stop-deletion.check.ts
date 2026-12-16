@@ -230,6 +230,7 @@ for (const { combined, uncertain, sharedDesktop } of [
         context_used: 0,
       },
       [`${siblingPath}/events`]: { items: [] },
+      [`${siblingPath}/skills`]: { items: [], pending: false, can_install: true },
     };
     await boundary.route(page, baseURL!);
     await page.route(

@@ -152,7 +152,8 @@ for (const width of [390, 1600]) {
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await page.goto(`/sandboxes/${boundary.sandbox.id}`);
       await page.getByRole('tab', { name: 'Machine', exact: true }).click();
-      await page.getByRole('button', { name: 'New workspace', exact: true }).click();
+      const workspaces = page.getByRole('region', { name: 'Workspaces', exact: true });
+      await workspaces.getByRole('button', { name: 'Add workspace', exact: true }).click();
       const dialog = page.getByRole('dialog', { name: 'New workspace', exact: true });
       const name = dialog.getByRole('textbox', { name: 'Workspace name' });
       const source = dialog.getByRole('button', { name: 'Workspace source' });
