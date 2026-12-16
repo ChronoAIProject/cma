@@ -3,6 +3,7 @@ import type { ConversationState } from './model';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { QueuedInputsControl } from './transport/queuedInputsStatus';
 import { queuePresentation } from './queuePresentation';
+import { createStreamTimeline } from './streamTimeline';
 
 const conversation: ConversationState = {
   messages: [],
@@ -104,6 +105,37 @@ it('suppresses the delivered identity while keeping a distinct queue row with th
   expect(queuePresentation(state, [], { ...queue([]), items: [delivered, waiting] }).items).toEqual(
     [waiting],
   );
+});
+
+it('places only the exact started input above its reply when queued inputs have identical text', () => {
+  const { project } = createStreamTimeline();
+  const same = 'Review the notes';
+  const control = {
+    ...queue(['a', 'b']),
+    items: ['a', 'b'].map((id) => ({ ...row(id), input: same })),
+  };
+  const state: ConversationState = {
+    ...active('a'),
+    messages: [
+      { id: 'reply', role: 'assistant', runId: '1', content: 'Reply', status: 'complete' },
+    ],
+  };
+  const sender = queuePresentation(
+    state,
+    ['a', 'b'].map((id) => ({
+      ...message(id, true),
+      content: same,
+    })),
+    control,
+  );
+  const otherTab = queuePresentation(state, [], control);
+  for (const visible of [sender, otherTab]) {
+    expect(visible.items.map(({ commandId }) => commandId)).toEqual(['b']);
+    expect(project(state, false, visible.messages).items).toMatchObject([
+      { kind: 'optimistic', item: { receipt: { commandId: 'a' } } },
+      { kind: 'message', item: { id: 'reply' } },
+    ]);
+  }
 });
 
 it('retains admitted input when discovery omits it without outcome evidence', () => {
