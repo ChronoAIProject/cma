@@ -54,7 +54,8 @@ function PersonalFilters({
   useLayoutEffect(() => {
     const field = agentField.current;
     if (field && field === document.activeElement && sandboxReport) {
-      focusTarget(field.querySelector('button'), { preventScroll: true });
+      const disclosure = field.querySelector<HTMLButtonElement>('button[aria-expanded]');
+      focusTarget(disclosure, { preventScroll: true });
     }
   }, [sandboxReport]);
   const lastApplied = useRef('');

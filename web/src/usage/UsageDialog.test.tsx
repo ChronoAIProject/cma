@@ -155,10 +155,11 @@ it('preserves both chosen names through Apply, Agent-picker unmount, and dialog 
   expect(new URLSearchParams(window.location.search).get('agent')).toBe('agt-1');
   await waitFor(() => expect(finish).toBeDefined());
   expect(screen.queryByRole('button', { name: 'Agent: Research Agent' })).not.toBeInTheDocument();
+  expect(screen.getByRole('group', { name: 'Agent filter' })).toHaveFocus();
   expect(screen.getByRole('button', { name: 'Sandbox: Research Sandbox' })).toBeVisible();
   expect(wanted.filters).toMatchObject({ sandbox_id: 'sbx-1', agent_id: 'agt-1' });
   await act(async () => finish(snapshot(wanted, 'agent-selected')));
-  await screen.findByRole('button', { name: 'Agent: Research Agent' });
+  expect(await screen.findByRole('button', { name: 'Agent: Research Agent' })).toHaveFocus();
   rerender(<UsageDialog {...props} open={false} />);
   rerender(<UsageDialog {...props} open />);
   expect(screen.getByRole('button', { name: 'Agent: Research Agent' })).toBeVisible();
