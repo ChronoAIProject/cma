@@ -1,11 +1,13 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { AgentUsage } from '../api/types';
 import { PressButton } from '../ui/Button';
 import { Popover } from '../ui/Popover';
 import { contextFraction, reportedCachedInput, usageSummary } from './usageDescription';
 import styles from './ComposerUsage.module.css';
 
-function turnSummary(turn: AgentUsage['currentTurn']) {
+function turnSummary(
+  turn?: Pick<AgentUsage, 'inputTokens' | 'cachedInputTokens' | 'outputTokens'>,
+) {
   if (turn === undefined) return 'Not reported';
   const cached = reportedCachedInput(turn);
   const input = turn.inputTokens.toLocaleString('en');
@@ -42,17 +44,51 @@ export function ComposerUsage({ usage }: { readonly usage?: AgentUsage }) {
     setOpen((current) => (current === 'pinned' ? 'closed' : 'pinned'));
   };
 
-  const fraction = contextFraction(usage);
-  const percent = fraction === undefined ? undefined : `${Math.round(fraction * 100)}%`;
-  const summary = usageSummary(usage);
-  const rows = [
-    [
-      'Context',
-      usage && percent === undefined ? `${summary.context} · Limit not reported` : summary.context,
-    ],
-    ['This turn', turnSummary(usage?.currentTurn)],
-    ['Agent total', summary.split ? `${summary.total} tokens · ${summary.split}` : summary.total],
-  ];
+  const { contextUsed, contextWindow, inputTokens, cachedInputTokens, outputTokens } = usage ?? {};
+  const {
+    inputTokens: turnInput,
+    cachedInputTokens: turnCachedInput,
+    outputTokens: turnOutput,
+  } = usage?.currentTurn ?? {};
+  const { fraction, percent, rows } = useMemo(() => {
+    const report =
+      contextUsed === undefined || inputTokens === undefined || outputTokens === undefined
+        ? undefined
+        : { contextUsed, contextWindow, inputTokens, cachedInputTokens, outputTokens };
+    const turn =
+      turnInput === undefined || turnOutput === undefined
+        ? undefined
+        : { inputTokens: turnInput, cachedInputTokens: turnCachedInput, outputTokens: turnOutput };
+    const fraction = contextFraction(report);
+    const percent = fraction === undefined ? undefined : `${Math.round(fraction * 100)}%`;
+    const summary = usageSummary(report);
+    return {
+      fraction,
+      percent,
+      rows: [
+        [
+          'Context',
+          report && fraction === undefined
+            ? `${summary.context} · Limit not reported`
+            : summary.context,
+        ],
+        ['This turn', turnSummary(turn)],
+        [
+          'Agent total',
+          summary.split ? `${summary.total} tokens · ${summary.split}` : summary.total,
+        ],
+      ],
+    };
+  }, [
+    contextUsed,
+    contextWindow,
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    turnInput,
+    turnCachedInput,
+    turnOutput,
+  ]);
 
   return (
     <Popover

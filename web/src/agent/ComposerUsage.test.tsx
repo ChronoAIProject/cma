@@ -1,9 +1,10 @@
 import { render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { FormEvent } from 'react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { AgentUsage } from '../api/types';
 import { ComposerUsage } from './ComposerUsage';
+import * as usageDescription from './usageDescription';
 
 const usage = {
   agentId: 'agent',
@@ -23,6 +24,44 @@ const usage = {
 
 const context = () => screen.getByRole('button', { name: /^Context usage:/ });
 const details = () => screen.getByRole('dialog', { name: 'Composer usage' });
+
+afterEach(() => vi.restoreAllMocks());
+
+it('only formats the usage rows when displayed values change', () => {
+  const summary = vi.spyOn(usageDescription, 'usageSummary');
+  const { rerender } = render(<ComposerUsage usage={usage} />);
+  expect(summary).toHaveBeenCalledOnce();
+  summary.mockClear();
+
+  for (let chunk = 1; chunk <= 10; chunk++) {
+    rerender(
+      <ComposerUsage
+        usage={{
+          ...usage,
+          throughSeq: usage.throughSeq + chunk,
+          currentTurn: { ...usage.currentTurn },
+        }}
+      />,
+    );
+  }
+  expect(context()).toHaveAttribute('aria-expanded', 'false');
+  expect(summary).not.toHaveBeenCalled();
+
+  rerender(
+    <ComposerUsage
+      usage={{
+        ...usage,
+        contextUsed: 16_000,
+        outputTokens: 330,
+        currentTurn: { ...usage.currentTurn, outputTokens: 20 },
+      }}
+    />,
+  );
+  expect(summary).toHaveBeenCalledOnce();
+  expect(context()).toHaveAccessibleName('Context usage: 80%');
+  expect(context()).toHaveAccessibleDescription(/29,901 input · 20 output/);
+  expect(context()).toHaveAccessibleDescription(/56,330 tokens/);
+});
 
 it('keeps one context ring and reports exact counts together on hover', async () => {
   const user = userEvent.setup();
