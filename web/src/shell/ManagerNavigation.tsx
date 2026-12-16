@@ -30,46 +30,16 @@ import { Button } from '../ui/Button';
 import { sameAgent } from '../agent/status';
 import type { ActivityStatus } from '../agent/activityStatus';
 import { Tree, type TreeAction, type TreePermissions } from './Tree';
-import type { NavigationState, useNavigation } from './navigation';
+import type { useNavigation } from './navigation';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { NavigationFilters, type NavigationView } from './NavigationFilters';
 import { TreeCreationScope } from './treeCreationScope';
 import { useNavigationFilterState } from './navigationFilterState';
 import { useTreeFocus } from './useTreeFocus';
+import type { EnvironmentNavigationHandle } from './useEnvironmentNavigation';
 
-export interface EnvironmentNavigationHandle {
-  openEnvironments(options?: {
-    readonly scope?: 'personal';
-    readonly sandboxId?: string;
-    readonly status?: 'failed';
-  }): void;
-}
-
-export function useEnvironmentNavigation(
-  navigation: NavigationState,
-  accepted: ReadonlySet<string>,
-  unknown: ReadonlySet<string>,
-) {
-  const ref = useRef<EnvironmentNavigationHandle>(null);
-  const attention = runtimeAttention(navigation, { accepted, unknown });
-  return {
-    ref,
-    attention,
-    home: {
-      attention,
-      onEnvironments: () => ref.current!.openEnvironments({ scope: 'personal' }),
-      onReviewRuntime: () =>
-        ref.current!.openEnvironments({
-          scope: 'personal',
-          status: 'failed',
-          sandboxId:
-            attention.failedSandboxes.length === 1
-              ? attention.failedSandboxes[0]?.sandboxId
-              : undefined,
-        }),
-    },
-  };
-}
+export { useEnvironmentNavigation } from './useEnvironmentNavigation';
+export type { EnvironmentNavigationHandle } from './useEnvironmentNavigation';
 
 export function ManagerNavigation(props: Parameters<typeof ViewerNavigation>[0]) {
   return <ViewerNavigation key={`${props.viewerId}:${props.authEpoch ?? 0}`} {...props} />;
