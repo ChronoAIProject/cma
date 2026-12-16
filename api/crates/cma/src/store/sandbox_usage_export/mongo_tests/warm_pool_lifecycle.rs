@@ -5,7 +5,6 @@ use crate::sandbox::native_retire::{
 use crate::sandbox::worker::fenced_timeout::{constructed, Confirmed};
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use crate::store::native_prepared::tests::billing_fixture::BillingAdoption;
-use crate::store::outbox_debts::{AttemptResult, ClaimOutcome, DebtPayload, WriteDisposition};
 use crate::store::sandbox_controls::atomic_pause_revive::{
     RetainedPause, RetainedPauseCause, SameImageRevive,
 };
@@ -16,6 +15,8 @@ use std::time::Duration;
 
 #[path = "warm_pool_lifecycle/evidence.rs"]
 mod evidence;
+#[path = "warm_pool_lifecycle/settlement.rs"]
+mod settlement;
 use evidence::{assert_chain, project, quantities, wire_quantities};
 
 const OWNER: &str = "6312475b-20b8-4b68-aecd-abe5b264c456";
@@ -187,8 +188,15 @@ async fn verify_lifecycle(disk_seconds: u64, milli_credits: u64, case: &str) {
         RetirementPublication::Pending,
     );
 
-    settle_home(&store, &parent, disk_seconds).await;
+    settlement::settle_home(&store, &parent, disk_seconds).await;
     let publication_time = request.now_ms + 20_000;
+    assert_eq!(
+        constructed(|| store.publish_retirement(&target, publication_time, Duration::ZERO))
+            .await
+            .unwrap(),
+        RetirementPublication::Pending,
+    );
+    settlement::settle_credential(&store, &target, publication_time).await;
     let final_publication =
         constructed(|| store.publish_retirement(&target, publication_time, Duration::ZERO))
             .await
@@ -264,64 +272,6 @@ fn retirement(parent: &Sandbox) -> RetireRequest<'_> {
         member: "fixture-billing-retirement",
         now_ms: i64::try_from(timestamp(STOP).unwrap() * 1000).unwrap(),
     }
-}
-
-async fn settle_home(store: &MongoSandboxStore, parent: &Sandbox, disk_seconds: u64) {
-    let original = parent
-        .lifecycle
-        .home
-        .as_ref()
-        .unwrap()
-        .receipt
-        .as_ref()
-        .unwrap()
-        .native_authority
-        .as_deref()
-        .unwrap();
-    let stop_ms = retirement(parent).now_ms;
-    let outbox = store.outbox_debts();
-    let bucket = layer2_core::sandbox_shard_id(parent.id.as_str());
-    let now_ms = outbox.server_time_ms().await.unwrap();
-    let pending = outbox.due_in(&[bucket], now_ms, 20).await.unwrap();
-    let debt = pending
-        .iter()
-        .find(|debt| matches!(debt.payload, DebtPayload::Home(_)))
-        .unwrap();
-    let ClaimOutcome::Claimed(claim) = outbox
-        .claim_in(debt, "fixture-home-worker", now_ms, now_ms + 60_000)
-        .await
-        .unwrap()
-    else {
-        panic!("expected original Home debt");
-    };
-    if disk_seconds > 25 {
-        let disk_stop_ms = stop_ms + i64::try_from(disk_seconds - 25).unwrap() * 1000;
-        assert!(outbox
-            .retain_retirement_usage_observation(&claim, original, disk_stop_ms, false, true)
-            .await
-            .unwrap());
-    }
-    assert!(outbox
-        .retain_retirement_usage_observation(&claim, original, stop_ms, true, true)
-        .await
-        .unwrap());
-    assert_eq!(
-        outbox
-            .finish_claim(
-                &claim,
-                AttemptResult::Settled {
-                    evidence_id: "fixture-home-finality".into()
-                },
-                stop_ms + 20_000
-            )
-            .await
-            .unwrap(),
-        WriteDisposition::Applied(layer2_core::OutboxStatus::Settled),
-    );
-    assert!(!outbox
-        .retain_retirement_usage_observation(&claim, original, stop_ms + 35_000, true, true)
-        .await
-        .unwrap());
 }
 
 async fn owner_epoch(fixture: &Fixture, current: &Sandbox) -> u64 {
