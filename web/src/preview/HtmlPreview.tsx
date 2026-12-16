@@ -48,10 +48,16 @@ export function HtmlPreviewHeader({
   const extension = /\.[a-z\d]{1,10}$/i.exec(name)?.[0] ?? '';
   const stem = extension ? name.slice(0, -extension.length) : name;
   return (
-    <header className={`html-preview__header ${headerStyles.header}`}>
+    <header className={`html-preview__header ${headerStyles.header}`} data-download={!!download}>
       <h2 className={headerStyles.title} title={name} aria-label={name}>
-        <span className={headerStyles.stem}>{stem}</span>
-        {extension ? <span>{extension}</span> : null}
+        {download && extension ? (
+          <>
+            <span className={headerStyles.stem}>{stem}</span>
+            <span>{extension}</span>
+          </>
+        ) : (
+          name
+        )}
       </h2>
       {sourceLabel ? (
         <span className={download ? headerStyles.source : headerStyles.badge}>{sourceLabel}</span>

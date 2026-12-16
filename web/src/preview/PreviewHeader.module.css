@@ -9,12 +9,17 @@
 }
 
 .title {
-  display: flex;
   min-width: 0;
   margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: var(--text-ui);
   line-height: var(--leading-ui);
   white-space: nowrap;
+}
+
+.header[data-download='true'] .title {
+  display: flex;
 }
 
 .stem {
@@ -51,7 +56,7 @@
 }
 
 @media (max-width: 40rem) {
-  .header {
+  .header[data-download='true'] {
     padding-inline: var(--space-2);
   }
 
