@@ -358,9 +358,11 @@ it('shows a settled local queued edit with confirmed owner access during connect
   const draft = () => screen.queryByRole('textbox', { name: 'Unapplied edit' });
   expect(draft()).toHaveValue('My unapplied draft');
   expect(draft()).toHaveAttribute('readonly');
+  expect(screen.getByText('Settings unavailable')).toBeVisible();
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled();
   await act(async () => pendingConnection.resolve({ ...connected, owner: 'another-owner' }));
   expect(draft()).toBeNull();
+  expect(screen.queryByText('Settings unavailable')).not.toBeInTheDocument();
   expect(
     screen.getByText('Your CMA account changed. Open the Agent again to continue.'),
   ).toBeVisible();
@@ -370,6 +372,7 @@ it('shows a settled local queued edit with confirmed owner access during connect
   expect(draft()).toBeNull();
   await act(async () => retry.resolve(connected));
   expect(draft()).toHaveValue('My unapplied draft');
+  expect(screen.getByText('Settings unavailable')).toBeVisible();
   view.rerender(<AgentSurface {...view.props} accessUncertain />);
   expect(draft()).toBeNull();
   view.rerender(<AgentSurface {...view.props} accessAuthorized={false} />);

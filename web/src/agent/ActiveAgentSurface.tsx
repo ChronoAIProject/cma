@@ -413,7 +413,7 @@ export function ActiveAgentSurface(
             editorRef={editing.editorRef}
             suggestionScope={suggestions?.id}
             settings={
-              ownerAccess.ownerMismatch || (readOnly && !keepSettings)
+              ownerAccess.ownerMismatch || connection.ownerMismatch || (readOnly && !keepSettings)
                 ? undefined
                 : (statusSlot) => (
                     <SessionSettings
