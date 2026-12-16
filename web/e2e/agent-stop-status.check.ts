@@ -21,11 +21,14 @@ async function routeFollowupStop(
   page: Page,
   fixture: LocalAgentV2,
   busyAttempt: (attempt: number) => boolean | Promise<boolean>,
+  { target = later, deliveryFails = false } = {},
 ) {
   const status = {
     ...commandStatus(fixture.started, true),
-    turn_sequence: 3,
-    delivery: 'write_confirmed',
+    turn_sequence: target.turn_sequence,
+    ...(deliveryFails
+      ? { status: 'failed', delivery: 'runtime_lost', failure: 'runtime_lost' }
+      : { delivery: 'write_confirmed' }),
   };
   const posts: { path: string; key: string | undefined; body: string | null }[] = [];
   await page.route('**/api/v2/commands/cmd_control', (route) => route.fulfill({ json: status }));
@@ -39,12 +42,12 @@ async function routeFollowupStop(
             ...commandStatus(fixture.started),
             receipt: {
               ...commandStatus(fixture.started).receipt,
-              command_id: later.command_id,
-              response_id: later.response_id,
+              command_id: target.command_id,
+              response_id: target.response_id,
             },
-            turn_sequence: 3,
+            turn_sequence: target.turn_sequence,
           },
-          target: { response_id: later.response_id, turn_sequence: 3 },
+          target: { response_id: target.response_id, turn_sequence: target.turn_sequence },
           agent_revision: 10,
           target_active: true,
           runtime_support: { cancel: true, steer: true, resolve_approval: true },
@@ -74,7 +77,7 @@ async function routeFollowupStop(
       json: {
         object: 'cma.response.control',
         control: status,
-        target: { response_id: later.response_id, turn_sequence: 3 },
+        target: { response_id: target.response_id, turn_sequence: target.turn_sequence },
         expected_agent_revision: 10,
       },
     });
@@ -305,9 +308,74 @@ test('LOCAL a follow-up Stop recovers busy on its original request and both tabs
   }
 });
 
+test('LOCAL Stop failure appears in earlier activity and Review focuses the current turn', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  fixture.streamKeepAliveMs = 250;
+  fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+  fixture.append({
+    type: 'tool_started',
+    call_id: 'earlier-step',
+    title: 'Check the earlier draft',
+    kind: 'execute',
+    status: 'running',
+  });
+  fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+  const current = { ...later, turn_sequence: fixture.items.length + 1 };
+  fixture.append({ type: 'turn_started', turn_sequence: current.turn_sequence }, current);
+
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let submitted = false;
+  try {
+    await page.setViewportSize({ width: 320, height: 568 });
+    await fixture.route(page, baseURL!);
+    const posts = await routeFollowupStop(
+      page,
+      fixture,
+      async () => {
+        submitted = true;
+        await held;
+        return false;
+      },
+      { target: current, deliveryFails: true },
+    );
+    await page.goto(agentUrl);
+    const entries = page.getByRole('button', { name: 'View activity', exact: true });
+    await expect(entries).toHaveCount(2);
+    await stopButton(page).click();
+    await expect.poll(() => submitted).toBe(true);
+    await entries.first().press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Activity' });
+    const earlierCommand = dialog.getByRole('button', { name: /^Command 1\b/ });
+    await expect(earlierCommand).toBeVisible();
+    const earlierBox = await earlierCommand.boundingBox();
+    release();
+    await expect(dialog.getByRole('alert')).toHaveText('Current turn: Stop failed');
+    expect(await earlierCommand.boundingBox()).toEqual(earlierBox);
+    await dialog.getByRole('button', { name: 'Review', exact: true }).press('Enter');
+    await expect(dialog).toHaveCount(0);
+    const currentFeedback = page.locator('.thinking__key').getByRole('status');
+    await expect(currentFeedback).toBeFocused();
+    await expect(currentFeedback.getByText('Stop delivery failed')).toBeInViewport({ ratio: 1 });
+    expect(posts).toHaveLength(1);
+  } finally {
+    release();
+    await fixture.close(page);
+  }
+});
+
 for (const [width, height] of [
   [195, 422],
+  [240, 480],
+  [257, 480],
+  [280, 480],
   [320, 568],
+  [360, 640],
   [390, 844],
 ] as const) {
   for (const failed of [false, true]) {
@@ -388,10 +456,10 @@ for (const [width, height] of [
         await expect(dialog).toHaveCount(0);
         const feedback = strip.getByRole('status');
         const label = failed
-          ? width > 256
+          ? width >= 320
             ? 'Stop delivery failed'
             : 'Stop failed'
-          : width > 256
+          : width >= 320
             ? 'Stop unconfirmed'
             : 'Stop pending';
         const visibleLabel = feedback.getByText(label, { exact: true });

@@ -12,11 +12,13 @@ export function ActiveThinking({
   conversation,
   status = turnStatus(conversation),
   stopPresentation,
+  stopReviewId,
   activityTrigger,
 }: {
   readonly conversation: ConversationState;
   readonly status?: TurnStatus;
   readonly stopPresentation?: StopDisplay;
+  readonly stopReviewId?: string;
   readonly activityTrigger?: ReactNode;
 }) {
   const runId = conversation.activeRunId;
@@ -51,6 +53,7 @@ export function ActiveThinking({
               key={runId}
               status={status}
               stopPresentation={stop}
+              stopReviewId={stopReviewId}
               observationAge={clock.observationAge}
               recordedActivity={activity}
             >

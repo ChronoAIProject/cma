@@ -27,6 +27,19 @@
   white-space: nowrap;
 }
 
+.silenceDuration {
+  white-space: nowrap;
+}
+
+@media (max-width: 320px) {
+  .phase {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+  }
+}
+
 .key[data-stop-feedback] {
   column-gap: 12px;
 }
@@ -44,7 +57,7 @@
   display: none;
 }
 
-@media (max-width: 256px) {
+@media (width < 320px) {
   .phase:has(.narrowStopLabel) .stopLabel {
     display: none;
   }
@@ -52,7 +65,9 @@
   .narrowStopLabel {
     display: inline;
   }
+}
 
+@media (max-width: 280px) {
   .key > .togglePlacement {
     inline-size: 44px;
     white-space: normal;
@@ -61,9 +76,13 @@
 }
 
 .dialog.dialog {
+  --activity-panel-height: min(316px, calc(100dvh - 32px));
+  position: absolute;
+  inset-block-start: calc((100dvh - var(--activity-panel-height, 316px)) / 2);
   gap: 0;
   inline-size: min(560px, calc(100vw - 32px));
-  block-size: min(316px, calc(100dvh - 32px));
+  block-size: var(--activity-panel-height, 316px);
+  max-block-size: var(--activity-panel-height, 316px);
   padding: 0;
   overflow: hidden;
 }
@@ -114,6 +133,10 @@
   padding: var(--space-2) var(--space-4);
 }
 
+.dialogNotice[data-compact] {
+  min-block-size: 60px;
+}
+
 .dialogNotice:not([data-visible]) {
   position: absolute;
   inset-inline-start: 0;
@@ -128,6 +151,16 @@
   font-weight: 500;
   line-height: 20px;
   overflow-wrap: anywhere;
+}
+
+.dialogNotice > p:empty {
+  position: absolute;
+}
+
+.dialogNotice > .waiting {
+  margin-inline-end: auto;
+  color: var(--dsw-alias-label-secondary);
+  font-weight: 400;
 }
 
 .dialogNotice > p > span {
@@ -146,6 +179,19 @@
 .dialogHeader[data-review-in-header] > .dialogNotice {
   grid-area: 1 / 1;
   padding: 0 8px 0 16px;
+}
+
+.dialogHeader[data-stack-notice] > .dialogNotice {
+  block-size: 60px;
+  padding: 6px 8px;
+}
+
+.dialogHeader[data-stack-notice] > .dialogNotice > p {
+  line-height: 16px;
+}
+
+.dialogHeader[data-stack-notice] .reviewPlacement {
+  padding-inline: var(--space-2);
 }
 
 .dialog.dialog > .dialogBody[data-empty] {

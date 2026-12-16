@@ -13,7 +13,8 @@ export function activityReview(conversation: ConversationState, selectedRunId?: 
         item.decision === undefined &&
         (currentRun === undefined || conversation.turnOutcomes?.[currentRun] === undefined),
     );
-  if (approval) return { key: `approval:${approval.id}`, message: 'Approval needed' };
+  if (approval)
+    return { key: `approval:${approval.id}`, message: 'Approval needed', runId: approval.runId };
 
   const failedTurn = (runId: string | undefined) =>
     runId !== undefined && conversation.turnOutcomes?.[runId] === 'failed'
@@ -25,7 +26,8 @@ export function activityReview(conversation: ConversationState, selectedRunId?: 
         )
       : undefined;
   const failure = failedTurn(currentRun) ?? failedTurn(selectedRunId);
-  if (failure) return { key: `recovery:${failure.id}`, message: failure.title };
+  if (failure)
+    return { key: `recovery:${failure.id}`, message: failure.title, runId: failure.runId };
 }
 
 export function visibleActivityTrigger(element: HTMLElement | null) {

@@ -41,6 +41,7 @@ export function ActivityDialog({
 }) {
   const computer = useContext(ComputerContext);
   const [time, setTime] = useState(Date.now);
+  const [stackNotice] = useState(() => window.innerWidth < 320);
   const updatesElapsed = activeRunId !== undefined && externalTime === undefined;
   useEffect(() => {
     if (!updatesElapsed) return;
@@ -48,8 +49,7 @@ export function ActivityDialog({
     return () => window.clearInterval(clock);
   }, [updatesElapsed]);
   const now = externalTime ?? time;
-  const activity =
-    activeRunId === undefined || review ? undefined : recordedTurnActivity(conversation, now);
+  const activity = activeRunId === undefined ? undefined : recordedTurnActivity(conversation, now);
   const lastAt =
     activity?.phase === 'Responding' || activity?.phase === 'Reasoning'
       ? undefined
@@ -82,15 +82,23 @@ export function ActivityDialog({
       window.removeEventListener('resize', update);
     };
   }, [getActivityHeader]);
-  const showElapsed = !review && Number.isFinite(start) && start !== headerClockStart;
+  const showElapsed = Number.isFinite(start) && start !== headerClockStart;
   const stopDelivered =
     stopPresentation && 'delivered' in stopPresentation && stopPresentation.delivered;
   const stopMessage = stopNeedsAttention(stopPresentation)
     ? stopStatusText(stopPresentation, stopConfirmed ?? false)
     : undefined;
-  const reviewInHeader = review !== undefined && tools.length > 0;
-  const compact =
-    review !== undefined && tools.length === 0 && reasoning.length === 0 && !stopDelivered;
+  const hasDetails =
+    tools.length > 0 || reasoning.length > 0 || showElapsed || !!lastProgress || !!stopDelivered;
+  const reviewInHeader = review !== undefined && hasDetails && !stackNotice;
+  const noticeLabel =
+    !review && !stopMessage && (!hasDetails || stackNotice)
+      ? !hasDetails
+        ? 'Waiting for activity'
+        : activity?.phase === 'Reasoning'
+          ? 'Thinking'
+          : (activity?.phase ?? 'Recorded activity')
+      : undefined;
   const openOperations = useCallback(
     (id: string) => {
       const opener = getReturnFocus?.();
@@ -106,10 +114,14 @@ export function ActivityDialog({
       title="Activity"
       onClose={onClose}
       getReturnFocus={getReturnFocus}
-      placement={compact ? `${styles.dialog} ${styles.compactDialog}` : styles.dialog}
+      placement={!hasDetails ? `${styles.dialog} ${styles.compactDialog}` : styles.dialog}
       recoverFocusOnContentChange
     >
-      <header className={styles.dialogHeader} data-review-in-header={reviewInHeader || undefined}>
+      <header
+        className={styles.dialogHeader}
+        data-review-in-header={reviewInHeader || undefined}
+        data-stack-notice={stackNotice || undefined}
+      >
         <h2>Activity</h2>
         <Button
           size="responsive"
@@ -119,11 +131,16 @@ export function ActivityDialog({
           icon={<IconCloseOutline16 />}
           onClick={onClose}
         />
-        <div className={styles.dialogNotice} data-visible={!!(review || stopMessage) || undefined}>
+        <div
+          className={styles.dialogNotice}
+          data-visible={!!(review || stopMessage || noticeLabel) || undefined}
+          data-compact={!hasDetails || undefined}
+        >
           <AsyncStatus as="p" live="assertive" aria-atomic="true">
             {review && <span key={review.key}>{review.message}</span>}
             {stopMessage && <span>{stopMessage}</span>}
           </AsyncStatus>
+          {noticeLabel && <p className={styles.waiting}>{noticeLabel}</p>}
           {review && (
             <Button
               size="responsive"
@@ -138,8 +155,8 @@ export function ActivityDialog({
       </header>
       <div
         className={`modal__body ${styles.dialogBody}`}
-        data-empty={compact || undefined}
-        tabIndex={compact ? undefined : 0}
+        data-empty={!hasDetails || undefined}
+        tabIndex={hasDetails ? 0 : undefined}
         role="region"
         aria-label="Activity details"
       >
@@ -174,9 +191,6 @@ export function ActivityDialog({
             {item.content}
           </p>
         ))}
-        {!review && reasoning.length === 0 && tools.length === 0 && (
-          <p>No reasoning or tool details recorded yet.</p>
-        )}
       </div>
     </Modal>
   );

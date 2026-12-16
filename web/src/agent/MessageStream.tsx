@@ -40,7 +40,7 @@ import { acceptanceForTurn } from './taskAcceptance';
 import { currentExternalApproval } from './externalApproval';
 import { TurnRetryAction } from './TurnRetryAction';
 import { turnStatus, type TurnAvailability } from './turnPresentation';
-import type { StopDisplay } from './transport/stopPresentation';
+import { stopNeedsAttention, type StopDisplay } from './transport/stopPresentation';
 import { AccessConversation, AccessNotifications } from './AgentAccessRequests';
 import { AccessOutcome } from './AccessRequestPresentation';
 import { AccessReceipt, AccessSuccessNotice } from './AccessConversationNotice';
@@ -204,10 +204,27 @@ export function MessageStream({
       onBlur={live ? forgetActivityFocus : undefined}
     />
   );
-  const review =
+  const turnReview =
     selectedActivity && !historyOnly
       ? activityReview(conversation, selectedActivity.runId)
       : undefined;
+  const stopReviewKey =
+    liveActivityRun !== undefined && stopNeedsAttention(stopPresentation)
+      ? `stop:${liveActivityRun}`
+      : undefined;
+  const review =
+    selectedActivity &&
+    stopReviewKey &&
+    liveActivityRun !== selectedActivity.runId &&
+    turnReview?.runId !== liveActivityRun
+      ? {
+          key: stopReviewKey,
+          message:
+            stopPresentation?.phase === 'delivery-failed'
+              ? 'Current turn: Stop failed'
+              : 'Current turn: Stop pending',
+        }
+      : turnReview;
   const reviewId = (key: string) => `${activityId}-review-${encodeURIComponent(key)}`;
   const selectedTools = selectedActivity && toolCallsByTurn.get(selectedActivity.runId);
   const selectedActivityIsLive =
@@ -439,6 +456,7 @@ export function MessageStream({
           conversation={conversation}
           status={activityStatus}
           stopPresentation={stopPresentation}
+          stopReviewId={stopReviewKey ? reviewId(stopReviewKey) : undefined}
           activityTrigger={
             liveActivityRun === undefined ? undefined : activityTrigger(liveActivityRun, true)
           }

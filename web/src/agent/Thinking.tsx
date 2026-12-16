@@ -40,12 +40,14 @@ export function Thinking({
   observationAge,
   recordedActivity,
   stopPresentation,
+  stopReviewId,
   children,
 }: {
   readonly status?: TurnStatus;
   readonly observationAge: number;
   readonly recordedActivity?: ReturnType<typeof recordedTurnActivity>;
   readonly stopPresentation?: StopDisplay;
+  readonly stopReviewId?: string;
   readonly children?: ReactNode;
 }) {
   const stalled = status === 'activity' && observationAge >= THINKING_NO_PROGRESS_THRESHOLD_MS;
@@ -81,7 +83,13 @@ export function Thinking({
         {children}
         {needsAttention ? null : <span aria-hidden="true">·</span>}
         <span className={styles.phase}>
-          <AsyncStatus as="span" live="polite">
+          <AsyncStatus
+            as="span"
+            live="polite"
+            id={stopReviewId}
+            tabIndex={stopReviewId ? -1 : undefined}
+            className={stopReviewId ? styles.reviewTarget : undefined}
+          >
             {compactStop !== undefined ? (
               <>
                 <span className="sr-only">{stopMessage}</span>
@@ -97,7 +105,12 @@ export function Thinking({
             )}
           </AsyncStatus>
           {stalled && stopMessage === undefined ? (
-            <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
+            <>
+              {' '}
+              <span className={styles.silenceDuration} aria-live="off">
+                for {Math.floor(observationAge / 60_000)}m
+              </span>
+            </>
           ) : null}
         </span>
         {checkStatus ? (

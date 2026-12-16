@@ -264,6 +264,54 @@ for (const outcome of ['approval', 'failure'] as const) {
   });
 }
 
+test('LOCAL narrow Activity leaves room for an approval beside Review', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  fixture.streamKeepAliveMs = 250;
+  fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+  fixture.append({
+    type: 'tool_started',
+    call_id: 'example',
+    title: 'Check the sample',
+    kind: 'execute',
+    status: 'running',
+  });
+  try {
+    await page.setViewportSize({ width: 195, height: 422 });
+    await fixture.route(page, baseURL!);
+    await page.goto('/agents/agt_contract');
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    await page.getByRole('button', { name: 'View activity' }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Activity' });
+    const close = dialog.getByRole('button', { name: 'Close', exact: true });
+    const row = dialog.getByRole('button', { name: /^Command 1\b/ });
+    await expect(row).toBeInViewport({ ratio: 1 });
+    const before = { close: await close.boundingBox(), row: await row.boundingBox() };
+    fixture.append({
+      type: 'approval_requested',
+      approval_id: 'sample',
+      action: 'Review sample?',
+      detail: 'Publish the sample.',
+    });
+    const alert = dialog.getByRole('alert');
+    const review = dialog.getByRole('button', { name: 'Review', exact: true });
+    await expect(alert).toHaveText('Approval needed');
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    await expect(review).toBeInViewport({ ratio: 1 });
+    const [alertBox, reviewBox] = await Promise.all([alert.boundingBox(), review.boundingBox()]);
+    expect(alertBox!.y).toBeGreaterThan(before.close!.y + before.close!.height);
+    expect(alertBox!.x + alertBox!.width).toBeLessThan(reviewBox!.x);
+    expect(alertBox!.y + alertBox!.height).toBeLessThanOrEqual(before.row!.y);
+    expect(reviewBox!.height).toBe(44);
+    expect(await close.boundingBox()).toEqual(before.close);
+    expect(await row.boundingBox()).toEqual(before.row);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
 test('LOCAL activity keyboard scrolling and return to the composer preserve transcript position', async ({
   page,
   baseURL,
