@@ -5,6 +5,7 @@ import type { ToolCall } from '../model';
 import { toolTimingLabel } from '../toolTiming';
 import { toolOutcome, toolOutcomeWord } from '../toolStatus';
 import { useTerminalSelection, type AgentComputerObservation } from './observation';
+import styles from './OperationOutput.module.css';
 
 export const OperationOutput = memo(function OperationOutput({
   toolCalls,
@@ -85,6 +86,7 @@ export const OperationOutput = memo(function OperationOutput({
       <p>Recorded tool activity; this is not an interactive terminal.</p>
       {operations.map((tool) => {
         const duration = toolTimingLabel(tool);
+        const outcome = toolOutcome(tool, activeRunId);
         return (
           <article
             key={tool.id}
@@ -95,7 +97,9 @@ export const OperationOutput = memo(function OperationOutput({
           >
             <header>
               <code aria-label="Operation name">{tool.title}</code>
-              <span>{toolOutcomeWord(toolOutcome(tool, activeRunId), tool.status)}</span>
+              <span className={outcome === 'unreported' ? undefined : styles.outcome}>
+                {toolOutcomeWord(outcome, tool.status)}
+              </span>
               {duration === undefined ? null : (
                 <span title="Recorded tool interval">{duration}</span>
               )}

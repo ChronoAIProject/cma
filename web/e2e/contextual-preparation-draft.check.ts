@@ -39,12 +39,20 @@ for (const width of [320, 390, 640, 1440]) {
             .click();
         }
         const dialog = page.getByRole('dialog', { name: 'New task', exact: true });
+        const parent = target === 'Sandbox' ? fixture.sandbox : fixture.workspace;
+        const context = `${target} ${parent.name}`;
+        const subtitle = dialog.getByText(`Creating in ${context}`, { exact: true });
+        await expect(subtitle).toBeVisible();
+        await expect(dialog.getByRole('region', { name: `New task in ${context}` })).toBeVisible();
+        await expect(dialog).not.toContainText(parent.id);
         await dialog.getByRole('textbox', { name: 'Your task' }).fill('Review the sample plan.');
         await dialog.getByRole('button', { name: 'Start task', exact: true }).click();
         const draft = dialog.locator('[data-preparation-composer]');
         const send = draft.getByRole('button', { name: 'Send', exact: true });
         await expect(draft.getByRole('textbox', { name: 'Follow-up message' })).toBeVisible();
         await expect(send).toBeDisabled();
+        await expect(subtitle).toBeVisible();
+        await expect(dialog).not.toContainText(parent.id);
         const card = await draft.boundingBox();
         const button = await send.boundingBox();
         const notice = await draft

@@ -127,7 +127,7 @@ export function SandboxWorkspaces({
                             onAction({
                               kind: 'new_agent',
                               workspaceId: workspace.id,
-                              workspaceLabel: name,
+                              workspaceLabel: workspace.name,
                             })
                           }
                         >

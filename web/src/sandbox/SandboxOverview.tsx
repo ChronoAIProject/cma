@@ -261,7 +261,9 @@ export function SandboxOverview({
               icon={<IconPlusOutline16 />}
               disabled={createReason !== undefined}
               title={createReason}
-              onClick={() => onAction({ kind: 'new_agent', sandboxId: sandbox.id })}
+              onClick={() =>
+                onAction({ kind: 'new_agent', sandboxId: sandbox.id, sandboxLabel: sandbox.name })
+              }
             >
               New task
             </Button>
