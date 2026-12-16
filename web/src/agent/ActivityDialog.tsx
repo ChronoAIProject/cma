@@ -1,4 +1,4 @@
-import { useCallback, useContext, useEffect, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useState } from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
@@ -7,7 +7,7 @@ import { ComputerContext } from './environment/context';
 import type { ConversationState, ToolCall } from './model';
 import { elapsedTime } from './workspaceTime';
 import { relativeMessageTime } from './relativeTime';
-import { recordedTurnActivity, WAITING_FOR_MORE_ACTIVITY } from './ThinkingProgress';
+import { recordedTurnActivity, THINKING_NO_PROGRESS_THRESHOLD_MS } from './ThinkingProgress';
 import { ActivityToolRows } from './ToolCallRows';
 import { stopNeedsAttention, stopStatusText, type StopDisplay } from './transport/stopPresentation';
 import styles from './Thinking.module.css';
@@ -19,7 +19,7 @@ export function ActivityDialog({
   onClose,
   getReturnFocus,
   now: externalTime,
-  showElapsed = false,
+  getActivityHeader,
   stopPresentation,
   stopConfirmed,
   review,
@@ -30,10 +30,14 @@ export function ActivityDialog({
   readonly onClose: () => void;
   readonly getReturnFocus?: () => HTMLElement | null;
   readonly now?: number;
-  readonly showElapsed?: boolean;
+  readonly getActivityHeader?: () => Element | null | undefined;
   readonly stopPresentation?: StopDisplay;
   readonly stopConfirmed?: boolean;
-  readonly review?: { readonly message: string; readonly onReview: () => void };
+  readonly review?: {
+    readonly key: string;
+    readonly message: string;
+    readonly onReview: () => void;
+  };
 }) {
   const computer = useContext(ComputerContext);
   const [time, setTime] = useState(Date.now);
@@ -46,16 +50,47 @@ export function ActivityDialog({
   const now = externalTime ?? time;
   const activity =
     activeRunId === undefined || review ? undefined : recordedTurnActivity(conversation, now);
+  const lastAt =
+    activity?.phase === 'Responding' || activity?.phase === 'Reasoning'
+      ? undefined
+      : activity?.lastAt;
+  const lastProgress =
+    lastAt && now - Date.parse(lastAt) >= THINKING_NO_PROGRESS_THRESHOLD_MS
+      ? relativeMessageTime(lastAt, now)
+      : undefined;
   const reasoning =
     activeRunId === undefined
       ? []
       : conversation.reasoning.filter((item) => item.runId === activeRunId && item.content);
   const start = activeRunId !== undefined ? Date.parse(conversation.activeRunStartedAt ?? '') : NaN;
+  const [headerClockStart, setHeaderClockStart] = useState<number>();
+  useLayoutEffect(() => {
+    const header = getActivityHeader?.();
+    if (!header) return;
+    const update = () => {
+      const clock = header.querySelector<HTMLElement>('[data-turn-clock-start]');
+      setHeaderClockStart(
+        clock?.getClientRects().length ? Number(clock.dataset.turnClockStart) : undefined,
+      );
+    };
+    update();
+    const observer = new MutationObserver(update);
+    observer.observe(header, { childList: true, subtree: true });
+    window.addEventListener('resize', update);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', update);
+    };
+  }, [getActivityHeader]);
+  const showElapsed = !review && Number.isFinite(start) && start !== headerClockStart;
   const stopDelivered =
     stopPresentation && 'delivered' in stopPresentation && stopPresentation.delivered;
   const stopMessage = stopNeedsAttention(stopPresentation)
     ? stopStatusText(stopPresentation, stopConfirmed ?? false)
     : undefined;
+  const reviewInHeader = review !== undefined && tools.length > 0;
+  const compact =
+    review !== undefined && tools.length === 0 && reasoning.length === 0 && !stopDelivered;
   const openOperations = useCallback(
     (id: string) => {
       const opener = getReturnFocus?.();
@@ -71,33 +106,40 @@ export function ActivityDialog({
       title="Activity"
       onClose={onClose}
       getReturnFocus={getReturnFocus}
-      placement={styles.dialog}
+      placement={compact ? `${styles.dialog} ${styles.compactDialog}` : styles.dialog}
       recoverFocusOnContentChange
     >
-      <div className={styles.dialogHeader}>
+      <header className={styles.dialogHeader} data-review-in-header={reviewInHeader || undefined}>
         <h2>Activity</h2>
         <Button
           size="responsive"
           variant="ghost"
+          placement={styles.dialogClosePlacement}
           aria-label="Close"
           icon={<IconCloseOutline16 />}
           onClick={onClose}
         />
-      </div>
-      <div className={styles.dialogNotice}>
-        <AsyncStatus as="p" live="assertive">
-          {review?.message}
-          {stopMessage && <span>{stopMessage}</span>}
-        </AsyncStatus>
-        {review && (
-          <Button size="sm" onClick={review.onReview}>
-            Review
-          </Button>
-        )}
-      </div>
+        <div className={styles.dialogNotice} data-visible={!!(review || stopMessage) || undefined}>
+          <AsyncStatus as="p" live="assertive" aria-atomic="true">
+            {review && <span key={review.key}>{review.message}</span>}
+            {stopMessage && <span>{stopMessage}</span>}
+          </AsyncStatus>
+          {review && (
+            <Button
+              size="responsive"
+              variant="outline"
+              placement={styles.reviewPlacement}
+              onClick={review.onReview}
+            >
+              Review
+            </Button>
+          )}
+        </div>
+      </header>
       <div
         className={`modal__body ${styles.dialogBody}`}
-        tabIndex={0}
+        data-empty={compact || undefined}
+        tabIndex={compact ? undefined : 0}
         role="region"
         aria-label="Activity details"
       >
@@ -107,26 +149,24 @@ export function ActivityDialog({
           onOpenOperations={computer ? openOperations : undefined}
         />
         {stopDelivered && <p>The Stop request was delivered; the reply has not ended yet.</p>}
-        {activity && (
+        {(showElapsed || lastProgress) && (
           <dl className={styles.facts}>
-            <dt>Current phase</dt>
-            <dd>{activity.phase === 'Reasoning' ? 'Thinking' : activity.phase}</dd>
-            {Number.isFinite(start) && (
+            {showElapsed && (
               <>
-                <dt className={showElapsed ? undefined : styles.compactElapsed}>Elapsed</dt>
-                <dd className={showElapsed ? undefined : styles.compactElapsed} aria-live="off">
-                  {elapsedTime(Math.max(0, now - start))}
+                <dt>Elapsed</dt>
+                <dd aria-live="off">{elapsedTime(Math.max(0, now - start))}</dd>
+              </>
+            )}
+            {lastProgress && (
+              <>
+                <dt>Last progress</dt>
+                <dd>
+                  <time aria-live="off" dateTime={lastAt}>
+                    {lastProgress}
+                  </time>
                 </dd>
               </>
             )}
-            <dt>Phase started</dt>
-            <dd>
-              <ActivityTime value={activity.since} now={now} />
-            </dd>
-            <dt>Last recorded progress</dt>
-            <dd>
-              <ActivityTime value={activity.lastAt} now={now} />
-            </dd>
           </dl>
         )}
         {reasoning.map((item) => (
@@ -134,24 +174,10 @@ export function ActivityDialog({
             {item.content}
           </p>
         ))}
-        {!review &&
-          reasoning.length === 0 &&
-          tools.length === 0 &&
-          activity?.phase !== WAITING_FOR_MORE_ACTIVITY && (
-            <p>No reasoning or tool details recorded yet.</p>
-          )}
+        {!review && reasoning.length === 0 && tools.length === 0 && (
+          <p>No reasoning or tool details recorded yet.</p>
+        )}
       </div>
     </Modal>
-  );
-}
-
-function ActivityTime({ value, now }: { readonly value?: string; readonly now: number }) {
-  const label = relativeMessageTime(value, now);
-  return label ? (
-    <time aria-live="off" dateTime={value}>
-      {label}
-    </time>
-  ) : (
-    'Unavailable'
   );
 }

@@ -364,7 +364,10 @@ for (const [width, height] of [
         await expect(stopping).toHaveCount(1);
         await expect(stopping).toBeVisible();
         await expect(stopPending).toBeDisabled();
-        await page.getByRole('button', { name: 'View activity' }).press('Enter');
+        const entry = page.getByRole('button', { name: 'View activity', exact: true });
+        const strip = page.locator('.thinking__key');
+        const original = await entry.boundingBox();
+        await entry.press('Enter');
         release();
         await expect.poll(() => fixture.writes.length).toBe(1);
         if (!failed) {
@@ -383,25 +386,36 @@ for (const [width, height] of [
         await page.screenshot({ path: info.outputPath('stop-in-activity.png') });
         await page.keyboard.press('Escape');
         await expect(dialog).toHaveCount(0);
-        const feedback = failed
-          ? page
-              .getByRole('status')
-              .filter({ hasText: /^The Stop request could not be delivered\.$/ })
-          : waitingNotice(page);
-        await expect(feedback).toHaveCount(1);
-        await expect(feedback).toBeVisible();
+        const feedback = strip.getByRole('status');
+        const label = failed
+          ? width > 256
+            ? 'Stop delivery failed'
+            : 'Stop failed'
+          : width > 256
+            ? 'Stop unconfirmed'
+            : 'Stop pending';
+        const visibleLabel = feedback.getByText(label, { exact: true });
+        await expect(visibleLabel).toBeVisible();
+        await expect(feedback).toContainText(expected);
         await page.screenshot({ path: info.outputPath('stop-in-conversation.png') });
-        const { clip, lines } = await feedback.evaluate((element) => {
+        expect(await entry.boundingBox()).toEqual(original);
+        expect((await strip.boundingBox())?.height).toBe(44);
+        const { clip, lines } = await visibleLabel.evaluate((element) => {
           const text = document.createRange();
           text.selectNodeContents(element);
           return {
-            clip: element.closest('.active-thinking')!.getBoundingClientRect().toJSON(),
+            clip: element.closest('.thinking__key')!.getBoundingClientRect().toJSON(),
             lines: Array.from(text.getClientRects(), (line) => line.toJSON()),
           };
         });
+        expect(lines.length).toBeLessThanOrEqual(2);
+        const [entryBox, checkBox] = await Promise.all([
+          entry.boundingBox(),
+          checkStatus(page).boundingBox(),
+        ]);
         for (const line of lines) {
-          expect(line.left).toBeGreaterThanOrEqual(clip.left);
-          expect(line.right).toBeLessThanOrEqual(clip.right);
+          expect(line.left).toBeGreaterThanOrEqual(entryBox!.x + entryBox!.width + 12);
+          expect(line.right).toBeLessThanOrEqual(checkBox!.x - 12);
           expect(line.top).toBeGreaterThanOrEqual(clip.top);
           expect(line.bottom).toBeLessThanOrEqual(clip.bottom);
         }

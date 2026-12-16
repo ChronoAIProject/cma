@@ -5,6 +5,7 @@ import { AgentMascot } from '../brand/AgentMascot';
 import { ExternalApprovalCard } from './ExternalApprovalCard';
 import type { ExternalApprovalReviewPolicy } from './externalApproval';
 import './ApprovalCard.css';
+import activityStyles from './Thinking.module.css';
 
 /**
  * What each answer does, from how the runtime maps it: Allow selects the
@@ -68,7 +69,11 @@ export function ApprovalCard({
         ) : null}
         <div className="approval__request">
           <span className="approval__eyebrow">Approval</span>
-          <h2 id={heading} tabIndex={reviewId ? -1 : undefined}>
+          <h2
+            className={reviewId ? activityStyles.reviewTarget : undefined}
+            id={heading}
+            tabIndex={reviewId ? -1 : undefined}
+          >
             {approval.reason}
           </h2>
           {approval.message === undefined ? null : (

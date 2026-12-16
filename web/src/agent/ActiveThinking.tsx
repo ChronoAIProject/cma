@@ -31,7 +31,12 @@ export function ActiveThinking({
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLDivElement>(null);
   const last = conversation.latestTurnId;
-  if (runId === undefined && last && conversation.turnOutcomes?.[last] === 'interrupted')
+  const outcome = last === undefined ? undefined : conversation.turnOutcomes?.[last];
+  if (
+    runId === undefined &&
+    (outcome === 'interrupted' ||
+      (outcome !== undefined && !conversation.toolCalls.some((tool) => tool.runId === last)))
+  )
     return null;
 
   const activity =
@@ -60,7 +65,6 @@ export function ActiveThinking({
           conversation={conversation}
           activeRunId={runId}
           now={clock.now}
-          showElapsed
           stopPresentation={stop}
           stopConfirmed={status === 'stopping'}
           onClose={() => setOpen(false)}

@@ -1,5 +1,5 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { recoverFocus } from '../ui/plate';
+import { isFocusAvailable, recoverFocus } from '../ui/plate';
 import { useRetainedOutput, type RetainedOutputAccess } from './useRetainedOutput';
 import {
   Fragment,
@@ -11,7 +11,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import type { ReactNode, Ref } from 'react';
+import type { FocusEvent, ReactNode, Ref } from 'react';
 import type { TaskAcceptance } from '@cma/client';
 import type { ApprovalDecision } from './controller';
 import type { ConversationState } from './conversation';
@@ -64,7 +64,7 @@ interface MessageStreamProps {
   readonly pendingInput?: boolean;
   readonly viewPosition?: AgentViewPosition;
   readonly historyLoading?: boolean;
-  /** Current owner history also supplies the active timer in the Agent header. */
+  /** Supplied by the owner view, which also renders the turn clock. */
   readonly showLiveCommands?: boolean;
   readonly user?: MessageUser;
   readonly unknownUserName?: string;
@@ -95,7 +95,7 @@ export function MessageStream({
   pendingInput = false,
   viewPosition,
   historyLoading = false,
-  showLiveCommands = false,
+  showLiveCommands,
   user,
   unknownUserName,
   arrivalsEnabled = true,
@@ -154,13 +154,18 @@ export function MessageStream({
   const triggerId = (runId: string | undefined) =>
     `${activityId}-${encodeURIComponent(runId ?? '')}`;
   const endRef = useConversationScroll(viewPosition, historyLoading);
+  const getActivityHeader = useCallback(
+    () => endRef.current?.closest('.agent-surface')?.querySelector('.agent-toolbar__status'),
+    [endRef],
+  );
   const activityFallback = useCallback(() => {
     const end = endRef.current;
-    return (
-      end?.closest('.agent-surface')?.querySelector<HTMLElement>('#agent-message:not(:disabled)') ??
-      end?.closest<HTMLElement>('.agent-surface__conversation') ??
-      null
-    );
+    const composer = end
+      ?.closest('.agent-surface')
+      ?.querySelector<HTMLTextAreaElement>('#agent-message');
+    return composer && !composer.readOnly && isFocusAvailable(composer)
+      ? composer
+      : (end?.closest<HTMLElement>('.agent-surface__conversation') ?? null);
   }, [endRef]);
   const pendingReviewFocus = useRef<string | undefined>(undefined);
   const focusedLiveActivity = useRef<string | undefined>(undefined);
@@ -168,17 +173,24 @@ export function MessageStream({
     const focused = focusedLiveActivity.current;
     if (focused !== undefined && focused !== liveActivityRun) {
       focusedLiveActivity.current = undefined;
-      const entry = visibleActivityTrigger(
-        document.getElementById(`${activityId}-${encodeURIComponent(focused)}`),
-      );
-      recoverFocus(entry ?? activityFallback(), { preventScroll: true });
+      const active = document.activeElement;
+      const trigger = document.getElementById(`${activityId}-${encodeURIComponent(focused)}`);
+      if (
+        active instanceof HTMLElement &&
+        active !== document.body &&
+        active !== trigger &&
+        isFocusAvailable(active)
+      )
+        return;
+      recoverFocus(visibleActivityTrigger(trigger) ?? activityFallback(), { preventScroll: true });
     }
   }, [activityId, activityFallback, liveActivityRun]);
   const rememberActivityFocus = useCallback(() => {
     focusedLiveActivity.current = liveActivityRun;
   }, [liveActivityRun]);
-  const forgetActivityFocus = useCallback(() => {
-    focusedLiveActivity.current = undefined;
+  const forgetActivityFocus = useCallback((event: FocusEvent) => {
+    if (event.relatedTarget && event.relatedTarget !== document.body)
+      focusedLiveActivity.current = undefined;
   }, []);
   const activityTrigger = (runId: string | undefined, live = false) => (
     <ActivityTrigger
@@ -395,7 +407,7 @@ export function MessageStream({
           tools={selectedTools ?? []}
           conversation={retained.conversation}
           activeRunId={activeRunId === selectedActivity.runId ? activeRunId : undefined}
-          showElapsed={!showLiveCommands || activityStatus !== 'activity'}
+          getActivityHeader={showLiveCommands === undefined ? undefined : getActivityHeader}
           stopPresentation={
             activeRunId !== undefined && activeRunId === selectedActivity.runId
               ? stopPresentation
@@ -404,6 +416,7 @@ export function MessageStream({
           stopConfirmed={activityStatus === 'stopping'}
           review={
             review && {
+              key: review.key,
               message: review.message,
               onReview: () => {
                 pendingReviewFocus.current = reviewId(review.key);

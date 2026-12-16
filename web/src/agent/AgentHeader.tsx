@@ -216,7 +216,10 @@ export function AgentHeader({
             <span>{label}</span>
           )}
           {now >= startedAt ? (
-            <time dateTime={`PT${Math.floor((now - startedAt) / 1000)}S`}>
+            <time
+              data-turn-clock-start={startedAt}
+              dateTime={`PT${Math.floor((now - startedAt) / 1000)}S`}
+            >
               {elapsedTime(now - startedAt)}
             </time>
           ) : null}

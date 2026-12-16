@@ -119,7 +119,7 @@ it('shows Working after access is granted until the turn produces fresh activity
   const view = render(<ActiveThinking conversation={granted} />);
   expect(activityLabel()).toHaveTextContent(/^Working$/);
   fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
-  expect(fact('Current phase')).toHaveTextContent(/^Working$/);
+  expect(screen.queryByText('Current phase')).not.toBeInTheDocument();
 
   const late = delta(granted, 4, 'text_delta', 'Earlier reply', clockAt(6000));
   view.rerender(<ActiveThinking conversation={late} />);
@@ -168,11 +168,7 @@ it.each([
   render(<ActiveThinking conversation={state} />);
   expect(activityLabel()).toHaveTextContent(waiting);
   fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
-  expect(fact('Current phase')).toHaveTextContent(waiting);
-  expect(fact('Last recorded progress')?.querySelector('time')).toHaveAttribute(
-    'datetime',
-    clockAt(3000),
-  );
+  expect(screen.queryByText('Last progress')).not.toBeInTheDocument();
   expect(screen.queryByText('No reasoning or tool details recorded yet.')).not.toBeInTheDocument();
   expect(state).toEqual(before);
   expect(state.activeRunId).toBe('1');
@@ -188,23 +184,23 @@ it('shows waiting on reload and uses only a newer nonblank delta to change phase
   expect(activityLabel()).toHaveTextContent(waiting);
   expect(notice()).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
-  expect(fact('Last recorded progress')).toHaveTextContent('7 minutes ago');
+  expect(fact('Last progress')).toHaveTextContent('7 minutes ago');
 
   const late = delta(settled, 1, 'text_delta', ' delayed', clockAt(462_000));
   const blank = delta(late, 3, 'text_delta', ' ', clockAt(462_000));
   view.rerender(<ActiveThinking conversation={blank} />);
   expect(activityLabel()).toHaveTextContent(waiting);
-  expect(fact('Current phase')).toHaveTextContent(waiting);
+  expect(fact('Last progress')).toHaveTextContent('7 minutes ago');
 
   const reply = delta(blank, 3, 'text_delta', ' resumed', clockAt(462_000));
   view.rerender(<ActiveThinking conversation={reply} />);
   expect(activityLabel()).toHaveTextContent('Responding');
-  expect(fact('Current phase')).toHaveTextContent('Responding');
+  expect(screen.queryByText('Last progress')).not.toBeInTheDocument();
 
   const reasoning = delta(reply, 3, 'reasoning_summary_delta', 'New reasoning', clockAt(463_000));
   view.rerender(<ActiveThinking conversation={reasoning} />);
   expect(activityLabel()).toHaveTextContent('Thinking');
-  expect(fact('Current phase')).toHaveTextContent('Thinking');
+  expect(screen.queryByText('Last progress')).not.toBeInTheDocument();
 });
 
 it('keeps Responding as reply chunks arrive between elapsed clock ticks', () => {
@@ -240,7 +236,7 @@ it.each([
     view.rerender(<ActiveThinking conversation={fresh} />);
     expect(activityLabel()).toHaveTextContent(phase);
     fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
-    expect(fact('Phase started')).toHaveTextContent('Unavailable');
+    expect(screen.queryByText('Last progress')).not.toBeInTheDocument();
   },
 );
 
@@ -301,10 +297,7 @@ it.each([undefined, 'invalid', clockAt(-1000), clockAt(3000), clockAt(5000)])(
     render(<ActiveThinking conversation={state} />);
     expect(activityLabel()).toHaveTextContent(waiting);
     fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
-    expect(fact('Last recorded progress')?.querySelector('time')).toHaveAttribute(
-      'datetime',
-      clockAt(3000),
-    );
+    expect(screen.queryByText('Last progress')).not.toBeInTheDocument();
   },
 );
 
@@ -368,41 +361,40 @@ it('advances elapsed time while text arrives every 100ms and measures silence fr
   expect(fact('Elapsed')).toHaveTextContent('5m 20s');
 });
 
-it('shows the phase and recorded progress without treating reconnects as activity', () => {
-  const phaseStarted = '2026-11-01T00:01:00Z';
-  const toolOutput = '2026-11-01T00:02:00Z';
-  const control = (name: string) => screen.getByText(name).nextElementSibling;
+it('shows a real last progress time after silence and clears it on fresh activity', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(at));
+  const phaseStarted = clockAt(60_000);
   let state = start();
   const view = render(<ActiveThinking conversation={state} />);
   fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
-  expect(control('Current phase')).toHaveTextContent('Waiting for a response');
-  expect(control('Phase started')?.querySelector('time')).toHaveAttribute('datetime', at);
-  expect(control('Last recorded progress')).toHaveTextContent('Unavailable');
+  expect(screen.queryByText('Last progress')).not.toBeInTheDocument();
 
+  advance(60_000);
   state = foldAgentEvent(state, {
     seq: 2,
     appendedAt: phaseStarted,
     kind: { type: 'tool_call_started', call_id: 'tool', title: 'Read file', status: 'running' },
   });
   view.rerender(<ActiveThinking conversation={state} />);
-  expect(control('Current phase')).toHaveTextContent('Running a tool');
-  expect(control('Phase started')?.querySelector('time')).toHaveAttribute('datetime', phaseStarted);
+  advance(threshold);
+  expect(fact('Last progress')?.querySelector('time')).toHaveAttribute('datetime', phaseStarted);
+
+  advance(60_000);
+  view.rerender(<ActiveThinking conversation={{ ...state, agentCursor: 'reconnected' }} />);
+  expect(fact('Last progress')?.querySelector('time')).toHaveAttribute('datetime', phaseStarted);
 
   state = foldAgentEvent(state, {
     seq: 3,
-    appendedAt: toolOutput,
+    appendedAt: new Date().toISOString(),
     kind: {
       type: 'tool_output_reported',
       call_id: 'tool',
       output: { text: 'data', truncated: false },
     },
   });
-  view.rerender(<ActiveThinking conversation={{ ...state, agentCursor: 'reconnected' }} />);
-  expect(control('Phase started')?.querySelector('time')).toHaveAttribute('datetime', phaseStarted);
-  expect(control('Last recorded progress')?.querySelector('time')).toHaveAttribute(
-    'datetime',
-    toolOutput,
-  );
+  view.rerender(<ActiveThinking conversation={state} />);
+  expect(screen.queryByText('Last progress')).not.toBeInTheDocument();
 });
 
 it('reports prolonged observed silence without changing accepted work or its tools', () => {

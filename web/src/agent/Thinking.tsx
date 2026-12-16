@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { FocusEvent, ReactNode } from 'react';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { PressButton } from '../ui/Button';
 import { THINKING_NO_PROGRESS_THRESHOLD_MS, type recordedTurnActivity } from './ThinkingProgress';
@@ -17,7 +17,7 @@ export function ActivityTrigger({
   readonly open: boolean;
   readonly onOpen: () => void;
   readonly onFocus?: () => void;
-  readonly onBlur?: () => void;
+  readonly onBlur?: (event: FocusEvent) => void;
 }) {
   return (
     <PressButton
@@ -64,6 +64,12 @@ export function Thinking({
     stopPresentation && 'onCheckStatus' in stopPresentation ? stopPresentation : undefined;
   const stopMessage = stopStatusText(stopPresentation, status === 'stopping');
   const needsAttention = stopNeedsAttention(stopPresentation);
+  const compactStop =
+    stopPresentation?.phase === 'delivery-failed'
+      ? 'Stop delivery failed'
+      : stopPresentation?.phase === 'overdue'
+        ? 'Stop unconfirmed'
+        : undefined;
   const checkStatus = admittedStop?.phase !== 'waiting' ? admittedStop?.onCheckStatus : undefined;
 
   return (
@@ -73,20 +79,32 @@ export function Thinking({
         data-stop-feedback={needsAttention || undefined}
       >
         {children}
-        {checkStatus ? (
-          <PressButton size="sm" placement={styles.togglePlacement} onPress={checkStatus}>
-            Check status
-          </PressButton>
-        ) : null}
         {needsAttention ? null : <span aria-hidden="true">·</span>}
         <span className={styles.phase}>
           <AsyncStatus as="span" live="polite">
-            {stopMessage ?? label}
+            {compactStop !== undefined ? (
+              <>
+                <span className="sr-only">{stopMessage}</span>
+                <span className={styles.stopLabel} aria-hidden="true">
+                  {compactStop}
+                </span>
+                <span className={styles.narrowStopLabel} aria-hidden="true">
+                  {stopPresentation?.phase === 'delivery-failed' ? 'Stop failed' : 'Stop pending'}
+                </span>
+              </>
+            ) : (
+              (stopMessage ?? label)
+            )}
           </AsyncStatus>
           {stalled && stopMessage === undefined ? (
             <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
           ) : null}
         </span>
+        {checkStatus ? (
+          <PressButton size="sm" placement={styles.togglePlacement} onPress={checkStatus}>
+            Check status
+          </PressButton>
+        ) : null}
       </div>
     </section>
   );

@@ -318,3 +318,40 @@ test('LOCAL activity keyboard scrolling and return to the composer preserve tran
     await fixture.close(page);
   }
 });
+
+for (const mode of ['entry', 'dialog', 'moved'] as const) {
+  test(`LOCAL completion without steps respects focus from ${mode} with motion enabled`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalAgentV2();
+    fixture.streamKeepAliveMs = 250;
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    try {
+      await page.emulateMedia({ reducedMotion: 'no-preference' });
+      await fixture.route(page, baseURL!);
+      await page.goto('/agents/agt_contract');
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      const entry = page.getByRole('button', { name: 'View activity', exact: true });
+      const dialog = page.getByRole('dialog', { name: 'Activity' });
+      const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+      const otherControl = page.getByRole('button', { name: 'More Agent actions', exact: true });
+      if (mode === 'dialog') {
+        await entry.press('Enter');
+        await expect(dialog.getByRole('button', { name: 'Close', exact: true })).toBeFocused();
+      } else {
+        await entry.focus();
+        if (mode === 'moved') {
+          await otherControl.focus();
+          await expect(otherControl).toBeFocused();
+        }
+      }
+      fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+      await expect(page.locator('.active-thinking')).toHaveCount(0);
+      await expect(dialog).toHaveCount(0);
+      await expect(mode === 'moved' ? otherControl : composer).toBeFocused();
+    } finally {
+      await fixture.close(page);
+    }
+  });
+}

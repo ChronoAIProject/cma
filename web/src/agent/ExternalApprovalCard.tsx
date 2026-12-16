@@ -5,6 +5,7 @@ import {
   type ExternalApprovalReviewPolicy,
 } from './externalApproval';
 import './ApprovalCard.css';
+import activityStyles from './Thinking.module.css';
 
 export function ExternalApprovalCard({
   approval,
@@ -39,7 +40,11 @@ export function ExternalApprovalCard({
         ) : null}
         <div className="approval__request">
           <span className="approval__eyebrow">Approval</span>
-          <h2 id={heading} tabIndex={reviewId ? -1 : undefined}>
+          <h2
+            className={reviewId ? activityStyles.reviewTarget : undefined}
+            id={heading}
+            tabIndex={reviewId ? -1 : undefined}
+          >
             {waiting ? 'Waiting for your approval' : 'Approval request'}
           </h2>
           {waiting ? (

@@ -35,6 +35,7 @@ import { isIncompleteReplyNotice, replyIncomplete } from './liveRecovery';
 import styles from './TurnLayout.module.css';
 import footerStyles from './MessageFooter.module.css';
 import cardStyles from './RunFailureCard.module.css';
+import activityStyles from './Thinking.module.css';
 
 export type ReplyFooterMode = 'hidden' | 'copy' | 'final';
 
@@ -262,7 +263,11 @@ function RecoveryDetails({
     <AsyncStatus live="polite" className="message-stream__recovery">
       <IconWarningOutline16 aria-hidden="true" />
       <div>
-        <strong id={reviewId} tabIndex={reviewId ? -1 : undefined}>
+        <strong
+          className={reviewId ? activityStyles.reviewTarget : undefined}
+          id={reviewId}
+          tabIndex={reviewId ? -1 : undefined}
+        >
           {notice.title}
         </strong>
         <p>{notice.detail}</p>
@@ -302,7 +307,13 @@ function RunFailureCard({
         <IconWarningOutline16 />
       </span>
       <div className={cardStyles.copy}>
-        <h2 className={cardStyles.title} id={titleId} tabIndex={reviewId ? -1 : undefined}>
+        <h2
+          className={
+            reviewId ? `${cardStyles.title} ${activityStyles.reviewTarget}` : cardStyles.title
+          }
+          id={titleId}
+          tabIndex={reviewId ? -1 : undefined}
+        >
           {runFailureHeading(details.category)}
         </h2>
         <p className={cardStyles.guidance}>{guidance}</p>

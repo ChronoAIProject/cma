@@ -1,3 +1,4 @@
+import { isFocusAvailable } from '../ui/plate';
 import { currentExternalApproval } from './externalApproval';
 import type { ConversationState } from './model';
 
@@ -14,19 +15,22 @@ export function activityReview(conversation: ConversationState, selectedRunId?: 
     );
   if (approval) return { key: `approval:${approval.id}`, message: 'Approval needed' };
 
-  const failure = conversation.recovery.find(
-    (notice) =>
-      notice.clearsOn === undefined &&
-      notice.runId !== undefined &&
-      (notice.runId === currentRun || notice.runId === selectedRunId) &&
-      conversation.turnOutcomes?.[notice.runId] === 'failed' &&
-      notice.title === 'Agent run failed',
-  );
+  const failedTurn = (runId: string | undefined) =>
+    runId !== undefined && conversation.turnOutcomes?.[runId] === 'failed'
+      ? conversation.recovery.find(
+          (notice) =>
+            notice.runId === runId &&
+            notice.clearsOn === undefined &&
+            notice.title === 'Agent run failed',
+        )
+      : undefined;
+  const failure = failedTurn(currentRun) ?? failedTurn(selectedRunId);
   if (failure) return { key: `recovery:${failure.id}`, message: failure.title };
 }
 
 export function visibleActivityTrigger(element: HTMLElement | null) {
-  if (!element || element.checkVisibility?.({ visibilityProperty: true }) === false) return null;
+  if (!element || !isFocusAvailable(element) || element.closest('[data-presence="exiting"]'))
+    return null;
   const rect = element.getBoundingClientRect();
   const scroller = element.closest('.agent-surface__conversation')?.getBoundingClientRect();
   if (

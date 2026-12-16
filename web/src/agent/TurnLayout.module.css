@@ -183,9 +183,7 @@
 
   .viewport[data-response-bound]:has(> .activity) {
     --compact-history-height: calc(var(--space-16) + var(--space-4));
-    min-block-size: calc(
-      var(--compact-history-height, calc(var(--space-16) + var(--space-4))) + var(--space-16)
-    );
+    min-block-size: calc(var(--compact-history-height, 80px) + 44px + 2 * var(--space-1));
   }
 
   /* The active summary needs this space while the preceding feedback slot is empty. */
@@ -195,12 +193,8 @@
 
   .viewport > .activity {
     max-block-size: calc(100% - var(--compact-history-height, var(--space-3)));
-    padding: var(--space-1) var(--space-2);
-  }
-
-  /* Keep the collapsed summary and its focus ring above the composer as it loads. */
-  .viewport > .activity {
     min-block-size: min-content;
+    padding: var(--space-1) var(--space-2);
   }
 
   .composer.composer .composerBox {
@@ -244,11 +238,6 @@
   .viewport:has(> .activity) + div .composer form > div:first-of-type > span[role='status'] {
     line-height: 1.25;
   }
-}
-
-.viewport > .activity:has([data-stop-feedback]) {
-  flex-shrink: 0;
-  max-block-size: none;
 }
 
 @media (min-height: 441px) and (max-width: 390px) {
