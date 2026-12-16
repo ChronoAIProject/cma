@@ -5,7 +5,10 @@ export function useComposerViewport() {
   return useCallback((surface: HTMLElement | null) => {
     const viewport = window.visualViewport;
     if (!surface || !viewport) return;
-    const clear = () => surface.style.removeProperty('max-block-size');
+    const clear = () => {
+      surface.style.removeProperty('max-block-size');
+      surface.removeAttribute('data-compact-composer');
+    };
     let keyboardVisible = false;
     const update = () => {
       if (viewport.scale !== 1 || viewport.height >= document.documentElement.clientHeight) {
@@ -19,6 +22,7 @@ export function useComposerViewport() {
       const visibleBottom = viewport.offsetTop + viewport.height;
       const available = Math.max(0, visibleBottom - surface.getBoundingClientRect().top);
       surface.style.maxBlockSize = `${available}px`;
+      surface.toggleAttribute('data-compact-composer', viewport.height <= 440);
     };
     surface.addEventListener('focusin', update);
     viewport.addEventListener('resize', update);

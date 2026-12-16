@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Page } from '@playwright/test';
 import type { AnswerDeliverable } from '../src/api-client/index';
+import type { AgentFileMutation } from '../src/api-client/agent-files';
 import { LocalStartup } from './agent-startup-fixtures';
 
 const digest = (body: Buffer) => createHash('sha256').update(body).digest('hex');
@@ -30,6 +31,8 @@ export const samples = [
     ),
   ],
 ] as const;
+
+export const notesPath = 'cma/project/.worktrees/agt_contract/notes.txt';
 
 export async function previewBoundary(
   page: Page,
@@ -81,10 +84,16 @@ export async function previewBoundary(
     revoked: false,
     saveStarted: false,
     saved: false,
+    saveCount: 0,
+    saveAborts: 0,
+    commitBeforeResponse: false,
     releaseSave: () => {},
     requests: [] as string[],
   };
   page.once('close', () => control.releaseSave());
+  page.on('requestfailed', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/files')) control.saveAborts++;
+  });
   await page.route('**/api/v1/agents/agt_contract/answers/**', async (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname);
     control.requests.push(path);
@@ -129,14 +138,33 @@ export async function previewBoundary(
         },
       });
     if (route.request().method() === 'POST') {
+      const body: unknown = route.request().postDataJSON();
+      if (
+        !body ||
+        typeof body !== 'object' ||
+        !('path' in body) ||
+        body.path !== notesPath ||
+        !('content_base64' in body) ||
+        typeof body.content_base64 !== 'string' ||
+        !('expected_sha256' in body) ||
+        body.expected_sha256 !== digest(file)
+      )
+        throw new Error('Invalid file save fixture request');
       control.saveStarted = true;
-      const body = route.request().postDataJSON() as { path: string; content_base64: string };
+      control.saveCount++;
+      const submitted = Buffer.from(body.content_base64, 'base64');
+      if (control.commitBeforeResponse) file = submitted;
       await new Promise<void>((resolve) => {
         control.releaseSave = resolve;
       });
-      file = Buffer.from(body.content_base64, 'base64');
+      file = submitted;
       await route.fulfill({
-        json: { path: body.path, size_bytes: file.length, sha256: digest(file) },
+        json: {
+          path: body.path,
+          size_bytes: file.length,
+          sha256: digest(file),
+          deleted: null,
+        } satisfies AgentFileMutation,
       });
       control.saved = true;
       return;

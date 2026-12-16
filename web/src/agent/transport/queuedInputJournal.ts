@@ -101,27 +101,78 @@ export interface QueuedInputIntent {
   readonly text?: string;
 }
 
-function parse(value: unknown): QueuedInputIntent {
-  if (value === null || typeof value !== 'object') throw new Error('Invalid queued request.');
-  const row = value as Record<string, unknown>;
-  const id = (value: unknown) =>
+export interface ConfirmedQueuedEdit {
+  readonly commandId: string;
+  readonly responseId: string;
+  readonly revision: number;
+  readonly text: string;
+}
+
+function id(value: unknown): value is string {
+  return (
     typeof value === 'string' &&
     !!value.trim() &&
     new TextEncoder().encode(value).length <= 256 &&
     [...value].every((char) => {
       const code = char.charCodeAt(0);
       return code > 32 && (code < 127 || code > 159);
-    });
-  const text = (value: unknown) =>
+    })
+  );
+}
+
+function text(value: unknown): value is string {
+  return (
     typeof value === 'string' &&
     !!value.trim() &&
-    new TextEncoder().encode(value).length <= 256 * 1024;
+    new TextEncoder().encode(value).length <= 256 * 1024
+  );
+}
+
+function revision(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 1;
+}
+
+function parseConfirmed(value: unknown): ConfirmedQueuedEdit {
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    'commandId' in value &&
+    id(value.commandId) &&
+    'responseId' in value &&
+    id(value.responseId) &&
+    'revision' in value &&
+    revision(value.revision) &&
+    'text' in value &&
+    text(value.text)
+  ) {
+    return {
+      commandId: value.commandId,
+      responseId: value.responseId,
+      revision: value.revision,
+      text: value.text,
+    };
+  }
+  throw new Error('Your saved queued edit could not be recovered.');
+}
+
+function keepLatestConfirmedEdit(
+  edits: Map<string, ConfirmedQueuedEdit>,
+  edit: ConfirmedQueuedEdit,
+) {
+  const saved = edits.get(edit.commandId);
+  if (saved && saved.responseId !== edit.responseId)
+    throw new Error('The saved edit belongs to a different response.');
+  if (!saved || edit.revision > saved.revision) edits.set(edit.commandId, edit);
+}
+
+function parse(value: unknown): QueuedInputIntent {
+  if (value === null || typeof value !== 'object') throw new Error('Invalid queued request.');
+  const row = value as Record<string, unknown>;
   if (
     !id(row.key) ||
     !id(row.responseId) ||
     !id(row.commandId) ||
-    !Number.isSafeInteger(row.revision) ||
-    Number(row.revision) < 1 ||
+    !revision(row.revision) ||
     !text(row.original) ||
     !['edit', 'remove'].includes(String(row.action)) ||
     (row.action === 'edit' ? !text(row.text) : row.text !== undefined) ||
@@ -179,6 +230,7 @@ export class QueuedInputJournal {
   remember(
     observations: readonly (string | ManagedQueuedCommand)[],
     retirements: readonly ManagedQueuedCommand[] = [],
+    edits?: ReadonlyMap<string, ConfirmedQueuedEdit>,
   ): ReadonlySet<string> {
     const { managed, evidence, records } = this.readManaged();
     for (const value of observations) {
@@ -197,7 +249,7 @@ export class QueuedInputJournal {
             : (current?.outcome ?? next.outcome),
       });
     }
-    const retired = new Set<string>();
+    const retired = new Map<string, string | undefined>();
     for (const expected of retirements) {
       const current = records.get(expected.commandId);
       if (
@@ -208,8 +260,16 @@ export class QueuedInputJournal {
         current.outcome?.kind === expected.outcome?.kind
       ) {
         records.delete(expected.commandId);
-        retired.add(expected.commandId);
+        retired.set(current.commandId, current.responseId);
       }
+    }
+    if (retired.size || edits?.size) {
+      const confirmed = this.confirmedEdits();
+      for (const [commandId, responseId] of retired)
+        if (confirmed.get(commandId)?.responseId === responseId) confirmed.delete(commandId);
+      for (const [commandId, edit] of edits ?? [])
+        if (!retired.has(commandId)) keepLatestConfirmedEdit(confirmed, parseConfirmed(edit));
+      this.saveConfirmedEdits(confirmed);
     }
     // The existing index is the source of membership for both readers, even
     // when saving or pruning evidence fails.
@@ -222,7 +282,25 @@ export class QueuedInputJournal {
     );
     if (ids !== (managed ?? '[]')) this.storage.setItem(`${this.key}:managed`, ids);
     if (proof !== (evidence ?? '[]')) this.storage.setItem(`${this.key}:evidence:v1`, proof);
-    return retired;
+    return new Set(retired.keys());
+  }
+
+  confirmedEdits(): Map<string, ConfirmedQueuedEdit> {
+    this.current();
+    const source = this.storage.getItem(`${this.key}:confirmed`);
+    const value: unknown = source === null ? [] : JSON.parse(source);
+    if (!Array.isArray(value)) throw new Error('Your saved queued edits could not be recovered.');
+    const edits = value.map(parseConfirmed);
+    const confirmed = new Map(edits.map((edit) => [edit.commandId, edit]));
+    if (confirmed.size !== edits.length)
+      throw new Error('Your saved queued edits contain duplicate commands.');
+    return confirmed;
+  }
+
+  private saveConfirmedEdits(edits: ReadonlyMap<string, ConfirmedQueuedEdit>): void {
+    const key = `${this.key}:confirmed`;
+    const serialized = JSON.stringify([...edits.values()]);
+    if (serialized !== (this.storage.getItem(key) ?? '[]')) this.storage.setItem(key, serialized);
   }
 
   read(): readonly QueuedInputIntent[] {
@@ -263,17 +341,30 @@ export class QueuedInputJournal {
     return this.read().find((entry) => entry.key === intent.key)!;
   }
 
-  settle(intent: QueuedInputIntent, keepDraft = false): void {
+  settle(intent: QueuedInputIntent, result?: true | ConfirmedQueuedEdit): void {
     const entries = this.read();
     const previous = entries.find((entry) => entry.responseId === intent.responseId);
-    if (previous?.key !== intent.key)
+    if (previous?.key !== intent.key || previous.commandId !== intent.commandId)
       throw new Error('The queued receipt changed request identity.');
-    if (keepDraft) {
+    if (result === true) {
       const drafts = this.unappliedEdits().filter(
         (entry) => entry.responseId !== intent.responseId,
       );
       // Preserve the text before clearing recovery so storage failure leaves the exact request.
       this.storage.setItem(`${this.key}:unapplied`, JSON.stringify([...drafts, previous]));
+    } else if (result) {
+      const edit = parseConfirmed(result);
+      if (
+        previous.action !== 'edit' ||
+        edit.commandId !== previous.commandId ||
+        edit.responseId !== previous.responseId ||
+        edit.revision !== previous.revision + 1 ||
+        edit.text !== previous.text
+      )
+        throw new Error('The queued edit receipt changed request identity or revision.');
+      const edits = this.confirmedEdits();
+      keepLatestConfirmedEdit(edits, edit);
+      this.saveConfirmedEdits(edits);
     }
     this.storage.setItem(
       this.key,
