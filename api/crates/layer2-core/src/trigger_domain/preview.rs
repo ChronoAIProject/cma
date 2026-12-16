@@ -47,6 +47,8 @@ pub struct TriggerSizePreview {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerTechnicalPreview {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub machine_included: bool,
     pub provider: AgentProvider,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -92,6 +94,11 @@ impl TriggerPreview {
         revision.validate()?;
         require_matching_profiles(&revision.content, profiles)?;
         let content = &revision.content;
+        let machine_included = content.target.machine_included();
+        let mut what_happens = content.reuse.what_happens();
+        if machine_included {
+            what_happens.push("Your agent will have an Omarchy Machine with a desktop.".into());
+        }
         Ok(Self {
             title: content.presentation.title.clone(),
             description: content.presentation.description.clone(),
@@ -100,10 +107,11 @@ impl TriggerPreview {
             always_review: content.consent.always_review,
             signup_hint: content.presentation.signup_hint.clone(),
             publisher_display_name,
-            what_happens: content.reuse.what_happens(),
+            what_happens,
             availability,
             trust: project_trust(profiles)?,
             technical: TriggerTechnicalPreview {
+                machine_included,
                 provider: profiles.sandbox.content.agent_provider,
                 model: profiles.agent.content.model.clone(),
                 effort: profiles.agent.content.thinking_effort,

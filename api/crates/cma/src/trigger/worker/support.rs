@@ -145,7 +145,8 @@ impl LaunchWorker {
         let retained = if revision.publisher_deleted {
             self.retained_agent_target(&launch).await.map(Some)
         } else {
-            self.existing_conversation_target(&launch).await
+            self.existing_conversation_target(&launch, revision.content.target.machine_included())
+                .await
         };
         let catalogue_target = matches!(&retained, Ok(None));
         let target = match retained {

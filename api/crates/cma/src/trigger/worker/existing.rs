@@ -12,6 +12,7 @@ impl LaunchWorker {
     pub(super) async fn existing_conversation_target(
         &self,
         launch: &Launch,
+        machine: bool,
     ) -> Result<Option<TriggerTarget>, LaunchResourceError> {
         let (
             ResolvedResource::Reused(sandbox_id),
@@ -76,6 +77,7 @@ impl LaunchWorker {
             .await?
             .ok_or_else(|| missing_resource("workspace"))?;
         if sandbox.owner != launch.owner
+            || sandbox.trigger_machine_image().is_some() != machine
             || sandbox.id != *sandbox_id
             || workspace.owner != launch.owner
             || workspace.id != *workspace_id

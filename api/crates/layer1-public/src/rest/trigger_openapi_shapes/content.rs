@@ -221,6 +221,8 @@ pub struct TriggerSkillBody {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ToSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TriggerInlineTargetBody {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub machine_included: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image: Option<TriggerImageBody>,
     pub agent: TriggerInlineAgentBody,
@@ -310,6 +312,7 @@ impl From<TriggerContentBody> for domain::TriggerContent {
                     .target
                     .inline
                     .map(|inline| domain::TriggerInlineTarget {
+                        machine_included: inline.machine_included,
                         image: inline.image.map(|image| domain::TriggerImage {
                             id: image.id,
                             version: image.version,
@@ -387,6 +390,7 @@ impl From<domain::TriggerContent> for TriggerContentBody {
                     revision: value.target.agent_profile.revision,
                 },
                 inline: value.target.inline.map(|inline| TriggerInlineTargetBody {
+                    machine_included: inline.machine_included,
                     image: inline.image.map(|image| TriggerImageBody {
                         id: image.id,
                         version: image.version,

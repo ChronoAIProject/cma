@@ -98,6 +98,7 @@ impl Sandbox {
             return Ok(self
                 .retained_runtime_binding()
                 .map(|binding| binding.runtime_version.as_str())
+                .or_else(|| self.trigger_machine_image())
                 .or(self.profile.content.runtime_image.as_deref()));
         }
         let Some(state) = self.lifecycle.custom_runtime.as_ref() else {
