@@ -168,7 +168,7 @@ export function ActiveAgentSurface(
   const historyIncomplete = state.historyLoading === true || state.historyUnavailable === true;
   const currentHistory = !accessUncertain && !historyIncomplete;
   const showHistory = currentHistory || foreground.checking;
-  const liveActivity = !accessUncertain && controlReady && state.v2 !== undefined;
+  const liveActivity = !accessUncertain && controlReady && state.activityStatus !== 'loading';
   const suggestions = canUseConnection && !historyIncomplete ? editing.source : undefined;
   const submitMessage = messageSubmission({
     controller,

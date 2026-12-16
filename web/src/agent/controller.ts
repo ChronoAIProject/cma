@@ -187,6 +187,7 @@ export function useAgentController(
     setStreamError,
     stateRef,
     suspended,
+    streamError,
     metadataVersion,
     hydration,
     liveCursorRef: liveCursor,
@@ -358,7 +359,11 @@ export function useAgentController(
     onIdentityChange,
     options,
   });
-  const presented = usePresentedAgent(approvalProjectionView(state), summary);
+  const presented = usePresentedAgent(
+    approvalProjectionView(state),
+    summary,
+    !suspended && streamError === undefined,
+  );
   const legacy = client.agentTransport?.legacySession(
     suspended ? undefined : agentId,
     options.viewerId,

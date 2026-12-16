@@ -92,12 +92,13 @@ export function AgentHeader({
   readonly onReviewEnvironment?: () => void;
 }) {
   const acceptance = status === 'ready' ? acceptanceForTurn(taskAcceptance, turnId) : undefined;
+  const completed = activityStatus === 'completed';
+  const displayStatus =
+    completed && (status === 'working' || status === 'waiting_approval') ? 'ready' : status;
   const visual = agentVisual({
-    status: accessUncertain ? undefined : status,
+    status: accessUncertain ? undefined : displayStatus,
     sandbox: parentSandbox,
-    task:
-      taskAcceptanceStatus(acceptance) ??
-      (activityStatus === 'completed' ? undefined : activityStatus),
+    task: taskAcceptanceStatus(acceptance) ?? (completed ? undefined : activityStatus),
     acceptance,
     turnId,
   });

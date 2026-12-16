@@ -10,10 +10,14 @@ export type ActivityStatus =
 export function observedActivity(
   state: ReadyAgent,
   summary?: AgentSummary,
+  liveAvailable = true,
 ): ActivityStatus | undefined {
   const { detail, conversation } = state;
   const status = currentAgentStatus(detail, conversation, summary);
   if (status !== 'ready' && status !== 'working' && status !== 'waiting_approval') return undefined;
+  const rechecking =
+    state.activityRecheckCursor !== undefined && conversation.cursor <= state.activityRecheckCursor;
+  if (state.v2 !== undefined && (!liveAvailable || rechecking)) return 'loading';
   if (state.v2 === undefined || conversation.agentCursor === undefined) {
     if (state.historyLoading) return 'loading';
     if (state.historyUnavailable) return 'unknown';

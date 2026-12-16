@@ -7,8 +7,13 @@ import { observedActivity } from './activityStatus';
 import { currentAgentStatus } from './status';
 import { mergeRuntimeMetadata } from './runtimeMetadata';
 import type { AgentV2Session } from './transport/client';
+import { isPendingTool } from './toolStatus';
 
-export function usePresentedAgent(state: AgentResourceState, summary?: AgentSummary) {
+export function usePresentedAgent(
+  state: AgentResourceState,
+  summary?: AgentSummary,
+  liveAvailable = true,
+) {
   return useMemo(
     () =>
       presentAgent(
@@ -17,8 +22,9 @@ export function usePresentedAgent(state: AgentResourceState, summary?: AgentSumm
           ? currentAgentStatus(state.detail, state.conversation, summary)
           : undefined,
         summary,
+        liveAvailable,
       ),
-    [state, summary],
+    [state, summary, liveAvailable],
   );
 }
 
@@ -135,15 +141,24 @@ export function presentAgent(
   state: AgentResourceState,
   status?: AgentStatus,
   summary?: AgentSummary,
+  liveAvailable = true,
 ): AgentResourceState {
   if (state.status !== 'ready') return state;
-  const activityStatus = observedActivity(state, summary);
+  const activityStatus = observedActivity(state, summary, liveAvailable);
+  const cutoff = liveAvailable ? state.activityRecheckCursor : state.conversation.cursor;
+  const toolCalls =
+    state.v2 !== undefined && cutoff !== undefined
+      ? state.conversation.toolCalls.filter(
+          (tool) => (tool.sequence ?? 0) > cutoff || !isPendingTool(tool),
+        )
+      : state.conversation.toolCalls;
   const ownerTitle = state.conversation.ownerTitle ?? state.detail.ownerTitle;
   const title = state.conversation.title ?? state.detail.title;
   const saved = state.detail.runtimeMetadata;
   const runtimeMetadata = mergeRuntimeMetadata(saved, state.conversation.runtimeMetadata);
   if (
     activityStatus === state.activityStatus &&
+    toolCalls === state.conversation.toolCalls &&
     (status === undefined || status === state.detail.status) &&
     runtimeMetadata === saved &&
     ownerTitle === state.detail.ownerTitle &&
@@ -153,6 +168,10 @@ export function presentAgent(
   return {
     ...state,
     activityStatus,
+    conversation:
+      toolCalls === state.conversation.toolCalls
+        ? state.conversation
+        : { ...state.conversation, toolCalls },
     detail: {
       ...state.detail,
       status: status ?? state.detail.status,

@@ -8,12 +8,14 @@ const cases = [
   'tab return',
   'history unavailable',
   'turn ends',
+  'stream disconnected',
 ] as const;
 
 for (const scenario of cases) {
   test(`LOCAL verified live activity with ${scenario}`, async ({ page, baseURL }) => {
     const fixture = new LocalAgentV2();
     const history = heldResponse();
+    const stream = heldResponse();
     const request = 'Recorded request while older activity loads';
     const command = 'Check the synthetic fixture';
     fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
@@ -29,8 +31,16 @@ for (const scenario of cases) {
     let continuationReads = 0;
     let latestHead = base.through_cursor;
     let observedHead: string | undefined;
+    let transcriptThrough = snapshot.length;
+    let holdStream = false;
     try {
+      if (scenario === 'turn ends')
+        fixture.boundary.agent = { ...fixture.boundary.agent, status: 'working' };
       await fixture.route(page, baseURL!);
+      await page.route('**/api/v2/agents/agt_contract/events?*', async (route) => {
+        if (holdStream) await stream.ready;
+        await route.fallback();
+      });
       await page.route('**/api/v2/agents/agt_contract/events/head', (route) => {
         observedHead = latestHead;
         return route.fulfill({
@@ -46,7 +56,7 @@ for (const scenario of cases) {
         route.fulfill({
           json: {
             agent_id: 'agt_contract',
-            through_seq: snapshot.length,
+            through_seq: transcriptThrough,
             turns: [
               {
                 turn_sequence: 1,
@@ -65,7 +75,9 @@ for (const scenario of cases) {
       await page.route('**/api/v2/agents/agt_contract/events/snapshot**', async (route) => {
         const pageCursor = new URL(route.request().url()).searchParams.get('page_cursor');
         const continuation = pageCursor !== null;
-        const through = Number((pageCursor ?? latestHead).split('.').at(continuation ? -2 : -1));
+        const through = continuation
+          ? Number(pageCursor.split('.').at(-2))
+          : Math.max(transcriptThrough, Number(latestHead.split('.').at(-1)));
         if (continuation) {
           continuationReads++;
           await history.ready;
@@ -136,21 +148,44 @@ for (const scenario of cases) {
         latestHead = cursor(fixture.items.length);
         await emulateHidden(page, true);
         await expect.poll(() => fixture.streams.size).toBe(0);
-        await emulateHidden(page, false);
-        await expect.poll(() => observedHead).toBe(latestHead);
-        await expect.poll(() => continuationReads).toBe(2);
-        await expect(loading).toBeAttached();
-        await expect(activity).toBeVisible();
-        if ((await activity.getAttribute('aria-expanded')) === 'false') await activity.click();
-        await expect(running).toHaveCount(1);
-        await expect(running).toBeVisible();
+        holdStream = true;
         fixture.append({
           type: 'tool_updated',
           call_id: 'live-command',
           title: null,
           status: 'completed',
         });
+        transcriptThrough = fixture.items.length;
+        await emulateHidden(page, false);
+        await expect.poll(() => observedHead).toBe(latestHead);
+        await expect.poll(() => continuationReads).toBe(2);
+        await expect(loading).toBeAttached();
+        await expect(header.getByText('Loading activity', { exact: true })).toBeVisible();
+        await expect(task).toHaveAccessibleName(/Loading activity/);
+        await expect(activity).toHaveCount(0);
+        stream.release();
+        await expect.poll(() => fixture.streams.size).toBe(1);
+        fixture.append({
+          type: 'tool_started',
+          call_id: 'next-command',
+          title: 'Read the result',
+          kind: 'execute',
+          status: 'running',
+        });
+        await expect(header.getByText('Working', { exact: true })).toBeVisible();
+        await activity.click();
+        await expect(activityPanel.getByText(/Read the result - running/)).toBeVisible();
         await expect(running).toHaveCount(0);
+      }
+      if (scenario === 'stream disconnected') {
+        holdStream = true;
+        fixture.endTails();
+        await expect(
+          main.getByText('Live updates are reconnecting. Recorded activity is retained.'),
+        ).toBeVisible();
+        await expect(activity).toHaveCount(0);
+        await expect(header.getByText('Loading activity', { exact: true })).toBeVisible();
+        await expect(task).toHaveAccessibleName(/Loading activity/);
       }
       if (scenario === 'history unavailable') {
         history.release();
@@ -178,6 +213,7 @@ for (const scenario of cases) {
       expect(fixture.errors).toEqual([]);
       expect(fixture.boundary.errors).toEqual([]);
     } finally {
+      stream.release();
       history.release();
       await fixture.close(page);
     }

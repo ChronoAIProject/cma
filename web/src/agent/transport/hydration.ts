@@ -90,7 +90,7 @@ export class ConversationHydration extends HydrationEvents {
     if (!complete) {
       if (snapshot.agentIncarnation === undefined) this.transcript = snapshot;
       else {
-        // A repeated head can confirm the same turn and cursor without repeating its tools.
+        // Retain same-cursor tools in the fold so a later event can settle them by ID.
         this.baseline =
           snapshot.agentCursor !== undefined &&
           current?.agentCursor === snapshot.agentCursor &&
