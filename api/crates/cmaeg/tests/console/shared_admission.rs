@@ -15,6 +15,55 @@ use tower::ServiceExt;
 
 #[tokio::test]
 #[ignore = "requires authenticated disposable Mongo replica set"]
+async fn a_hundred_first_sign_ins_complete_with_shared_sessions() {
+    use std::sync::atomic::Ordering;
+    let cluster = Cluster::new().await;
+    let replica = cluster.replica().await;
+    let mut callbacks = Vec::new();
+    for index in 0..100 {
+        let request = replica
+            .begin_login(&replica, &cluster, &format!("owner-{index:04}"))
+            .await;
+        callbacks.push(request.send());
+    }
+    cluster
+        .nyxid
+        .oauth
+        .token_delay_ms
+        .store(300, Ordering::SeqCst);
+    // Four slow identity reads must not retain all four token exchange slots.
+    let gate = ResponseGate::new(false);
+    *cluster.nyxid.oauth.identity_gate.lock().unwrap() = Some(gate.clone());
+    let release = async {
+        for _ in 0..5 {
+            gate.reached().await;
+        }
+        *cluster.nyxid.oauth.identity_gate.lock().unwrap() = None;
+        for _ in 0..100 {
+            gate.release();
+        }
+    };
+    let (responses, ()) = tokio::join!(join_all(callbacks), release);
+    let responses = responses
+        .into_iter()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(responses.iter().filter(|r| r.status() == 303).count(), 100);
+    assert_eq!(cluster.nyxid.oauth.token_calls.lock().unwrap().len(), 100);
+    assert_eq!(cluster.nyxid.oauth.token_peak.load(Ordering::SeqCst), 4);
+    for (index, response) in responses.iter().enumerate() {
+        let sid = support::set_cookie(response, "__Host-cmaeg-console").unwrap();
+        assert!(replica
+            .page(&sid)
+            .await
+            .contains(&format!("Signed in as …{index:04}")));
+    }
+    replica.close().await;
+    cluster.close().await;
+}
+
+#[tokio::test]
+#[ignore = "requires authenticated disposable Mongo replica set"]
 async fn one_hundred_original_sessions_read_their_own_console_under_contention() {
     wave(false).await;
 }

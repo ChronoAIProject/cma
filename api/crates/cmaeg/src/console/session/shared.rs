@@ -27,14 +27,14 @@ impl SessionStore {
 
     pub(crate) async fn request_permit(
         &self,
-        sid: Option<&str>,
+        key: Option<&str>,
     ) -> Result<Option<Permit<'_>>, StoreError> {
-        let Some(shared) = &self.shared else {
+        let (Some(shared), Some(key)) = (&self.shared, key) else {
             return Ok(None);
         };
-        // A cookie-shaped value may wait for lookup. Only the lookup and the
-        // handler's final admission can establish a live session and owner.
-        let key = sid.filter(|sid| sid.len() == 43).map(digest);
+        // A session ID or a verified sign-in state schedules work only.
+        // The handler must still verify identity and durable authority.
+        let key = (key.len() == 43).then(|| digest(key));
         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
         shared.requests.acquire(key, deadline).await.map(Some)
     }
