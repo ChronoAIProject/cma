@@ -43,13 +43,14 @@ const scopeKey = (scope: ToastScope) =>
   JSON.stringify([scope.viewerId, scope.authEpoch, scope.resource]);
 const sameScope = (a: ToastScope, b: ToastScope) =>
   scopeKey(a) === scopeKey(b) && a.stateRevision === b.stateRevision;
-const matches = (
-  scope: ToastScope,
-  match: Partial<Pick<ToastScope, 'viewerId' | 'authEpoch' | 'resource'>>,
-) =>
+type ToastScopeMatch = Partial<Pick<ToastScope, 'viewerId' | 'authEpoch' | 'resource'>> & {
+  readonly resourcePrefix?: string;
+};
+const matches = (scope: ToastScope, match: ToastScopeMatch) =>
   (match.viewerId === undefined || scope.viewerId === match.viewerId) &&
   (match.authEpoch === undefined || scope.authEpoch === match.authEpoch) &&
-  (match.resource === undefined || scope.resource === match.resource);
+  (match.resource === undefined || scope.resource === match.resource) &&
+  (match.resourcePrefix === undefined || scope.resource.startsWith(match.resourcePrefix));
 
 export function setToastScope(scope: ToastScope): void {
   const state = store.getState();
@@ -106,9 +107,7 @@ export function publishToast(input: ToastInput): boolean {
   return true;
 }
 
-export function invalidateToasts(
-  match: Partial<Pick<ToastScope, 'viewerId' | 'authEpoch' | 'resource'>>,
-): void {
+export function invalidateToasts(match: ToastScopeMatch): void {
   const state = store.getState();
   store.setState({
     scopes: new Map([...state.scopes].filter(([, scope]) => !matches(scope, match))),

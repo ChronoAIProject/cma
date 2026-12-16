@@ -14,6 +14,7 @@ import type { ComposerSuggestionEditorHandle } from './ComposerSuggestionEditor'
 import type { FirstTextSend } from './useFirstTextSend';
 
 export interface ComposerProps {
+  readonly showFileSaveRecovery?: boolean;
   readonly fundingBlocked?: boolean;
   readonly editorRef?: RefObject<ComposerSuggestionEditorHandle | null>;
   readonly suggestionScope?: string;

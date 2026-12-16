@@ -1,4 +1,13 @@
-import { useContext, useRef, type ComponentProps, type MouseEventHandler, type Ref } from 'react';
+import {
+  useCallback,
+  useContext,
+  useRef,
+  useState,
+  type ComponentProps,
+  type MouseEventHandler,
+  type Ref,
+  type RefObject,
+} from 'react';
 import {
   PREVIEW_BYTES,
   MAX_FILE_BYTES,
@@ -43,8 +52,33 @@ export function canPreviewFile(file: AgentFileEntry): boolean {
   return file.size_bytes <= (imageType(file.name) ? MAX_FILE_BYTES : PREVIEW_BYTES);
 }
 
+export function useFileImagePreview(file?: AgentFileEntry, content?: AgentFileContent) {
+  const [largeImage, setLargeImage] = useState<Blob>();
+  const [view, setView] = useState<'inline' | 'expanded' | 'returned'>('inline');
+  const mime = file && imageType(file.name);
+  const source =
+    largeImage ?? (mime && content ? `data:${mime};base64,${content.content_base64}` : undefined);
+  const reset = useCallback(() => {
+    setLargeImage(undefined);
+    setView('inline');
+  }, []);
+  const expanded =
+    view === 'expanded' && file && source
+      ? { title: file.name, source, onClose: () => setView('returned') }
+      : undefined;
+  return {
+    source,
+    expanded,
+    returned: view === 'returned',
+    setLargeImage,
+    reset,
+    expand: () => setView('expanded'),
+  };
+}
+
 export function FilePreview({
   file,
+  editorRef,
   content,
   draft,
   loading,
@@ -52,6 +86,7 @@ export function FilePreview({
   readOnly,
   imageSource,
   focusExpandImage,
+  hiddenEditor = false,
   onExpandImage,
   onDraft,
   onSave,
@@ -64,6 +99,7 @@ export function FilePreview({
   selectedNameRef,
 }: {
   readonly file?: AgentFileEntry;
+  readonly editorRef?: RefObject<HTMLTextAreaElement | null>;
   readonly content?: AgentFileContent;
   readonly draft?: string;
   readonly loading: boolean;
@@ -71,6 +107,7 @@ export function FilePreview({
   readonly readOnly: boolean;
   readonly imageSource?: string | Blob;
   readonly focusExpandImage?: boolean;
+  readonly hiddenEditor?: boolean;
   readonly onExpandImage?: () => void;
   readonly onDraft: (value: string) => void;
   readonly onSave: () => void;
@@ -82,12 +119,13 @@ export function FilePreview({
   readonly renameForm?: ComponentProps<typeof FileCreateForm>;
   readonly selectedNameRef?: Ref<HTMLElement>;
 }) {
-  const editor = useRef<HTMLTextAreaElement>(null);
+  const localEditor = useRef<HTMLTextAreaElement>(null);
+  const editor = editorRef ?? localEditor;
   const original = content && draft !== undefined ? textContent(content) : undefined;
   const dirty = draft !== undefined && draft !== original;
   const hiddenForDeliverable = !!useContext(DeliverablePreviewContext)?.selected;
   const exiting = usePresenceExiting();
-  const inactive = hiddenForDeliverable || exiting;
+  const inactive = (hiddenForDeliverable || exiting) && !hiddenEditor;
   const html = !!file && original !== undefined && htmlPreviewEnabled(file.name);
   const code =
     file && draft !== undefined ? (
@@ -200,6 +238,7 @@ export function FilePreview({
                 source={draft}
                 editor={code}
                 busy={busy}
+                suspended={hiddenEditor}
                 onDownload={onDownload}
                 onClose={onClose}
               />

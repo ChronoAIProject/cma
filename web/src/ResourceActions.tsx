@@ -95,7 +95,7 @@ export function useResourceActions(
     currentAuthority.current = authority;
     return () => {
       currentAuthority.current = undefined;
-      invalidateToasts({ viewerId, authEpoch });
+      invalidateToasts({ viewerId, authEpoch, resourcePrefix: 'agent-manager:' });
     };
   }, [authority, viewerId, authEpoch]);
   useAcceptedDeletionChecks(client, viewerId, verifiedEpoch, deletionRequests);

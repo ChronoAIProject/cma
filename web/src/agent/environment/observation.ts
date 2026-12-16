@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react';
+import type { FileSaveFailure } from '../../data/agentFiles/save';
 import type { ToolCall } from '../model';
 import { FileNavigationMemory } from '../files/useFileNavigation';
 
@@ -6,6 +7,11 @@ interface OperationObservation {
   readonly toolCalls: readonly ToolCall[];
   readonly activeRunId?: string;
   readonly historyLoaded: boolean;
+}
+
+interface FileSaveRecovery {
+  readonly failure: FileSaveFailure;
+  readonly openDraft: (opener: HTMLButtonElement) => void;
 }
 
 /** The retained conversation supplies Terminal output without another event subscription. */
@@ -19,6 +25,7 @@ export class AgentComputerObservation {
     },
     readonly openOperations?: (opener?: HTMLButtonElement) => void,
     private readonly closeComputer?: () => void,
+    private readonly openFiles?: (opener: HTMLButtonElement) => void,
   ) {}
   readonly fileNavigation = new FileNavigationMemory();
   private value: OperationObservation | undefined;
@@ -27,6 +34,32 @@ export class AgentComputerObservation {
   private readonly terminalListeners = new Set<() => void>();
   private conversationFocus?: () => void;
   private readonly conversationListeners = new Set<() => void>();
+  private fileRecovery?: FileSaveRecovery;
+  private readonly fileRecoveryListeners = new Set<() => void>();
+  readonly fileRecoverySnapshot = () => this.fileRecovery;
+  readonly subscribeFileRecovery = (listener: () => void) => {
+    this.fileRecoveryListeners.add(listener);
+    return () => {
+      this.fileRecoveryListeners.delete(listener);
+    };
+  };
+  offerFileSaveRecovery(failure: FileSaveFailure, focusEditor: () => void) {
+    const notice: FileSaveRecovery = {
+      failure,
+      openDraft: (opener) => {
+        if (this.fileRecovery !== notice || !this.openFiles) return;
+        this.openFiles(opener);
+        focusEditor();
+      },
+    };
+    this.fileRecovery = notice;
+    for (const listener of this.fileRecoveryListeners) listener();
+    return () => {
+      if (this.fileRecovery !== notice) return;
+      this.fileRecovery = undefined;
+      for (const listener of this.fileRecoveryListeners) listener();
+    };
+  }
   readonly conversationSnapshot = () => this.conversationFocus;
   readonly subscribeConversation = (listener: () => void) => {
     this.conversationListeners.add(listener);
@@ -85,6 +118,12 @@ const empty = () => undefined;
 const idle = () => () => {};
 export function useComputerObservation(observation?: AgentComputerObservation) {
   return useSyncExternalStore(observation?.subscribe ?? idle, observation?.snapshot ?? empty);
+}
+export function useFileSaveRecovery(observation?: AgentComputerObservation) {
+  return useSyncExternalStore(
+    observation?.subscribeFileRecovery ?? idle,
+    observation?.fileRecoverySnapshot ?? empty,
+  );
 }
 export function useTerminalSelection(observation?: AgentComputerObservation) {
   return useSyncExternalStore(
