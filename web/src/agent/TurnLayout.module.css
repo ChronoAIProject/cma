@@ -61,6 +61,11 @@
 }
 
 @media (height > 440px) {
+  .composer .composerDraft {
+    padding-block-end: var(--space-3);
+    scroll-padding-block-end: var(--space-3);
+  }
+
   .composerDraft {
     --composer-draft-height: 72px;
     height: clamp(72px, var(--composer-draft-height), min(240px, 32vh));
@@ -83,6 +88,7 @@
 }
 
 .composer .composerMeasure {
+  padding-block-end: var(--space-3);
   position: fixed;
   height: 0;
   overflow: hidden;

@@ -17,6 +17,7 @@ import {
 } from './attachments';
 import { ComposerAttachmentPicker, ComposerAttachments } from './ComposerAttachments';
 import { useComposerAttachments } from './useComposerAttachments';
+import sizing from '../ui/AutosizeTextarea.module.css';
 
 /** Existing attachments remain server-issued references; only new files are uploaded. */
 export function QueuedMessageEditor({
@@ -142,6 +143,7 @@ export function QueuedMessageEditor({
         {unavailable ? 'Retained draft' : 'Queued message'}
       </label>
       <textarea
+        className={sizing.endInset}
         autoFocus
         id={label}
         value={text}

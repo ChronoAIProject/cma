@@ -8,6 +8,12 @@
   margin-inline-start: auto;
 }
 
+@container agent-conversation (19rem < width <= 25rem) {
+  .controls.controls {
+    column-gap: var(--space-1);
+  }
+}
+
 @container agent-conversation (max-width: 25rem) {
   .draftStopControls {
     height: auto;

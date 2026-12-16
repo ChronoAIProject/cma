@@ -9,6 +9,11 @@
   resize: none;
 }
 
+.endInset.endInset {
+  padding-block-end: var(--space-3);
+  scroll-padding-block-end: var(--space-3);
+}
+
 .resizable {
   box-sizing: border-box;
   min-height: 96px;

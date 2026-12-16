@@ -62,6 +62,11 @@ for (const theme of ['light', 'dark'] as const) {
         const field = page.getByRole('textbox', { name: 'Message', exact: true });
         const send = page.getByRole('button', { name: 'Send message', exact: true });
         const toolbar = page.locator('.agent-composer__controls');
+        if (viewport.height > 440) {
+          await expect(field).toHaveCSS('padding-bottom', '12px');
+          await expect(field).toHaveCSS('scroll-padding-bottom', '12px');
+        }
+        if (viewport.width === 390) await expect(toolbar).toHaveCSS('column-gap', '4px');
         const scroller = page.locator('.agent-surface__conversation');
         const anchor = scroller.getByText('Request 6', { exact: true });
         await expect(field).toBeEnabled();
@@ -105,7 +110,7 @@ for (const theme of ['light', 'dark'] as const) {
         const measurements = [];
         for (const [count, height] of [
           [1, 72],
-          [4, 114],
+          [4, 120],
           [10, 240],
           [30, 240],
         ] as const) {
@@ -260,11 +265,11 @@ for (const viewport of ['layout', 'visual'] as const) {
             requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
           ),
       );
-      await expect.soft(field).toHaveCSS('--composer-draft-height', '114px');
+      await expect.soft(field).toHaveCSS('--composer-draft-height', '120px');
       for (const [viewportHeight, editorHeight] of [
-        [844, '114px'],
+        [844, '120px'],
         [440, '44px'],
-        [844, '114px'],
+        [844, '120px'],
       ] as const) {
         await setHeight(viewportHeight);
         await expect(field).toHaveCSS('height', editorHeight);
@@ -375,11 +380,11 @@ test('LOCAL Composer remeasures a four-line draft when the text-size preference 
     const editor = page.getByRole('textbox', { name: 'Message', exact: true });
     await page.evaluate(() => document.fonts.ready.then(() => undefined));
     await editor.fill(fourLineDraft);
-    await expect(editor).toHaveCSS('height', '114px');
+    await expect(editor).toHaveCSS('height', '120px');
     const { width } = await bounds(editor);
     for (const [preference, height] of [
-      ['large', '128px'],
-      ['medium', '114px'],
+      ['large', '134px'],
+      ['medium', '120px'],
     ] as const) {
       await page.evaluate((value) => {
         const key = 'cma:system-text-size';

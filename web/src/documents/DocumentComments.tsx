@@ -12,6 +12,7 @@ import { IconCloseOutline16 } from '../ui/icons';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Alert } from '../ui/Alert';
 import { presenceAttributes, usePresence } from '../ui/Presence';
+import sizing from '../ui/AutosizeTextarea.module.css';
 
 import { useDocumentQuery } from '../data/documents/query';
 import {
@@ -229,6 +230,7 @@ export function DocumentComments({
           }}
         >
           <textarea
+            className={sizing.endInset}
             ref={input}
             aria-label="Add a comment"
             placeholder="Add a comment…"
