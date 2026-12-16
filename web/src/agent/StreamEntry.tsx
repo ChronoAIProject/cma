@@ -76,7 +76,8 @@ function StreamEntryView({
   if (entry.kind === 'message') {
     const message = entry.item;
     const unverifiedReply = message.role === 'assistant' && message.livePrefixUnverified === true;
-    if (unverifiedReply && (message.runId === undefined || message.runId !== activeRunId)) return null;
+    if (unverifiedReply && (message.runId === undefined || message.runId !== activeRunId))
+      return null;
     const userMessage =
       message.role === 'user'
         ? presentUserMessage(
@@ -95,12 +96,11 @@ function StreamEntryView({
       !message.retainedPartial &&
       !message.livePrefixUnverified;
     const intermediate = assistant && footerMode === 'copy';
-    const delivery =
-      unverifiedReply
-        ? undefined
-        : message.role === 'assistant' && !message.retainedPartial
-          ? answerProse(message.content, message.status === 'streaming')
-          : { content: message.content, references: 0 };
+    const delivery = unverifiedReply
+      ? undefined
+      : message.role === 'assistant' && !message.retainedPartial
+        ? answerProse(message.content, message.status === 'streaming')
+        : { content: message.content, references: 0 };
     const author = messageAuthor(message.role, user, unknownUserName);
     const verdict = canDeliver && verdictOnAnswer ? taskAcceptanceLabel(taskAcceptance) : undefined;
     return (

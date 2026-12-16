@@ -149,7 +149,11 @@ it.each([
   const deliverables = {
     agentId: agent,
     viewerId: 'fixture-viewer',
-    client: { answerDeliverables, readAnswerDeliverable: vi.fn(), downloadAnswerDeliverable: vi.fn() },
+    client: {
+      answerDeliverables,
+      readAnswerDeliverable: vi.fn(),
+      downloadAnswerDeliverable: vi.fn(),
+    },
   };
   const stream = () => (
     <MessageStream conversation={current} onApproval={vi.fn()} deliverables={deliverables} />

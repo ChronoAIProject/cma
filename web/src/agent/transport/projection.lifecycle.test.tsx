@@ -82,9 +82,9 @@ it.each(['stopped', 'deleted'] as const)(
     replayed = mergeTranscriptSnapshot(replayed, ended);
     replayed = gap(gap(replayed, 3));
     expect(replayed.recovery.filter((notice) => notice.clearsOn)).toHaveLength(0);
-    expect(
-      replayed.recovery.filter((notice) => notice.title === 'Reply incomplete'),
-    ).toHaveLength(1);
+    expect(replayed.recovery.filter((notice) => notice.title === 'Reply incomplete')).toHaveLength(
+      1,
+    );
     const view = render(<MessageStream conversation={replayed} onApproval={vi.fn()} />);
     expect(view.getByText('Retained partial text')).toBeVisible();
     expect(

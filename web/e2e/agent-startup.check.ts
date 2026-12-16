@@ -58,9 +58,7 @@ test('LOCAL long tool paths preserve visible status at desktop and mobile widths
     const details = dialog.locator('pre');
     await expect(details).toHaveText(title);
     await expect
-      .poll(() =>
-        details.evaluate((element) => element.scrollWidth <= element.clientWidth + 1),
-      )
+      .poll(() => details.evaluate((element) => element.scrollWidth <= element.clientWidth + 1))
       .toBe(true);
     await page.screenshot({
       path: info.outputPath(`tool-path-${width}.png`),
