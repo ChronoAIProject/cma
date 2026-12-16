@@ -1,7 +1,11 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useId, useRef, useState } from 'react';
 import { elapsedTime } from './workspaceTime';
-import { THINKING_NO_PROGRESS_THRESHOLD_MS, type recordedTurnActivity } from './ThinkingProgress';
+import {
+  THINKING_NO_PROGRESS_THRESHOLD_MS,
+  WAITING_FOR_MORE_ACTIVITY,
+  type recordedTurnActivity,
+} from './ThinkingProgress';
 import { relativeMessageTime } from './relativeTime';
 import type { TurnStatus } from './turnPresentation';
 import { stopStatusText, type StopDisplay } from './transport/stopPresentation';
@@ -96,7 +100,10 @@ export function Thinking({
   return (
     <section className={`thinking ${timeline.turn}`} aria-label="What the agent is working through">
       <div className="thinking__key">
-        <span className={timeline.phase}>
+        <span
+          className={timeline.phase}
+          data-phase-width={showElapsed ? WAITING_FOR_MORE_ACTIVITY : undefined}
+        >
           <AsyncStatus as="span" live="polite">
             {stopStatusText(stopPresentation, status === 'stopping') ?? label}
           </AsyncStatus>
@@ -154,7 +161,7 @@ export function Thinking({
             </dl>
           )}
           {text === '' && activities.length === 0 ? (
-            phase !== 'Waiting for more activity' && (
+            phase !== WAITING_FOR_MORE_ACTIVITY && (
               <p className="message__delivery">No reasoning or tool details recorded yet.</p>
             )
           ) : (

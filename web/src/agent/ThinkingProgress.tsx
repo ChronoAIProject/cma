@@ -4,6 +4,7 @@ import type { ConversationState, LiveStreamProgress } from './model';
 import { isPendingTool } from './toolStatus';
 
 export const THINKING_NO_PROGRESS_THRESHOLD_MS = 5 * 60_000;
+export const WAITING_FOR_MORE_ACTIVITY = 'Waiting for more activity';
 
 export function hasVisibleTurnProgress(state: ConversationState): boolean {
   const run = state.activeRunId;
@@ -59,7 +60,7 @@ export type TurnPhase =
   | 'Running a tool'
   | 'Responding'
   | 'Reasoning'
-  | 'Waiting for more activity'
+  | typeof WAITING_FOR_MORE_ACTIVITY
   | 'Waiting for a response';
 
 export function recordedTurnActivity(
@@ -174,7 +175,7 @@ export function recordedTurnActivity(
       return { phase: latest.phase, since: latest.at, lastAt };
     if (settlements.length > 0 && !recordedReply)
       return {
-        phase: 'Waiting for more activity',
+        phase: WAITING_FOR_MORE_ACTIVITY,
         since: new Date(now + remaining).toISOString(),
         lastAt,
       };
@@ -188,7 +189,7 @@ export function recordedTurnActivity(
     latest === undefined && settlements.every(({ at }) => at !== undefined)
       ? (latestTime(settlements.map(({ at }) => at)) ?? lastAt)
       : undefined;
-  return { phase: 'Waiting for more activity', since, lastAt };
+  return { phase: WAITING_FOR_MORE_ACTIVITY, since, lastAt };
 }
 
 function latestTime(values: (string | undefined)[]) {

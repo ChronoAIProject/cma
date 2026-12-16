@@ -311,8 +311,24 @@
   min-inline-size: 0;
 }
 
+.phase[data-phase-width] {
+  display: inline-grid;
+  max-inline-size: 100%;
+}
+
+.phase[data-phase-width]::before,
+.phase[data-phase-width] > span {
+  grid-area: 1 / 1;
+}
+
+.phase[data-phase-width]::before {
+  content: attr(data-phase-width);
+  visibility: hidden;
+}
+
 .elapsed {
   font-variant-numeric: tabular-nums;
+  min-inline-size: 4em;
 }
 
 @container agent-conversation (max-width: 16rem) {
