@@ -17,7 +17,7 @@
   content: '';
   position: absolute;
   inset: var(--space-1);
-  border-radius: calc(var(--textarea-panel-radius) - 1px - var(--space-1));
+  border-radius: calc(var(--textarea-panel-radius, var(--radius-md)) - 1px - var(--space-1));
   box-shadow: var(--dsw-specific-task-focus-ring);
   pointer-events: none;
 }

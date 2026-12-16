@@ -59,7 +59,7 @@
 
 .composerBox {
   --composer-draft-inset: var(--space-3);
-  padding-block-start: var(--composer-draft-inset);
+  padding-block-start: var(--composer-draft-inset, var(--space-3));
 }
 
 .composer .composerBox:focus-within {
@@ -101,12 +101,12 @@
   }
 
   .composerDraft {
-    --composer-draft-min-height: calc(72px - var(--composer-draft-inset));
-    --composer-draft-height: var(--composer-draft-min-height);
+    --composer-draft-min-height: calc(72px - var(--composer-draft-inset, var(--space-3)));
+    --composer-draft-height: var(--composer-draft-min-height, 72px);
     height: clamp(
-      var(--composer-draft-min-height),
-      var(--composer-draft-height),
-      calc(min(240px, 32vh) - var(--composer-draft-inset))
+      var(--composer-draft-min-height, 72px),
+      var(--composer-draft-height, 72px),
+      calc(min(240px, 32vh) - var(--composer-draft-inset, var(--space-3)))
     );
   }
 
@@ -152,11 +152,11 @@
 @media (max-height: 440px) {
   .viewport:has(> .activity) {
     --compact-history-height: 80px;
-    min-height: calc(var(--compact-history-height) + 56px);
+    min-height: calc(var(--compact-history-height, 80px) + 56px);
   }
 
   .activity {
-    max-height: min(50%, calc(100% - var(--compact-history-height)));
+    max-height: min(50%, calc(100% - var(--compact-history-height, 80px)));
     padding-block: 0;
   }
 
@@ -184,7 +184,9 @@
   /* A bound reply can expose command controls in the transcript. Leave room to tab through them. */
   .viewport[data-response-bound]:has(> .history [data-outcome='running']):has(> .activity) {
     --compact-history-height: calc(var(--space-16) + var(--space-4));
-    min-block-size: calc(var(--compact-history-height) + var(--space-16));
+    min-block-size: calc(
+      var(--compact-history-height, calc(var(--space-16) + var(--space-4))) + var(--space-16)
+    );
   }
 
   .history [data-outcome='running'] button[aria-expanded] > [role='img'] {
@@ -198,7 +200,7 @@
   }
 
   .viewport > .activity {
-    max-block-size: calc(100% - var(--compact-history-height));
+    max-block-size: calc(100% - var(--compact-history-height, var(--space-3)));
     padding: var(--space-1) var(--space-2);
   }
 
@@ -268,7 +270,9 @@
 
 @media (min-height: 441px) and (max-width: 390px) {
   [data-system-text-size='large'] .composerDraft:not([data-compact-composer] *) {
-    min-block-size: calc(3lh + var(--space-4) + var(--space-1) - var(--composer-draft-inset));
+    min-block-size: calc(
+      3lh + var(--space-4) + var(--space-1) - var(--composer-draft-inset, var(--space-3))
+    );
   }
 }
 

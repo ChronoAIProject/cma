@@ -23,7 +23,7 @@
   --textarea-panel-border: var(--dsw-alias-border-l2);
   --textarea-panel-radius: var(--radius);
   --textarea-panel-background: var(--dsw-alias-bg-layer-1);
-  --textarea-panel-min-height: calc(var(--textarea-panel-inset) + 2px);
+  --textarea-panel-min-height: calc(var(--textarea-panel-inset, var(--space-2)) + 2px);
   --textarea-panel-focus-ring: var(--focus-ring);
 }
 
@@ -31,18 +31,22 @@
   display: block;
   width: 100%;
   box-sizing: border-box;
-  padding-block-start: var(--textarea-panel-inset);
-  border: 1px solid var(--textarea-panel-border);
-  border-radius: var(--textarea-panel-radius);
-  background: var(--textarea-panel-background);
+  padding-block-start: var(--textarea-panel-inset, var(--space-2));
+  border: 1px solid var(--textarea-panel-border, var(--dsw-alias-border-l2));
+  border-radius: var(--textarea-panel-radius, var(--radius));
+  background: var(--textarea-panel-background, var(--dsw-alias-bg-layer-1));
 }
 
 .insetPanel > .endInset {
   display: block;
-  min-height: calc(var(--textarea-panel-min-height) - var(--textarea-panel-inset) - 2px);
+  min-height: calc(
+    var(--textarea-panel-min-height, calc(var(--space-2) + 2px)) -
+      var(--textarea-panel-inset, var(--space-2)) - 2px
+  );
   padding-block-start: 0;
   border: 0;
-  border-radius: 0 0 var(--textarea-panel-radius) var(--textarea-panel-radius);
+  border-radius: 0 0 var(--textarea-panel-radius, var(--radius))
+    var(--textarea-panel-radius, var(--radius));
   background: transparent;
 }
 
@@ -51,7 +55,7 @@
 }
 
 .insetPanel:has(> .endInset:focus-visible) {
-  box-shadow: var(--textarea-panel-focus-ring);
+  box-shadow: var(--textarea-panel-focus-ring, var(--focus-ring));
 }
 
 .resizable {
