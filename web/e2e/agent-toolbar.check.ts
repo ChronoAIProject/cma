@@ -166,7 +166,19 @@ for (const width of [1440, 390]) {
         await expect(message).toHaveCSS('outline-style', 'none');
         const composer = page.locator('.agent-composer__box');
         await expect(composer).toHaveCSS('outline-style', 'none');
-        await expect(composer).toHaveCSS('box-shadow', /0px 0px 0px 4px/);
+        const outerRing = await composer.evaluate((element) => {
+          const swatch = document.createElement('span');
+          swatch.hidden = true;
+          swatch.style.boxShadow = '0 0 0 4px var(--dsw-alias-state-business-primary)';
+          element.append(swatch);
+          const expected = getComputedStyle(swatch).boxShadow;
+          swatch.remove();
+          return expected;
+        });
+        expect(outerRing).toContain('0px 0px 0px 4px');
+        await expect
+          .poll(() => composer.evaluate((element) => getComputedStyle(element).boxShadow))
+          .toContain(outerRing);
         const files = page.getByRole('complementary', { name: 'Agent computer', exact: true });
         await terminal.press('Enter');
         await expect(files.getByRole('tab', { name: 'Operations' })).toHaveAttribute(
