@@ -4,20 +4,16 @@ import type { useAgentEnvironment } from '../environment/availability';
 
 export function filePanelSaveAccess({
   access,
-  accessChecking,
   environment,
   reportsEnvironment,
   lifecycleHeld,
-  previousWritablePolicy,
   sandboxChecking,
   shared,
 }: {
   readonly access: ReturnType<typeof useAgentAccess>;
-  readonly accessChecking: boolean;
   readonly environment: ReturnType<typeof useAgentEnvironment>;
   readonly reportsEnvironment: boolean;
   readonly lifecycleHeld: boolean;
-  readonly previousWritablePolicy: number | undefined;
   readonly sandboxChecking: boolean;
   readonly shared: boolean;
 }) {
@@ -40,17 +36,12 @@ export function filePanelSaveAccess({
     !checkingFileWrites &&
     (!shared || authorized?.capabilities.includes('operate_agent') === true) &&
     (filesFeature?.writable ?? (!reportsEnvironment || environmentReady));
-  const checkingSandbox = accessChecking || sandboxChecking;
   const writeGrantWithdrawn =
-    (shared &&
-      access.state.status === 'ready' &&
-      !authorized?.capabilities.includes('operate_agent')) ||
-    (features?.files.state === 'available' &&
-      !features.files.writable &&
-      previousWritablePolicy !== undefined &&
-      features.policy_revision > previousWritablePolicy);
+    shared &&
+    access.state.status === 'ready' &&
+    !authorized?.capabilities.includes('operate_agent');
   const saveAccessWithdrawn =
-    (lifecycleHeld && !checkingSandbox) ||
+    (lifecycleHeld && !sandboxChecking) ||
     (shared &&
       access.state.status === 'ready' &&
       !authorized?.capabilities.includes('view_files')) ||
@@ -58,13 +49,15 @@ export function filePanelSaveAccess({
     (environment.state.status === 'error' && !environment.state.transient);
   const saveAvailability: FileSaveAvailability = saveAccessWithdrawn
     ? 'withdrawn'
-    : checkingSandbox ||
+    : sandboxChecking ||
         (!!reportsEnvironment && recheckingEnvironment) ||
         filesFeature?.state === 'temporarily_unavailable' ||
         filesFeature?.reason === 'runtime_not_ready'
       ? 'checking'
       : writeGrantWithdrawn
         ? 'write-withdrawn'
-        : 'available';
+        : filesFeature?.state === 'available' && !filesFeature.writable
+          ? 'read-only'
+          : 'available';
   return { mayWrite, saveAccessWithdrawn, saveAvailability };
 }

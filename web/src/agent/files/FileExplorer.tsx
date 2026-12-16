@@ -17,6 +17,7 @@ export interface FileExplorerProps {
   readonly shared?: boolean;
   readonly runtimeVersion?: string;
   readonly incarnation?: string;
+  readonly policyRevision?: number;
   readonly preserveListing?: boolean;
   readonly client: AgentFilesClient;
   readonly agentId: string;

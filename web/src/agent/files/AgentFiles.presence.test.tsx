@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../../api/context';
@@ -86,7 +86,8 @@ it('finishes an admitted save when the computer closes for a deliverable preview
   expect(editor).toBeInTheDocument();
 
   rerender(view());
-  expect(await screen.findByText('File saved.', { selector: 'li *' })).toBeVisible();
+  const notifications = await screen.findByRole('list', { name: 'Current notifications' });
+  expect(await within(notifications).findByText('File saved.')).toBeVisible();
   expect(screen.getByRole('textbox', { name: 'Contents of draft.txt' })).toBe(editor);
   expect(editor).toHaveValue('saved edit');
   expect(write).toHaveBeenCalledTimes(1);
@@ -119,7 +120,8 @@ it('keeps a pending save alive while the reopened computer checks file access', 
   expect(signal?.aborted).toBe(false);
   await act(async () => receipt.resolve());
   await act(async () => recheck.resolve(allowed));
-  expect(await screen.findByText('File saved.', { selector: 'li *' })).toBeVisible();
+  const notifications = await screen.findByRole('list', { name: 'Current notifications' });
+  expect(await within(notifications).findByText('File saved.')).toBeVisible();
   expect(screen.getByRole('textbox', { name: 'Contents of draft.txt' })).toHaveValue('saved edit');
   expect(write).toHaveBeenCalledOnce();
 });
@@ -251,7 +253,7 @@ it('cancels an admitted save when the renewed runtime explicitly removes write a
   expect(screen.queryByText('File saved.')).toBeNull();
 });
 
-it('cancels a hidden save when the Agent changes', async () => {
+it('keeps a hidden save on its original Agent when the selected Agent changes', async () => {
   const { files, view, rerender } = fixture();
   const receipt = deferred<void>();
   const write = vi.mocked(files.write).mockImplementation(async (_agent, { path }, options) => {
@@ -269,9 +271,13 @@ it('cancels a hidden save when the Agent changes', async () => {
   rerender(view(false));
   expect(signal?.aborted).toBe(false);
   rerender(view(false, 'agent-two'));
-  expect(signal?.aborted).toBe(true);
+  expect(signal?.aborted).toBe(false);
+  expect(screen.queryByRole('textbox', { name: 'Contents of draft.txt', hidden: true })).toBeNull();
   await act(async () => receipt.resolve());
-  expect(screen.queryByText('File saved.')).not.toBeInTheDocument();
+  const notifications = await screen.findByRole('list', { name: 'Current notifications' });
+  expect(await within(notifications).findByText('File saved.')).toBeVisible();
+  expect(write).toHaveBeenCalledTimes(1);
+  expect(write.mock.calls[0]?.[0]).toBe('agent-one');
 });
 
 it('clears old previews and cancels requests immediately when the Agent changes', async () => {

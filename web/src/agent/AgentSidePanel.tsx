@@ -46,7 +46,6 @@ export function AgentSidePanel({
   agentId,
   shared,
   sharedAccess,
-  accessChecking = false,
   detail,
   panel: requested,
   onClose,
@@ -70,7 +69,6 @@ export function AgentSidePanel({
   readonly resourceAvailability?: SandboxResourceAvailability;
   readonly agentId: string;
   readonly shared: boolean;
-  readonly accessChecking?: boolean;
   readonly sharedAccess?: ReturnType<typeof useAgentAccess>;
   readonly detail?: AgentDetail;
   readonly panel: AgentPanel;
@@ -113,7 +111,6 @@ export function AgentSidePanel({
     runtimeVersion?: string;
     runtime?: { incarnation: string; revision: number };
     listingAllowed?: boolean;
-    writablePolicy?: number;
   }>();
   const sameFileAgent =
     fileEnvironment?.client === client &&
@@ -122,7 +119,7 @@ export function AgentSidePanel({
   const liveRuntimeVersion =
     resourceAvailability?.state === 'live' ? resourceAvailability.runtimeVersion : undefined;
   const runtimeVersion =
-    (accessChecking || resourceAvailability?.state === 'checking') && sameFileAgent
+    resourceAvailability?.state === 'checking' && sameFileAgent
       ? fileEnvironment.runtimeVersion
       : liveRuntimeVersion;
   const environment = useAgentEnvironment(
@@ -207,10 +204,6 @@ export function AgentSidePanel({
   const sameFileEnvironment = sameFileAgent && fileEnvironment.runtimeVersion === runtimeVersion;
   const listingAllowed = sameFileEnvironment ? fileEnvironment.listingAllowed : undefined;
   const previousRuntime = sameFileAgent ? fileEnvironment.runtime : undefined;
-  const previousWritablePolicy = sameFileAgent ? fileEnvironment.writablePolicy : undefined;
-  const writablePolicy = features?.files.writable
-    ? features.policy_revision
-    : previousWritablePolicy;
   const incarnation = features?.runtime_incarnation;
   const runtime =
     incarnation && incarnation !== previousRuntime?.incarnation
@@ -224,12 +217,7 @@ export function AgentSidePanel({
   const nextListingAllowed = environmentReady
     ? environmentAllowsListing
     : recheckingEnvironment && listingAllowed;
-  if (
-    !sameFileEnvironment ||
-    listingAllowed !== nextListingAllowed ||
-    runtime !== previousRuntime ||
-    writablePolicy !== previousWritablePolicy
-  )
+  if (!sameFileEnvironment || listingAllowed !== nextListingAllowed || runtime !== previousRuntime)
     setFileEnvironment({
       client,
       agentId,
@@ -237,7 +225,6 @@ export function AgentSidePanel({
       runtimeVersion,
       runtime,
       listingAllowed: nextListingAllowed,
-      writablePolicy,
     });
   const hasFileAccess =
     computerOpen &&
@@ -260,11 +247,9 @@ export function AgentSidePanel({
     setVisitedScope({ client, agentId, subject, generation: (visitedScope?.generation ?? 0) + 1 });
   const { mayWrite, saveAccessWithdrawn, saveAvailability } = filePanelSaveAccess({
     access,
-    accessChecking,
     environment,
     reportsEnvironment: !!client.files?.environment,
     lifecycleHeld,
-    previousWritablePolicy,
     sandboxChecking: resourceAvailability?.state === 'checking',
     shared,
   });
@@ -276,6 +261,7 @@ export function AgentSidePanel({
       shared,
       runtimeVersion,
       incarnation: runtime?.incarnation,
+      policyRevision: features?.policy_revision,
     },
     saveAvailability,
   );
@@ -388,6 +374,7 @@ export function AgentSidePanel({
               shared={shared}
               runtimeVersion={runtimeVersion}
               incarnation={runtime?.incarnation}
+              policyRevision={features?.policy_revision}
               preserveListing={preserveListing}
               client={client.files}
               agentId={agentId}

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
-import { useFileSaveOwner } from '../data/agentFiles/save';
 import type { CmaWebClient } from '../api/client';
 import { useAgentAccess } from './agentAccess';
 import { useOwnerViews } from './retainedOwnerViews';
@@ -37,15 +36,27 @@ export function useConsoleAgentAccess(
   const denied = gate.state === 'forbidden' || gate.reason === 'missing';
   const identityUncertain = useIdentityUncertain();
   const mayRedirect = visible && !identityUncertain;
-  const clearAgentSaves = useFileSaveOwner()?.clearAgent;
-  useEffect(() => {
-    if (
-      agentId !== undefined &&
-      agentAccess.state.status === 'error' &&
-      !agentAccess.state.transient
-    )
-      clearAgentSaves?.(agentId);
-  }, [agentAccess.state, agentId, clearAgentSaves]);
+  const fileSaves = useFileSaveOwner();
+  const clearAgentSaves = fileSaves?.clearAgent;
+  const withdrawAgentSaves = fileSaves?.withdraw;
+  const accessRefused = agentAccess.state.status === 'error' && !agentAccess.state.transient;
+  const accessShared =
+    agentAccess.state.status === 'ready' && agentAccess.state.value.detail.access === 'shared';
+  useLayoutEffect(() => {
+    if (identityUncertain || agentId === undefined) return;
+    if (accessRefused) clearAgentSaves?.(agentId);
+    else if (accessShared && client.files)
+      withdrawAgentSaves?.({ client: client.files, agentId, viewerId, shared: false }, 'withdrawn');
+  }, [
+    accessRefused,
+    accessShared,
+    agentId,
+    clearAgentSaves,
+    client.files,
+    identityUncertain,
+    viewerId,
+    withdrawAgentSaves,
+  ]);
 
   useEffect(() => {
     if (import.meta.env.VITE_DENIED_AGENT_HOME_ENABLED !== 'true' || !mayRedirect || !denied)
@@ -129,14 +140,6 @@ export function useConsoleAgentAccess(
     session.subject === viewerId &&
     session.epoch === authEpoch &&
     (shared !== undefined || (agentAccess.state.status === 'error' && agentAccess.state.transient));
-  const withdrawSave = useFileSaveOwner()?.withdraw;
-  const personalSaveAccessWithdrawn =
-    !identityUncertain &&
-    ((agentAccess.state.status === 'error' && !agentAccess.state.transient) || shared !== undefined);
-  useLayoutEffect(() => {
-    if (personalSaveAccessWithdrawn && agentId && client.files)
-      withdrawSave?.({ client: client.files, agentId, viewerId, shared: false }, 'withdrawn');
-  }, [agentId, client.files, personalSaveAccessWithdrawn, viewerId, withdrawSave]);
   const fileDownload = {
     notice: showDownloadNotice ? notice : undefined,
     sidePanel: { beginFileDownload: beginDownload, onAccessChanged: onFileAccessChanged },

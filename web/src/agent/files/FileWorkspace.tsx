@@ -17,7 +17,7 @@ import {
   type AgentFileEntry,
   type AgentFileError,
 } from '../../api/agentFiles';
-import { fileAccessErrorMessage, useFileAccessState } from './fileAccessState';
+import { useFileAccessState } from './fileAccessState';
 import { fileNameIssue } from './FileCreateForm';
 import { FileExplorerControls } from './FileExplorerControls';
 import {
@@ -44,7 +44,6 @@ import { useFileUpload } from './useFileUpload';
 import { useFileWorkspaceSave } from './useFileWorkspaceSave';
 import { useFileDraftNavigation } from './useFileDraftNavigation';
 import { FileDraftAccessPending } from './FileDraftAccessPending';
-import { useFileSaveReadAccess } from './useFileSaveReadAccess';
 import './AgentFiles.css';
 
 export function FileWorkspace({
@@ -62,6 +61,7 @@ export function FileWorkspace({
   filesVisible = active,
   retainSaveEditor = false,
   saveScope,
+  policyRevision,
   preserveListing = false,
   initialDirectory: suppliedDirectory,
   navigationMemory,
@@ -156,13 +156,6 @@ export function FileWorkspace({
     onDenied: handleDenied,
     onRuntimeUnavailable: dismissInteractive,
   });
-  const saveRead = useFileSaveReadAccess({ active, content, reads, onReadDenied: failure });
-  const blocked = accessBlocked || saveRead.readOnly;
-  const canWrite = active && !blocked;
-  const writeAllowed = useRef(canWrite);
-  useFileDeletePermission(canWrite, writeAllowed, confirm?.kind, setConfirm);
-
-  const dirty = draft !== undefined && content !== undefined && draft !== textContent(content);
   const { load, removeDirectory } = useFileDirectoryListings({
     reads,
     setDirectories,
@@ -171,10 +164,11 @@ export function FileWorkspace({
   });
   const saving = useFileWorkspaceSave({
     scope: saveScope,
+    policyRevision,
     active,
     visible: filesVisible,
     retainable: retainSaveEditor && !denied,
-    writable: canWrite,
+    writable: !accessBlocked,
     path: selected?.path,
     content,
     draft,
@@ -184,14 +178,15 @@ export function FileWorkspace({
     setError,
     setNotice,
     failure,
-    onWriteRefused: (original, cause) => {
-      saveRead.verify(original);
-      setError(fileAccessErrorMessage(cause));
-      onAccessChanged?.();
-    },
+    reads,
     listing: { directory, load, lifetime },
   });
-  const { navigationPrompt } = useFileDraftNavigation(dirty, saving.pending);
+  const blocked = accessBlocked || saving.readOnly;
+  const canWrite = active && !blocked;
+  const writeAllowed = useRef(canWrite);
+  useFileDeletePermission(canWrite, writeAllowed, confirm?.kind, setConfirm);
+  const dirty = draft !== undefined && draft !== (content && textContent(content));
+  const { navigationPrompt } = useFileDraftNavigation(dirty || saving.conceal, saving.pending);
   const busy = command.isPending || saving.pending;
   const readActive = active && (filesVisible || !saving.retainEditor);
   const downloading = command.isPending && command.input?.download === true;
@@ -234,7 +229,7 @@ export function FileWorkspace({
     selectPreview({ file, opener });
     const revision = previewRevision.current;
     setError(undefined);
-    if (!canPreviewFile(file)) return;
+    if (!canPreviewFile(file) || saving.requiresReadCheck(file.path)) return;
     try {
       const mime = imageType(file.name);
       if (mime && file.size_bytes > PREVIEW_BYTES) {
@@ -356,12 +351,11 @@ export function FileWorkspace({
         setNotice(`${files.length} file${files.length === 1 ? '' : 's'} uploaded.`);
     });
   };
-  const hideRefusedDraft = saveRead.conceal || (saving.writeRefused && !saveRead.readOnly);
-  if (hideRefusedDraft || (!active && !saving.retainEditor))
+  if (saving.conceal || (!active && !saving.retainEditor))
     return (
       <FileDraftAccessPending
         navigationPrompt={navigationPrompt}
-        retry={active ? saveRead.retry : undefined}
+        retry={active ? saving.retry : undefined}
       />
     );
   return (

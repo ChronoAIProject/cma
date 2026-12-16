@@ -4,6 +4,7 @@ import { useAgentPanel } from './agent/useAgentPanel';
 import type { AgentDraft } from './agent/draft';
 import type { User } from './auth/types';
 import type { PrepareComputerReview } from './agent/environment/ComputerRecoveryActions';
+import type { SandboxResourceAvailability } from './agent/sandboxInput';
 
 export function useConsoleComputer(
   { client, subject, agentId, authEpoch }: AgentComputerObservation['scope'],
@@ -25,6 +26,19 @@ export function useConsoleComputer(
     openOperations,
     computerObservation,
   };
+}
+
+export function computerAvailability(
+  {
+    accessUncertain,
+    sharedPanel,
+  }: { readonly accessUncertain: boolean; readonly sharedPanel: boolean },
+  availability: SandboxResourceAvailability,
+): SandboxResourceAvailability | undefined {
+  if (sharedPanel) return undefined;
+  if (accessUncertain)
+    return { state: 'checking', notice: 'Agent access is being checked. Live resources are held.' };
+  return availability;
 }
 
 export function prepareComputerReview(

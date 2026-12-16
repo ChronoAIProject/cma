@@ -1,50 +1,51 @@
 import { createRequestCancellation } from '@cma/client';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { AgentFileError, type AgentFileContent } from '../../api/agentFiles';
 import type { useAgentFileReads } from '../../data/agentFiles/reads';
 import { isAccessDeniedError } from './fileAccessState';
 
-type ReadCheck = {
-  readonly original: AgentFileContent;
-  readonly phase: 'checking' | 'retry' | 'read_only';
-};
-
 export function useFileSaveReadAccess({
   active,
-  content,
+  saveId,
+  path,
   reads,
   onReadDenied,
+  onReadConfirmed,
 }: {
   readonly active: boolean;
-  readonly content: AgentFileContent | undefined;
+  readonly saveId?: string;
+  readonly path?: string;
   readonly reads: ReturnType<typeof useAgentFileReads>;
   readonly onReadDenied: (cause: AgentFileError) => void;
+  readonly onReadConfirmed: (value?: AgentFileContent) => void;
 }) {
-  const [check, setCheck] = useState<ReadCheck>();
-  const current = check?.original === content ? check : undefined;
+  const [check, setCheck] = useState<{ saveId: string; phase: 'retry' | 'read_only' }>();
+  const phase = check?.saveId === saveId ? check?.phase : undefined;
+  const confirmRead = useEffectEvent(onReadConfirmed);
+  const rejectRead = useEffectEvent(onReadDenied);
   useEffect(() => {
-    if (!active || current?.phase !== 'checking') return;
-    const { original } = current;
+    if (!active || saveId === undefined || path === undefined || phase !== undefined) return;
     const request = createRequestCancellation();
-    const readOnly = () => setCheck({ original, phase: 'read_only' });
-    void reads.content(original.path, request.signal).then(
-      () => {
-        if (!request.signal.aborted) readOnly();
+    const verified = (value?: AgentFileContent) => {
+      setCheck({ saveId, phase: 'read_only' });
+      confirmRead(value);
+    };
+    void reads.content(path, request.signal).then(
+      (value) => {
+        if (!request.signal.aborted) verified(value);
       },
       (cause: unknown) => {
         if (request.signal.aborted) return;
-        if (isAccessDeniedError(cause)) onReadDenied(cause);
-        else if (cause instanceof AgentFileError && cause.code === 'file_not_found') readOnly();
-        else setCheck({ original, phase: 'retry' });
+        if (isAccessDeniedError(cause)) rejectRead(cause);
+        else if (cause instanceof AgentFileError && cause.code === 'file_not_found') verified();
+        else setCheck({ saveId, phase: 'retry' });
       },
     );
     return () => request.abort();
-  }, [active, current, reads, onReadDenied]);
-  const verify = (original: AgentFileContent) => setCheck({ original, phase: 'checking' });
+  }, [active, saveId, path, phase, reads]);
   return {
-    verify,
-    conceal: current?.phase === 'checking' || current?.phase === 'retry',
-    readOnly: current !== undefined,
-    retry: current?.phase === 'retry' ? () => verify(current.original) : undefined,
+    conceal: saveId !== undefined && phase !== 'read_only',
+    readOnly: saveId !== undefined,
+    retry: phase === 'retry' ? () => setCheck(undefined) : undefined,
   };
 }
