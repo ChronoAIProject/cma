@@ -296,11 +296,13 @@ it.each([202, 409, 429])(
       target: { value: 'Keep the task draft' },
     });
     fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
-    await waitFor(() =>
-      expect(screen.getByRole('alert')).toHaveTextContent(
-        failure ? 'Your task draft is saved.' : 'Environment unavailable',
-      ),
-    );
+    if (failure) {
+      expect(await screen.findByText(/Your task draft is saved/)).toHaveAttribute('role', 'alert');
+    } else {
+      await waitFor(() =>
+        expect(screen.getByRole('alert')).toHaveTextContent('Environment unavailable'),
+      );
+    }
     expect(operations).toContain('/api/agent-manager/v1/agent-lifecycle/failed-operation-1');
     expect(sessionStorage.getItem(lifecycleStorageKey('owner'))).toContain('failed-operation-1');
     expect(screen.queryByText('Getting its cloud computer ready')).not.toBeInTheDocument();
