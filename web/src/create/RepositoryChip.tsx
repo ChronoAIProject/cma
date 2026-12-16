@@ -42,6 +42,7 @@ export function RepositoryChip({
             className={styles.tooltip!}
             disabledTrigger={Boolean(unavailableReason)}
             hoverable
+            dismissOnMenuFocus
             trigger={
               <Button
                 id={triggerId}

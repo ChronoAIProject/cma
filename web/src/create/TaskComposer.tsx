@@ -81,6 +81,7 @@ export function TaskComposer({
               placement="top end"
               disabledTrigger={!canSubmit}
               isDisabled={!canSubmit}
+              dismissOnMenuFocus
               trigger={
                 <Button
                   type="submit"

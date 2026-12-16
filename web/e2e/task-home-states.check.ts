@@ -362,9 +362,13 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('Shift+Tab');
       await expect(task).toBeFocused();
       await page.keyboard.press('Tab');
+      await start.hover();
+      const shortcut = page.getByRole('tooltip').filter({ hasText: 'Start task' });
+      await expect(shortcut).toBeVisible();
       await cloud.press('Enter');
       const menu = page.getByRole('menu', { name: 'Run this task on' });
       await expect(menu.getByRole('menuitemradio', { name: 'Cloud computer' })).toBeFocused();
+      await expect(shortcut).toBeHidden();
       await page.keyboard.press('Escape');
       await expect(cloud).toBeFocused();
       await page.keyboard.press('Tab');
