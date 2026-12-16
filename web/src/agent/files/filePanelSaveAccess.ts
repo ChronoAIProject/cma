@@ -49,13 +49,13 @@ export function filePanelSaveAccess({
     (environment.state.status === 'error' && !environment.state.transient);
   const saveAvailability: FileSaveAvailability = saveAccessWithdrawn
     ? 'withdrawn'
-    : sandboxChecking ||
-        (!!reportsEnvironment && recheckingEnvironment) ||
-        filesFeature?.state === 'temporarily_unavailable' ||
-        filesFeature?.reason === 'runtime_not_ready'
-      ? 'checking'
-      : writeGrantWithdrawn
-        ? 'write-withdrawn'
+    : writeGrantWithdrawn
+      ? 'write-withdrawn'
+      : sandboxChecking ||
+          (!!reportsEnvironment && recheckingEnvironment) ||
+          filesFeature?.state === 'temporarily_unavailable' ||
+          filesFeature?.reason === 'runtime_not_ready'
+        ? 'checking'
         : filesFeature?.state === 'available' && !filesFeature.writable
           ? 'read-only'
           : 'available';

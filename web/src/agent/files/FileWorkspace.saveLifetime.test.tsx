@@ -318,6 +318,55 @@ it.each([
   },
 );
 
+it.each(['observation_pending', 'runtime_not_ready'])(
+  'cancels an admitted shared save when write access is withdrawn during %s',
+  async (reason) => {
+    let writeGranted = true;
+    const capabilities = ['view_details', 'view_files'];
+    const current = { ...environment, agent_id: 'agent-one', files: available };
+    const readEnvironment = vi.fn().mockResolvedValue(current);
+    const { pending, show, write } = await fixture(undefined, readEnvironment, () => ({
+      state: {
+        status: 'ready',
+        value: {
+          detail: {
+            access: 'shared',
+            id: current.agent_id,
+            status: 'ready',
+            created_at: '2026-01-01T00:00:00Z',
+            updated_at: '2026-01-01T00:00:00Z',
+          },
+          access: {
+            capabilities: writeGranted ? [...capabilities, 'operate_agent'] : capabilities,
+            revalidate_at: null,
+            policy_revision: writeGranted ? 1 : 2,
+          },
+        },
+      },
+      reload: vi.fn(),
+      retry: vi.fn(),
+      retrying: false,
+      personalReady: false,
+      personalLineage: undefined,
+      personalReadOnly: false,
+    }));
+    const signal = write.mock.calls[0]?.[2]?.signal;
+    readEnvironment.mockResolvedValue({
+      ...current,
+      files: { ...available, state: 'temporarily_unavailable', reason, writable: false },
+    });
+    await act(async () => fireEvent.focus(window));
+    expect(await screen.findByText('We couldn’t check file availability.')).toBeVisible();
+    expect(signal?.aborted).toBe(false);
+
+    writeGranted = false;
+    show('files');
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+    await act(async () => pending.resolve(receipt));
+    expect(screen.queryByText('File saved.')).toBeNull();
+  },
+);
+
 it('restores the submitted draft and original precondition when an open editor sees a conflict before the write fails', async () => {
   const { show, pending, read, write } = await fixture();
   show('home');
