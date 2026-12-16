@@ -274,19 +274,19 @@ it('clears status and scope together and names the scope in the summary', async 
     />,
   );
   const user = userEvent.setup();
-  const summary = () => document.querySelector('.navigation-filters__summary');
   const filter = screen.getByRole('button', { name: 'Filter' });
-  // Only the non-default part is named; the default status is not restated.
-  expect(summary()).toHaveTextContent(/^Shared$/);
+  expect(
+    within(screen.getByRole('group', { name: 'Task scope' })).getByText('Shared'),
+  ).toBeVisible();
   expect(filter).toHaveAccessibleDescription('Shared');
   expect(filter.querySelector('.navigation-filters__dot')).not.toBeNull();
   await user.click(filter);
   expect(screen.getByRole('group', { name: 'Navigation filters' })).toBeVisible();
   await chooseOption(user, 'Agent status filter', 'Working');
-  expect(summary()).toHaveTextContent(/^Shared · Working$/);
+  expect(filter).toHaveAccessibleDescription('Shared · Working');
   await user.click(screen.getByRole('button', { name: 'Clear filters' }));
   expect(onScope).toHaveBeenCalledWith('');
-  expect(summary()).toHaveTextContent(/^Shared$/);
+  expect(filter).toHaveAccessibleDescription('Shared');
 });
 
 it('keeps task rows and their action menus operable by keyboard', async () => {

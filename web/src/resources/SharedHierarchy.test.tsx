@@ -278,7 +278,7 @@ it('pages shared navigation without parent reads and clears it on revocation', a
       personal={<p>Personal tree</p>}
     />,
   );
-  await screen.findByText('No Agents match this scope and status on this page.');
+  await screen.findByText('No shared tasks');
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Next Agents' }));
   await screen.findByRole('link', { name: /Narrow shared Agent/ });
@@ -286,7 +286,7 @@ it('pages shared navigation without parent reads and clears it on revocation', a
   tree.getByRole('treeitem', { name: /Narrow shared Agent/ }).focus();
   await user.keyboard('r');
   expect(tree.getByRole('treeitem', { name: /Review Agent/ })).toHaveFocus();
-  expect(screen.getByRole('link', { name: 'All authorized Agents' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'View all shared tasks' })).toHaveAttribute(
     'href',
     '/shared/agents',
   );
@@ -299,7 +299,7 @@ it('pages shared navigation without parent reads and clears it on revocation', a
   revoked = true;
   await user.click(screen.getByRole('button', { name: 'Refresh Agents' }));
   expect(screen.queryByText('Narrow shared Agent')).not.toBeInTheDocument();
-  await screen.findByText('Access removed');
+  await screen.findByText('Couldn’t load tasks');
 });
 
 it('shows an Agent-only share only in Agents view while preserving shared Sandbox children', async () => {
