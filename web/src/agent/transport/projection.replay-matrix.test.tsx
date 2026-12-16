@@ -159,7 +159,10 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
   assertActive();
   fireEvent.click(screen.getByRole('button', { name: /Read 1 file/ }));
   fireEvent.click(screen.getByRole('button', { name: new RegExp(toolTitle) }));
-  expect(screen.getByLabelText('Recorded output')).toHaveTextContent(toolOutput);
+  const toolDetails = screen.getByRole('dialog', { name: 'Tool details' });
+  expect(within(toolDetails).getByLabelText('Recorded output')).toHaveTextContent(toolOutput);
+  fireEvent.click(within(toolDetails).getByRole('button', { name: 'Close' }));
+  expect(toolDetails).not.toBeInTheDocument();
 
   await act(async () => transport.end());
   await waitFor(() => expect(subscriptions()).toHaveLength(2));

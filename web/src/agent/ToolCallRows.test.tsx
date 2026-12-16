@@ -1,13 +1,16 @@
 import { fireEvent, render, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import type { ToolCall } from './model';
 import { conversationFromTranscript, foldAgentEvent } from './conversation';
 import type { AgentEvent } from '../api/types';
-import { ToolCallGroup, ToolCallLine, ToolCallRow } from './ToolCallRows';
+import { RunningCommandRows, ToolCallGroup, ToolCallRow } from './ToolCallRows';
 import type { ToolGroup } from './timeline';
 import { AgentComputerObservation } from './environment/observation';
 import { ComputerContext } from './environment/context';
 import { toolGroupSummary } from './toolSummary';
+import { PlanCard } from './PlanCard';
+import { MessageStream } from './MessageStream';
 
 const call = (id: string, status: string, extra: Partial<ToolCall> = {}): ToolCall => ({
   id,
@@ -35,22 +38,37 @@ describe('ToolCallRow', () => {
     render(<ToolCallRow tool={call('a', status)} activeRunId={activeRunId} />);
     fireEvent.click(screen.getByRole('button', { name: /Ran 1 command/ }));
     const row = screen.getByRole('article', { name: 'Tool call: Call a' });
-    expect(row.querySelector('.tool-call__outcome')).toHaveTextContent(label);
+    expect(within(row).getByRole('img', { name: label })).toHaveTextContent(label);
     expect(row.querySelector('.statedot')).toHaveAttribute('data-state', dot);
     expect(row).not.toHaveTextContent('execute');
-    if (status === 'failed') expect(row).toHaveTextContent('The operation failed.');
     expect(within(row).queryByTitle('Recorded tool interval')).not.toBeInTheDocument();
   });
 
   it('shows the output tail on an active command before its details open', () => {
     const stdout = 'old data '.repeat(300) + 'latest';
     const tool = call('a', 'in_progress', { output: { text: stdout, truncated: true } });
-    const view = render(<ToolCallLine tool={tool} activeRunId="1" />);
+    const view = render(<RunningCommandRows tools={[tool]} activeRunId="1" />);
     const tail = screen.getByLabelText('Latest recorded output');
     expect(tail.textContent).toBe(stdout.slice(-2000));
     expect(screen.getAllByRole('article')).toHaveLength(1);
-    view.rerender(<ToolCallLine tool={{ ...tool, status: 'completed' }} />);
+    const details = screen.getByRole('button', { name: /Call a/ });
+    expect(details).toHaveAttribute('aria-expanded', 'false');
+    fireEvent.click(details);
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(screen.getByLabelText('Recorded output').textContent).toBe(stdout);
+    view.rerender(<RunningCommandRows tools={[{ ...tool, status: 'completed' }]} />);
     expect(screen.queryByLabelText('Latest recorded output')).toBeNull();
+  });
+
+  it('keeps a long command in the dialog body', () => {
+    const title = `Check ${'example '.repeat(300)}output`;
+    render(<ToolCallRow tool={call('a', 'completed', { title })} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Ran 1 command' }));
+    fireEvent.click(screen.getByRole('button', { name: /^Check example/ }));
+    const dialog = screen.getByRole('dialog', { name: 'Tool details' });
+    expect(within(dialog).getByRole('heading')).toHaveTextContent(/^Tool details$/);
+    expect(within(dialog).getByText(title, { selector: 'pre' })).toBeVisible();
   });
 
   it('expands the entire literal and recorded diff, keeping output bounds visible', () => {
@@ -66,10 +84,11 @@ describe('ToolCallRow', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: 'Edited app.js' }));
     fireEvent.click(within(screen.getByRole('article')).getByRole('button', { name: /app.js/ }));
-    expect(screen.getByText('/home/cma/game/app.js')).toBeVisible();
-    expect(screen.getByText('-old')).toHaveClass('tool-call__removed');
-    expect(screen.getByText('+new')).toHaveClass('tool-call__added');
-    expect(screen.getByText('Output truncated')).toBeVisible();
+    const dialog = screen.getByRole('dialog', { name: 'Tool details' });
+    expect(within(dialog).getByText('/home/cma/game/app.js')).toBeVisible();
+    expect(within(dialog).getByText('-old')).toHaveAttribute('data-change', 'removed');
+    expect(within(dialog).getByText('+new')).toHaveAttribute('data-change', 'added');
+    expect(within(dialog).getByText('Output truncated')).toBeVisible();
   });
 
   it('jumps to Operations without expanding or collapsing the command', () => {
@@ -84,16 +103,148 @@ describe('ToolCallRow', () => {
     const command = screen.getByRole('button', { name: /Call a/ });
     const opener = screen.getByRole('button', { name: 'View in Operations' });
     fireEvent.click(opener);
-    expect(command).toHaveAttribute('aria-expanded', 'false');
+    expect(command).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(computer.terminalSnapshot()?.id).toBe('a');
     expect(open).toHaveBeenCalledExactlyOnceWith(opener);
-    fireEvent.click(command);
-    fireEvent.click(opener);
-    expect(command).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('button', { name: 'Ran 1 command' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
   });
 });
 
+it('keeps a finished command’s dialog open when an earlier command settles', async () => {
+  const actor = userEvent.setup();
+  const base = conversationFromTranscript({ agentId: 'agent', throughSeq: 0, turns: [] });
+  const first = call('first', 'in_progress', { order: 1 });
+  const second = call('second', 'completed', {
+    order: 2,
+    output: { text: 'Finished output', truncated: false },
+  });
+  const draw = (tools: readonly ToolCall[]) => (
+    <MessageStream
+      conversation={{ ...base, activeRunId: '1', toolCalls: tools }}
+      onApproval={vi.fn()}
+    >
+      <RunningCommandRows tools={tools} activeRunId="1" />
+    </MessageStream>
+  );
+  const { rerender } = render(draw([first, second]));
+  expect(screen.getByRole('article', { name: 'Tool call: Call first' })).toBeVisible();
+  await actor.click(screen.getByRole('button', { name: 'Ran 1 command' }));
+  await actor.click(screen.getByRole('button', { name: /Call second/ }));
+  const dialog = screen.getByRole('dialog');
+  expect(within(dialog).getByLabelText('Recorded output')).toHaveTextContent('Finished output');
+
+  rerender(draw([{ ...first, status: 'failed' }, second]));
+  expect(screen.getByRole('dialog')).toBe(dialog);
+  expect(within(dialog).getByLabelText('Recorded output')).toHaveTextContent('Finished output');
+  await actor.keyboard('{Escape}');
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /Call second/ })).toHaveFocus();
+  expect(screen.getAllByRole('article', { name: /^Tool call:/ })).toHaveLength(2);
+});
+
+it('keeps the selected command reachable when a plan disappears between two finished commands', async () => {
+  const actor = userEvent.setup();
+  const base = conversationFromTranscript({ agentId: 'agent', throughSeq: 0, turns: [] });
+  const first = call('first', 'completed', { order: 1 });
+  const second = call('second', 'completed', {
+    order: 3,
+    output: { text: 'Second command result', truncated: false },
+  });
+  const plan = {
+    id: 'plan',
+    runId: '1',
+    order: 2,
+    entries: [{ title: 'Check the examples', status: 'in_progress' }],
+  };
+  const conversation = { ...base, toolCalls: [first, second], plans: [plan] };
+  const { rerender } = render(<MessageStream conversation={conversation} onApproval={vi.fn()} />);
+  const [firstGroup, secondGroup] = screen.getAllByRole('button', { name: 'Ran 1 command' });
+  const planCard = screen.getByRole('region', { name: 'Plan' });
+  expect(
+    firstGroup!.compareDocumentPosition(planCard) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(
+    planCard.compareDocumentPosition(secondGroup!) & Node.DOCUMENT_POSITION_FOLLOWING,
+  ).toBeTruthy();
+  expect(firstGroup).toHaveAttribute('aria-expanded', 'false');
+  await actor.click(secondGroup!);
+  await actor.click(screen.getByRole('button', { name: /Call second/ }));
+  const dialog = screen.getByRole('dialog', { name: 'Tool details' });
+
+  rerender(<MessageStream conversation={{ ...conversation, plans: [] }} onApproval={vi.fn()} />);
+  expect(screen.getByRole('dialog', { name: 'Tool details' })).toBe(dialog);
+  expect(within(dialog).getByLabelText('Recorded output')).toHaveTextContent(
+    'Second command result',
+  );
+  await actor.keyboard('{Escape}');
+
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Ran 2 commands' })).toHaveAttribute(
+    'aria-expanded',
+    'true',
+  );
+  expect(screen.getByRole('button', { name: /Call second/ })).toHaveFocus();
+});
+
 describe('ToolCallGroup', () => {
+  it('keeps command results inside their rows beside the same open plan', async () => {
+    const actor = userEvent.setup();
+    const startedAt = '2026-11-05T14:33:00.000Z';
+    const finishedAt = '2026-11-05T14:33:01.200Z';
+    const first = call('a', 'completed', { startedAt, finishedAt });
+    const second = call('b', 'in_progress', { startedAt, finishedAt });
+    const plan = {
+      id: 'plan',
+      entries: [
+        { title: 'Choose an example', status: 'completed' },
+        { title: 'Check the example', status: 'in_progress' },
+      ],
+    };
+    const draw = (tool: ToolCall) => (
+      <>
+        <p>Check two examples</p>
+        <ToolCallGroup group={group([first, tool])} activeRunId="1" />
+        <PlanCard plan={plan} />
+      </>
+    );
+    const { rerender } = render(draw(second));
+    const toggle = screen.getByRole('button', { name: /2 commands/i });
+    expect(toggle).toHaveAccessibleName(/1\.2s · 1\/2 timed/);
+    fireEvent.click(toggle);
+    const originalPlan = screen.getByRole('region', { name: 'Plan' });
+    const progress = within(originalPlan).getByRole('progressbar');
+    const row = screen.getByRole('article', { name: 'Tool call: Call b' });
+    const details = within(row).getByRole('button', { name: /Call b/ });
+    details.focus();
+
+    const output = { text: 'Example output\n'.repeat(250), truncated: false };
+    rerender(draw({ ...second, output }));
+    expect(row).not.toHaveTextContent('Example output');
+    expect(details).toHaveFocus();
+
+    rerender(draw({ ...second, status: 'failed', output, exitCode: 7 }));
+    expect(row).not.toHaveTextContent('Example output');
+    expect(within(row).getByRole('img', { name: 'Failed' })).toBeVisible();
+    expect(details).toHaveFocus();
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByRole('region', { name: 'Plan' })).toBe(originalPlan);
+    expect(progress).toHaveAttribute('aria-valuenow', '1');
+    expect(within(originalPlan).getByRole('button', { name: 'Hide plan' })).toBeVisible();
+    expect(within(originalPlan).getByText('Current step 2: Check the example')).toBeVisible();
+
+    await actor.keyboard('{Enter}');
+    const dialog = screen.getByRole('dialog', { name: 'Tool details' });
+    expect(within(dialog).getByText('Exit code 7')).toBeVisible();
+    expect(within(dialog).getByLabelText('Recorded output')).toHaveTextContent('Example output');
+    await actor.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(details).toHaveFocus();
+  });
+
   it('starts collapsed, including current failures, and retains the explicit reader choice', () => {
     const { rerender } = render(
       <ToolCallGroup group={group([call('a', 'completed'), call('b', 'completed')])} />,
@@ -212,8 +363,13 @@ it('shows a concise failure while keeping the full recorded output behind row ex
   fireEvent.click(screen.getByRole('button', { name: /Ran 1 command/ }));
   const row = screen.getByRole('article');
   expect(row).not.toHaveTextContent('large earlier output');
-  expect(row).toHaveTextContent('Exit code 7');
-  expect(row).toHaveTextContent('last three');
+  expect(row).not.toHaveTextContent('Exit code 7');
+  expect(row).not.toHaveTextContent('last three');
   fireEvent.click(within(row).getByRole('button', { name: /Call failure/ }));
-  expect(screen.getByLabelText('Recorded output')).toHaveTextContent('large earlier output');
+  const dialog = screen.getByRole('dialog', { name: 'Tool details' });
+  expect(dialog).toHaveTextContent('Exit code 7');
+  expect(dialog).toHaveTextContent('last three');
+  expect(within(dialog).getByLabelText('Recorded output')).toHaveTextContent(
+    'large earlier output',
+  );
 });

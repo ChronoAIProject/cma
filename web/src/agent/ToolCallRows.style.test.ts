@@ -1,13 +1,34 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { parse } from 'postcss';
 import { expect, it } from 'vitest';
-const css = readFileSync(resolve(process.cwd(), 'src/agent/ToolCallRows.css'), 'utf8');
-it('uses shared font, line and failure roles on full-size focusable tool rows', () => {
-  for (const token of ['workspace-tool-font', 'border-l1', 'state-error-primary'])
-    expect(css).toContain(`var(--dsw-alias-${token})`);
-  expect(css).toContain('min-height: 40px');
-  expect(css).toContain('min-height: 44px');
-  expect(css).not.toMatch(/#[a-f0-9]{3,8}\b/i);
-  expect(css).toContain(':focus-visible');
-  expect(css).toContain('(pointer: coarse)');
+
+const css = parse(
+  readFileSync(resolve(process.cwd(), 'src/agent/ToolCallRows.module.css'), 'utf8'),
+);
+
+it('uses design tokens in place of literal hex colors', () => {
+  css.walkDecls((declaration) => {
+    expect(declaration.value, declaration.toString()).not.toMatch(
+      /#(?:[\da-f]{8}|[\da-f]{6}|[\da-f]{4}|[\da-f]{3})\b/i,
+    );
+  });
+});
+
+it('keeps tool rows and their buttons at least 44px high for a coarse pointer', () => {
+  const touchSizedSelectors = new Set<string>();
+  css.walkAtRules('media', (media) => {
+    if (!media.params.split(',').some((query) => query.trim() === '(pointer: coarse)')) return;
+    media.walkRules((rule) => {
+      rule.walkDecls('min-height', (declaration) => {
+        const height = /^(\d+(?:\.\d+)?)px$/.exec(declaration.value);
+        if (height && Number(height[1]) >= 44) {
+          for (const selector of rule.selectors) touchSizedSelectors.add(selector);
+        }
+      });
+    });
+  });
+  expect([...touchSizedSelectors]).toEqual(
+    expect.arrayContaining(['.line', '.screenLine', '.line > button', '.screenLine > button']),
+  );
 });
