@@ -62,22 +62,22 @@ it('retries both Shared Agent queries from the inventory error and leaves other 
       <AgentInventory client={client} shared onNavigate={onNavigate} />
     </AgentInventoryRefreshProvider>,
   );
-  const inventory = within(screen.getByRole('region', { name: /^Agents$/ }));
+  const inventory = within(screen.getByRole('region', { name: 'Shared tasks', exact: true }));
   const sidebar = within(screen.getByRole('region', { name: 'Shared navigation' }));
   const organization = within(screen.getByRole('region', { name: 'Organization navigation' }));
-  const error = await inventory.findByRole('alert');
+  await inventory.findByRole('alert');
   await sidebar.findByRole('alert');
   await organization.findByRole('alert');
 
   reads.length = 0;
   available = true;
   const user = userEvent.setup();
-  within(error).getByRole('button', { name: 'Try again' }).focus();
+  inventory.getByRole('button', { name: 'Try again' }).focus();
   await user.keyboard('{Enter}');
   await inventory.findByRole('link', { name: row.title });
   expect(inventory.getByRole('button', { name: 'Refresh' })).toHaveFocus();
   await user.tab();
-  expect(inventory.getByRole('button', { name: 'Resource scope' })).toHaveFocus();
+  expect(inventory.getByRole('button', { name: 'Scope' })).toHaveFocus();
   await sidebar.findByRole('treeitem', { name: new RegExp(row.title) });
   expect(inventory.queryByRole('alert')).not.toBeInTheDocument();
   expect(sidebar.queryByRole('alert')).not.toBeInTheDocument();
@@ -86,6 +86,22 @@ it('retries both Shared Agent queries from the inventory error and leaves other 
   expect(reads.map((query) => query.get('task_status'))).toEqual(
     expect.arrayContaining(['not_started', null]),
   );
+});
+
+it('offers Personal on an empty shared scope without paging or export', async () => {
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async () => Response.json({ items: [] }),
+  });
+  const navigate = vi.fn();
+  render(<AgentInventory client={client} shared onNavigate={navigate} />);
+  const page = screen.getByRole('region', { name: 'Shared tasks' });
+  expect(within(page).queryByRole('navigation', { name: 'Breadcrumb' })).toBeNull();
+  expect(await within(page).findByText('No shared tasks')).toBeVisible();
+  expect(within(page).queryByRole('navigation', { name: 'Task pages' })).toBeNull();
+  expect(within(page).queryByRole('button', { name: 'Export this page' })).toBeNull();
+  await userEvent.click(within(page).getByRole('link', { name: 'Back to Personal' }));
+  expect(navigate).toHaveBeenCalledWith({ kind: 'inventory' });
 });
 
 it('uses one persistent polite status for successful filters and keeps focus on errors', async () => {
@@ -103,18 +119,18 @@ it('uses one persistent polite status for successful filters and keeps focus on 
   });
   render(<AgentInventory client={client} onNavigate={vi.fn()} />);
   const user = userEvent.setup();
-  const status = await screen.findByText('Showing 1 Agent on this page.');
+  const status = await screen.findByText('Showing 1 task on this page.');
   expect(status).toHaveAttribute('role', 'status');
   expect(status).toHaveAttribute('aria-live', 'polite');
-  const filter = screen.getByRole('button', { name: 'Agent status' });
+  const filter = screen.getByRole('button', { name: 'Task status' });
 
-  await chooseOption(user, 'Agent status', 'Starting');
-  expect(await screen.findByText('No Agents match this scope and these filters.')).toBe(status);
+  await chooseOption(user, 'Task status', 'Starting');
+  expect(await screen.findByText('No matching tasks')).toBe(status);
   await waitFor(() => expect(filter).toHaveFocus());
-  await chooseOption(user, 'Agent status', 'Deleted');
-  expect(await screen.findByText('Showing 1 Agent on this page.')).toBe(status);
+  await chooseOption(user, 'Task status', 'Deleted');
+  expect(await screen.findByText('Showing 1 task on this page.')).toBe(status);
   await waitFor(() => expect(filter).toHaveFocus());
-  await chooseOption(user, 'Agent status', 'Needs attention');
+  await chooseOption(user, 'Task status', 'Needs attention');
   expect(await screen.findByRole('alert')).toBeVisible();
   expect(status).toBeEmptyDOMElement();
   await waitFor(() => expect(filter).toHaveFocus());
@@ -138,17 +154,15 @@ it('continues through an empty filtered page, preserves the filter, and opens a 
   await screen.findByRole('link', { name: row.title });
   await chooseOption(user, 'Creation origin', 'Created manually');
   await chooseOption(user, 'Channel activity', 'Currently linked to a channel');
-  expect(
-    await screen.findByText('No matches on this page. Continue to check the next page.'),
-  ).toBeInTheDocument();
-  await user.click(screen.getByRole('button', { name: 'Next page' }));
+  expect(await screen.findByText('No matching tasks')).toBeInTheDocument();
+  await user.click(screen.getByRole('button', { name: 'Next' }));
   await screen.findByRole('link', { name: row.title });
   expect(queries.at(-1)?.get('creation_origin')).toBe('manual');
   expect(queries.at(-1)?.get('channel_active')).toBe('true');
   expect(queries.at(-1)?.get('cursor')).toBe('agt_0');
-  expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Next' })).toBeDisabled();
   expect(
-    within(screen.getByRole('list', { name: 'Agents in this scope' })).getByText('Deleted'),
+    within(screen.getByRole('list', { name: 'Tasks in this scope' })).getByText('Deleted'),
   ).toBeInTheDocument();
   expect(screen.getByText('Linked to a channel')).toBeInTheDocument();
   await user.click(screen.getByRole('link', { name: row.title }));
@@ -206,7 +220,7 @@ it('keeps personal inventory usable during an organization outage and clears ref
   revoked = true;
   await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh' }));
   expect(screen.queryByText(row.title)).not.toBeInTheDocument();
-  expect(await screen.findByRole('alert')).toHaveTextContent('Access removed');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load tasks');
 });
 
 it('clears the displayed page when export is refused, before the follow-up read completes', async () => {
@@ -242,7 +256,7 @@ it('clears the displayed page when export is refused, before the follow-up read 
       Response.json({ code: 'resource_not_found', detail: 'Access removed' }, { status: 404 }),
     ),
   );
-  expect(await screen.findByRole('alert')).toHaveTextContent('Access removed');
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load tasks');
 });
 
 it('uses the shared aggregate for filters and fresh exports and keeps organization IDs distinct', async () => {
@@ -277,10 +291,10 @@ it('uses the shared aggregate for filters and fresh exports and keeps organizati
   expect(calls[2]?.searchParams.get('shared')).toBe('true');
   expect(calls[2]?.searchParams.get('creation_origin')).toBe('manual');
   expect(calls.every((url) => !url.searchParams.has('organization'))).toBe(true);
-  await chooseOption(user, 'Resource scope', 'Named organization (Organization)');
+  await chooseOption(user, 'Scope', 'Named organization');
   expect(navigate).toHaveBeenLastCalledWith({ kind: 'inventory', organization: 'shared' });
   view.rerender(<AgentInventory client={client} organization="shared" onNavigate={navigate} />);
-  await chooseOption(user, 'Resource scope', 'Shared');
+  await chooseOption(user, 'Scope', 'Shared');
   expect(navigate).toHaveBeenLastCalledWith({ kind: 'inventory', shared: true });
 });
 
@@ -308,7 +322,7 @@ it('shows pending access instead of unavailable while enrichment settles after s
   // Shared scope: inventory page resolves before resourceAccess.effective.
   await screen.findByRole('link', { name: row.title });
   await waitFor(() => expect(pendingAccess).toHaveLength(1));
-  expect(screen.getByRole('list', { name: 'Agents in this scope' })).toHaveAttribute(
+  expect(screen.getByRole('list', { name: 'Tasks in this scope' })).toHaveAttribute(
     'aria-busy',
     'true',
   );
@@ -331,7 +345,7 @@ it('shows pending access instead of unavailable while enrichment settles after s
   expect(
     await screen.findByText('Owner: Personal owner · Your access: View only'),
   ).toBeInTheDocument();
-  expect(screen.getByRole('list', { name: 'Agents in this scope' })).not.toHaveAttribute(
+  expect(screen.getByRole('list', { name: 'Tasks in this scope' })).not.toHaveAttribute(
     'aria-busy',
   );
   expect(screen.queryByText('Checking access…')).not.toBeInTheDocument();
@@ -343,7 +357,7 @@ it('shows pending access instead of unavailable while enrichment settles after s
   expect(screen.queryByText(/Personal owner/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Unavailable/)).not.toBeInTheDocument();
   expect(screen.getByText('Checking access…')).toHaveAttribute('aria-busy', 'true');
-  expect(screen.getByRole('list', { name: 'Agents in this scope' })).toHaveAttribute(
+  expect(screen.getByRole('list', { name: 'Tasks in this scope' })).toHaveAttribute(
     'aria-busy',
     'true',
   );
@@ -352,7 +366,7 @@ it('shows pending access instead of unavailable while enrichment settles after s
     pendingAccess.splice(0).forEach((resolve) => resolve(Response.json(access))),
   );
   expect(await screen.findByText('Owner: You · Your access: Owner')).toBeInTheDocument();
-  expect(screen.getByRole('list', { name: 'Agents in this scope' })).not.toHaveAttribute(
+  expect(screen.getByRole('list', { name: 'Tasks in this scope' })).not.toHaveAttribute(
     'aria-busy',
   );
 
@@ -369,7 +383,7 @@ it('shows pending access instead of unavailable while enrichment settles after s
   );
   expect(await screen.findByText('Owner: You · Your access: Owner')).toBeInTheDocument();
 
-  await chooseOption(user, 'Agent status', 'Paused');
+  await chooseOption(user, 'Task status', 'Paused');
   await screen.findByRole('link', { name: row.title });
   await waitFor(() => expect(pendingAccess).toHaveLength(1));
   expect(screen.queryByText(/Owner: You/)).not.toBeInTheDocument();
@@ -404,7 +418,7 @@ it('shows pending access instead of unavailable while enrichment settles after s
   expect(
     await screen.findByText('Owner: Research · Your access: Can interact'),
   ).toBeInTheDocument();
-  expect(screen.getByRole('list', { name: 'Agents in this scope' })).not.toHaveAttribute(
+  expect(screen.getByRole('list', { name: 'Tasks in this scope' })).not.toHaveAttribute(
     'aria-busy',
   );
 });
@@ -450,7 +464,7 @@ it('renders unavailable only after access enrichment completes with a failure or
   expect(
     within(deniedCard).getByText('Owner: Unavailable · Your access: Unavailable'),
   ).toBeInTheDocument();
-  expect(screen.getByRole('list', { name: 'Agents in this scope' })).not.toHaveAttribute(
+  expect(screen.getByRole('list', { name: 'Tasks in this scope' })).not.toHaveAttribute(
     'aria-busy',
   );
 });

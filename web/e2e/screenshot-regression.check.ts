@@ -195,10 +195,8 @@ test('Organization Agents viewer inventory', async ({ page, baseURL, capture }) 
     }),
   );
   await page.goto('/organizations/org/agents');
-  await expect(page.locator('.agent-inventory__scope')).toHaveText(
-    'Research (Organization) · Organization viewer',
-  );
-  const inventory = page.getByRole('list', { name: 'Agents in this scope' });
+  await expect(page.getByRole('heading', { name: 'Research', exact: true })).toBeVisible();
+  const inventory = page.getByRole('list', { name: 'Tasks in this scope' });
   await expect(inventory.getByRole('link', { name: 'Project review', exact: true })).toBeVisible();
   await expect(
     inventory.getByRole('link', { name: 'Retained investigation', exact: true }),

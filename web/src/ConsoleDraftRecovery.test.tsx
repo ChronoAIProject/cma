@@ -127,7 +127,9 @@ it.each([403, 404])(
     test.readAccessible.mockRejectedValue(new ApiError(status, 'Agent unavailable'));
     view.rerender(test.show('owner', 'agt_unavailable'));
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(screen.getByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Task unavailable in this account' }),
+    ).toBeInTheDocument();
     expect.soft(readAgentDraft('owner', 'agt_1').content).toBe('Unrelated private draft');
     test.readAccessible.mockRestore();
     view.rerender(test.show());
@@ -259,7 +261,14 @@ it.each([401, 403, 404, 'identity'] as const)(
       refusal === 'identity' ? new IdentityChangedError() : new ApiError(refusal, 'Access removed'),
     );
     await act(() => vi.advanceTimersByTimeAsync(30_000));
-    expect(screen.getByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', {
+        name:
+          refusal === 403 || refusal === 404
+            ? 'Task unavailable in this account'
+            : 'Agent unavailable',
+      }),
+    ).toBeInTheDocument();
     expect(screen.queryByText('The repository is ready.')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
     expect(sessionStorage.getItem(agentDraftKey('owner', 'agt_1'))).toBeNull();

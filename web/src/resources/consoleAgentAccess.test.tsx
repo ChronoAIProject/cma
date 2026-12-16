@@ -27,12 +27,13 @@ afterEach(() => {
 
 it.each([
   { enabled: undefined, status: 404, path: '/agents/agt_1', redirects: false },
-  { enabled: 'true', status: 403, path: '/agents/agt_1', redirects: true },
-  { enabled: 'true', status: 404, path: '/agents/agt_1', redirects: true },
+  { enabled: 'true', status: 403, path: '/agents/agt_1', redirects: false },
+  { enabled: 'true', status: 404, path: '/agents/agt_1', redirects: false },
+  { enabled: 'true', status: 410, path: '/agents/agt_1', redirects: true },
   { enabled: 'true', status: 503, path: '/agents/agt_1', redirects: false },
   { enabled: 'true', status: 404, path: '/event-gateway', redirects: false },
 ])(
-  'redirects only a confirmed refusal for the current Agent route ($enabled, $status, $path)',
+  'redirects only HTTP 410 for the current Agent route when enabled ($enabled, $status, $path)',
   async ({ enabled, status, path, redirects }) => {
     vi.stubEnv('VITE_DENIED_AGENT_HOME_ENABLED', enabled);
     window.history.replaceState(null, '', '/agents/agt_1');
@@ -52,6 +53,7 @@ it.each([
     window.history.replaceState(null, '', path);
     await act(async () => refuse(new ApiError(status, 'Agent unavailable')));
     expect(view.result.current.personalAgentId).toBeUndefined();
+    expect(view.result.current.taskUnavailable).toBe(status === 403 || status === 404);
     if (redirects) {
       expect(navigate).toHaveBeenCalledExactlyOnceWith(
         { kind: 'agent_manager' },

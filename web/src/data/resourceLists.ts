@@ -170,7 +170,7 @@ export function useAgentInventoryList(
         attributeFilter: ['aria-hidden', 'hidden', 'inert', 'style', 'class'],
       });
     const generation = view.context.scope.snapshot();
-    setFeedback({ view, message: 'Loading Agents' });
+    setFeedback({ view, message: 'Loading tasks' });
     const run = async () => {
       let message = '';
       let retryLater = false;
