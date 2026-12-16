@@ -14,8 +14,33 @@ pub struct AgentVisibleLogEntry {
     pub appended_at: String,
     pub kind: Option<AgentLogKind>,
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ResponseLogView {
+    Personal,
+    Binding,
+    Shared,
+}
+
+impl ResponseLogView {
+    pub(super) fn from_personal(personal: bool) -> Self {
+        if personal {
+            Self::Personal
+        } else {
+            Self::Shared
+        }
+    }
+
+    pub(super) fn includes_tools(self) -> bool {
+        self != Self::Shared
+    }
+}
+
 impl AgentVisibleLogEntry {
     pub fn from_entry(entry: AgentLogEntry, personal: bool) -> Self {
+        Self::from_response_entry(entry, ResponseLogView::from_personal(personal))
+    }
+
+    pub(super) fn from_response_entry(entry: AgentLogEntry, view: ResponseLogView) -> Self {
         let deferred_failure_detail = match &entry.kind {
             AgentLogKind::TurnFailed { failure, .. }
                 if failure.class == crate::sandbox::agent_io::SOURCE_DEFERRED_FAILURE =>
@@ -35,8 +60,8 @@ impl AgentVisibleLogEntry {
             | AgentLogKind::InitialPreparationFailed { .. }
             | AgentLogKind::LifecycleCapacityExhausted { .. }
             | AgentLogKind::ControlOperationFailed { .. } => None,
-            kind if personal => Some(kind),
-            kind => shared_kind(kind),
+            kind if view == ResponseLogView::Personal => Some(kind),
+            kind => shared_kind(kind, view.includes_tools()),
         };
         if let Some(AgentLogKind::TurnFailed { failure, .. }) = &mut kind {
             *failure = public_agent_turn_failure(failure);
@@ -51,7 +76,7 @@ impl AgentVisibleLogEntry {
     }
 }
 
-fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
+fn shared_kind(kind: AgentLogKind, includes_tools: bool) -> Option<AgentLogKind> {
     use AgentLogKind::*;
     match kind {
         Created { .. }
@@ -68,6 +93,10 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         | RuntimeMetadataChanged { .. }
         | ConfigOptionsSet { .. }
         | AvailableCommandsSet { .. } => None,
+        kind @ (ToolCallStarted { .. }
+        | ToolCallUpdated { .. }
+        | ToolOutputReported { .. }
+        | ToolExitCodeReported { .. }) => includes_tools.then_some(kind),
         TurnStarted {
             turn_sequence,
             model,
@@ -97,10 +126,6 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         | TurnCompleted { .. }
         | TurnFailed { .. }
         | TurnInterrupted { .. }
-        | ToolCallStarted { .. }
-        | ToolCallUpdated { .. }
-        | ToolOutputReported { .. }
-        | ToolExitCodeReported { .. }
         | ApprovalResolved { .. }
         | ExternalApprovalRequested { .. }
         | ExternalApprovalResolved { .. }
@@ -113,6 +138,32 @@ fn shared_kind(kind: AgentLogKind) -> Option<AgentLogKind> {
         | StatusChanged { .. }
         | TitleSet { .. }
         | Deleted) => Some(kind),
+    }
+}
+
+#[test]
+fn response_log_view_projects_tools_and_preserves_positions() {
+    let kind = AgentLogKind::ToolCallStarted {
+        call_id: "fixture-call".into(),
+        title: "Read fixture".into(),
+        kind: "read".into(),
+        status: "running".into(),
+    };
+    let entry = AgentLogEntry {
+        agent_id: crate::AgentId("fixture-agent".into()),
+        seq: 7,
+        appended_at: "2026-09-05T00:00:00Z".into(),
+        kind: kind.clone(),
+    };
+    for (view, expected) in [
+        (ResponseLogView::Personal, Some(kind.clone())),
+        (ResponseLogView::Binding, Some(kind)),
+        (ResponseLogView::Shared, None),
+    ] {
+        let projected = AgentVisibleLogEntry::from_response_entry(entry.clone(), view);
+        assert_eq!(projected.kind, expected);
+        assert_eq!(projected.seq, entry.seq);
+        assert_eq!(projected.appended_at, entry.appended_at);
     }
 }
 

@@ -47,6 +47,21 @@ impl AgentEventStreamAuthorization {
         self.personal_caller.is_some()
     }
 
+    pub fn includes_bound_response_tools(&self) -> bool {
+        self.bound_response_view().includes_tools()
+    }
+
+    pub(super) fn bound_response_view(&self) -> super::visibility::ResponseLogView {
+        use super::visibility::ResponseLogView;
+        if self.is_personal_owner() {
+            ResponseLogView::Personal
+        } else if self.held.binding_authority().is_some() {
+            ResponseLogView::Binding
+        } else {
+            ResponseLogView::Shared
+        }
+    }
+
     pub fn matches_request(&self, context: &CallerContext, id: &AgentId) -> bool {
         &self.id == id && self.held.caller == context.caller && self.observing.is_none()
     }
