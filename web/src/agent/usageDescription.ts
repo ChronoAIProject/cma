@@ -3,14 +3,6 @@ import type { AgentUsage } from '../api/types';
 const format = new Intl.NumberFormat('en');
 const unreported = 'not reported';
 
-export const usageDefinitions = {
-  context: 'Latest context usage reported by the model provider.',
-  total:
-    'Input and output reported across all model calls for this Agent. Each call may include earlier context again.',
-  turn: 'Usage from the model calls in this turn.',
-  billing: 'Provider-reported input may include cache reads. Billed usage is unavailable here.',
-};
-
 export function contextFraction(usage: AgentUsage | undefined): number | undefined {
   const limit = usage?.contextWindow;
   if (usage === undefined || limit === undefined || limit <= 0) return undefined;
