@@ -1,9 +1,7 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { PendingRequestPanel } from './PendingRequestPanel';
 import { AgentDetailFailure } from './AgentDetailFailure';
-import { SkeletonRows } from '../ui/Skeleton';
 import { Button } from '../ui/Button';
-import { PageHeader } from '../ui/PageHeader';
 import { Alert } from '../ui/Alert';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import { Presence, presenceAttributes, usePresence } from '../ui/Presence';
@@ -181,17 +179,7 @@ export function AgentCommandNotices({
   );
 }
 
-/** The Agent surface before its Agent has loaded. */
-export function AgentOpening() {
-  return (
-    <section className="agent-surface agent-surface--loading" aria-busy="true">
-      <PageHeader placement="agent-header" title="Agent" />
-      <div className="agent-loading">
-        <SkeletonRows rows={4} label="Opening your agent" />
-      </div>
-    </section>
-  );
-}
+export { AgentOpening } from './AgentOpening';
 
 /** Keep service details out of the failed bootstrap view. */
 export function AgentUnavailable({
