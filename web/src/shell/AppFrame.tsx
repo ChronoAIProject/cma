@@ -66,7 +66,7 @@ interface AppFrameProps {
   /** Things that float over every column — a banner, a dialog's own layer. */
   readonly overlay?: ReactNode;
   /** What the phone top bar names, beside its navigation button. */
-  readonly phoneTitle?: string;
+  readonly phoneTitle?: string | null;
   readonly homeMasthead?: boolean;
   readonly homeAction?: NewAgentAction;
 }
@@ -409,9 +409,9 @@ export function AppFrame({
             )}
             {homeMasthead ? (
               <HomeMasthead action={sidebarOverlay ? undefined : homeAction} />
-            ) : (
+            ) : phoneTitle !== null ? (
               <span className="frame__title">{phoneTitle}</span>
-            )}
+            ) : null}
           </header>
         ) : null}
         {center}

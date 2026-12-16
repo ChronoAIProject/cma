@@ -95,11 +95,19 @@ function Inventory({
   const inventory = useAgentInventoryList(client, options, cursor, visible, focusRoot);
   const scope = scopeValue(organization, shared);
   const refresh = useAgentInventoryRefresh(scope, inventory.reload, inventory.refreshExplicitly);
-  const refreshButton = useRef<HTMLButtonElement>(null);
+  const page = inventory.state.status === 'ready' ? inventory.state.value : undefined;
+  const emptyPage = page?.items.length === 0;
+  const showRefresh = page !== undefined && !emptyPage;
+  const scopeButton = useRef<HTMLButtonElement>(null);
   const { itemRef } = useFocusRecovery({
     rootRef: focusRoot,
-    keys: ['retry', 'paging', 'clear'],
-    fallbackRef: refreshButton,
+    keys: [
+      ...(showRefresh ? ['refresh'] : []),
+      ...(!inventory.retrying ? ['retry'] : []),
+      'paging',
+      'clear',
+    ],
+    fallbackRef: scopeButton,
   });
   const organizations = useResourceOrganizations(client);
   const choices = organizations.state.status === 'ready' ? organizations.state.value : [];
@@ -122,8 +130,6 @@ function Inventory({
   ];
   if (organization !== undefined && selected === undefined)
     scopes.push({ value: scopeValue(organization), label: organizationName });
-  const page = inventory.state.status === 'ready' ? inventory.state.value : undefined;
-  const emptyPage = page?.items.length === 0;
   const filtered = category !== 'all' || status !== 'all' || channel !== 'all';
   const canPage = page !== undefined && (cursors.length > 1 || page.next !== undefined);
   const canExport = inventory.state.status === 'ready' && !inventory.state.stale && !emptyPage;
@@ -161,15 +167,18 @@ function Inventory({
       aria-labelledby="inventory-title"
     >
       <div className={styles.header}>
-        <div className={styles.titleRow}>
+        <div ref={itemRef('refresh')} className={styles.titleRow}>
           <PageHeader title={title} headingId="inventory-title" wrapIdentity />
-          <Button ref={refreshButton} variant="quiet" size="responsive" onClick={refresh}>
-            Refresh
-          </Button>
+          {showRefresh ? (
+            <Button variant="quiet" size="responsive" onClick={refresh}>
+              Refresh
+            </Button>
+          ) : null}
         </div>
         <div className={styles.filters} role="group" aria-label="Task filters">
           <Picker
             label="Scope"
+            anchorRef={scopeButton}
             value={scope}
             options={scopes}
             onChange={(value) => onNavigate(scopeRoute(value))}
@@ -237,12 +246,11 @@ function Inventory({
           <SkeletonRows rows={5} label={loadingLabel} />
         ) : null}
         {inventory.state.status === 'error' ? (
-          <div className={styles.failed}>
+          <div ref={itemRef('retry')} className={styles.failed}>
             <p className={styles.errorText} role="alert">
               Couldn’t load tasks
             </p>
             <Button
-              ref={itemRef('retry')}
               variant="outline"
               size="responsive"
               onClick={refresh}
