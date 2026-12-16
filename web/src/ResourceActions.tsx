@@ -84,6 +84,7 @@ export function useResourceActions(
       : { request, restored: true, owner: viewerId };
   });
   const { ready: sessionReady, signal: sessionSignal } = useQuerySession();
+  const verifiedEpoch = sessionReady ? recheckEpoch : undefined;
   const authEpoch = recheckEpoch ?? 0;
   const authorized = enabled && sessionReady;
   const deleteAllowed = (action: DeleteAction) =>
@@ -113,18 +114,9 @@ export function useResourceActions(
       invalidateToasts({ viewerId, authEpoch, resourcePrefix: 'agent-manager:' });
     };
   }, [authority, viewerId, authEpoch]);
-  const { deletionRequests, isStopped, refreshDeletions, changeReceipt } = useDeletionReceipts(
-    client,
-    viewerId,
-    authorized,
-    settlements,
-  );
-  useAcceptedDeletionChecks(
-    client,
-    viewerId,
-    sessionReady ? recheckEpoch : undefined,
-    deletionRequests,
-  );
+  const { deletionRequests, isStopped, refreshDeletions, changeReceipt, findReceipt } =
+    useDeletionReceipts(client, viewerId, authorized, settlements);
+  useAcceptedDeletionChecks(client, viewerId, verifiedEpoch, deletionRequests);
   const notice = useDeletionNotice(viewerId, deletionRequests, noticeContext);
   const queueReturnFocus = useRef<(() => HTMLElement | null) | undefined>(undefined);
   const openDeletionList = (event?: MouseEvent<HTMLButtonElement>) => {
@@ -311,14 +303,9 @@ export function useResourceActions(
         });
       }
       setError(undefined);
-      const same = deletionRequests.find(
-        (request) => JSON.stringify(request.action) === JSON.stringify(action),
-      );
+      const same = findReceipt(action);
       if (!same?.accepted && !deleteAllowed(action)) return;
-      if (same) {
-        reopenDeletion(same);
-        return;
-      }
+      if (same) return reopenDeletion(same);
       setDeletion(
         retained === undefined || retained.accepted || retained.stop?.phase === 'blocked'
           ? {

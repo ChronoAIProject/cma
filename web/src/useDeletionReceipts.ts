@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { CmaWebClient } from './api/client';
-import type { DeletionRequest } from './deletion';
+import type { DeleteAction, DeletionRequest } from './deletion';
 import { restoreDeletions, sameDeletionRequest } from './deletionRecovery';
 import {
   reconcileDeletionRequests,
@@ -54,5 +54,10 @@ export function useDeletionReceipts(
       ...(request ? [request] : []),
     ]);
   };
-  return { deletionRequests, isStopped, refreshDeletions, changeReceipt };
+  const findReceipt = (action: DeleteAction) => {
+    const matches = (request: DeletionRequest) =>
+      JSON.stringify(request.action) === JSON.stringify(action);
+    return restoreDeletions(viewerId).find(matches) ?? deletionRequests.find(matches);
+  };
+  return { deletionRequests, isStopped, refreshDeletions, changeReceipt, findReceipt };
 }
