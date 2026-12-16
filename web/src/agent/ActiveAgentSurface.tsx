@@ -1,42 +1,29 @@
 import { ComputerContext } from './environment/context';
-import { SuggestedReplies } from './SuggestedReplies';
 import { useAgentSuggestions } from './useAgentSuggestions';
 import { useState, type ReactNode } from 'react';
 import { useConnectionGate } from '../connections/useConnectionGate';
 import { subscriptionService } from '../connections/client';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
-import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import { useSandboxFunding } from '../data/sandboxStanding';
-import { Composer } from './Composer';
-import { SessionSettings, useSettingsBeforeSend } from './SessionSettings';
-import { composerUsage } from './usage';
-import { settingsApplyBlock } from './settingsApplyBlock';
-import { modelCatalogReady } from './modelReadiness';
-import { OwnerMessageStream } from './OwnerMessageStream';
-import timeline from './TurnLayout.module.css';
-import { RunningCommandRows } from './ToolCallRows';
+import { useSettingsBeforeSend } from './SessionSettings';
 import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
 import { agentHeaderActionHandler } from './headerActions';
 import { ownerAgentEnvironment } from './ownerAgentEnvironment';
-import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
-import { ownerTurnAvailability, turnShowsStop, turnStatus } from './turnPresentation';
+import { agentPreparation } from './AgentStatusPanel';
+import { ownerTurnAvailability, turnStatus } from './turnPresentation';
 import type { SteeringMode } from './SteeringMode';
 import {
   AgentOpening,
   AgentUnavailable,
-  AgentCommandNotices,
   AgentHistoryRetry,
   AgentSurfaceIssue,
   AgentConnectionSetup,
 } from './AgentSurfaceStates';
-import { AgentSandboxStatus } from './AgentSandboxStatus';
 import { agentOriginEntries } from './source';
 import { useOwnerAgentAccess } from './useOwnerAgentAccess';
-import { AgentInputQueue } from './AgentInputQueue';
 import { visibleDraftJournal } from './visibleDraftJournal';
 import { agentAttachmentUploader } from './attachmentUpload';
-import { conversationMedia } from './mediaSources';
 import { reconnectAgentSubscription } from './connectionReadiness';
 import { useOptimisticMessages } from './optimisticMessages';
 import { queuePresentation } from './queuePresentation';
@@ -49,6 +36,8 @@ import { turnRetryAvailable } from './turnRetryAvailability';
 import { ownerAgentIssue } from './controllerError';
 import { openSandboxTab, sandboxTabPath } from '../sandbox/sandboxTabRoute';
 import { useComposerViewport } from './useComposerViewport';
+import { OwnerConversation } from './OwnerConversation';
+import { OwnerInputStack } from './OwnerInputStack';
 import styles from './AgentSurfaceStates.module.css';
 const SIGN_IN_AGAIN = 'subscription-sign-in';
 const SIGN_IN_AGAIN_LABEL = 'Sign in to your ChatGPT subscription again';
@@ -310,175 +299,87 @@ export function ActiveAgentSurface(
           {lifecycleFeedback}
         </div>
         <AgentHistoryRetry issue={historyRetry} />
-        <div
-          className={`${timeline.viewport} ${styles.conversationViewport}`}
-          data-response-bound={conversation.responseBinding ? '' : undefined}
-        >
-          <OwnerMessageStream
-            taskAcceptance={accessUncertain ? undefined : detail.taskAcceptance}
-            onTaskDeliveryConfirmed={controller.refreshDetail}
-            {...ownerAccess.streamAccess}
-            feedback={feedback}
-            user={user}
-            viewPosition={viewPosition}
-            historyLoading={historyIncomplete}
-            conversation={conversation}
-            stopping={!readOnly && stopping}
-            stopPresentation={stopDisplay}
-            turnAvailability={turnAvailability}
-            agentStatus={status}
-            optimisticMessages={messageQueue.messages}
-            pendingInput={controller.pending === 'send' || messageQueue.items.length > 0}
-            arrivalsEnabled={!accessUncertain}
-            approvalBusy={approvalBusy}
-            approvalReadOnly={readOnly}
-            onApproval={(id, decision) => void controller.approve(id, decision)}
-            onReviewRetry={canReviewRetry ? editing.restore : undefined}
-            accessRequests={{
-              granted: detail.reach,
-              sandboxStatus: detail.sandbox.status,
-              running,
-              eventRevision: conversation.agentCursor ?? conversation.cursor,
-              enabled: !readOnly && viewerId !== undefined,
-            }}
-          >
-            {currentHistory && (
-              <RunningCommandRows tools={conversation.toolCalls} activeRunId={activeRunId} />
-            )}
-            <AgentCommandNotices
-              key={JSON.stringify([agentId, viewerId])}
-              controller={controller}
-              unavailable={readOnly || !controlReady}
-              starting={status === 'starting'}
-              stopRetry={stopRetry}
-            />
-            {preparation && (
-              <AgentStatusPanel detail={detail} preparation={preparation} observation={observed} />
-            )}
-            {suggestions && (
-              <SuggestedReplies
-                onEdit={editing.admissionAllowed ? editing.edit : undefined}
-                key={suggestions.id}
-                suggestions={suggestions}
-                controller={controller}
-                disabled={
-                  ownerFunding?.blocked ||
-                  !editing.admissionAllowed ||
-                  connections.pending ||
-                  !controller.inputAvailability.allowed ||
-                  controller.pending !== undefined ||
-                  inputPending
-                }
-                onSend={(text, accepted, refused) =>
-                  submitMessage(text, accepted, suggestions.scope, refused)
-                }
-              />
-            )}
-            <AgentSandboxStatus
-              observation={observed}
-              onNavigate={onNavigate}
-              onReviewEnvironment={reviewEnvironment}
-            />
-          </OwnerMessageStream>
-        </div>
-        <div className={`agent-surface__input ${timeline.inputStack}`}>
-          <SandboxFundingNotice
-            funding={ownerFunding}
-            paused={currentSandbox?.status === 'paused'}
-          />
-          <AgentInputQueue
-            controller={controller}
-            queue={messageQueue}
-            readOnly={readOnly}
-            controlReady={controlReady}
-            verified={verified !== undefined}
-            draftJournal={draftJournal}
-            draftIdentityCurrent={connection.ownerIdentityCurrent}
-            draftBlocked={draft?.recoveryBlocked}
-            onRestore={editing.restore}
-            uploadAttachment={uploadAttachment}
-            user={user}
-          />
-          <Composer
-            fundingBlocked={ownerFunding?.blocked}
-            onRestart={
-              readOnly || ownerFunding?.blocked || !detail.restartAvailable
-                ? undefined
-                : controller.restart
-            }
-            editorRef={editing.editorRef}
-            suggestionScope={suggestions?.id}
-            settings={
-              ownerAccess.ownerMismatch || (readOnly && !keepSettings)
-                ? undefined
-                : (statusSlot) => (
-                    <SessionSettings
-                      beforeSend={registerBeforeSend}
-                      statusSlot={statusSlot}
-                      usage={composerUsage(conversation)}
-                      key={`settings:${viewerId}:${agentId}`}
-                      agentId={agentId}
-                      viewerId={viewerId}
-                      active={!accessUncertain}
-                      runtimeReady={modelCatalogReady(detail, observed, state.sandboxEvents)}
-                      applyBlockedBy={settingsApplyBlock(status, running, settingsPending)}
-                    />
-                  )
-            }
-            steeringMode={steeringMode}
-            onSteeringModeChange={state.v2 === undefined ? undefined : setSteeringMode}
-            draft={draft}
-            availableCommands={readOnly ? undefined : conversation.availableCommands}
-            key={`composer:${viewerId}:${agentId}`}
-            quickMessages={
-              source.status === 'ready' && source.value.access !== 'shared'
-                ? source.value.trigger?.quick_messages
-                : undefined
-            }
-            status={status}
-            pausedNotice={pausedNotice}
-            running={running}
-            queueWhileRunning={state.v2 !== undefined}
-            queueWhileStarting={state.v2 !== undefined}
-            starting={starting}
-            controlsUnavailable={controller.controlsUnavailable || !controlReady}
-            responseControls={
-              accessUncertain
-                ? 'checking-access'
-                : readOnly
-                  ? 'denied'
-                  : !controlReady
-                    ? 'checking'
-                    : controller.responseControls
-            }
-            responseStopState={{
-              turn: activeRunId,
-              request: controller.stopRequest,
-              statusInConversation: turnShowsStop(conversationTurn, stopDisplay),
-              presentation: stopDisplay,
-            }}
-            inputCoolingDown={controller.inputCoolingDown}
-            requestPending={inputPending}
-            acceptedMessage={controller.acceptedMessage}
-            acceptedSteeringMessage={controller.acceptedSteeringMessage}
-            acceptedInterruptionMessage={controller.acceptedInterruptionMessage}
-            uploadAttachment={uploadAttachment}
-            attachmentMedia={conversationMedia(agentId, lifecycleClient?.files, canReadFiles)}
-            firstTextSend={firstTextSend}
-            inputAvailability={inputAvailability}
-            busy={
-              connections.pending ||
-              (controller.pending !== undefined && controller.pending !== 'send')
-            }
-            stopping={state.v2 === undefined && stopping}
-            onSend={(content, accepted, brokerReport) =>
-              brokerReport
-                ? submitMessage(content, accepted, undefined, undefined, brokerReport)
-                : editing.send(submitMessage, content, accepted)
-            }
-            onStop={controller.interrupt}
-          />
-        </div>
+        <OwnerConversation
+          agentId={agentId}
+          viewerId={viewerId}
+          user={user}
+          controller={controller}
+          viewPosition={viewPosition}
+          onNavigate={onNavigate}
+          detail={detail}
+          conversation={conversation}
+          accessUncertain={accessUncertain}
+          ownerAccess={ownerAccess}
+          feedback={feedback}
+          historyIncomplete={historyIncomplete}
+          readOnly={readOnly}
+          stopping={stopping}
+          stopDisplay={stopDisplay}
+          turnAvailability={turnAvailability}
+          status={status}
+          messageQueue={messageQueue}
+          approvalBusy={approvalBusy}
+          canReviewRetry={canReviewRetry}
+          editing={editing}
+          running={running}
+          currentHistory={currentHistory}
+          activeRunId={activeRunId}
+          controlReady={controlReady}
+          stopRetry={stopRetry}
+          preparation={preparation}
+          observed={observed}
+          suggestions={suggestions}
+          ownerFunding={ownerFunding}
+          connections={connections}
+          inputPending={inputPending}
+          submitMessage={submitMessage}
+          reviewEnvironment={reviewEnvironment}
+        />
+        <OwnerInputStack
+          agentId={agentId}
+          viewerId={viewerId}
+          user={user}
+          controller={controller}
+          draft={draft}
+          lifecycleClient={lifecycleClient}
+          ownerFunding={ownerFunding}
+          currentSandbox={currentSandbox}
+          messageQueue={messageQueue}
+          readOnly={readOnly}
+          controlReady={controlReady}
+          verified={verified}
+          draftJournal={draftJournal}
+          connection={connection}
+          editing={editing}
+          uploadAttachment={uploadAttachment}
+          detail={detail}
+          suggestions={suggestions}
+          ownerAccess={ownerAccess}
+          keepSettings={keepSettings}
+          registerBeforeSend={registerBeforeSend}
+          conversation={conversation}
+          accessUncertain={accessUncertain}
+          observed={observed}
+          state={state}
+          settingsPending={settingsPending}
+          steeringMode={steeringMode}
+          setSteeringMode={setSteeringMode}
+          source={source}
+          status={status}
+          pausedNotice={pausedNotice}
+          running={running}
+          starting={starting}
+          activeRunId={activeRunId}
+          conversationTurn={conversationTurn}
+          stopDisplay={stopDisplay}
+          inputPending={inputPending}
+          canReadFiles={canReadFiles}
+          firstTextSend={firstTextSend}
+          inputAvailability={inputAvailability}
+          connections={connections}
+          stopping={stopping}
+          submitMessage={submitMessage}
+        />
         {verified === undefined && connection.needed && !readOnly && !firstTextSend.pending ? (
           <AgentConnectionSetup
             agentId={agentId}
