@@ -25,7 +25,7 @@ import { navigationAgent } from './shell/navigation';
 import { useConsoleNavigation } from './data/navigation';
 import { SandboxPage } from './sandbox/SandboxPage';
 import { useResourceActions } from './ResourceActions';
-import { consoleLinks } from './ConsoleLinks';
+import { consoleLinks, navigateFromSidebar } from './ConsoleLinks';
 import { ShellCommandMenu } from './shell/ShellCommandMenu';
 import {
   consoleManagesTitle,
@@ -435,10 +435,7 @@ export function ConsoleContent({
                 deletingSandboxIds={actions.deletingSandboxIds}
                 onViewDeletion={actions.viewDeletion}
                 onViewAllDeletions={actions.viewAllDeletionReceipts}
-                onNavigate={(next) => {
-                  if (next.kind !== 'usage') onSidebarNavigate();
-                  onNavigate(next);
-                }}
+                onNavigate={navigateFromSidebar(onNavigate, onSidebarNavigate)}
                 onRestoreTaskRoute={(target) => {
                   routeNavigation?.retainFocusOn(target);
                   onNavigate(target);
@@ -452,10 +449,7 @@ export function ConsoleContent({
                 user={user}
                 collapsed={collapsed}
                 onSignOut={onSignOut}
-                onNavigate={(next) => {
-                  if (next.kind !== 'usage') onSidebarNavigate();
-                  onNavigate(next);
-                }}
+                onNavigate={navigateFromSidebar(onNavigate, onSidebarNavigate)}
               />
             }
           />
