@@ -14,6 +14,7 @@ import {
 import { flushSync } from 'react-dom';
 import type { AuthProvider, AuthState, SignInOptions } from './types';
 import {
+  accountManualRetryCooldownMs,
   accountRetryFloor,
   accountServerRetryAt,
   boundAccountRuntime,
@@ -100,6 +101,7 @@ export function AuthContextProvider({
     let timer: ReturnType<typeof setTimeout> | undefined;
     let failures = 0;
     let retryNotBefore = 0;
+    let nextManualRetryAt = 0;
     let suspended = false;
     const runtime = boundAccountRuntime(provider);
     let accountWatch: ReadSubscription<AuthState> | undefined;
@@ -126,6 +128,7 @@ export function AuthContextProvider({
       clearTimeout(leaving);
       leaving = undefined;
       retryNotBefore = 0;
+      nextManualRetryAt = 0;
       setRetryAt(undefined);
       failures = 0;
       pendingNavigation = false;
@@ -253,6 +256,7 @@ export function AuthContextProvider({
         else startWatch();
         return;
       }
+      if (manual && (inFlight !== undefined || performance.now() < nextManualRetryAt)) return;
       if (inFlight !== undefined) {
         pendingRefresh = true;
         return;
@@ -293,6 +297,7 @@ export function AuthContextProvider({
         .finally(() => {
           if (inFlight !== version) return;
           inFlight = undefined;
+          if (manual) nextManualRetryAt = performance.now() + accountManualRetryCooldownMs;
           const followUp = pendingNavigation || (pendingRefresh && canFollowUp);
           const navigate = pendingNavigation;
           pendingNavigation = false;

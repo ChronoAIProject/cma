@@ -12,6 +12,7 @@ type AccountRead = Pick<ReadResult<AuthState>, 'value' | 'refreshAt' | 'readVers
 type AccountReadObserver = (read: Promise<AuthState>) => void;
 const accountReadObservers = new WeakMap<AccountReader, Set<AccountReadObserver>>();
 const maxOverlappingAccountReads = 8;
+export const accountManualRetryCooldownMs = 1000;
 
 export function nextAccountAttempt(provider: Pick<AuthProvider, 'current'>) {
   return (accountAttempts.get(provider) ?? 0) + 1;
@@ -28,10 +29,14 @@ const accountRetry = new WeakMap<
 >();
 
 export function accountRetryFloor(state: AuthState): number {
-  if (state.status !== 'error' || state.retry?.kind !== 'http') return 0;
-  const { retryAfterMs, status } = state.retry;
-  return [429, 502, 503, 504].includes(status) &&
-    retryAfterMs !== undefined &&
+  if (state.status !== 'error') return 0;
+  const retry = state.retry;
+  const retryAfterMs =
+    state.retryAfterMs ??
+    (retry?.kind === 'http' && [429, 502, 503, 504].includes(retry.status)
+      ? retry.retryAfterMs
+      : undefined);
+  return retryAfterMs !== undefined &&
     Number.isSafeInteger(retryAfterMs) &&
     retryAfterMs > 0 &&
     retryAfterMs <= 2_147_483_647
@@ -151,7 +156,10 @@ function accountRead(provider: Pick<AuthProvider, 'current'>): ReadDescriptor<Au
     activity: 'idle',
     enabled: true,
     read: (signal) => readAccountWithRetry(provider, signal),
-    readOnUserRetry: (signal) => readAccountWithRetry(provider, signal, true),
+    userRetry: {
+      read: (signal) => readAccountWithRetry(provider, signal, true),
+      cooldownMs: accountManualRetryCooldownMs,
+    },
   };
 }
 

@@ -1,9 +1,14 @@
+import type { KeyboardEvent } from 'react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
 import { useRetryCooldown } from '../ui/useRetryCooldown';
 import { retrySentence } from '../vocabulary/limits';
 import { useAuth } from './context';
 import type { AuthState } from './types';
+
+function ignoreHeldRetryKey(event: KeyboardEvent<HTMLButtonElement>) {
+  if (event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault();
+}
 
 export function IdentityNotice() {
   const { state, outage, retry, retryAt } = useAuth();
@@ -14,7 +19,13 @@ export function IdentityNotice() {
       tone="warning"
       title="Your sign-in could not be checked"
       actions={
-        <Button variant="outline" size="sm" onClick={retry} disabled={waiting}>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={retry}
+          onKeyDown={ignoreHeldRetryKey}
+          disabled={waiting}
+        >
           Retry now
         </Button>
       }
@@ -58,7 +69,7 @@ export function IdentityError({
             ? 'Try checking your sign-in again.'
             : 'Retrying automatically. You can also try again now.'}
       </p>
-      <Button variant="primary" onClick={retry} disabled={waiting}>
+      <Button variant="primary" onClick={retry} onKeyDown={ignoreHeldRetryKey} disabled={waiting}>
         Retry now
       </Button>
     </main>

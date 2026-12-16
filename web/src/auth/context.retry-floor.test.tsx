@@ -8,6 +8,7 @@ import type { AuthProvider, AuthState } from './types';
 import { bindAuthRuntime, createReadRuntime } from '../data/readRuntime';
 import { ReadRuntimeProvider } from '../data/QueryIdentityProvider';
 import { currentTransportUser } from './retryMetadata';
+import { deferred } from '../data/testing/deferred.test-support';
 
 const signedIn: AuthState = {
   status: 'authenticated',
@@ -184,6 +185,64 @@ it('allows a manual retry once a short Retry-After elapses inside automatic back
   await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(button);
   await advance(0);
   expect(current).toHaveBeenCalledTimes(2);
+});
+
+const outageWithoutWait: AuthState = { ...outage, retry: { kind: 'http', status: 503 } };
+
+it('ignores fast clicks during a retry and for one second after it settles', async () => {
+  const { provider, current } = fixture(outageWithoutWait);
+  mountAccountNotices(provider);
+  await advance(0);
+  const held = deferred<AuthState>();
+  current.mockReturnValueOnce(held.promise);
+  const retry = screen.getByRole('button', { name: 'Retry now' });
+  const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+  await user.click(retry);
+  expect(current).toHaveBeenCalledTimes(2);
+  await advance(1500);
+  await user.dblClick(retry);
+  expect(current).toHaveBeenCalledTimes(2);
+  await act(() => held.resolve(outageWithoutWait));
+  await advance(0);
+  expect(current).toHaveBeenCalledTimes(2);
+
+  await advance(999);
+  await user.dblClick(retry);
+  expect(current).toHaveBeenCalledTimes(2);
+  await advance(1);
+  await user.click(retry);
+  expect(current).toHaveBeenCalledTimes(3);
+});
+
+it('ignores repeated keydown events while Enter is held across the retry cooldown', async () => {
+  const { provider, current } = fixture(outageWithoutWait);
+  mountAccountNotices(provider);
+  await advance(0);
+  const retry = screen.getByRole('button', { name: 'Retry now' });
+  const user = userEvent.setup({ delay: 250, advanceTimers: vi.advanceTimersByTime });
+  await user.tab();
+  expect(retry).toHaveFocus();
+  await user.keyboard('{Enter>7/}');
+  expect(current).toHaveBeenCalledTimes(2);
+  await user.keyboard('{Enter}');
+  expect(current).toHaveBeenCalledTimes(3);
+});
+
+it('shows and honors Retry-After on an empty 503 from the account service', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(new Response(null, { status: 503, headers: { 'retry-after': '90' } }))
+    .mockImplementation(async () => response(200, { authenticated: true, subject: 'fixture' }));
+  vi.stubGlobal('fetch', fetch);
+  mountAccountNotices(createNyxidAuthProvider());
+  await advance(0);
+  expect(screen.getByRole('button', { name: 'Retry now' })).toBeDisabled();
+  expect(screen.getByText(/Try again after .* UTC\./)).toBeVisible();
+  await advance(89_999);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await advance(1);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
 it.each(['90', 'Sun, 22 Nov 2026 00:01:30 GMT'])(
