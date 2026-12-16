@@ -300,6 +300,7 @@ it('leaves the existing unavailable state after deleting the current Workspace',
 it('keeps the reopened Agent title when the personal hierarchy settles after an Inventory re-grant', async () => {
   const { id, updatedAt } = AGENT_DETAIL;
   const fresh = { ...AGENT_DETAIL, title: 'Restored Agent title' };
+  const available = { id: 'agt_available', title: 'Another available task' };
   const staleTitle = 'Previous hierarchy title';
   const originalWorkspace = workspaceFixture();
   const workspace = {
@@ -324,10 +325,21 @@ it('keeps the reopened Agent title when the personal hierarchy settles after an 
               created_at: AGENT_DETAIL.createdAt,
               updated_at: updatedAt,
             },
+            {
+              agent_id: available.id,
+              title: available.title,
+              status: 'ready',
+              creation_origin: 'manual',
+              created_at: AGENT_DETAIL.createdAt,
+              updated_at: updatedAt,
+            },
           ],
         });
       if (path.endsWith('/organizations')) return Response.json({ items: [] });
-      if (path.endsWith(`/resource-access/agent/${id}`))
+      if (
+        path.endsWith(`/resource-access/agent/${id}`) ||
+        path.endsWith(`/resource-access/agent/${available.id}`)
+      )
         return Response.json({
           capabilities: ['view_details', 'view_history'],
           owner: { kind: 'person', is_current_person: true },
@@ -346,6 +358,8 @@ it('keeps the reopened Agent title when the personal hierarchy settles after an 
               sandbox: { ...WIRE_AGENT.sandbox, id: workspace.sandboxId },
             })
           : Response.json({ code: 'resource_not_found', detail: id }, { status: 404 });
+      if (path.endsWith(`/agents/${available.id}`))
+        return Response.json({ ...WIRE_AGENT, ...available });
       throw new Error('Unexpected fixture endpoint.');
     },
   });
@@ -383,7 +397,7 @@ it('keeps the reopened Agent title when the personal hierarchy settles after an 
   fireEvent.click(await main.findByRole('link', { name: fresh.title }));
   await main.findByRole('heading', { name: 'Task unavailable in this account' });
   fireEvent.click(main.getByRole('link', { name: 'Go to Personal' }));
-  await main.findByText('No tasks');
+  await main.findByRole('link', { name: available.title });
   expect(document.body).not.toHaveTextContent(fresh.title);
   expect(document.body).not.toHaveTextContent(staleTitle);
 
