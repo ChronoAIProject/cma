@@ -1,4 +1,4 @@
-import { AgentAccessPending } from './agent/AgentAccessPending';
+import { AgentAccessPending, taskUnavailableTitle } from './agent/AgentAccessPending';
 import { ComputerContext } from './agent/environment/context';
 import { AgentSurface, Documents, SharedAgent } from './ConsolePages';
 import { BotManagement } from './BotManagement';
@@ -144,6 +144,7 @@ export function ConsoleContent({
     navigationScope,
     scopeAccess,
     accessUncertain,
+    taskUnavailable: access.taskUnavailable,
     isHome,
     onCreate: onCreate && (() => onCreate({ kind: 'new_agent' })),
   });
@@ -225,7 +226,11 @@ export function ConsoleContent({
         onOpenFiles={client.files ? panels.openFiles : undefined}
       />
     ) : selectedAgent !== undefined && pendingAccess ? (
-      <AgentAccessPending access={agentAccess} onNavigate={onNavigate} />
+      <AgentAccessPending
+        access={agentAccess}
+        taskUnavailable={access.taskUnavailable}
+        onNavigate={onNavigate}
+      />
     ) : route.kind === 'agent' ? (
       <AgentSurface
         selectedRetired={selectedRetired}
@@ -341,7 +346,7 @@ export function ConsoleContent({
       <AppFrame
         previewScope={`${user.id}:${selectedAgent}:${accessUncertain}`}
         onPreviewOpen={() => setPanel(undefined)}
-        phoneTitle="Agent Manager"
+        phoneTitle={route.kind === 'inventory' ? null : 'Agent Manager'}
         homeMasthead={isHome}
         homeAction={newAgent}
         mainContent={{ id: 'agent-manager-main', path: selectedAgent && routePath(route) }}
@@ -478,6 +483,7 @@ export function ConsoleContent({
             <RouteBoundary
               route={route}
               managesTitle={consoleManagesTitle(route)}
+              withdrawnTitle={access.taskUnavailable ? taskUnavailableTitle : undefined}
               fallback={openingPreparationFallback(
                 taskPreparation.fallback,
                 { client, viewerId: user.id, authEpoch, visible },

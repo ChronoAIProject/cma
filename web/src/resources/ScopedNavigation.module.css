@@ -1,0 +1,94 @@
+.tasks {
+  min-inline-size: 0;
+  margin-block-start: calc(-1 * var(--space-2));
+}
+
+.scopeRow,
+.listTools,
+.pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.scopeRow {
+  border-block-end: 1px solid var(--dsw-alias-border-l1);
+}
+
+.scopeName {
+  min-inline-size: 0;
+  padding-inline-start: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: var(--dsw-font-xs-13);
+  font-weight: 600;
+}
+
+.listTools {
+  margin-block: var(--space-2);
+}
+
+.listBody {
+  padding-block-end: var(--space-1);
+}
+
+.note {
+  margin: 0;
+  padding: var(--space-1) 10px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+.note.error {
+  color: var(--dsw-alias-state-error-primary);
+}
+
+.pagination {
+  margin-block-start: var(--space-2);
+  padding-block-start: var(--space-1);
+  border-block-start: 1px solid var(--dsw-alias-border-l1);
+}
+
+.scopeRow .control,
+.listTools .control,
+.pagination .control {
+  color: var(--dsw-alias-label-secondary);
+}
+
+.next {
+  flex-direction: row-reverse;
+}
+
+.inventoryLink {
+  font-size: 13px;
+  text-decoration: none;
+}
+
+@media (max-width: 639px) {
+  .scopeRow .control,
+  .listTools .control,
+  .pagination .control {
+    min-block-size: 44px;
+  }
+
+  .listTools .refresh {
+    min-inline-size: 44px;
+  }
+}
+
+.tooltip {
+  z-index: 40;
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--radius-sm);
+  background: var(--dsw-alias-bg-layer-2);
+  box-shadow: var(--dsw-shadow-lv3);
+  color: var(--dsw-alias-label-primary);
+  font-size: var(--text-note);
+}
+
+.taskList {
+  min-inline-size: 0;
+}

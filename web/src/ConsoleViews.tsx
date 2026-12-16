@@ -161,7 +161,7 @@ export function WelcomeView({
 }
 
 export function consoleManagesTitle(route: AppRoute) {
-  if (route.kind === 'document') return 'initial';
+  if (route.kind === 'document' || route.kind === 'inventory') return 'initial';
   return route.kind !== 'agent' && route.kind !== 'sandbox';
 }
 

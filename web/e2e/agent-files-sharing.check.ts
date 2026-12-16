@@ -393,8 +393,7 @@ test('LOCAL shared composer exposes model and permission controls with operating
   await expect(form.getByRole('textbox', { name: 'Message' })).toBeVisible();
   await expect(chip).toHaveCount(0);
   await expect(permission).toHaveCount(0);
-  await expect(form.getByRole('button', { name: 'Context usage', exact: true })).toBeVisible();
-  await expect(form.getByRole('button', { name: 'Turn token usage', exact: true })).toBeVisible();
+  await expect(form.getByRole('button', { name: /^Context usage:/ })).toBeVisible();
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
   expect(boundary.errors).toEqual([]);

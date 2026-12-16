@@ -35,10 +35,23 @@ const EXEMPT = new Map([
 
 // Component-local values may be absent on body when every consumer supplies a default.
 const SCOPED_DEFAULTS = [
+  '--compact-history-height',
   '--composer-draft-height',
+  '--composer-draft-inset',
+  '--composer-draft-min-height',
+  '--history-feedback-height',
+  '--page-header-heading-min-block-size',
+  '--queued-message-error-margin',
+  '--tab-inset',
   '--textarea-max-height',
   '--textarea-min-height',
   '--textarea-min-height-offset',
+  '--textarea-panel-background',
+  '--textarea-panel-border',
+  '--textarea-panel-focus-ring',
+  '--textarea-panel-inset',
+  '--textarea-panel-min-height',
+  '--textarea-panel-radius',
   '--workspace-row-height',
 ];
 

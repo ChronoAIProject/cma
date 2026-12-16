@@ -34,8 +34,12 @@ describe('conversation geometry with readable labels', () => {
         rule instanceof CSSMediaRule && rule.conditionText === '(height > 440px)',
     );
     if (!growing) throw new Error('Composer auto-grow media rule is missing');
-    expect(declaration(growing.cssRules, '.composerDraft').getPropertyValue('height')).toBe(
-      'clamp(72px, var(--composer-draft-height, 72px), min(240px, 32vh))',
+    const draft = declaration(growing.cssRules, '.composerDraft');
+    expect(draft.getPropertyValue('--composer-draft-min-height').replace(/\s/g, '')).toBe(
+      'calc(72px-var(--composer-draft-inset,var(--space-3)))',
+    );
+    expect(draft.getPropertyValue('height').replace(/\s/g, '')).toBe(
+      'clamp(var(--composer-draft-min-height,72px),var(--composer-draft-height,72px),calc(min(240px,32vh)-var(--composer-draft-inset,var(--space-3))))',
     );
     expect(declaration(layout, '.composerDraft').getPropertyValue('margin-block-end')).toBe(
       'var(--space-1)',

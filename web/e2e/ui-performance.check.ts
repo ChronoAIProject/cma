@@ -39,7 +39,7 @@ test('Agent inventory first render and usable rows', async ({ page, baseURL }, i
   const observed = new PerformanceObserver(page);
   await observed.delay();
   await page.goto('/agents');
-  await page.getByRole('heading', { name: 'Agents', exact: true }).waitFor();
+  await page.getByRole('heading', { name: 'Personal tasks', exact: true }).waitFor();
   observed.mark('shell');
   await page.getByRole('link', { name: 'Recorded Agent', exact: true }).waitFor();
   observed.mark('content');

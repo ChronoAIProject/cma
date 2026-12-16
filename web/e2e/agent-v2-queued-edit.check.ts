@@ -122,3 +122,181 @@ for (const theme of ['light', 'dark']) {
     }
   });
 }
+
+for (const theme of ['light', 'dark'] as const) {
+  for (const width of [1440, 390]) {
+    test(`LOCAL ${theme}: first and last queued editors keep a complete keyboard ring and one action row at ${width}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const fixture = new LocalAgentV2();
+      fixture.queued.enabled = true;
+      fixture.queued.admit('Review the handoff notes.');
+      const queued = fixture.queued.items()[0]!;
+      fixture.append(
+        { type: 'turn_started', turn_sequence: 1 },
+        { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
+      );
+      try {
+        await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+        await page.addInitScript(
+          (appearance) => localStorage.setItem('cma:appearance', appearance),
+          theme,
+        );
+        await fixture.route(page, baseURL!);
+        await page.route('**/api/v2/agents/agt_contract/queued-inputs', (route) =>
+          route.fulfill({
+            json: {
+              object: 'cma.agent.queued_inputs',
+              agent_id: 'agt_contract',
+              data: [1, 2, 3].map((position) => ({
+                ...queued,
+                response: {
+                  ...queued.response,
+                  receipt: {
+                    ...queued.response.receipt,
+                    command_id: `cmd_${position}`,
+                    response_id: `resp_${position}`,
+                    agent_order: position,
+                  },
+                },
+                text: `Review the handoff notes, message ${position}.\nInclude the next steps in the summary.`,
+              })),
+              next_after: null,
+            },
+          }),
+        );
+        await page.goto('/agents/agt_contract');
+        const queue = page.getByRole('region', { name: 'Queued messages', exact: true });
+        for (const position of [1, 3]) {
+          const card = queue.getByRole('article', {
+            name: `Queued message ${position}`,
+            exact: true,
+          });
+          const opener = card.getByRole('button', { name: 'Edit queued message content' });
+          await opener.press('Enter');
+          const editor = card.getByRole('textbox', { name: 'Queued message', exact: true });
+          await expect(editor).toBeFocused();
+          await expect(
+            card.getByRole('button', { name: `Remove queued message ${position}` }),
+          ).toHaveCount(0);
+          const panel = editor.locator('..');
+          await expect(panel).toBeInViewport({ ratio: 1 });
+          await expect(panel).toHaveCSS('box-shadow', 'none');
+          const ring = () =>
+            panel.evaluate((node) => {
+              const style = getComputedStyle(node, '::after');
+              return {
+                content: style.content,
+                inset: style.top,
+                shadow: style.boxShadow,
+                outline: style.outlineStyle,
+                width: style.outlineWidth,
+                offset: style.outlineOffset,
+              };
+            });
+          await expect.poll(ring).toMatchObject({ content: '""', inset: '4px' });
+          expect((await ring()).shadow).not.toBe('none');
+
+          const attach = card.getByRole('button', { name: 'Attach files', exact: true });
+          const cancel = card.getByRole('button', { name: 'Cancel', exact: true });
+          const save = card.getByRole('button', { name: 'Save', exact: true });
+          await expect(attach).toBeInViewport({ ratio: 1 });
+          await expect(cancel).toBeInViewport({ ratio: 1 });
+          await expect(save).toBeInViewport({ ratio: 1 });
+          const attachBox = (await attach.boundingBox())!;
+          const cancelBox = (await cancel.boundingBox())!;
+          const saveBox = (await save.boundingBox())!;
+          expect(cancelBox.y).toBe(attachBox.y);
+          expect(saveBox.y).toBe(attachBox.y);
+          expect(cancelBox.x - (attachBox.x + attachBox.width)).toBeGreaterThan(8);
+          expect(saveBox.x).toBeGreaterThan(cancelBox.x);
+          await page.screenshot({
+            path: info.outputPath(`${width}-${theme}-card-${position}.png`),
+          });
+          await page.emulateMedia({ forcedColors: 'active' });
+          await expect
+            .poll(ring)
+            .toMatchObject({ shadow: 'none', outline: 'solid', width: '2px', offset: '2px' });
+          await page.screenshot({
+            path: info.outputPath(`${width}-${theme}-card-${position}-forced-colors.png`),
+          });
+          await page.emulateMedia({ forcedColors: 'none' });
+          await editor.press('Escape');
+          await expect(opener).toBeFocused();
+        }
+        expect(fixture.writes).toEqual([]);
+      } finally {
+        await fixture.close(page);
+      }
+    });
+  }
+}
+
+for (const viewport of [
+  { width: 195, height: 422 },
+  { width: 390, height: 440 },
+  { width: 390, height: 844 },
+]) {
+  test(`LOCAL queued editor keeps focus rings visible at every stop at ${viewport.width}×${viewport.height}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalAgentV2();
+    fixture.queued.enabled = true;
+    fixture.queued.admit('Review the handoff notes.\nInclude the next steps in the summary.');
+    fixture.append(
+      { type: 'turn_started', turn_sequence: 1 },
+      { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
+    );
+    try {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      if (viewport.width === 195) {
+        await page.addInitScript(() => localStorage.setItem('cma:system-text-size', 'large'));
+      }
+      await fixture.route(page, baseURL!);
+      await page.goto('/agents/agt_contract');
+      const card = page.getByRole('article', { name: 'Queued message 1', exact: true });
+      await card.getByRole('button', { name: 'Edit queued message content' }).press('Enter');
+      const editor = card.getByRole('textbox', { name: 'Queued message', exact: true });
+      const attach = card.getByRole('button', { name: 'Attach files', exact: true });
+      const cancel = card.getByRole('button', { name: 'Cancel', exact: true });
+      const save = card.getByRole('button', { name: 'Save', exact: true });
+      const stops = [editor, attach, cancel, save, cancel, attach, editor];
+
+      for (const [index, stop] of stops.entries()) {
+        const direction = index < 4 ? 'Tab' : 'Shift+Tab';
+        await test.step(`${index === 0 ? 'Open editor' : direction} at stop ${index + 1}`, async () => {
+          if (index > 0) await page.keyboard.press(direction);
+          await expect(stop).toBeFocused();
+          const isEditor = stop === editor;
+          const ring = isEditor ? editor.locator('..') : stop;
+          await expect
+            .poll(() =>
+              ring.evaluate(
+                (node, outset) => {
+                  const bounds = node.getBoundingClientRect();
+                  let top = 0;
+                  let bottom = innerHeight;
+                  for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+                    const { overflowY } = getComputedStyle(parent);
+                    if (overflowY === 'visible') continue;
+                    const edge = parent.getBoundingClientRect().top + parent.clientTop;
+                    top = Math.max(top, edge);
+                    bottom = Math.min(bottom, edge + parent.clientHeight);
+                  }
+                  return Math.min(bounds.top - outset - top, bottom - bounds.bottom - outset);
+                },
+                isEditor ? 0 : 4,
+              ),
+            )
+            .toBeGreaterThanOrEqual(-0.5);
+        });
+      }
+    } finally {
+      await fixture.close(page);
+    }
+  });
+}

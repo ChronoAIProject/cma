@@ -16,6 +16,7 @@ export interface ConversationMessage {
   readonly status: 'streaming' | 'complete' | 'error';
   readonly at?: string;
   readonly progressAt?: string;
+  readonly liveProgress?: LiveStreamProgress;
   readonly liveOnly?: boolean;
   readonly livePrefixUnverified?: boolean;
   readonly finalAnswer?: boolean;
@@ -33,6 +34,7 @@ export interface ConversationMessage {
 export interface ToolCall {
   readonly startedAt?: string;
   readonly finishedAt?: string;
+  readonly settledAt?: string;
   readonly progressAt?: string;
   readonly output?: { readonly text: string; readonly truncated: boolean };
   readonly exitCode?: number;
@@ -49,12 +51,21 @@ export interface ToolCall {
 export interface ReasoningBlock {
   readonly startedAt?: string;
   readonly progressAt?: string;
+  readonly liveProgress?: LiveStreamProgress;
   readonly order?: number;
   readonly sequence?: number;
   readonly id: string;
   readonly runId?: string;
   readonly content: string;
   readonly status: 'streaming' | 'complete';
+}
+
+export interface LiveStreamProgress {
+  readonly received: number;
+  readonly afterSequence?: number;
+  /** Monotonic browser time when a sequenced chunk was received. */
+  readonly receivedAt?: number;
+  readonly observedAt?: string;
 }
 
 export interface PlanEntry {
@@ -99,11 +110,14 @@ export interface RecoveryNotice {
   readonly technicalDetails?: FailureMessage['technicalDetails'];
   readonly url?: string;
   readonly code?: string;
+  /** Nonempty live reply text was dropped after the cursor lost continuity. */
+  readonly discardedReply?: true;
   /** Live recovery clears only after the corresponding observation is restored. */
   readonly clearsOn?: 'live-update' | 'recorded-turn';
 }
 
 export interface ConversationState {
+  readonly lastLiveProgress?: number;
   /** An attachment started mid-turn without a continuous live reply prefix. */
   readonly livePrefixUnverifiedRun?: string;
   /** Runs whose live tail is no longer contiguous after a reconnect. */

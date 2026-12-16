@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ToolCall } from './model';
 import { conversationFromTranscript, foldAgentEvent } from './conversation';
 import type { AgentEvent } from '../api/types';
-import { RunningCommandRows, ToolCallGroup, ToolCallRow } from './ToolCallRows';
+import { LiveCommandRow, ToolCallGroup, ToolCallRow } from './ToolCallRows';
 import type { ToolGroup } from './timeline';
 import { AgentComputerObservation } from './environment/observation';
 import { ComputerContext } from './environment/context';
@@ -47,18 +47,24 @@ describe('ToolCallRow', () => {
   it('shows the output tail on an active command before its details open', () => {
     const stdout = 'old data '.repeat(300) + 'latest';
     const tool = call('a', 'in_progress', { output: { text: stdout, truncated: true } });
-    const view = render(<RunningCommandRows tools={[tool]} activeRunId="1" />);
+    const onInteract = vi.fn();
+    const view = render(<LiveCommandRow tool={tool} activeRunId="1" onInteract={onInteract} />);
     const tail = screen.getByLabelText('Latest recorded output');
     expect(tail.textContent).toBe(stdout.slice(-2000));
     expect(screen.getAllByRole('article')).toHaveLength(1);
     const details = screen.getByRole('button', { name: /Call a/ });
     expect(details).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(details);
+    expect(onInteract).toHaveBeenCalledWith('a');
     expect(details).toHaveAttribute('aria-expanded', 'true');
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(screen.getByLabelText('Recorded output').textContent).toBe(stdout);
-    view.rerender(<RunningCommandRows tools={[{ ...tool, status: 'completed' }]} />);
+    view.rerender(
+      <LiveCommandRow tool={{ ...tool, status: 'completed' }} onInteract={onInteract} />,
+    );
     expect(screen.queryByLabelText('Latest recorded output')).toBeNull();
+    expect(details).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByLabelText('Recorded output').textContent).toBe(stdout);
   });
 
   it('keeps a long command in the dialog body', () => {
@@ -126,9 +132,8 @@ it('keeps a finished command’s dialog open when an earlier command settles', a
     <MessageStream
       conversation={{ ...base, activeRunId: '1', toolCalls: tools }}
       onApproval={vi.fn()}
-    >
-      <RunningCommandRows tools={tools} activeRunId="1" />
-    </MessageStream>
+      showLiveCommands
+    />
   );
   const { rerender } = render(draw([first, second]));
   expect(screen.getByRole('article', { name: 'Tool call: Call first' })).toBeVisible();

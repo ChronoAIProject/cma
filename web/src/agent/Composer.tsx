@@ -1,7 +1,7 @@
 import { focusTarget } from '../ui/focus';
 import { Presence } from '../ui/Presence';
 import { useConversationFocus } from './environment/useConversationFocus';
-import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import type { ConnectionReport } from '../connections/client';
 import { Button } from '../ui/Button';
 import { IconSendOutline16 } from '../ui/icons';
@@ -25,7 +25,10 @@ import { ResponseStop, useResponseStop } from './ResponseStop';
 import { ComposerSuggestionEditor } from './ComposerSuggestionEditor';
 import type { ComposerProps } from './ComposerProps';
 import { useComposerResize } from './useComposerResize';
+import { AccessConversation } from './AgentAccessRequests';
+
 export function Composer(props: ComposerProps) {
+  const accessProgress = useContext(AccessConversation)?.progress;
   const {
     editorRef,
     suggestionScope,
@@ -93,8 +96,13 @@ export function Composer(props: ComposerProps) {
   });
   const noticeId = useId();
   const draftStatusId = useId();
-  const capability = messageCapability(props, submitting);
-  const notice = inputAvailability.notice ?? pausedNotice;
+  const capability = messageCapability(
+    accessProgress
+      ? { ...props, inputAvailability: { allowed: false }, firstTextSend: undefined }
+      : props,
+    submitting,
+  );
+  const notice = accessProgress ?? inputAvailability.notice ?? pausedNotice;
   const attachments = useComposerAttachments(draft, uploadAttachment, capability.attachmentEnabled);
   // Hide the draft during handoff and retain it if sending fails.
   const visibleContent = handoff === undefined ? content : '';

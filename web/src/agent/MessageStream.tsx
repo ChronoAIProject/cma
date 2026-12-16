@@ -7,8 +7,8 @@ import type { ApprovalDecision } from './controller';
 import type { ConversationState } from './conversation';
 import { StreamEntry, type ReplyFooterMode } from './StreamEntry';
 import { createStreamTimeline } from './streamTimeline';
-import { ToolCallDialog, ToolCallGroup } from './ToolCallRows';
-import type { ToolCall } from './model';
+import { LiveCommandRow, ToolCallDialog, ToolCallGroup } from './ToolCallRows';
+import type { ConversationMessage, ToolCall } from './model';
 import { toolOutcome } from './toolStatus';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { AgentViewPosition } from './viewPosition';
@@ -22,7 +22,9 @@ import timeline from './TurnLayout.module.css';
 import styles from './AgentSurfaceStates.module.css';
 import { MessageFooter } from './MessageFooter';
 import type { MessageFeedbackControls } from './useMessageFeedback';
-import { Button } from '../ui/Button';
+import { Button, PressButton } from '../ui/Button';
+import { Disclosure, DisclosurePanel } from '../ui/Disclosure';
+import { IconChevronRightOutline14 } from '../ui/icons';
 import { MessageMediaContext, type MessageMediaAccess } from './mediaSources';
 import { AnswerDeliveryContext, type AnswerDeliveryScope } from './answerDeliveries';
 import { ConversationEmpty } from './ConversationEmpty';
@@ -33,9 +35,12 @@ import { currentExternalApproval } from './externalApproval';
 import { TurnRetryAction } from './TurnRetryAction';
 import { turnStatus, type TurnAvailability } from './turnPresentation';
 import type { StopDisplay } from './transport/stopPresentation';
-import { waitingForRecordedOutput } from './liveRecovery';
 import { AccessNotifications, DisplayedAccessNotices } from './AgentAccessRequests';
-import { accessNotificationRows, type AccessNotice } from './externalEventMessage';
+import {
+  accessNotificationRows,
+  isAccessNotificationMessage,
+  type AccessNotice,
+} from './externalEventMessage';
 
 interface MessageStreamProps {
   readonly retained?: boolean;
@@ -56,6 +61,7 @@ interface MessageStreamProps {
   readonly pendingInput?: boolean;
   readonly viewPosition?: AgentViewPosition;
   readonly historyLoading?: boolean;
+  readonly showLiveCommands?: boolean;
   readonly user?: MessageUser;
   readonly unknownUserName?: string;
   readonly arrivalsEnabled?: boolean;
@@ -86,6 +92,7 @@ export function MessageStream({
   pendingInput = false,
   viewPosition,
   historyLoading = false,
+  showLiveCommands = false,
   user,
   unknownUserName,
   arrivalsEnabled = true,
@@ -124,7 +131,7 @@ export function MessageStream({
         : undefined,
     [deliveryAgent, viewerId, deliveryClient, authority, sourceId],
   );
-  const [projectTimeline] = useState(createStreamTimeline);
+  const [{ project: projectTimeline, keepLiveCommand }] = useState(createStreamTimeline);
   const retained = useRetainedOutput(retainedOutput, conversation);
   const [selectedTool, setSelectedTool] = useState<Pick<ToolCall, 'id' | 'runId'>>();
   const detailsTriggerId = useId();
@@ -149,7 +156,10 @@ export function MessageStream({
     }),
     [detailsTool?.id, detailsTriggerId],
   );
-  const { items, continued } = projectTimeline(retained.conversation);
+  const { items, continued } = projectTimeline(
+    retained.conversation,
+    showLiveCommands && !historyOnly,
+  );
   const accessRequests = useContext(AccessNotifications);
   const accessRows = useMemo(
     () =>
@@ -161,13 +171,10 @@ export function MessageStream({
     [conversation.messages, historyLoading, historyOnly, accessRequests],
   );
   const waitingForApproval = currentExternalApproval(conversation) !== undefined;
-  const liveNotices = conversation.recovery.filter((notice) => notice.clearsOn !== undefined);
-  const waitingForUnverifiedReply =
-    activeRunId !== undefined &&
-    !liveNotices.some((notice) => notice.runId === activeRunId) &&
-    conversation.messages.some(
-      (message) => message.runId === activeRunId && message.livePrefixUnverified,
-    );
+  const liveNotices = conversation.recovery.filter(
+    (notice) =>
+      notice.clearsOn !== undefined && (!notice.discardedReply || notice.runId === activeRunId),
+  );
   const verdictOnPlan =
     taskAcceptance !== undefined &&
     items.some(
@@ -195,16 +202,19 @@ export function MessageStream({
           <ConversationEmpty message={emptyMessage} status={agentStatus} />
         ) : null}
         {items.map((entry) =>
-          entry.kind === 'message' && accessRows.has(entry.item.id) ? (
-            <AsyncStatus
+          entry.kind === 'message' && isAccessNotificationMessage(entry.item) ? (
+            <AccessReceipt
               key={messageStreamKey(entry)}
-              as="p"
-              live="polite"
-              className="message__delivery"
-              style={{ textAlign: 'center', overflowWrap: 'anywhere' }}
-            >
-              Access active · {accessRows.get(entry.item.id)?.label}
-            </AsyncStatus>
+              message={entry.item}
+              notice={accessRows.get(entry.item.id)}
+            />
+          ) : entry.kind === 'command' ? (
+            <LiveCommandRow
+              key={messageStreamKey(entry)}
+              tool={entry.item}
+              activeRunId={activeRunId}
+              onInteract={keepLiveCommand}
+            />
           ) : entry.kind === 'tools' || entry.kind === 'tool' ? (
             <ToolCallGroup
               key={entry.kind === 'tools' ? entry.id : `tools:${entry.item.id}`}
@@ -287,13 +297,6 @@ export function MessageStream({
               key={notice.id}
             />
           ))}
-          {waitingForUnverifiedReply ? (
-            <AsyncStatus
-              className="message__delivery"
-              kind="refresh"
-              message={waitingForRecordedOutput}
-            />
-          ) : null}
         </div>
         {optimisticMessages?.map((message) => {
           const presentation = presentUserMessage(message.content);
@@ -370,6 +373,56 @@ export function MessageStream({
         <AsyncStatus as="span" className="sr-only" kind="complete" message="Turn completed." />
       ) : null}
     </MessageResources>
+  );
+}
+
+function AccessReceipt({
+  message,
+  notice,
+}: {
+  readonly message: ConversationMessage;
+  readonly notice?: AccessNotice;
+}) {
+  if (notice) {
+    return (
+      <AsyncStatus
+        as="p"
+        live="polite"
+        className="message__delivery"
+        style={{ textAlign: 'center', overflowWrap: 'anywhere' }}
+      >
+        Access active · {notice.label}
+      </AsyncStatus>
+    );
+  }
+
+  return (
+    <Disclosure className={timeline.accessReceipt}>
+      {({ isExpanded }) => (
+        <>
+          <PressButton slot="trigger" size="responsive">
+            <span className={timeline.accessReceiptChevron} aria-hidden="true">
+              <IconChevronRightOutline14 size={14} />
+            </span>
+            Service access update
+          </PressButton>
+          <DisclosurePanel>
+            {isExpanded && (
+              <div className={timeline.accessReceiptContent}>
+                <p>{message.content}</p>
+                <MessageFooter
+                  id={message.id}
+                  content={message.content}
+                  committed
+                  userMessage
+                  canVote={false}
+                />
+              </div>
+            )}
+          </DisclosurePanel>
+        </>
+      )}
+    </Disclosure>
   );
 }
 

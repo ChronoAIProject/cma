@@ -25,7 +25,7 @@ function history(): ConversationState {
 }
 
 it('does not sort or rebuild historical tool groups when only text changes', () => {
-  const project = createStreamTimeline();
+  const { project } = createStreamTimeline();
   const state = history();
   const baseline = project(state);
   const next = foldLiveEvent(
@@ -69,7 +69,7 @@ it('does not sort or rebuild historical tool groups when only text changes', () 
 });
 
 it('updates grouped failures and rebuilds ordering when a settled tool moves', () => {
-  const project = createStreamTimeline();
+  const { project } = createStreamTimeline();
   const baseline = history();
   const original = project(baseline);
   const changed = {
@@ -95,7 +95,7 @@ it('updates grouped failures and rebuilds ordering when a settled tool moves', (
 });
 
 it('refreshes author continuation and final-reply placement after history and identity changes', () => {
-  const project = createStreamTimeline();
+  const { project } = createStreamTimeline();
   const baseline = history();
   expect(project(baseline).continued.has('reply')).toBe(true);
   const changed = {
@@ -131,7 +131,7 @@ it('refreshes author continuation and final-reply placement after history and id
 });
 
 it('updates pending-tool visibility, empty plans and recovery notices', () => {
-  const project = createStreamTimeline();
+  const { project } = createStreamTimeline();
   const state = {
     ...history(),
     activeRunId: 'live',
@@ -153,3 +153,38 @@ it('updates pending-tool visibility, empty plans and recovery notices', () => {
     'recovery',
   ]);
 });
+
+it.each([false, true])(
+  'projects recorded tools at turn end (command inspected: %s)',
+  (inspected) => {
+    const { project, keepLiveCommand } = createStreamTimeline();
+    const state: ConversationState = {
+      ...history(),
+      activeRunId: 'live',
+      toolCalls: [
+        {
+          id: 'command',
+          title: 'Run',
+          kind: 'execute',
+          runId: 'live',
+          status: 'running',
+          order: 2,
+        },
+        { id: 'read', title: 'Read', kind: 'read', runId: 'live', status: 'completed', order: 3 },
+      ],
+    };
+    expect(project(state, true).items[1]).toMatchObject({ kind: 'command' });
+    if (inspected) keepLiveCommand('command');
+    const settled = {
+      ...state,
+      toolCalls: state.toolCalls.map((tool) => ({ ...tool, status: 'completed' })),
+    };
+    expect(project(settled, true).items[1]).toMatchObject({ kind: 'command' });
+    const ended = project({ ...settled, activeRunId: undefined }, true);
+    expect(ended.items[1]).toMatchObject(
+      inspected
+        ? { kind: 'command', item: { id: 'command', status: 'completed' } }
+        : { kind: 'tools', items: [{ id: 'command' }, { id: 'read' }] },
+    );
+  },
+);

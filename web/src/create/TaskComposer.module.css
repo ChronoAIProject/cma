@@ -145,11 +145,10 @@ button.composerRemove {
 
 @container task-composer (width < 640px) {
   .composerModel {
-    margin-block-end: var(--composer-model-gap, var(--space-3));
+    margin-block-end: var(--space-3);
   }
   .composerFooter {
-    --composer-model-gap: var(--space-3);
-    margin-block-start: calc(1lh + var(--composer-model-gap));
+    margin-block-start: calc(1lh + var(--space-3));
     gap: var(--space-1);
     min-block-size: 44px;
   }

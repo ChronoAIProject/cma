@@ -7,10 +7,10 @@ test.describe('context disclosure on touch', () => {
 
   test('flips at the top edge and leaves the trigger tappable', async ({ page }) => {
     await page.goto(fixture);
-    const trigger = page.getByRole('button', { name: 'Context usage' });
+    const trigger = page.getByRole('button', { name: /^Context usage:/ });
     await trigger.tap();
 
-    const tooltip = page.getByRole('tooltip');
+    const tooltip = page.getByRole('dialog', { name: 'Composer usage' });
     await expect(tooltip).toHaveAttribute('data-placement', 'bottom');
     await expect(tooltip).toBeInViewport({ ratio: 1 });
     const target = await trigger.boundingBox();

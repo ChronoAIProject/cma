@@ -121,8 +121,7 @@ it('allows current admin interaction through the public SDK and removes it on do
   const user = userEvent.setup();
   const composer = await screen.findByRole('textbox', { name: 'Message' });
   const form = within(screen.getByRole('form', { name: 'Message Agent' }));
-  expect(form.getByRole('button', { name: 'Context usage' })).toBeVisible();
-  expect(form.getByRole('button', { name: 'Turn token usage' })).toBeVisible();
+  expect(form.getByRole('button', { name: /^Context usage:/ })).toBeVisible();
   expect(form.queryByRole('button', { name: /^Model and reasoning effort:/ })).toBeNull();
   expect(form.queryByRole('button', { name: 'Permission mode' })).toBeNull();
   await user.type(composer, 'Review as the current admin');
@@ -152,7 +151,9 @@ it('clears a revoked shared page and aborts its open stream without signing out'
   await waitFor(() => expect(streams.length).toBe(1));
   test.state.revoked = true;
   await userEvent.setup().click(await screen.findByRole('button', { name: 'Refresh access' }));
-  expect(await screen.findByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
+  expect(
+    await screen.findByRole('heading', { name: 'Task unavailable in this account' }),
+  ).toBeInTheDocument();
   expect(screen.queryByText(detail.title)).not.toBeInTheDocument();
   expect(streams.every((signal) => signal.aborted)).toBe(true);
   expect(screen.getByRole('button', { name: 'Account menu for Reader' })).toBeInTheDocument();
@@ -287,7 +288,7 @@ it('refuses a send after shared access is revoked while history is still pending
   await user.type(composer, 'Do not submit after revocation');
   test.state.revoked = true;
   await user.click(screen.getByRole('button', { name: 'Send message' }));
-  await screen.findByRole('heading', { name: 'Agent unavailable' });
+  await screen.findByRole('heading', { name: 'Task unavailable in this account' });
   expect(test.fetch.mock.calls.some(([url]) => String(url).endsWith('/input'))).toBe(false);
   expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
   expect(historySignal?.aborted).toBe(true);

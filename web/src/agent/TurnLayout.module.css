@@ -13,6 +13,8 @@
 }
 
 [data-active-conversation] > .inputStack {
+  margin-block-start: calc(-1 * var(--space-1));
+  padding-block-start: var(--space-1);
   overflow-y: auto;
   scroll-padding-block: 4px;
 }
@@ -20,8 +22,8 @@
 /* Anchor the editor at the bottom when the queue and editor cannot both fit. */
 @media (max-height: 440px) {
   .composer .composerDraft {
-    height: calc(2 * var(--dsw-font-xs-13-line-height) + var(--space-1));
-    padding-block: calc(var(--space-1) / 2);
+    height: calc(2 * var(--dsw-font-xs-13-line-height) + var(--space-1) / 2);
+    padding-block-end: calc(var(--space-1) / 2);
     line-height: var(--dsw-font-xs-13-line-height);
   }
 
@@ -55,15 +57,57 @@
   scrollbar-gutter: stable;
 }
 
+.composerBox {
+  --composer-draft-inset: var(--space-3);
+  padding-block-start: var(--composer-draft-inset, var(--space-3));
+}
+
+.composer .composerBox:focus-within {
+  border-color: var(--dsw-alias-border-l2);
+  outline: none;
+}
+
+.composer .composerBox:has(> .composerDraft:focus-visible) {
+  box-shadow: var(--dsw-specific-task-focus-ring);
+}
+
+@media (forced-colors: active) {
+  .composer .composerBox:has(> .composerDraft:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
+
+.composer .composerDraft,
+.composer .composerMeasure {
+  padding-block-start: 0;
+}
+
 .composerDraft {
   margin-block-end: var(--space-1);
   scrollbar-gutter: stable;
 }
 
+@media (max-height: 440px) {
+  .composerBox {
+    --composer-draft-inset: calc(var(--space-1) / 2);
+  }
+}
+
 @media (height > 440px) {
+  .composer .composerDraft {
+    padding-block-end: var(--space-3);
+    scroll-padding-block-end: var(--space-3);
+  }
+
   .composerDraft {
-    --composer-draft-height: 72px;
-    height: clamp(72px, var(--composer-draft-height, 72px), min(240px, 32vh));
+    --composer-draft-min-height: calc(72px - var(--composer-draft-inset, var(--space-3)));
+    --composer-draft-height: var(--composer-draft-min-height, 72px);
+    height: clamp(
+      var(--composer-draft-min-height, 72px),
+      var(--composer-draft-height, 72px),
+      calc(min(240px, 32vh) - var(--composer-draft-inset, var(--space-3)))
+    );
   }
 
   .viewport:has(> .activity) + .inputStack .composerBox {
@@ -75,14 +119,19 @@
     flex-shrink: 1;
   }
 
-  [data-compact-composer] .composerDraft {
-    height: calc(2 * var(--dsw-font-xs-13-line-height) + var(--space-1));
-    padding-block: calc(var(--space-1) / 2);
+  [data-compact-composer] .composerBox {
+    --composer-draft-inset: calc(var(--space-1) / 2);
+  }
+
+  [data-compact-composer] .composer .composerDraft {
+    height: calc(2 * var(--dsw-font-xs-13-line-height) + var(--space-1) / 2);
+    padding-block-end: calc(var(--space-1) / 2);
     line-height: var(--dsw-font-xs-13-line-height);
   }
 }
 
 .composer .composerMeasure {
+  padding-block-end: var(--space-3);
   position: fixed;
   height: 0;
   overflow: hidden;
@@ -103,11 +152,11 @@
 @media (max-height: 440px) {
   .viewport:has(> .activity) {
     --compact-history-height: 80px;
-    min-height: calc(var(--compact-history-height) + 56px);
+    min-height: calc(var(--compact-history-height, 80px) + 56px);
   }
 
   .activity {
-    max-height: min(50%, calc(100% - var(--compact-history-height)));
+    max-height: min(50%, calc(100% - var(--compact-history-height, 80px)));
     padding-block: 0;
   }
 
@@ -135,7 +184,9 @@
   /* A bound reply can expose command controls in the transcript. Leave room to tab through them. */
   .viewport[data-response-bound]:has(> .history [data-outcome='running']):has(> .activity) {
     --compact-history-height: calc(var(--space-16) + var(--space-4));
-    min-block-size: calc(var(--compact-history-height) + var(--space-16));
+    min-block-size: calc(
+      var(--compact-history-height, calc(var(--space-16) + var(--space-4))) + var(--space-16)
+    );
   }
 
   .history [data-outcome='running'] button[aria-expanded] > [role='img'] {
@@ -149,7 +200,7 @@
   }
 
   .viewport > .activity {
-    max-block-size: calc(100% - var(--compact-history-height));
+    max-block-size: calc(100% - var(--compact-history-height, var(--space-3)));
     padding: var(--space-1) var(--space-2);
   }
 
@@ -175,10 +226,14 @@
     display: none;
   }
 
+  .composer.composer .composerBox {
+    --composer-draft-inset: var(--space-1);
+  }
+
   .composer.composer .composerDraft {
     /* The compact field can show both wrapped placeholder lines at Larger text. */
-    block-size: calc(2lh + var(--space-2));
-    padding-block: var(--space-1);
+    block-size: calc(2lh + var(--space-1));
+    padding-block-end: var(--space-1);
     line-height: 1.2;
   }
 
@@ -187,7 +242,7 @@
     padding-block-end: env(safe-area-inset-bottom);
 
     .composerDraft {
-      block-size: calc(3lh + var(--space-2));
+      block-size: calc(3lh + var(--space-1));
       padding-inline: var(--space-1);
     }
   }
@@ -197,9 +252,13 @@
     .composer {
     padding-block: var(--space-1) env(safe-area-inset-bottom);
 
+    .composerBox {
+      --composer-draft-inset: calc(var(--space-1) / 2);
+    }
+
     .composerDraft {
-      block-size: calc(3lh + var(--space-1));
-      padding-block: calc(var(--space-1) / 2);
+      block-size: calc(3lh + var(--space-1) / 2);
+      padding-block-end: calc(var(--space-1) / 2);
       line-height: 1.1;
     }
   }
@@ -211,7 +270,9 @@
 
 @media (min-height: 441px) and (max-width: 390px) {
   [data-system-text-size='large'] .composerDraft:not([data-compact-composer] *) {
-    min-block-size: calc(3lh + var(--space-4) + var(--space-1));
+    min-block-size: calc(
+      3lh + var(--space-4) + var(--space-1) - var(--composer-draft-inset, var(--space-3))
+    );
   }
 }
 
@@ -246,13 +307,8 @@
   scrollbar-gutter: stable;
 }
 
-/* Reserve the longest ordinary phase and clock so their neighbours stay put. */
 .phase {
-  min-width: 7em;
-}
-
-.elapsed {
-  min-width: 4em;
+  min-inline-size: 0;
 }
 
 @container agent-conversation (max-width: 16rem) {
@@ -261,4 +317,30 @@
       display: none;
     }
   }
+}
+
+.accessReceipt {
+  text-align: center;
+}
+
+.accessReceiptChevron {
+  display: inline-flex;
+}
+
+.accessReceipt[data-expanded] .accessReceiptChevron {
+  transform: rotate(90deg);
+}
+
+.accessReceiptContent {
+  margin-block: var(--space-1) var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: var(--space-2);
+  text-align: start;
+}
+
+.accessReceiptContent p {
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

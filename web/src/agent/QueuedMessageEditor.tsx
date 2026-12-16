@@ -1,6 +1,6 @@
 import { useQueuedMessageMutation } from '../data/queuedMessageMutation';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useCallback, useId, useRef, useState, type SetStateAction } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState, type SetStateAction } from 'react';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16, IconPaperclipOutline16 } from '../ui/icons';
 import { usePresenceExiting } from '../ui/Presence';
@@ -17,6 +17,8 @@ import {
 } from './attachments';
 import { ComposerAttachmentPicker, ComposerAttachments } from './ComposerAttachments';
 import { useComposerAttachments } from './useComposerAttachments';
+import sizing from '../ui/AutosizeTextarea.module.css';
+import styles from './QueuedMessageEditor.module.css';
 
 /** Existing attachments remain server-issued references; only new files are uploaded. */
 export function QueuedMessageEditor({
@@ -108,9 +110,15 @@ export function QueuedMessageEditor({
       submitting.current = false;
     }
   }
+  const form = useRef<HTMLFormElement>(null);
+  useLayoutEffect(() => {
+    form.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+  }, []);
+
   return (
     <form
-      className="queued-message-editor"
+      ref={form}
+      className={`queued-message-editor ${styles.editor}`}
       aria-label={unavailable ? 'Retained message draft' : 'Edit queued message'}
       onSubmit={(event) => {
         event.preventDefault();
@@ -141,41 +149,50 @@ export function QueuedMessageEditor({
       <label className="sr-only" htmlFor={label}>
         {unavailable ? 'Retained draft' : 'Queued message'}
       </label>
-      <textarea
-        autoFocus
-        id={label}
-        value={text}
-        rows={3}
-        disabled={unavailable ? localLocked : locked}
-        readOnly={unavailable}
-        onChange={(event) => setText(event.target.value)}
-        onCompositionStart={() => {
-          composing.current = true;
-        }}
-        onCompositionEnd={() => {
-          composing.current = false;
-        }}
-        onBlur={() => {
-          composing.current = false;
-        }}
-        onKeyDown={(event) => {
-          if (
-            composing.current ||
-            event.nativeEvent.isComposing ||
-            event.nativeEvent.keyCode === 229
-          )
-            return;
-          if (event.key === 'Escape' && !(unavailable ? localLocked : locked)) {
-            event.preventDefault();
-            event.stopPropagation();
-            onCancel();
+      <div className={`${sizing.insetPanel} ${styles.draftPanel}`}>
+        <textarea
+          className={sizing.endInset}
+          autoFocus
+          id={label}
+          value={text}
+          rows={3}
+          disabled={unavailable ? localLocked : locked}
+          readOnly={unavailable}
+          onChange={(event) => setText(event.target.value)}
+          onFocus={(event) =>
+            event.currentTarget.parentElement?.scrollIntoView?.({
+              block: 'nearest',
+              inline: 'nearest',
+            })
           }
-          if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-            event.preventDefault();
-            void save();
-          }
-        }}
-      />
+          onCompositionStart={() => {
+            composing.current = true;
+          }}
+          onCompositionEnd={() => {
+            composing.current = false;
+          }}
+          onBlur={() => {
+            composing.current = false;
+          }}
+          onKeyDown={(event) => {
+            if (
+              composing.current ||
+              event.nativeEvent.isComposing ||
+              event.nativeEvent.keyCode === 229
+            )
+              return;
+            if (event.key === 'Escape' && !(unavailable ? localLocked : locked)) {
+              event.preventDefault();
+              event.stopPropagation();
+              onCancel();
+            }
+            if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+              event.preventDefault();
+              void save();
+            }
+          }}
+        />
+      </div>
       {existing.length ? (
         <ul className="queued-message-editor__files" aria-label="Saved attachments">
           {existing.map((file, index) => (
@@ -235,24 +252,29 @@ export function QueuedMessageEditor({
             <Button size="sm" disabled={localLocked} onClick={() => void copy()}>
               Copy draft
             </Button>
+            <Button size="sm" disabled={localLocked} onClick={onCancel}>
+              Dismiss
+            </Button>
           </>
         ) : (
-          <Button
-            size="sm"
-            variant="primary"
-            type="submit"
-            disabled={
-              locked ||
-              attachments.blocked ||
-              (!text.trim() && existing.length + attachments.items.length === 0)
-            }
-          >
-            {saving ? 'Saving…' : 'Save'}
-          </Button>
+          <div className={styles.editButtons}>
+            <Button size="sm" disabled={locked} onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              type="submit"
+              disabled={
+                locked ||
+                attachments.blocked ||
+                (!text.trim() && existing.length + attachments.items.length === 0)
+              }
+            >
+              {saving ? 'Saving…' : 'Save'}
+            </Button>
+          </div>
         )}
-        <Button size="sm" disabled={unavailable ? localLocked : locked} onClick={onCancel}>
-          {unavailable ? 'Dismiss' : 'Cancel'}
-        </Button>
       </div>
     </form>
   );

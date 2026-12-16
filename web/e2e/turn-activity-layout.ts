@@ -1,5 +1,16 @@
 import { expect, type Page, type TestInfo } from '@playwright/test';
 
+const anchorNames = [
+  'phase x',
+  'phase y',
+  'elapsed clock x',
+  'elapsed clock y',
+  'View activity x',
+  'View activity y',
+  'composer y',
+  'composer height',
+];
+
 export async function activityAnchors(page: Page) {
   return page.evaluate(() => {
     const bounds = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
@@ -40,7 +51,7 @@ export async function observeActivityShifts(page: Page) {
 export async function expectStableActivity(page: Page, before: number[]) {
   const after = await activityAnchors(page);
   for (const [i, value] of before.entries())
-    expect(Math.abs(value - after[i]!)).toBeLessThanOrEqual(1);
+    expect(Math.abs(value - after[i]!), anchorNames[i]).toBeLessThanOrEqual(1);
   await expect(page.locator('.thinking [role="status"]')).toHaveCount(1);
   await expect(page.locator('.active-thinking')).toHaveCSS('transform', 'none');
 }

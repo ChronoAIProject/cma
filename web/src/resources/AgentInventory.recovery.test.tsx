@@ -99,7 +99,7 @@ it.each([
   vi.useFakeTimers();
   const { queries, fetch, personal, personalRequests, failWith } = await show();
   expect(personal.getByRole('link', { name: 'First page' })).toBeVisible();
-  await act(async () => fireEvent.click(personal.getByRole('button', { name: 'Next page' })));
+  await act(async () => fireEvent.click(personal.getByRole('button', { name: 'Next' })));
   expect(personal.getByRole('link', { name: row.title })).toBeVisible();
   const pageRequest = personalRequests().at(-1)!;
   expect(pageRequest.get('cursor')).toBe('agt_1');

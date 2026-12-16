@@ -210,9 +210,7 @@ for (const scope of ['Shared', 'Synthetic research (Organization)']) {
     }
     titleReads.length = 0;
     await choose(page, 'Agent status filter', 'Preparing');
-    await expect(
-      page.getByText('No Agents match this scope and status on this page.'),
-    ).toBeVisible();
+    await expect(page.getByText('No matching tasks')).toBeVisible();
     expect(requests.at(-1)?.searchParams.get('task_status')).toBe('starting');
     expect(requests.at(-1)?.searchParams.has('status')).toBe(false);
     expect(titleReads).toEqual([]);

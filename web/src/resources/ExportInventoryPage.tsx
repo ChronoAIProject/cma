@@ -7,6 +7,7 @@ import {
 } from '@cma/client';
 import type { ResourceViewsClient } from './client';
 import { Button } from '../ui/Button';
+import styles from './AgentInventory.module.css';
 import { useTransientRead } from '../data/transientRead';
 import { readIsDenied } from '../data/readPolicy';
 import { saveAgentDownload } from '../agent/saveDelivery';
@@ -103,10 +104,10 @@ export function ExportInventoryPage({
     }
   };
   return (
-    <div className="agent-inventory__export">
+    <div className={styles.export}>
       <Button
         variant="outline"
-        size="sm"
+        size="responsive"
         disabled={disabled || status?.status === 'loading'}
         onClick={() => void run()}
       >

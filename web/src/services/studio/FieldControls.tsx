@@ -91,6 +91,7 @@ export function TextField({
   required,
   secret,
   multiline,
+  textareaClassName,
   hint,
   validationMessage,
   pattern,
@@ -104,6 +105,7 @@ export function TextField({
   required?: boolean;
   secret?: boolean;
   multiline?: boolean;
+  textareaClassName?: string;
   hint?: string;
   validationMessage?: string;
   pattern?: string;
@@ -128,6 +130,7 @@ export function TextField({
         multiline ? (
           <textarea
             {...binding}
+            className={textareaClassName}
             value={revision}
             onChange={onChange ? (e) => onChange(e.target.value) : undefined}
             readOnly={readOnly}

@@ -21,6 +21,7 @@ import { loadAccessDecision, saveAccessDecision } from './accessDecisionStorage'
 import type { SandboxStatus } from '../api/types';
 import { useScopeConnections } from './scopeConnections';
 import {
+  AccessReachStatus,
   AccessRequestPresentation,
   AccessScopeReview,
   AdditionalAccessServices,
@@ -31,18 +32,12 @@ import {
   accessServiceScope,
   approvedServiceScope,
   catalogDecision,
-  type ApprovedScope,
+  type ApprovalEvidence,
 } from './accessPresentation';
 import { AccessApprovalSaved } from './AccessApprovalSaved';
 import type { AccessApprovalResume } from './accessApprovalEnvironment';
-
+import type { ApprovalSubmission } from './AgentAccessRequests';
 const unconfirmedGrants: readonly string[] = [];
-interface ApprovalEvidence {
-  readonly key: string;
-  readonly sandboxId: string | undefined;
-  readonly scope: ApprovedScope;
-}
-
 export function AccessRequestDialog({
   open,
   request,
@@ -53,6 +48,7 @@ export function AccessRequestDialog({
   sandboxStatus,
   sandboxId,
   resume,
+  onApprovalSubmission,
   onUpdate,
   onRefresh,
   onClose,
@@ -71,6 +67,7 @@ export function AccessRequestDialog({
   readonly sandboxStatus?: SandboxStatus;
   readonly sandboxId?: string;
   readonly resume?: AccessApprovalResume;
+  readonly onApprovalSubmission: (phase: ApprovalSubmission | undefined) => void;
   readonly onUpdate: (request: AgentAccessRequest) => void;
   readonly onRefresh: () => void;
   readonly onClose: () => void;
@@ -118,7 +115,7 @@ export function AccessRequestDialog({
   const catalogAllowsApproval = listing === 'listed' || listing === 'unsupported';
   const scopeAllowsApproval = catalogAllowsApproval && !scope.unnamedAddition;
   const submittedScope = useRef<ApprovalEvidence>(undefined);
-  const [approvedScope, setApprovedScope] = useState<ApprovalEvidence>();
+  const [approvedScope, setApprovedScope] = useState<NonNullable<ApprovalEvidence>>();
   const decisionGithubId = intent?.githubConnection?.user_service_id;
   const applying = request.status === 'connecting' || request.status === 'applying';
   const [refusedBinding, setRefusedBinding] = useState<GithubConnectionApproval>();
@@ -215,6 +212,7 @@ export function AccessRequestDialog({
     try {
       saveAccessDecision(owner, request.agent_id, request.id, selected);
       setSaved({ intent: selected });
+      if (selected.action === 'approve') onApprovalSubmission('saving');
     } catch {
       setStorageFailed(true);
       setError(
@@ -260,8 +258,10 @@ export function AccessRequestDialog({
         submittedScope.current = undefined;
       }
       onUpdate(value);
+      if (selected.action === 'approve') onApprovalSubmission(undefined);
       onRefresh();
     } catch (cause) {
+      if (selected.action === 'approve') onApprovalSubmission('unconfirmed');
       if (!(cause instanceof DOMException && cause.name === 'AbortError')) {
         if (cause instanceof AgentAccessError && cause.status === 409) {
           if (cause.code === 'agent_access_stale_github_approval' && selected.githubConnection) {
@@ -272,6 +272,7 @@ export function AccessRequestDialog({
               setSaved({});
               setSelection(undefined);
               setRefusedBinding(selected.githubConnection);
+              onApprovalSubmission(undefined);
             } catch {
               setStorageFailed(true);
               setError(
@@ -294,12 +295,7 @@ export function AccessRequestDialog({
       active.current = false;
     }
   };
-  const reachStatus =
-    checkingReach || reachNotice ? (
-      <AsyncStatus as="p" live="polite">
-        {checkingReach ? 'Checking current access…' : reachNotice}
-      </AsyncStatus>
-    ) : null;
+  const reachStatus = <AccessReachStatus checking={checkingReach} notice={reachNotice} />;
   if (!open) return null;
   if (preparingConnections && request.status === 'pending')
     return (
@@ -360,7 +356,10 @@ export function AccessRequestDialog({
       <AccessRequestPresentation
         review={review}
         scope={scope}
-        onClose={onClose}
+        onClose={() => {
+          if (intent?.action === 'approve' && !pending) onApprovalSubmission('unconfirmed');
+          onClose();
+        }}
         getReturnFocus={getReturnFocus}
         onConnect={() => setPreparingConnections(true)}
         onRetry={listing === 'unavailable' ? catalog.retry : preflight.retry}

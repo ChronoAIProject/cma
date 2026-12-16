@@ -84,3 +84,9 @@ export function agentHeaderActionHandler(
         else selectAgentAction(id, agentId, onAction, parentSandboxId);
       };
 }
+
+export function agentHeaderStatus(status: AgentStatus, stopping: boolean): AgentStatus {
+  return stopping && (status === 'ready' || status === 'working' || status === 'waiting_approval')
+    ? 'stopping'
+    : status;
+}
