@@ -11,6 +11,7 @@ test('starts, approves and stops a conversation, then reloads and copies', async
   if (baseURL === undefined) throw new Error('A loopback preview is required.');
   const fixture = new LocalAgentV2();
   fixture.externalApprovals = true;
+  fixture.streamKeepAliveMs = 500;
   const task = 'Summarize the checklist.';
   const partial = 'The first item is to confirm the schedule.';
   const agentPath = `/agents/${fixture.boundary.agent.id}`;
@@ -31,6 +32,9 @@ test('starts, approves and stops a conversation, then reloads and copies', async
 
   const frames: Record<string, number> = {};
   const startedAt = performance.now();
+  function flushFixtureStream() {
+    for (const stream of fixture.streams) stream.write(': ' + ' '.repeat(4096) + '\n\n');
+  }
   async function frame(name: string, hold = 1000) {
     frames[name] = Math.round(performance.now() - startedAt);
     await page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' });
@@ -45,6 +49,8 @@ test('starts, approves and stops a conversation, then reloads and copies', async
       }
     });
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    if (info.project.use.browserName === 'chromium')
+      await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     await page.addInitScript((selectedTheme) => {
       localStorage.setItem('cma:appearance', selectedTheme);
       const nativeWriteText = navigator.clipboard?.writeText.bind(navigator.clipboard);
@@ -127,6 +133,7 @@ test('starts, approves and stops a conversation, then reloads and copies', async
       expect(creations).toEqual([expect.objectContaining({ initial_message: task })]);
       await expect.poll(() => fixture.streams.size).toBe(1);
       await expect(header.getByText('Working', { exact: true })).toBeVisible();
+      await expect(progress.getByRole('status')).toHaveText('Working');
       await frame('02-working');
     });
 
@@ -145,6 +152,7 @@ test('starts, approves and stops a conversation, then reloads and copies', async
         deadline_at: new Date(Date.parse(fixture.started) + 300_000).toISOString(),
         approve_url: url,
       });
+      flushFixtureStream();
       const wait = page.getByRole('heading', { name: 'Waiting for your approval' });
       await expect(wait).toBeVisible();
       await frame('03-approval');
@@ -155,12 +163,14 @@ test('starts, approves and stops a conversation, then reloads and copies', async
       await popup.getByRole('button', { name: 'Approve' }).click();
       await popup.close();
       await page.bringToFront();
+      await expect.poll(() => fixture.streams.size).toBe(1);
       fixture.append({
         ...approval,
         type: 'external_approval_resolved',
         revision: 2,
         resolution: 'approved',
       });
+      flushFixtureStream();
       await expect(wait).toHaveCount(0);
       await expect(progress.getByRole('status')).toHaveText('Working');
       await frame('04-approved-working');
@@ -168,6 +178,7 @@ test('starts, approves and stops a conversation, then reloads and copies', async
 
     await test.step('Receive part of the answer', async () => {
       fixture.live('text_delta', partial);
+      flushFixtureStream();
       await expect(answer).toBeVisible();
       await expect(progress.getByRole('status')).toHaveText('Responding');
       await frame('05-responding');
@@ -194,6 +205,7 @@ test('starts, approves and stops a conversation, then reloads and copies', async
       fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
       fixture.boundary.agent = { ...fixture.boundary.agent, status: 'ready' };
       fixture.append({ type: 'status_changed', from: 'working', to: 'ready' });
+      flushFixtureStream();
       await expect(progress).toHaveCount(0);
       await expect(answer).toBeVisible();
       await expect(header.getByText('Ready', { exact: true })).toBeVisible();
@@ -228,6 +240,9 @@ test('starts, approves and stops a conversation, then reloads and copies', async
       expect(fixture.boundary.unexpected).toEqual([]);
       expect(fixture.boundary.writes).toEqual([]);
     });
+  } catch (cause) {
+    await page.screenshot({ path: info.outputPath('failure.png'), animations: 'disabled' });
+    throw cause;
   } finally {
     await writeFile(info.outputPath('frames.json'), JSON.stringify(frames, null, 2));
     await fixture.close(page);

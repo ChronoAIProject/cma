@@ -7,9 +7,6 @@ permissions:
 jobs:
   capture:
     runs-on: ubuntu-24.04
-    container:
-      image: mcr.microsoft.com/playwright@sha256:65cefd09a5e943921ecd3a6e5414c603db2eb161e9eb48f2e2ccc63486dc7dc0
-      options: --shm-size=1g
     timeout-minutes: 15
     strategy:
       fail-fast: false
@@ -39,6 +36,8 @@ jobs:
           node-version: "24.15.0"
           package-manager-cache: false
       - run: npm ci
+      - name: Install the pinned browser
+        run: node node_modules/playwright/cli.js install --with-deps "$CMA_E2E_BROWSERS"
       - name: Build the approved application
         run: |
           test "$(git rev-parse HEAD)" = "$REVIEW_SHA"
