@@ -24,6 +24,7 @@ export interface QueuedInputOutcome {
   readonly commandId: string;
   readonly responseId: string;
   readonly input?: string;
+  readonly revisionPending?: boolean;
   readonly kind: keyof typeof queuedOutcomeText;
   readonly terminal: boolean;
 }

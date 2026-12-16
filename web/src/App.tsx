@@ -54,6 +54,7 @@ import { SandboxFundingContext, useSandboxStanding } from './data/sandboxStandin
 import { useReportOwner } from './usage/metrics/reportOwner';
 import { AccountDeletionPage } from './profile/AccountDeletionPage';
 import { QueryIdentityProvider } from './data/QueryIdentityProvider';
+import { FileSaveProvider } from './data/agentFiles/save';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
 const QueryDevtools =
@@ -63,6 +64,7 @@ const QueryDevtools =
 
 export function App() {
   const browserRouter = useAppRouter();
+  const client = useCmaClient();
   const { state: identity, explicitlySignedOut } = useAuth();
   useLayoutEffect(() => {
     observeTaskPrefillIdentity(identity, explicitlySignedOut);
@@ -82,9 +84,14 @@ export function App() {
     setScope({ identity: identityScope, epoch: scope.epoch + 1 });
   return (
     <QueryIdentityProvider epoch={scope.epoch}>
-      <RouteNavigation route={browserRouter.route} backgroundRoute={browserRouter.backgroundRoute}>
-        <AppContent browserRouter={browserRouter} authEpoch={scope.epoch} />
-      </RouteNavigation>
+      <FileSaveProvider client={client.files}>
+        <RouteNavigation
+          route={browserRouter.route}
+          backgroundRoute={browserRouter.backgroundRoute}
+        >
+          <AppContent browserRouter={browserRouter} authEpoch={scope.epoch} />
+        </RouteNavigation>
+      </FileSaveProvider>
       {QueryDevtools && (
         <Suspense fallback={null}>
           <QueryDevtools />

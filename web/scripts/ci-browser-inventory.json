@@ -107,10 +107,17 @@
     "spec": "e2e/deliverable-preview.check.ts",
     "projects": [""],
     "titles": [
+      "1440px acknowledges a save after Close computer with commit before response=false",
+      "1440px acknowledges a save after Close computer with commit before response=true",
       "1440px isolates unsafe samples, renders a raster, falls back for PDF and clears revoked content",
       "1440px preserves conversation, attachment and pending file save through preview and return focus",
+      "390px acknowledges a save after Close computer with commit before response=false",
+      "390px acknowledges a save after Close computer with commit before response=true",
       "390px isolates unsafe samples, renders a raster, falls back for PDF and clears revoked content",
-      "390px preserves conversation, attachment and pending file save through preview and return focus"
+      "390px preserves conversation, attachment and pending file save through preview and return focus",
+      "acknowledges a save on Home with commit before response=false",
+      "acknowledges a save on Home with commit before response=true",
+      "keeps the saved editor across Screen and a compact layout after closing"
     ]
   },
   {

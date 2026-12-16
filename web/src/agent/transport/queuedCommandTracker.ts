@@ -1,40 +1,27 @@
 import { ApiError, type V2CommandStatus } from '@cma/client';
 import type { ConversationMessage, ConversationState } from '../model';
-import { recordedQueueInputs } from '../queuePresentation';
 import type { AgentV2Session } from './client';
 import { createIdentityHandoff } from './identityGate';
 import type { QueuedInputRow } from './queuedInputsStatus';
-import {
-  commandOutcome,
-  queuedOutcomeText,
-  type QueuedInputOutcome,
-} from './queuedCommandOutcomes';
+import { commandOutcome } from './queuedCommandOutcomes';
 import { rateLimitDelay, readRetryDelay } from './readRetry';
 import { pendingRemovals, type PendingRemoval } from './queuedRemoval';
+import {
+  applyConfirmedQueueEdits,
+  confirmedQueueEdits,
+  mergeQueueRow,
+  type KnownCommand,
+} from './queuedCommandText';
+import { matchRecordedQueueInput, queueSnapshot } from './queuedCommandPresentation';
 import {
   mergeQueueOutcome,
   queueAttention,
   queueObservation,
   quietOutcome,
+  type ConfirmedQueuedEdit,
   type ManagedQueuedCommand,
 } from './queuedInputJournal';
 
-interface KnownCommand {
-  commandId: string;
-  responseId?: string;
-  input?: string;
-  row?: QueuedInputRow;
-  present: boolean;
-  outcome: Pick<QueuedInputOutcome, 'kind' | 'terminal'>;
-  revision: number;
-  mutating: boolean;
-  due: number;
-  failures: number;
-  delivered?: true;
-  reading?: boolean;
-  checkReview?: boolean;
-  retryingRemoval?: boolean;
-}
 const queueError = 'The message queue could not be refreshed. Your messages are retained.';
 
 export class QueuedCommandTracker {
@@ -51,7 +38,7 @@ export class QueuedCommandTracker {
   private throttleUntil = 0;
   private discoveryError?: string;
   private storageError?: string;
-  private transcript = recordedQueueInputs([], undefined);
+  private transcript = matchRecordedQueueInput([], undefined);
   private binding?: ConversationState['responseBinding'];
 
   constructor(
@@ -102,6 +89,7 @@ export class QueuedCommandTracker {
     };
     let removals: PendingRemoval[] = [];
     let legacy: string[] = [];
+    let edits: Iterable<ConfirmedQueuedEdit> = [];
     try {
       const observations = this.session.journal.queuedInputs.observations();
       for (const proof of observations.values()) {
@@ -125,11 +113,14 @@ export class QueuedCommandTracker {
       for (const intent of intents) retain(intent.commandId, intent.responseId, intent.original);
       removals = pendingRemovals(this.session, intents);
       for (const intent of removals) retain(intent.commandId, intent.responseId, intent.input);
-      if (transcriptOnly)
+      if (transcriptOnly) {
         legacy = [...observations.values()]
           .filter((proof) => proof.responseId === undefined)
           .map((proof) => proof.commandId);
-      else this.storageError = undefined;
+      } else {
+        edits = this.session.journal.queuedInputs.confirmedEdits().values();
+        this.storageError = undefined;
+      }
     } catch {
       this.storageError = 'Queued message recovery is unavailable. Your messages are retained.';
     }
@@ -137,6 +128,7 @@ export class QueuedCommandTracker {
       retain(receipt.commandId, receipt.responseId, input);
     // A cancellation or other retained receipt can identify the pair even in a legacy journal.
     for (const commandId of legacy) if (!paired.has(commandId)) retain(commandId);
+    applyConfirmedQueueEdits(this.known, edits);
     return removals;
   }
 
@@ -145,20 +137,7 @@ export class QueuedCommandTracker {
     binding?: ConversationState['responseBinding'],
   ) {
     this.binding = binding;
-    const matchInput = recordedQueueInputs(messages, binding);
-    this.transcript = (commandId, responseId) => {
-      const match = matchInput(commandId, responseId);
-      if (!match || responseId !== undefined) return match;
-      const ambiguous = messages.some(
-        (message) =>
-          message !== match.message &&
-          message.commandId === commandId &&
-          message.role === 'user' &&
-          message.status === 'complete' &&
-          !message.liveOnly,
-      );
-      return ambiguous ? undefined : match;
-    };
+    this.transcript = matchRecordedQueueInput(messages, binding);
     if (messages.length) this.seed('transcript');
     const delivered = [...this.known.values()].filter((entry) => this.matchTranscript(entry));
     if (delivered.length) this.remember({ entries: delivered });
@@ -190,24 +169,22 @@ export class QueuedCommandTracker {
     }
     const outcome = commandOutcome(status);
     entry.outcome = mergeQueueOutcome(entry.outcome, outcome, entry.delivered);
-    entry.present =
-      row !== undefined &&
-      !entry.delivered &&
-      !entry.outcome.terminal &&
-      !queueAttention(entry.outcome.kind);
-    entry.row = entry.present ? row : undefined;
-    if (entry.present) entry.input = row?.input;
+    mergeQueueRow(entry, row);
     return outcome;
   }
 
   private remember({
     entries = [...this.known.values()],
     retirements,
-  }: { entries?: readonly KnownCommand[]; retirements?: readonly ManagedQueuedCommand[] } = {}) {
+  }: {
+    entries?: readonly KnownCommand[];
+    retirements?: readonly ManagedQueuedCommand[];
+  } = {}) {
     try {
       const retired = this.session.journal.queuedInputs.remember(
         entries.map(queueObservation),
         retirements,
+        confirmedQueueEdits(entries),
       );
       if (retired.size) this.generation += 1;
       for (const id of retired) {
@@ -221,30 +198,7 @@ export class QueuedCommandTracker {
   }
 
   snapshot() {
-    const items: QueuedInputRow[] = [];
-    const outcomes: QueuedInputOutcome[] = [];
-    let unresolvedIdentity = false;
-    for (const entry of this.known.values()) {
-      if (entry.delivered && entry.outcome.kind === 'unknown') continue;
-      if (entry.present && entry.row && !entry.outcome.terminal) items.push(entry.row);
-      else if (entry.responseId)
-        outcomes.push({
-          commandId: entry.commandId,
-          responseId: entry.responseId,
-          input: entry.input,
-          ...entry.outcome,
-        });
-      else if (!entry.delivered && !quietOutcome(entry.outcome)) unresolvedIdentity = true;
-    }
-    return {
-      items,
-      outcomes,
-      managedCommandIds: new Set(this.known.keys()),
-      error:
-        this.storageError ??
-        this.discoveryError ??
-        (unresolvedIdentity ? queuedOutcomeText.unknown : undefined),
-    };
+    return queueSnapshot(this.known, this.storageError ?? this.discoveryError);
   }
 
   refresh(mode: 'background' | 'user' | 'retry' = 'background') {
@@ -299,7 +253,10 @@ export class QueuedCommandTracker {
     },
   ) {
     if (Date.now() < this.throttleUntil)
-      return { next: Math.max(2000, this.throttleUntil - Date.now()), cooldown: 2000 };
+      return {
+        next: Math.max(2000, this.throttleUntil - Date.now()),
+        cooldown: 2000,
+      };
     const discoveryAfter = () => Math.max(this.discoveryRetryAt, this.discoveryPollAt);
     if (Date.now() >= discoveryAfter()) discovery?.onAuthorize();
     await this.session.authorize(signal);
@@ -338,6 +295,7 @@ export class QueuedCommandTracker {
           const listed = new Set(page.data.map((item) => item.response.receipt.command_id));
           for (const entry of this.known.values()) {
             if (entry.present && !listed.has(entry.commandId)) entry.due = 0;
+            if (!listed.has(entry.commandId)) entry.revisionPending = undefined;
             entry.present = false;
           }
           for (const item of page.data) {
@@ -520,7 +478,10 @@ export class QueuedCommandTracker {
       if (this.needsRead(entry, removals)) nextAt = Math.min(nextAt, entry.due);
     nextAt = Math.max(nextAt, this.throttleUntil);
     const next = Number.isFinite(nextAt) ? Math.max(2000, nextAt - Date.now()) : undefined;
-    return { next, cooldown: Math.max(2000, this.discoveryPollAt - Date.now()) };
+    return {
+      next,
+      cooldown: Math.max(2000, this.discoveryPollAt - Date.now()),
+    };
   }
 
   private needsRead(entry: KnownCommand, removals: readonly PendingRemoval[]) {

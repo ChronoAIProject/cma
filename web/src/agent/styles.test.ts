@@ -20,7 +20,7 @@ function declaration(rules: CSSRuleList, selector: string): CSSStyleDeclaration 
 }
 
 describe('conversation geometry with readable labels', () => {
-  it('draws the composer as one rounded box with a fixed-height scrolling draft', () => {
+  it('draws one rounded Composer box with a bounded scrolling draft', () => {
     const rules = sheet('Composer.css');
     const box = declaration(rules, '.agent-composer__box');
     expect(box.getPropertyValue('border-radius')).toBe('18px');
@@ -28,7 +28,18 @@ describe('conversation geometry with readable labels', () => {
     expect(box.getPropertyValue('background')).toBe('var(--dsw-specific-menu)');
     expect(box.getPropertyValue('box-shadow')).toBe('var(--dsw-shadow-lv1), var(--dsw-shadow-lv3)');
     const field = declaration(rules, '.agent-composer textarea');
-    expect(field.getPropertyValue('height')).toBe('72px');
+    const layout = sheet('TurnLayout.module.css');
+    const growing = Array.from(layout).find(
+      (rule): rule is CSSMediaRule =>
+        rule instanceof CSSMediaRule && rule.conditionText === '(height > 440px)',
+    );
+    if (!growing) throw new Error('Composer auto-grow media rule is missing');
+    expect(declaration(growing.cssRules, '.composerDraft').getPropertyValue('height')).toBe(
+      'clamp(72px, var(--composer-draft-height), min(240px, 32vh))',
+    );
+    expect(declaration(layout, '.composerDraft').getPropertyValue('margin-block-end')).toBe(
+      'var(--space-1)',
+    );
     expect(field.getPropertyValue('resize')).toBe('none');
     expect(field.getPropertyValue('overflow-y')).toBe('auto');
     expect(field.getPropertyValue('padding')).toBe('12px var(--space-4) 6px');

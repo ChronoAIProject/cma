@@ -24,6 +24,7 @@ import timeline from './TurnLayout.module.css';
 import { ResponseStop, useResponseStop } from './ResponseStop';
 import { ComposerSuggestionEditor } from './ComposerSuggestionEditor';
 import type { ComposerProps } from './ComposerProps';
+import { useComposerResize } from './useComposerResize';
 export function Composer({
   editorRef,
   fundingBlocked = false,
@@ -107,6 +108,7 @@ export function Composer({
   const attachments = useComposerAttachments(draft, uploadAttachment, attachmentEnabled);
   // Hide the draft during handoff and retain it if sending fails.
   const visibleContent = handoff === undefined ? content : '';
+  useComposerResize(inputRef, visibleContent);
   const visibleAttachments =
     handoff === undefined
       ? attachments.items
@@ -344,9 +346,10 @@ export function Composer({
           enabled={attachmentEnabled && uploadAttachment !== undefined}
           locked={submitting || requestPending}
         />
-        <div className="agent-composer__box">
+        <div className={`agent-composer__box ${timeline.composerBox}`}>
           <textarea
             ref={inputRef}
+            className={timeline.composerDraft}
             id="agent-message"
             rows={2}
             value={visibleContent}
