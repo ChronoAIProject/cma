@@ -27,7 +27,7 @@ it.each(['shared', 'organization:research'])(
       onNavigate: vi.fn(),
     };
     const view = render(<ScopedNavigation {...props} statusFilter="working" />);
-    await screen.findByText('No Agents match this scope and status on this page.');
+    await screen.findByText('No matching tasks');
     expect(requests[0]?.searchParams.get('task_status')).toBe('working');
     view.rerender(<ScopedNavigation {...props} statusFilter="not_started" />);
     await waitFor(() => expect(requests).toHaveLength(2));

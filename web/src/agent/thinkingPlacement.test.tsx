@@ -19,11 +19,17 @@ const active = () => ({
 });
 
 it('keeps one status and disclosure mounted through reply growth and tool transitions without moving them', () => {
-  let state: ConversationState = active();
+  let state: ConversationState = {
+    ...active(),
+    activeRunStartedAt: new Date(Date.now() - 5000).toISOString(),
+  };
   const { container, rerender } = render(<ActiveThinking conversation={state} />);
   const row = container.querySelector<HTMLElement>('.active-thinking')!;
+  const clock = row.querySelector('.thinking__elapsed')!;
   const status = screen.getByRole('status');
   const toggle = screen.getByRole('button', { name: 'View activity' });
+  expect(clock.compareDocumentPosition(toggle)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  expect(toggle.compareDocumentPosition(status)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   toggle.focus();
   Object.defineProperty(row, 'offsetTop', { value: 140 });
   for (const event of [
@@ -39,7 +45,7 @@ it('keeps one status and disclosure mounted through reply growth and tool transi
     expect(row).toHaveAttribute('data-presence', 'visible');
     expect(motion.records).toHaveLength(0);
   }
-  expect(status).toHaveTextContent('Responding');
+  expect(status).toHaveTextContent('Waiting for more activity');
 });
 
 it('releases interaction immediately and removes the collapsed exit instead of leaving a spacer', () => {

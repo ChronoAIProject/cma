@@ -77,10 +77,10 @@ it.each(['responses', 'agui'] as const)(
     const view = render(draw(observed));
     expect(screen.queryByLabelText('Turn input tokens: 13,963')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
-    expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
+    expect(screen.getByRole('button', { name: /^Context usage:/ })).toHaveAccessibleDescription(
       /27,801 input · 107 output/,
     );
-    expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
+    expect(screen.getByRole('button', { name: /^Context usage:/ })).toHaveAccessibleDescription(
       /This turn 13,963 input · 20 output/,
     );
     expect(observed.turnUsage?.['24']).toMatchObject({ inputTokens: 13963, outputTokens: 20 });
@@ -88,7 +88,7 @@ it.each(['responses', 'agui'] as const)(
     expect(screen.queryByLabelText('Turn input tokens: 13,963')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Turn output tokens: 20')).not.toBeInTheDocument();
     view.rerender(draw(start(observed, 32)));
-    expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
+    expect(screen.getByRole('button', { name: /^Context usage:/ })).toHaveAccessibleDescription(
       /This turn Not reported/,
     );
     fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
@@ -96,7 +96,7 @@ it.each(['responses', 'agui'] as const)(
     expect(
       screen.getByRole('region', { name: 'What the agent is working through' }),
     ).not.toHaveTextContent(/input|output|tokens/);
-    expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
+    expect(screen.getByRole('button', { name: /^Context usage:/ })).toHaveAccessibleDescription(
       /27,801 input · 107 output/,
     );
   },
@@ -124,7 +124,7 @@ it('keeps legacy context-only reports distinct from real token counts and report
   view.rerender(draw(observed));
   expect(screen.queryByLabelText('Turn input tokens: 81')).not.toBeInTheDocument();
   await act(() => vi.advanceTimersByTimeAsync(700));
-  expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
+  expect(screen.getByRole('button', { name: /^Context usage:/ })).toHaveAccessibleDescription(
     /81 input · 24 output/,
   );
 });

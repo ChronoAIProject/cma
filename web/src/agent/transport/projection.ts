@@ -1,4 +1,5 @@
 import type { V2AgentEventItem, V2AgentEventKind, V2AgentStreamFrame } from '@cma/client';
+import { orderEntries } from '../chronology';
 import { foldAgentEvent, foldLiveEvent } from '../conversation';
 import type { ConversationState } from '../model';
 import { foldExternalApproval } from './externalApprovalProjection';
@@ -108,7 +109,12 @@ export function foldV2Item(state: ConversationState, item: V2AgentEventItem): Co
       'Some conversation updates were lost before they could be recorded.',
     );
   else if (item.kind?.type === 'turn_started')
-    next = { ...next, recovery: next.recovery.filter((notice) => notice.clearsOn === undefined) };
+    next = {
+      ...next,
+      recovery: next.recovery.filter(
+        (notice) => notice.clearsOn === undefined || notice.discardedReply,
+      ),
+    };
   else if (
     item.kind?.type === 'turn_failed' ||
     item.kind?.type === 'turn_completed' ||
@@ -142,6 +148,11 @@ function gap(
   detail: string,
   live = false,
 ): ConversationState {
+  if (
+    live &&
+    state.recovery.some((notice) => notice.discardedReply && notice.runId === state.activeRunId)
+  )
+    return state;
   const liveGapRuns =
     live && state.activeRunId !== undefined
       ? new Set([...(state.liveGapRuns ?? []), state.activeRunId])
@@ -196,16 +207,16 @@ export function foldV2Frame(
     const runId =
       frame.data.turn_sequence === null ? state.latestTurnId : String(frame.data.turn_sequence);
     if (runId !== undefined && state.turnOutcomes?.[runId] !== undefined) return state;
-    // This handshake does not assert that frames were lost. An active turn's
-    // first visible reply may nevertheless start after the provider's prefix.
-    if (
-      frame.data.reason === 'reconnected' &&
-      !state.messages.some((message) => message.liveOnly && message.runId === runId) &&
-      !state.reasoning.some((block) => block.runId === runId)
-    )
-      return runId !== undefined && runId === state.activeRunId && frame.data.turn_sequence !== null
-        ? { ...state, livePrefixUnverifiedRun: runId }
-        : state;
+    if (frame.data.reason === 'reconnected') {
+      if (runId === undefined || runId !== state.activeRunId || state.liveGapRuns?.has(runId))
+        return state;
+      if (
+        state.messages.some((message) => message.liveOnly && message.runId === runId) ||
+        state.reasoning.some((block) => block.runId === runId)
+      )
+        return { ...state, liveGapRuns: new Set([...(state.liveGapRuns ?? []), runId]) };
+      return { ...state, livePrefixUnverifiedRun: runId };
+    }
     return gap(
       state,
       `live-gap:${state.cursor}`,
@@ -216,9 +227,9 @@ export function foldV2Frame(
     );
   }
   const event = frame.data;
-  if (String(event.turn_sequence) !== state.activeRunId || event.after_sequence > state.cursor)
+  const runId = String(event.turn_sequence);
+  if (runId !== state.activeRunId || event.after_sequence > state.cursor)
     throw new Error('A live update did not match the observed Agent turn.');
-  if (state.liveGapRuns?.has(String(event.turn_sequence))) return state;
   if (
     event.kind === 'text_delta' &&
     state.messages.some(
@@ -229,12 +240,37 @@ export function foldV2Frame(
     )
   )
     return state;
+  if (state.liveGapRuns?.has(runId)) {
+    if (
+      event.kind !== 'text_delta' ||
+      event.delta === '' ||
+      state.recovery.some((notice) => notice.discardedReply && notice.runId === runId)
+    )
+      return state;
+    return orderEntries(state, {
+      ...state,
+      recovery: [
+        ...state.recovery.filter(
+          (notice) => notice.clearsOn === undefined || notice.runId !== runId,
+        ),
+        {
+          id: `partial-output:${runId}`,
+          runId,
+          afterSequence: event.after_sequence,
+          title: waitingForRecordedOutput,
+          detail: '',
+          clearsOn: 'recorded-turn',
+          discardedReply: true,
+        },
+      ],
+    });
+  }
   return foldLiveEvent(
     clearLiveRecovery(state, state.activeRunId, false),
     {
       type: event.kind === 'text_delta' ? 'TEXT_MESSAGE_CONTENT' : 'REASONING_MESSAGE_CONTENT',
       threadId: agent,
-      runId: String(event.turn_sequence),
+      runId,
       messageId: event.message_id,
       delta: event.delta,
       timestamp: event.observed_at,

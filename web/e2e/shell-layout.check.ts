@@ -83,19 +83,15 @@ for (const width of [390, 360, 320]) {
         }
         const form = page.getByRole('form', { name: 'Message Agent' });
         const box = (await page.locator('.agent-composer__box').boundingBox())!;
-        const context = form.getByRole('button', { name: 'Context usage', exact: true });
-        const tokens = form.getByRole('button', { name: 'Turn token usage', exact: true });
+        const context = form.getByRole('button', { name: /^Context usage:/ });
+        await expect(context).toHaveAccessibleDescription(/Context.*0.*limit not reported/i);
         await expect(context).toHaveAccessibleDescription(
-          /Context.*0.*Latest context usage reported by the model provider/,
-        );
-        await expect(tokens).toHaveAccessibleDescription(
           /Agent total.*0 tokens · 0 input · 0 output · Cache split unknown/,
         );
         for (const control of [
           form.getByRole('button', { name: /^Model and reasoning effort:/ }),
           form.getByRole('button', { name: 'Permission mode', exact: true }),
           context,
-          tokens,
         ]) {
           await insideViewport(control);
           const bounds = (await control.boundingBox())!;

@@ -196,12 +196,11 @@ export function registerNewAgentAccessibilityCases() {
             const inventory = page.locator('section[aria-labelledby="inventory-title"]');
             await expect(
               inventory
-                .getByRole('list', { name: 'Agents in this scope' })
+                .getByRole('list', { name: 'Tasks in this scope' })
                 .getByRole('link', { name: 'Project review', exact: true }),
             ).toBeVisible();
             const header = inventory.locator('header');
             const heading = header.locator('h1');
-            const description = header.getByText(/^Find an Agent by how it was created,/);
             const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
             const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
             const surface = viewport.width === 390 ? drawer : sidebar;
@@ -221,28 +220,19 @@ export function registerNewAgentAccessibilityCases() {
             ];
             const requiredPageElements = [
               heading,
-              description,
-              header.getByRole('link', { name: 'Agent Manager', exact: true, includeHidden: true }),
-              ...[
-                'Refresh',
-                'Resource scope',
-                'Creation origin',
-                'Agent status',
-                'Channel activity',
-              ].map((name) =>
-                inventory.getByRole('button', { name, exact: true, includeHidden: true }),
+              ...['Refresh', 'Scope', 'Creation origin', 'Task status', 'Channel activity'].map(
+                (name) => inventory.getByRole('button', { name, exact: true, includeHidden: true }),
               ),
             ];
             const protectedElements = surface
               .locator(interactiveControls)
               .or(inventory.locator(interactiveControls))
-              .or(heading)
-              .or(description);
+              .or(heading);
             const measure = async () => {
               for (const control of requiredSidebarControls) {
                 await expect(control).toBeInViewport({ ratio: 1 });
               }
-              await expect(heading).toHaveText('Agents');
+              await expect(heading).toHaveText('Research');
               for (const element of [...requiredSidebarControls, ...requiredPageElements]) {
                 await expect(element).toBeVisible();
                 expect(await visibleBounds(element)).toHaveLength(1);
@@ -350,7 +340,7 @@ export function registerNewAgentAccessibilityCases() {
             await page.keyboard.press('Escape');
             if (viewport.width === 390 && (await drawer.isVisible()))
               await sidebar.getByRole('button', { name: 'Hide navigation', exact: true }).click();
-            await inventory.getByRole('button', { name: 'Resource scope', exact: true }).click();
+            await inventory.getByRole('button', { name: 'Scope', exact: true }).click();
             await page.getByRole('option', { name: 'Personal', exact: true }).click();
             await expect(page).toHaveURL(/\/agents$/);
             if (viewport.width === 390) {
@@ -439,10 +429,8 @@ export function registerNewAgentAccessibilityCases() {
           route.fulfill({ json: { items: [] } }),
         );
         await page.goto('/agents');
-        const inventory = page.getByRole('region', { name: 'Agents', exact: true });
-        await expect(
-          inventory.getByText('No Agents match this scope and these filters.'),
-        ).toBeVisible();
+        const inventory = page.getByRole('region', { name: 'Personal tasks', exact: true });
+        await expect(inventory.getByText('No tasks')).toBeVisible();
         await expect(page.locator('body')).toHaveCSS('color-scheme', theme);
 
         const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });

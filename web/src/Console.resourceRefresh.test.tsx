@@ -381,9 +381,9 @@ it('keeps the reopened Agent title when the personal hierarchy settles after an 
   );
   const main = within(screen.getByRole('main'));
   fireEvent.click(await main.findByRole('link', { name: fresh.title }));
-  await main.findByRole('heading', { name: 'Agent unavailable' });
-  fireEvent.click(main.getByRole('button', { name: 'Back to Agents' }));
-  await main.findByText('No Agents match this scope and these filters.');
+  await main.findByRole('heading', { name: 'Task unavailable in this account' });
+  fireEvent.click(main.getByRole('link', { name: 'Go to Personal' }));
+  await main.findByText('No tasks');
   expect(document.body).not.toHaveTextContent(fresh.title);
   expect(document.body).not.toHaveTextContent(staleTitle);
 

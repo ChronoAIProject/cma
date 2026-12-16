@@ -1,7 +1,6 @@
-import type { ConversationState } from './model';
+import type { ConversationMessage, ConversationState, ToolCall } from './model';
 import { groupToolCalls, type Entry, type TimelineItem } from './timeline';
 import { isPendingTool, toolOutcome } from './toolStatus';
-import type { ConversationMessage } from './model';
 
 const entryCache = new WeakMap<Entry['item'], Entry>();
 
@@ -65,23 +64,44 @@ function layout(entries: readonly Entry[]) {
 }
 
 export function createStreamTimeline() {
+  const liveCommands = new Map<string, { order: number | undefined; interacted: boolean }>();
   let previous:
     | {
         conversation: ConversationState;
+        showLiveCommands: boolean;
         entries: readonly Entry[];
         projection: ReturnType<typeof layout>;
       }
     | undefined;
-  return (conversation: ConversationState) => {
+  const project = (conversation: ConversationState, showLiveCommands = false) => {
     const before = previous?.conversation;
+    if (before?.agentIncarnation !== conversation.agentIncarnation) liveCommands.clear();
+    const activeRunId = conversation.activeRunId;
+    for (const tool of conversation.toolCalls) {
+      if (
+        showLiveCommands &&
+        tool.kind === 'execute' &&
+        toolOutcome(tool, activeRunId) === 'running' &&
+        !liveCommands.has(tool.id)
+      )
+        liveCommands.set(tool.id, { order: tool.order, interacted: false });
+    }
+    const liveCommand = (tool: ToolCall) => {
+      if (!showLiveCommands) return;
+      const seen = liveCommands.get(tool.id);
+      if (seen?.interacted || (activeRunId !== undefined && tool.runId === activeRunId))
+        return seen;
+    };
     if (
       before !== undefined &&
+      before.agentIncarnation === conversation.agentIncarnation &&
       before.messages === conversation.messages &&
       before.toolCalls === conversation.toolCalls &&
       before.approvals === conversation.approvals &&
       before.plans === conversation.plans &&
       before.recovery === conversation.recovery &&
-      before.activeRunId === conversation.activeRunId
+      before.activeRunId === conversation.activeRunId &&
+      previous?.showLiveCommands === showLiveCommands
     )
       return previous!.projection;
     const entries: Entry[] = [
@@ -96,14 +116,13 @@ export function createStreamTimeline() {
             ),
         )
         .map((item) => entry('message', item)),
-      ...conversation.toolCalls
-        .filter(
-          (item) =>
-            !isPendingTool(item) ||
-            item.runId !== conversation.activeRunId ||
-            conversation.activeRunId === undefined,
-        )
-        .map((item) => entry('tool', item)),
+      ...conversation.toolCalls.flatMap((item) => {
+        const command = liveCommand(item);
+        if (command) return [entry('command', { ...item, order: command.order })];
+        if (activeRunId !== undefined && item.runId === activeRunId && isPendingTool(item))
+          return [];
+        return [entry('tool', item)];
+      }),
       ...conversation.approvals.map((item) => entry('approval', item)),
       ...conversation.plans
         .filter((item) => item.entries.length > 0 || item.incomplete)
@@ -138,7 +157,14 @@ export function createStreamTimeline() {
       });
       if (items !== undefined) projection = { ...projection, items };
     }
-    previous = { conversation, entries, projection };
+    previous = { conversation, showLiveCommands, entries, projection };
     return projection;
+  };
+  return {
+    project,
+    keepLiveCommand(id: string) {
+      const command = liveCommands.get(id);
+      if (command) command.interacted = true;
+    },
   };
 }

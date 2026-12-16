@@ -114,12 +114,12 @@ for (const theme of ['light', 'dark']) {
       await expect(page.locator('.thinking__activity')).toHaveCount(1);
       await expectStableActivity(page, toolAnchors);
       await page.locator('.tool-calls__toggle[aria-expanded="false"]').click();
-      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
+      await expect(page.locator('.tool-call__literal')).toHaveText(['Run tests', 'Read package']);
       await expect(command.getByRole('img', { name: 'In progress', exact: true })).toBeVisible();
       fixture.append({ type: 'tool_updated', call_id: 'slow', status: 'failed', title: null });
       await expect(page.locator('.thinking__activity')).toHaveCount(0);
       await expectStableActivity(page, toolAnchors);
-      await expect(page.locator('.tool-call__literal')).toHaveText(['Read package', 'Run tests']);
+      await expect(page.locator('.tool-call__literal')).toHaveText(['Run tests', 'Read package']);
       await expect(command.getByRole('img', { name: 'Failed', exact: true })).toBeVisible();
       await checkShifts();
       fixture.append({ type: 'message', role: 'assistant', content: text });

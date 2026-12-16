@@ -5,7 +5,6 @@ import { useOwnerViews } from './retainedOwnerViews';
 import { useOpeningPreparation } from '../agent/useOpeningPreparation';
 import { useIdentityUncertain } from '../auth/context';
 import { clearOwnerDrafts } from '../agent/draftStorage';
-import { observedAccess } from '../auth/accessPolicy';
 import { parseRoute, type AppRouter } from '../routing/routes';
 import { useQuerySession } from '../data/queryIdentity';
 import { usePageFocused } from '../data/pageFocus';
@@ -32,10 +31,13 @@ export function useConsoleAgentAccess(
     authorityObservation,
     visible,
   );
-  const gate = observedAccess(agentAccess.state);
-  const denied = gate.state === 'forbidden' || gate.reason === 'missing';
   const identityUncertain = useIdentityUncertain();
-  const mayRedirect = visible && !identityUncertain;
+  const hasCurrentIdentity = visible && !identityUncertain;
+  const accessStatus =
+    agentAccess.state.status === 'error' && !agentAccess.state.transient
+      ? agentAccess.state.httpStatus
+      : undefined;
+  const taskUnavailable = hasCurrentIdentity && (accessStatus === 403 || accessStatus === 404);
   const fileSaves = useFileSaveOwner();
   const clearAgentSaves = fileSaves?.clearAgent;
   const withdrawAgentSaves = fileSaves?.withdraw;
@@ -59,13 +61,17 @@ export function useConsoleAgentAccess(
   ]);
 
   useEffect(() => {
-    if (import.meta.env.VITE_DENIED_AGENT_HOME_ENABLED !== 'true' || !mayRedirect || !denied)
+    if (
+      import.meta.env.VITE_DENIED_AGENT_HOME_ENABLED !== 'true' ||
+      !hasCurrentIdentity ||
+      accessStatus !== 410
+    )
       return;
     // The retained Agent view can receive a refusal while another service is active.
     const current = parseRoute(window.location.pathname);
     if (current.kind === 'agent' && current.agentId === agentId)
       navigate({ kind: 'agent_manager' }, { replace: true });
-  }, [agentId, denied, mayRedirect, navigate]);
+  }, [agentId, accessStatus, hasCurrentIdentity, navigate]);
   const downloadScope = useMemo(
     () => ({ authority, agentId, viewerId }),
     [authority, agentId, viewerId],
@@ -147,6 +153,7 @@ export function useConsoleAgentAccess(
   const canKeepPersonalView = personalAgentId !== undefined && !identityUncertain;
   return {
     agentAccess,
+    taskUnavailable,
     accessUncertain,
     canKeepPersonalView,
     recheckingPersonalView:

@@ -1,8 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 
-const empty = 'No Agents match this scope and these filters.';
-const matching = 'Showing 1 Agent on this page.';
+const empty = 'No matching tasks';
+const matching = 'Showing 1 task on this page.';
 
 async function openInventory(page: Page, baseURL: string, width: number, theme: string) {
   const boundary = new LocalStartup();
@@ -29,7 +29,7 @@ async function openInventory(page: Page, baseURL: string, width: number, theme: 
   });
   await page.goto('/agents');
   await expect(page.locator('body')).toHaveCSS('color-scheme', theme);
-  const inventory = page.getByRole('region', { name: 'Agents', exact: true });
+  const inventory = page.getByRole('region', { name: 'Personal tasks', exact: true });
   const result = inventory.getByRole('link', { name: row.title });
   await expect(result).toBeVisible();
   return {
@@ -66,20 +66,23 @@ for (const width of [390, 1600]) {
         theme,
       );
       const refresh = inventory.getByRole('button', { name: 'Refresh', exact: true });
-      const loading = inventory.getByRole('status', { name: 'Loading Agents' });
+      const loading = inventory.getByRole('status', { name: 'Loading tasks' });
       const alert = inventory.getByRole('alert');
-      const retry = alert.getByRole('button', { name: 'Try again' });
+      const retry = inventory.getByRole('button', { name: 'Try again' });
+      const scope = inventory.getByRole('button', { name: 'Scope' });
       const initialReads = readCount();
       const resultBounds = await result.boundingBox();
       const firstFailure = holdRead('error');
       await refresh.press('Enter');
       await expect.poll(readCount).toBe(initialReads + 1);
       await expect(loading).toBeVisible();
-      await expect(loading).toHaveText('Loading Agents');
+      await expect(loading).toHaveText('Loading tasks');
       await expect(result).toBeVisible();
       expect(await result.boundingBox()).toEqual(resultBounds);
       firstFailure();
       await expect(alert).toBeVisible();
+      await expect(refresh).toHaveCount(0);
+      await expectVisibleFocus(retry);
 
       const alertBounds = await alert.boundingBox();
       const secondFailure = holdRead('error');
@@ -88,18 +91,13 @@ for (const width of [390, 1600]) {
       await expect(loading).toBeVisible();
       await expect(retry).toBeDisabled();
       expect(await alert.boundingBox()).toEqual(alertBounds);
-      await expectVisibleFocus(refresh);
+      await expectVisibleFocus(scope);
       secondFailure();
       await expect(alert).toBeVisible();
       await expect(loading).toHaveCount(0);
       await expect(retry).toBeEnabled();
-      await expectVisibleFocus(refresh);
-      for (const name of [
-        'Resource scope',
-        'Creation origin',
-        'Agent status',
-        'Channel activity',
-      ]) {
+      await expectVisibleFocus(scope);
+      for (const name of ['Creation origin', 'Task status', 'Channel activity']) {
         await page.keyboard.press('Tab');
         await expect(inventory.getByRole('button', { name, exact: true })).toBeFocused();
       }
@@ -111,10 +109,8 @@ for (const width of [390, 1600]) {
       await expect(loading).toBeVisible();
       recover();
       await expect(result).toBeVisible();
-      await expectVisibleFocus(refresh);
-      await page.keyboard.press('Tab');
-      const scope = inventory.getByRole('button', { name: 'Resource scope' });
       await expectVisibleFocus(scope);
+      await expect(refresh).toBeVisible();
 
       const anotherFailure = holdRead('error');
       await refresh.press('Enter');
@@ -124,12 +120,14 @@ for (const width of [390, 1600]) {
       const recoverAfterTab = holdRead('success');
       await retry.press('Enter');
       await expect(loading).toBeVisible();
-      await page.keyboard.press('Tab');
       await expectVisibleFocus(scope);
+      await page.keyboard.press('Tab');
+      const creation = inventory.getByRole('button', { name: 'Creation origin' });
+      await expectVisibleFocus(creation);
       recoverAfterTab();
       await expect(result).toBeVisible();
       await expect(loading).toHaveCount(0);
-      await expectVisibleFocus(scope);
+      await expectVisibleFocus(creation);
       expect(readCount()).toBe(initialReads + 5);
       expect(boundary.unexpected).toEqual([]);
     });
@@ -139,7 +137,7 @@ for (const width of [390, 1600]) {
       baseURL,
     }) => {
       const { boundary, inventory, result } = await openInventory(page, baseURL!, width, theme);
-      const filter = inventory.getByRole('button', { name: 'Agent status' });
+      const filter = inventory.getByRole('button', { name: 'Task status' });
       const status = inventory.locator('[role="status"][aria-live="polite"][aria-atomic="true"]');
       await expect(status).toHaveText(matching);
       const liveRegion = await status.elementHandle();

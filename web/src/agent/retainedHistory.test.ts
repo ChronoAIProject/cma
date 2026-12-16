@@ -105,13 +105,13 @@ it('keeps recorded failure diagnostics without offering a message to a retired A
   expect(result.recovery[0]).toMatchObject({
     title: 'Agent run failed',
     detail: 'This recorded Agent run failed. Its delivery or task effects may be incomplete.',
-    technicalDetails: { category: 'upstream_unavailable', httpStatus: 503 },
+    technicalDetails: { category: 'upstream_unavailable' },
   });
   expect(result.recovery[0]?.nextStep).toBeUndefined();
   expect(result.turnOutcomes).toEqual({ '1': 'failed' });
   expect(transcript).toEqual(original);
-  expect(conversationFromTranscript(transcript).recovery[0]?.nextStep).toContain(
-    'A new message continues this Agent conversation',
+  expect(conversationFromTranscript(transcript).recovery[0]?.detail).toBe(
+    'Check what finished in the conversation before sending another message.',
   );
 });
 

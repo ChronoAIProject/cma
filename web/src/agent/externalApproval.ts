@@ -14,6 +14,7 @@ export interface ExternalApprovalRequest {
   readonly reason: string;
   readonly message?: string;
   readonly decision?: string;
+  readonly resolvedSequence?: number;
   readonly order?: number;
   readonly sequence?: number;
 }

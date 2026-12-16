@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ConnectionReport } from '../connections/client';
+import { subscriptionService, type ConnectionReport } from '../connections/client';
 import { createPreparedConnectionHandoff, readAgentConnections } from '../connections/preparation';
 import { connectionReadWait } from '../connections/readCooldown';
 import type { useConnectionGate } from '../connections/useConnectionGate';
@@ -202,4 +202,22 @@ export function reconnectAgentSubscription(
     },
     true,
   );
+}
+
+export function agentConnectionMenu(
+  verified: ConnectionReport | undefined,
+  connections: Parameters<typeof reconnectAgentSubscription>[0],
+  agentId: string,
+  controller: Parameters<typeof reconnectAgentSubscription>[2],
+) {
+  const signInId = 'subscription-sign-in';
+  const signInAgain = verified?.services.some(({ service }) => service === subscriptionService);
+  return {
+    entries: signInAgain
+      ? [{ id: signInId, label: 'Sign in to your ChatGPT subscription again' }]
+      : [],
+    select(id: string) {
+      if (id === signInId) reconnectAgentSubscription(connections, agentId, controller);
+    },
+  };
 }

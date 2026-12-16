@@ -80,7 +80,7 @@ it('terminal history wins over later receipts and gaps and preserves partial out
     ),
   ).toBe(ended);
   render(<MessageStream conversation={ended} onApproval={vi.fn()} />);
-  expect(screen.getByText('The approval wait timed out. This turn has ended.')).toBeVisible();
+  expect(screen.getByText('Send a new message if you still need the action.')).toBeVisible();
   expect(screen.getByText('Synthetic retained partial output.')).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Review and approve' })).toBeNull();
   expect(screen.queryByText('Waiting for your approval')).toBeNull();

@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, type RefCallback, type RefObject } from 'react';
-import { canRecoverFocusWithin, focusable, isFocusAvailable } from '../plate';
+import { canRecoverFocusWithin, focusable, isFocusAvailable, recoverFocus } from '../plate';
 import { recoveryOrder } from './recoveryPolicy';
 
 export interface FocusRecoveryOptions<K> {
@@ -11,6 +11,7 @@ export interface FocusRecoveryOptions<K> {
 
 export interface FocusRecovery<K> {
   readonly itemRef: (key: K) => RefCallback<HTMLElement>;
+  readonly focusFallback: () => boolean;
 }
 
 interface FocusOwner<K> {
@@ -46,6 +47,12 @@ export function useFocusRecovery<K>({
     binding.current = undefined;
     owner.current = undefined;
   }, []);
+
+  function focusFallback() {
+    const fallback = fallbackRef?.current;
+    if (!active || !fallback || !rootRef.current?.contains(fallback)) return false;
+    return recoverFocus(fallback);
+  }
 
   useLayoutEffect(() => {
     committedKeys.current = keys;
@@ -110,11 +117,7 @@ export function useFocusRecovery<K>({
       if (!fallbackRef && keys.includes(previous.key)) return;
       owner.current = undefined;
       if (!fallbackRef) return;
-      const fallback = fallbackRef.current;
-      if (fallback && root.contains(fallback) && isFocusAvailable(fallback)) {
-        fallback.focus();
-        if (document.activeElement === fallback) return;
-      }
+      if (focusFallback()) return;
       if (import.meta.env.DEV)
         throw new Error('Focus recovery requires a connected, focusable fallback within its root.');
       root.focus();
@@ -151,5 +154,5 @@ export function useFocusRecovery<K>({
 
   useLayoutEffect(() => releaseBinding, [releaseBinding]);
 
-  return { itemRef };
+  return { itemRef, focusFallback };
 }

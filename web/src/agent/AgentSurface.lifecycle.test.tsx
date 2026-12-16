@@ -154,8 +154,8 @@ it('retains usage and drafts across lifecycle changes without polling machine re
   expect(readSandbox).toHaveBeenCalledTimes(2);
   expect(readAgentResources).not.toHaveBeenCalled();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Context usage' })).toBeVisible();
-  expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
+  expect(screen.getByRole('button', { name: /^Context usage:/ })).toBeVisible();
+  expect(screen.getByRole('button', { name: /^Context usage:/ })).toHaveAccessibleDescription(
     /Agent total.*120 input · 60 output/,
   );
   expect(document.querySelector('.context-ring')).toBeNull();

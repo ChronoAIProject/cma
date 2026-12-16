@@ -21,6 +21,7 @@ export function NavigationFilters({
   onClear,
   statusButtonRef,
   filterButtonRef,
+  tasksButtonRef,
 }: {
   readonly scope?: ReactNode;
   /** The chosen scope in words, for the summary line when it is not the default. */
@@ -38,6 +39,7 @@ export function NavigationFilters({
   readonly onClear?: () => void;
   readonly statusButtonRef?: RefObject<HTMLButtonElement | null>;
   readonly filterButtonRef?: RefObject<HTMLButtonElement | null>;
+  readonly tasksButtonRef?: RefObject<HTMLButtonElement | null>;
 }) {
   const panelId = useId();
   const summaryId = useId();
@@ -67,6 +69,7 @@ export function NavigationFilters({
           {(['agent', 'sandbox'] as const).map((option) => (
             <Button
               key={option}
+              ref={option === 'agent' ? tasksButtonRef : undefined}
               size="sm"
               aria-pressed={selectedView === option}
               data-navigation-mode={option}
@@ -92,7 +95,10 @@ export function NavigationFilters({
         </button>
       </div>
       {described ? (
-        <p id={summaryId} className="navigation-filters__summary">
+        <p
+          id={summaryId}
+          className={view === 'agent' && scopeActive ? 'sr-only' : 'navigation-filters__summary'}
+        >
           {summary}
         </p>
       ) : null}

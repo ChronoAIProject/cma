@@ -49,7 +49,9 @@ test('closed Usage retains at most its first removed Operations opener', async (
       history.pushState(null, '', '/agents');
       dispatchEvent(new PopStateEvent('popstate'));
     });
-    await expect(page.getByRole('heading', { name: 'Agents', exact: true }).first()).toBeVisible();
+    await expect(
+      page.getByRole('heading', { name: 'Personal tasks', exact: true }).first(),
+    ).toBeVisible();
     await expect(page.getByRole('dialog')).toBeHidden();
     // Let the close commit and its focus-return frame settle before sampling.
     await page.evaluate(

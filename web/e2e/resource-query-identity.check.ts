@@ -65,7 +65,7 @@ test('LOCAL Agents inventory withdraws prior rows when the same account loses a 
 
   try {
     await page.goto('/agents');
-    const inventory = page.getByRole('region', { name: 'Agents', exact: true });
+    const inventory = page.getByRole('region', { name: 'Personal tasks', exact: true });
     const retiring = inventory.getByRole('link', { name: 'Retiring resource' });
     await expect(retiring).toBeVisible();
     holdOld = true;

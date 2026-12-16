@@ -169,7 +169,7 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
   expect(
     new URL(String(subscriptions()[1]![0]), 'https://cma.example').searchParams.get('after_cursor'),
   ).toBe(cursor(beforeReply));
-  await act(async () => transport.gap('reconnected', 1));
+  await act(async () => transport.gap('lagged', 1));
   const recoveryMessage = 'Live reply may be incomplete. Waiting for recorded output.';
   await screen.findByText(recoveryMessage, {
     selector: '[data-live-announcer] [aria-live="polite"] > div',

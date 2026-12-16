@@ -11,6 +11,7 @@ import { IconCloseOutline16 } from '../ui/icons';
 import { QueuedMessageEditor } from './QueuedMessageEditor';
 import { UserMessage } from './UserMessage';
 import { queuedInputFeedback } from './transport/queuedInputs';
+import styles from './QueuedMessageEditor.module.css';
 import './QueuedMessages.css';
 import timeline from './TurnLayout.module.css';
 
@@ -100,7 +101,7 @@ export function QueuedMessages({
     <Presence>
       {items.length || retained.length ? (
         <section
-          className={`queued-messages ${timeline.queuedMessages}`}
+          className={`queued-messages ${timeline.queuedMessages}${editingKeys.size ? ` ${styles.editingQueue}` : ''}`}
           aria-label={items.length ? 'Queued messages' : 'Retained drafts'}
         >
           <h3 className="sr-only">
@@ -178,6 +179,7 @@ function QueueRow({
       onEditingChange(true);
     }
   };
+  const canRecover = item.needsRecovery && onRecover;
   const recovery = queuedInputFeedback[item.pendingEdit === undefined ? 'remove' : 'edit'];
   const feedback =
     error ?? item.error ?? (!unavailable && item.needsRecovery ? recovery.uncertain : undefined);
@@ -255,17 +257,19 @@ function QueueRow({
         {!unavailable && item.needsRecovery && item.pendingEdit !== undefined ? (
           <PendingQueuedEdit key={item.pendingEdit} text={item.pendingEdit} />
         ) : null}
-        {!unavailable ? (
+        {!unavailable && (!editing || canRecover) ? (
           <div className="queued-message__actions">
-            <Button
-              size="sm"
-              icon={<IconCloseOutline16 />}
-              aria-label={`Remove queued message ${position}`}
-              title="Remove queued message"
-              disabled={locked || editing !== undefined}
-              onClick={() => void run('remove')}
-            ></Button>
-            {item.needsRecovery && onRecover ? (
+            {editing ? null : (
+              <Button
+                size="sm"
+                icon={<IconCloseOutline16 />}
+                aria-label={`Remove queued message ${position}`}
+                title="Remove queued message"
+                disabled={locked}
+                onClick={() => void run('remove')}
+              />
+            )}
+            {canRecover ? (
               <Button
                 size="sm"
                 disabled={busy}

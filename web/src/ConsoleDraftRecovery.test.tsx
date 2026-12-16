@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ApiError } from '@cma/client';
 import { IdentityChangedError } from './agent/transport/identity';
@@ -127,7 +127,9 @@ it.each([403, 404])(
     test.readAccessible.mockRejectedValue(new ApiError(status, 'Agent unavailable'));
     view.rerender(test.show('owner', 'agt_unavailable'));
     await act(() => vi.advanceTimersByTimeAsync(0));
-    expect(screen.getByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', { name: 'Task unavailable in this account' }),
+    ).toBeInTheDocument();
     expect.soft(readAgentDraft('owner', 'agt_1').content).toBe('Unrelated private draft');
     test.readAccessible.mockRestore();
     view.rerender(test.show());
@@ -241,6 +243,42 @@ it('keeps New agent available while returning to an Agent whose access is being 
   unmount();
 });
 
+it.each([403, 404])(
+  'uses the same New agent description and announcement for an unavailable task (HTTP %s)',
+  async (status) => {
+    const test = fixture();
+    const onCreate = vi.fn();
+    const guidance = 'Open Agent Manager to create an Agent.';
+    test.readProof.mockRejectedValue(new ApiError(status, 'Private upstream details'));
+    render(
+      <CmaClientProvider client={test.client}>
+        <Console
+          user={{
+            id: 'owner',
+            handle: 'owner',
+            visitor: false,
+            capabilities: ['use_own_sandboxes'],
+          }}
+          route={{ kind: 'agent', agentId: 'agt_1' }}
+          onNavigate={vi.fn()}
+          onSignOut={vi.fn()}
+          onCreate={onCreate}
+        />
+      </CmaClientProvider>,
+    );
+
+    await screen.findByRole('heading', { name: 'Task unavailable in this account' });
+    const sidebar = within(screen.getByRole('complementary', { name: 'Application navigation' }));
+    const create = sidebar.getByRole('button', { name: 'New agent' });
+    expect(create).toHaveAttribute('aria-disabled', 'true');
+    expect.soft(create).toHaveAccessibleDescription(guidance);
+    const announcements = sidebar.getAllByRole('status').map((region) => region.textContent);
+    expect(announcements.filter(Boolean)).toEqual([guidance]);
+    fireEvent.click(create);
+    expect(onCreate).not.toHaveBeenCalled();
+  },
+);
+
 it.each([401, 403, 404, 'identity'] as const)(
   'removes retained history on explicit %s refusal and does not resurrect it during a retry',
   async (refusal) => {
@@ -259,7 +297,14 @@ it.each([401, 403, 404, 'identity'] as const)(
       refusal === 'identity' ? new IdentityChangedError() : new ApiError(refusal, 'Access removed'),
     );
     await act(() => vi.advanceTimersByTimeAsync(30_000));
-    expect(screen.getByRole('heading', { name: 'Agent unavailable' })).toBeInTheDocument();
+    expect(
+      screen.getByRole('heading', {
+        name:
+          refusal === 403 || refusal === 404
+            ? 'Task unavailable in this account'
+            : 'Agent unavailable',
+      }),
+    ).toBeInTheDocument();
     expect(screen.queryByText('The repository is ready.')).not.toBeInTheDocument();
     expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
     expect(sessionStorage.getItem(agentDraftKey('owner', 'agt_1'))).toBeNull();

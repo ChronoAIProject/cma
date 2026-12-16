@@ -251,7 +251,7 @@ it('holds approval and Stop response controls during history hydration', async (
       onNavigate={vi.fn()}
     />,
   );
-  expect(await screen.findByRole('button', { name: 'Context usage' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /^Context usage:/ })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Allow' })).toBeDisabled();
@@ -317,7 +317,7 @@ it('holds approvals while saving and distinguishes pending admission from an act
     savingStartedAt: '2026-09-08T00:00:00Z',
   };
   const { rerender } = render(draw({ inputAvailability }));
-  expect(await screen.findByRole('button', { name: 'Context usage' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /^Context usage:/ })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   const draft = screen.getByRole('textbox', { name: 'Message' });
   fireEvent.change(draft, { target: { value: 'Keep my draft' } });
@@ -367,7 +367,7 @@ it('leaves focus alone while loading, then focuses the composer for a usable Age
     />,
   );
   expect(screen.getByRole('textbox', { name: 'Message' })).toHaveFocus();
-  expect(await screen.findByRole('button', { name: 'Context usage' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /^Context usage:/ })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
 });
 
@@ -413,7 +413,7 @@ it('names the full lineage and exposes messages, approvals, tools, reasoning, us
   await actor.keyboard('{Escape}');
   expect(screen.queryByText('Check the types.')).not.toBeInTheDocument();
   expect(screen.getByText('Conversation recovery')).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Turn token usage' })).toHaveAccessibleDescription(
+  expect(screen.getByRole('button', { name: /^Context usage:/ })).toHaveAccessibleDescription(
     /120 input/,
   );
   await actor.click(screen.getByRole('button', { name: 'Allow' }));
@@ -439,7 +439,7 @@ it('removes completed preparation while preserving active and failed preparation
     />
   );
   const { rerender } = render(draw(AGENT_DETAIL));
-  expect(await screen.findByRole('button', { name: 'Context usage' })).toBeInTheDocument();
+  expect(await screen.findByRole('button', { name: /^Context usage:/ })).toBeInTheDocument();
   expect(screen.queryByLabelText('Sandbox resources')).not.toBeInTheDocument();
   expect(screen.queryByRole('region', { name: 'Agent preparation' })).not.toBeInTheDocument();
   rerender(

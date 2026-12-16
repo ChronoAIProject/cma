@@ -114,7 +114,7 @@ test.describe('layout and false-status regressions', () => {
     }
   });
 
-  test('settles a refused sidebar scope check without moving navigation', async ({
+  test('settles a refused task with neutral sidebar guidance without moving navigation', async ({
     page,
     baseURL,
   }) => {
@@ -132,15 +132,26 @@ test.describe('layout and false-status regressions', () => {
       await expect(create).toHaveAttribute('aria-busy', 'true');
       await watchLandmarks(page, ['.sidebar__navigation', '.sidebar__agent-button']);
       await wait(250);
+      const refusal = page.waitForResponse(
+        (response) =>
+          new URL(response.url()).pathname === '/api/v1/resource-access/agent/agt_contract' &&
+          response.status() === 403,
+      );
       release();
+      await refusal;
+      await expect(
+        page.getByRole('heading', { name: 'Task unavailable in this account' }),
+      ).toBeVisible();
       await expect(create).not.toHaveAttribute('aria-busy', 'true');
       await expect(create).toBeDisabled();
-      await expect(create).toHaveAccessibleDescription(
-        'You don’t have access to this view. Open Agent Manager to create an Agent.',
-      );
+      const guidance = 'Open Agent Manager to create an Agent.';
+      await expect(create).toHaveAccessibleDescription(guidance);
+      const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
+      const announcements = await sidebar.getByRole('status').allTextContents();
+      expect(announcements.filter(Boolean)).toEqual([guidance]);
       await wait(250);
-      const sidebar = await layoutResult(page);
-      expect(Math.max(...Object.values(sidebar.drift))).toBeLessThanOrEqual(1);
+      const layout = await layoutResult(page);
+      expect(Math.max(...Object.values(layout.drift))).toBeLessThanOrEqual(1);
       await expect(page.getByText('Private upstream details')).toHaveCount(0);
     } finally {
       release();

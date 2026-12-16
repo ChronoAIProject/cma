@@ -1,134 +1,152 @@
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { AgentUsage } from '../api/types';
-import { Button } from '../ui/Button';
-import { IconArrowUpOutline16 } from '../ui/icons';
-import { Tooltip } from '../ui/Tooltip';
-import {
-  contextFraction,
-  reportedCachedInput,
-  usageDefinitions,
-  usageSummary,
-} from './usageDescription';
+import { PressButton } from '../ui/Button';
+import { Popover } from '../ui/Popover';
+import { contextFraction, reportedCachedInput, usageSummary } from './usageDescription';
 import styles from './ComposerUsage.module.css';
 import composerStyles from './Composer.module.css';
 
-const compact = new Intl.NumberFormat('en', {
-  notation: 'compact',
-  maximumSignificantDigits: 3,
-  useGrouping: false,
-});
-
-function count(value?: number) {
-  return value === undefined ? '–' : compact.format(value).replace('K', 'k');
-}
-
-function Indicator({
-  label,
-  details,
-  children,
-}: {
-  readonly label: string;
-  readonly details: ReactNode;
-  readonly children: ReactNode;
-}) {
-  const description = useId();
-  return (
-    <>
-      <span hidden id={description}>
-        {details}
-      </span>
-      <Tooltip
-        className={styles.tooltip!}
-        placement="top end"
-        offset={6}
-        hoverable
-        pressToToggle
-        trigger={
-          <Button placement={styles.button} aria-label={label} aria-describedby={description}>
-            {children}
-          </Button>
-        }
-      >
-        {details}
-      </Tooltip>
-    </>
-  );
+function turnSummary(
+  turn?: Pick<AgentUsage, 'inputTokens' | 'cachedInputTokens' | 'outputTokens'>,
+) {
+  if (turn === undefined) return 'Not reported';
+  const cached = reportedCachedInput(turn);
+  const input = turn.inputTokens.toLocaleString('en');
+  const output = turn.outputTokens.toLocaleString('en');
+  const split =
+    cached === undefined
+      ? 'Cache split unknown'
+      : `${(turn.inputTokens - cached).toLocaleString('en')} uncached input · ${cached.toLocaleString('en')} cached input`;
+  return `${input} input · ${output} output · ${split}`;
 }
 
 export function ComposerUsage({ usage }: { readonly usage?: AgentUsage }) {
-  const fraction = contextFraction(usage);
-  const turn = usage?.currentTurn;
-  const cached = turn && reportedCachedInput(turn);
-  const summary = usageSummary(usage);
-  const context = (
-    <>
-      <strong>Context usage</strong> <span>{summary.context}</span>{' '}
-      {usage && fraction === undefined ? <span>Context limit not reported</span> : null}
-      <span>{usageDefinitions.context}</span>
-    </>
-  );
-  const tokens = (
-    <>
-      <strong>This turn</strong>{' '}
-      {turn ? (
-        <>
-          <span>
-            {turn.inputTokens.toLocaleString('en')} input · {turn.outputTokens.toLocaleString('en')}{' '}
-            output
-          </span>{' '}
-          <span>
-            {cached === undefined
-              ? 'Cache split unknown'
-              : `${(turn.inputTokens - cached).toLocaleString('en')} uncached input · ${cached.toLocaleString('en')} cached input`}
-          </span>{' '}
-        </>
-      ) : (
-        <span>Not reported</span>
-      )}
-      <span>{usageDefinitions.turn}</span>
-      <strong>Agent total</strong>{' '}
-      <span>
-        {summary.total}
-        {summary.split && ` tokens · ${summary.split}`}
-      </span>{' '}
-      <span>{usageDefinitions.total}</span>
-      <span>{usageDefinitions.billing}</span>
-    </>
-  );
+  const description = useId();
+  const [open, setOpen] = useState<'closed' | 'preview' | 'pinned'>('closed');
+  const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
+
+  const preview = () => {
+    clearTimeout(closeTimer.current);
+    setOpen((current) => (current === 'closed' ? 'preview' : current));
+  };
+  const leave = () => {
+    clearTimeout(closeTimer.current);
+    closeTimer.current = setTimeout(() => {
+      setOpen((current) => (current === 'preview' ? 'closed' : current));
+    }, 150);
+  };
+  const close = () => {
+    clearTimeout(closeTimer.current);
+    setOpen('closed');
+  };
+  const toggle = () => {
+    clearTimeout(closeTimer.current);
+    setOpen((current) => (current === 'pinned' ? 'closed' : 'pinned'));
+  };
+
+  const { contextUsed, contextWindow, inputTokens, cachedInputTokens, outputTokens } = usage ?? {};
+  const {
+    inputTokens: turnInput,
+    cachedInputTokens: turnCachedInput,
+    outputTokens: turnOutput,
+  } = usage?.currentTurn ?? {};
+  const { fraction, percent, rows } = useMemo(() => {
+    const report =
+      contextUsed === undefined || inputTokens === undefined || outputTokens === undefined
+        ? undefined
+        : { contextUsed, contextWindow, inputTokens, cachedInputTokens, outputTokens };
+    const turn =
+      turnInput === undefined || turnOutput === undefined
+        ? undefined
+        : { inputTokens: turnInput, cachedInputTokens: turnCachedInput, outputTokens: turnOutput };
+    const fraction = contextFraction(report);
+    const percent = fraction === undefined ? undefined : `${Math.round(fraction * 100)}%`;
+    const summary = usageSummary(report);
+    return {
+      fraction,
+      percent,
+      rows: [
+        [
+          'Context',
+          report && fraction === undefined
+            ? `${summary.context} · Limit not reported`
+            : summary.context,
+        ],
+        ['This turn', turnSummary(turn)],
+        [
+          'Agent total',
+          summary.split ? `${summary.total} tokens · ${summary.split}` : summary.total,
+        ],
+      ],
+    };
+  }, [
+    contextUsed,
+    contextWindow,
+    inputTokens,
+    cachedInputTokens,
+    outputTokens,
+    turnInput,
+    turnCachedInput,
+    turnOutput,
+  ]);
 
   return (
-    <span className={`${styles.usage} ${composerStyles.usagePlacement}`}>
-      <Indicator label="Context usage" details={context}>
-        <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true" focusable="false">
-          <circle className={styles.track} cx="22" cy="22" r="20" />
-          {fraction !== undefined && fraction > 0 && (
-            <circle
-              className={styles.arc}
-              cx="22"
-              cy="22"
-              r="20"
-              pathLength="1"
-              strokeDasharray={`${fraction} 1`}
-              transform="rotate(-90 22 22)"
-            />
-          )}
-        </svg>
-        <span aria-hidden="true">
-          {fraction === undefined ? '–' : `${Math.round(fraction * 100)}%`}
-        </span>
-      </Indicator>
-      <Indicator label="Turn token usage" details={tokens}>
-        <span className={styles.tokens} aria-hidden="true">
-          <span>
-            <IconArrowUpOutline16 size={8} />
-            {count(turn?.inputTokens)}
+    <Popover
+      open={open !== 'closed'}
+      label="Composer usage"
+      placement={`composer-usage ${styles.ringPlacement} ${composerStyles.usagePlacement}`}
+      cardClassName={styles.card}
+      cardHover={{ onHoverStart: preview, onHoverEnd: leave }}
+      autoFocus={false}
+      onClose={close}
+      anchor={(trigger) => (
+        <>
+          <span hidden id={description}>
+            {rows.map(([label, value]) => (
+              <span key={label}>
+                {label} {value}{' '}
+              </span>
+            ))}
           </span>
-          <span>
-            <IconArrowUpOutline16 size={8} />
-            {count(turn?.outputTokens)}
-          </span>
-        </span>
-      </Indicator>
-    </span>
+          <PressButton
+            {...trigger}
+            placement={styles.ring}
+            aria-label={`Context usage: ${percent ?? 'not reported'}`}
+            aria-describedby={description}
+            onHoverStart={preview}
+            onHoverEnd={leave}
+            onFocus={preview}
+            onBlur={leave}
+            onPress={toggle}
+          >
+            <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true" focusable="false">
+              <circle className={styles.track} cx="22" cy="22" r="20" />
+              {fraction !== undefined && fraction > 0 && (
+                <circle
+                  className={styles.arc}
+                  cx="22"
+                  cy="22"
+                  r="20"
+                  pathLength="1"
+                  strokeDasharray={`${fraction} 1`}
+                  transform="rotate(-90 22 22)"
+                />
+              )}
+            </svg>
+            <span aria-hidden="true">{percent ?? '–'}</span>
+          </PressButton>
+        </>
+      )}
+    >
+      <dl className={styles.details}>
+        {rows.map(([label, value]) => (
+          <div className={styles.row} key={label}>
+            <dt>{label}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </Popover>
   );
 }
