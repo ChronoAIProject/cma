@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { connectionCopy } from '../vocabulary/connect';
+import { connectionCopy, describeConnectionChoice } from '../vocabulary/connect';
 import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
@@ -102,10 +102,6 @@ export function ConnectionWizardView({
   resumeRequired,
   repositoryRepair: repositoryTarget,
 }: ViewProps) {
-  const description =
-    resumeRequired && verificationDescription !== connectionCopy.retryAfterAuthorization
-      ? undefined
-      : verificationDescription;
   const formId = useId();
   const [scroll, setScroll] = useState<HTMLElement | null>(null);
   const [overflows, setOverflows] = useState(false);
@@ -142,6 +138,23 @@ export function ConnectionWizardView({
     !running &&
     onCancel !== undefined &&
     missing.some((row) => row.kind === 'nyxid');
+  const connectLabel = busy
+    ? 'Preparing sign-in…'
+    : resumeRequired && report?.ready && !forceSubscription
+      ? 'Continue'
+      : handoff !== undefined
+        ? 'Open sign-in window'
+        : forceSubscription
+          ? 'Sign in to your ChatGPT subscription again'
+          : missing.length === 1 && missing[0]?.service === subscriptionService
+            ? 'Sign in to your ChatGPT subscription'
+            : 'Connect all';
+  const description =
+    resumeRequired && verificationDescription !== connectionCopy.retryAfterAuthorization
+      ? undefined
+      : offersAuthorization && !done
+        ? describeConnectionChoice(verificationDescription, connectLabel)
+        : verificationDescription;
   const submitting = useRef(false);
   const form = useForm<{ action: ConnectionAction }>({
     defaultValues: { action: 'connect' },
@@ -266,17 +279,7 @@ export function ConnectionWizardView({
           onClick={presentation === 'inline' ? () => submit('connect') : undefined}
           disabled={!canConnect}
         >
-          {busy
-            ? 'Preparing sign-in…'
-            : resumeRequired && report?.ready && !forceSubscription
-              ? 'Continue'
-              : handoff !== undefined
-                ? 'Open sign-in window'
-                : forceSubscription
-                  ? 'Sign in to your ChatGPT subscription again'
-                  : missing.length === 1 && missing[0]?.service === subscriptionService
-                    ? 'Sign in to your ChatGPT subscription'
-                    : 'Connect all'}
+          {connectLabel}
         </Button>
       </>
     );

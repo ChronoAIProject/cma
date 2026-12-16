@@ -32,3 +32,16 @@ export const connectionCopy = {
     'We stopped checking after five minutes. Check again when you have connected the account.',
   invalidUrl: 'NyxID did not provide a secure account setup page. Try again later.',
 } as const;
+
+export function describeConnectionChoice(description: string, connectLabel: string): string {
+  switch (description) {
+    case connectionCopy.continueOpeningSandbox:
+      return `"${connectLabel}" continues opening your Sandbox automatically.`;
+    case connectionCopy.continueCreatingSandbox:
+      return `"${connectLabel}" continues creating your Sandbox automatically.`;
+    case connectionCopy.continueAutomatically:
+      return `"${connectLabel}" continues your requested action automatically.`;
+    default:
+      return description;
+  }
+}

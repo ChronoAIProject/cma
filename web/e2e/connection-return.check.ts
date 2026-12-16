@@ -182,8 +182,9 @@ for (const scenario of ['authorization failure', 'blocked popup'] as const) {
     await send.click();
     const dialog = page.getByRole('dialog', { name: 'Connect your accounts' });
     const automatic = dialog.getByText(
-      'Your requested action continues automatically after verification.',
+      '"Connect all" continues your requested action automatically.',
     );
+    await expect(dialog.getByRole('button', { name: 'Connect all', exact: true })).toBeVisible();
     await expect(automatic).toBeVisible();
     await dialog.getByRole('button', { name: 'Authorize required services' }).click();
     await expect(dialog.getByText('After authorizing, retry your original action.')).toBeInViewport(
