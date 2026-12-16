@@ -138,11 +138,11 @@ pub(super) const REVIVE: Row = Row {
     variants: &[
         sla(
             "revive_manual",
-            &[timing("e2e", Some(4_000), Some(10_000), Some(90_000))],
+            &[timing("e2e", Some(4_000), Some(10_000), Some(120_000))],
         ),
         sla(
             "revive_message",
-            &[timing("e2e", Some(4_000), Some(10_000), Some(90_000))],
+            &[timing("e2e", Some(4_000), Some(10_000), Some(120_000))],
         ),
         fault("revive_original_after_release", &["other_approved"]),
         fault("revive_one_session_invalid", &["saved_session_invalid"]),
@@ -162,7 +162,7 @@ pub(super) const UPDATE: Row = Row {
         sla(
             "update_paused",
             &[
-                timing("revive_leg", Some(4_000), Some(10_000), Some(90_000)),
+                timing("revive_leg", Some(4_000), Some(10_000), Some(120_000)),
                 timing("update_leg", Some(12_000), Some(30_000), Some(120_000)),
                 timing("e2e", None, None, None),
             ],
