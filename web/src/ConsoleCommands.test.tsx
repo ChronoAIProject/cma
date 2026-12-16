@@ -165,7 +165,11 @@ it('keeps global New agent unscoped and existing-Sandbox creation in its row men
   );
   await actor.click(await screen.findByRole('button', { name: 'Options for Atlas' }));
   await actor.click(screen.getByRole('menuitem', { name: 'New agent' }));
-  expect(onCreate).toHaveBeenLastCalledWith({ kind: 'new_agent', sandboxId: 'sbx_1' });
+  expect(onCreate).toHaveBeenLastCalledWith({
+    kind: 'new_agent',
+    sandboxId: 'sbx_1',
+    sandboxLabel: 'Atlas',
+  });
   await actor.click(
     within(screen.getByRole('complementary', { name: 'Application navigation' })).getByRole(
       'button',

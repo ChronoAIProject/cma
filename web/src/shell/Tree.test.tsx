@@ -447,7 +447,11 @@ describe('Sandbox navigation tree', () => {
 
     await actor.click(withinTreeRow('Atlas').getByRole('button', { name: 'Options for Atlas' }));
     await actor.click(withinActions('Atlas').getByRole('menuitem', { name: 'New agent' }));
-    expect(actions.at(-1)).toEqual({ kind: 'new_agent', sandboxId: 'sbx_1' });
+    expect(actions.at(-1)).toEqual({
+      kind: 'new_agent',
+      sandboxId: 'sbx_1',
+      sandboxLabel: 'Atlas',
+    });
 
     await actor.click(
       withinTreeRow('Agent one').getByRole('button', { name: 'Options for Agent one' }),

@@ -303,10 +303,13 @@ for (const theme of ['light', 'dark'] as const) {
         .click();
       await page.getByRole('menuitem', { name: 'New agent', exact: true }).click();
       const contextual = page.getByRole('dialog', { name: 'New task', exact: true });
-      await expect(contextual.getByText('Creating in Sandbox sbx_route')).toBeVisible();
       await expect(
-        contextual.getByRole('region', { name: 'New task in Sandbox sbx_route' }),
+        contextual.getByText(`Creating in Sandbox ${boundary.sandbox.name}`, { exact: true }),
       ).toBeVisible();
+      await expect(
+        contextual.getByRole('region', { name: `New task in Sandbox ${boundary.sandbox.name}` }),
+      ).toBeVisible();
+      await expect(contextual).not.toContainText(boundary.sandbox.id);
       await expect(
         contextual.getByRole('heading', { name: 'What should your Agent work on?' }),
       ).toHaveCount(0);
