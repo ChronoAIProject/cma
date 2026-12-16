@@ -146,7 +146,7 @@ test('LOCAL: a queued billing failure stays in the transcript across follow-up a
   const followUp = 'Use the revised estimates';
   const reply = 'The updated total is lower.';
   const checkTranscript = async () => {
-    await expect(page.getByText(/model billing account has insufficient credits/)).toBeVisible();
+    await expect(page.getByRole('heading', { name: 'Out of model credits' })).toBeVisible();
     await expect(page.getByRole('region', { name: 'Message status' })).toHaveCount(0);
     await expect(page.getByRole('article', { name: 'Previously submitted message' })).toHaveCount(
       0,
