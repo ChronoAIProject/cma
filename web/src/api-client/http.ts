@@ -65,6 +65,7 @@ export async function requestResponse(
 ): Promise<Response> {
   return withDeadline(config, options, async (signal, requestId) => {
     const { response, metadata } = await send(config, path, options, signal, requestId);
+    if (!response.ok && options.decodeFailure) throw await options.decodeFailure(response, signal);
     await requireSuccess(response, options.expectedStatus, signal, metadata.requestId);
     return response;
   });
