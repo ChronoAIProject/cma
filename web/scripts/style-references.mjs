@@ -9,7 +9,7 @@ const references = (value) => [...value.matchAll(/var\(\s*(--[\w-]+)/g)].map((ma
  * uses confined to Flow selectors move to the rendered-canvas check; a use
  * elsewhere, an unknown name, or a CMA alias still has the body contract.
  */
-export function styleReferences(css, flowCss) {
+export function styleReferences(css, flowCss, scopedDefaults = []) {
   const flowNames = new Set(references(flowCss));
   const body = new Set();
   const flow = new Set();
@@ -35,5 +35,11 @@ export function styleReferences(css, flowCss) {
     if (!flow.has(name)) body.add(name);
   }
   for (const name of body) flow.delete(name);
+  const missingFallback = new Set(
+    [...css.matchAll(/var\(\s*(--[\w-]+)\s*(?:\)|,\s*\))/g)].map((match) => match[1]),
+  );
+  for (const name of scopedDefaults) {
+    if (!missingFallback.has(name)) body.delete(name);
+  }
   return { body: [...body].sort(), flow: [...flow].sort() };
 }

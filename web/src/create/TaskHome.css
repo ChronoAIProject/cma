@@ -217,7 +217,8 @@
     min-height: 84px;
   }
   .task-home[data-overview] .task-home__composer {
-    padding: 0 8px 6px;
+    padding-inline: 8px;
+    padding-block-end: 6px;
   }
   .task-home[data-overview] .task-home__input {
     padding-inline: 8px;

@@ -9,6 +9,14 @@ const vendor = `
 `;
 
 describe('computed-style scope inventory', () => {
+  it('requires a fallback at every use of a scoped component property', () => {
+    const css = '.box { height: var(--height, var(--token)); width: var(--other, 4px); }';
+    expect(styleReferences(css, vendor, ['--height']).body).toEqual(['--other', '--token']);
+    expect(
+      styleReferences(`${css} .row { min-height: var(--height); }`, vendor, ['--height']).body,
+    ).toEqual(['--height', '--other', '--token']);
+  });
+
   it('checks vendor fallback chains on Flow and keeps CMA aliases on body', () => {
     expect(
       styleReferences(

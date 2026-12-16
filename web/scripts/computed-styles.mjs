@@ -33,6 +33,15 @@ const EXEMPT = new Map([
   ['--trigger-width', 'Menu and Picker positioners receive the measured width of their trigger.'],
 ]);
 
+// Component-local values may be absent on body when every consumer supplies a default.
+const SCOPED_DEFAULTS = [
+  '--composer-draft-height',
+  '--textarea-max-height',
+  '--textarea-min-height',
+  '--textarea-min-height-offset',
+  '--workspace-row-height',
+];
+
 /** Every custom property the built sheets reference, with its owning scope. */
 function referenced() {
   const css = readdirSync(DIST)
@@ -43,7 +52,7 @@ function referenced() {
     throw new Error(`no stylesheets in ${DIST} — run the build first`);
   }
   const flowCss = readFileSync('node_modules/@xyflow/react/dist/style.css', 'utf8');
-  return styleReferences(css, flowCss);
+  return styleReferences(css, flowCss, SCOPED_DEFAULTS);
 }
 
 /**

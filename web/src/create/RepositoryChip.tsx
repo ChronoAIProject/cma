@@ -123,6 +123,7 @@ function RepositoryChip({
                 className={styles.composerRepoTooltip!}
                 placement="top start"
                 hoverable
+                dismissOnMenuFocus
               >
                 <div>{name}</div>
                 <div>{refLabel}</div>
