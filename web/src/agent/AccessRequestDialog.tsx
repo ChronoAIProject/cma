@@ -470,7 +470,9 @@ export function AccessRequestDialog({
       <AccessScopeReview scope={scope} />
       {reachStatus}
       {scope.unnamedAddition && !catalog.loading ? (
-        <p role="status">Service names could not be verified.</p>
+        <AsyncStatus as="p" live="polite">
+          Service names could not be verified.
+        </AsyncStatus>
       ) : null}
       {intent || saved.error ? null : (
         <details>

@@ -3,7 +3,7 @@ import { useId, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { AgentFilesClient } from '../../api/agentFiles';
 import { resourceScopeId, useResourceAuthority, useResourceQueryClient } from '../resourceQuery';
 
-type FileReadKind = 'standalone-directory' | 'directory' | 'preview' | 'download';
+type FileReadKind = 'standalone-directory' | 'directory' | 'preview' | 'save-access' | 'download';
 
 export function useAgentFileReads(
   api: AgentFilesClient,
@@ -97,6 +97,10 @@ export function useAgentFileReads(
         ),
       content: (path: string, signal?: AbortSignal) =>
         read('preview', path, signal, (scoped) => api.read(agentId, path, { signal: scoped })),
+      verifySaveReadAccess: (path: string) =>
+        read('save-access', path, undefined, (scoped) =>
+          api.read(agentId, path, { signal: scoped }),
+        ),
       image: (path: string) =>
         read('preview', path, undefined, (scoped) =>
           api.download(agentId, path, { signal: scoped }),

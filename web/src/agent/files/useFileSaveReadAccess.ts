@@ -1,4 +1,3 @@
-import { createRequestCancellation } from '@cma/client';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { AgentFileError, type AgentFileContent } from '../../api/agentFiles';
 import type { useAgentFileReads } from '../../data/agentFiles/reads';
@@ -25,23 +24,26 @@ export function useFileSaveReadAccess({
   const rejectRead = useEffectEvent(onReadDenied);
   useEffect(() => {
     if (!active || saveId === undefined || path === undefined || phase !== undefined) return;
-    const request = createRequestCancellation();
+    let activeRead = true;
     const verified = (value?: AgentFileContent) => {
       setCheck({ saveId, phase: 'read_only' });
       confirmRead(value);
     };
-    void reads.content(path, request.signal).then(
+    void reads.verifySaveReadAccess(path).then(
       (value) => {
-        if (!request.signal.aborted) verified(value);
+        if (activeRead) verified(value);
       },
       (cause: unknown) => {
-        if (request.signal.aborted) return;
+        if (!activeRead) return;
         if (isAccessDeniedError(cause)) rejectRead(cause);
         else if (cause instanceof AgentFileError && cause.code === 'file_not_found') verified();
         else setCheck({ saveId, phase: 'retry' });
       },
     );
-    return () => request.abort();
+    return () => {
+      activeRead = false;
+      reads.cancel('save-access');
+    };
   }, [active, saveId, path, phase, reads]);
   return {
     conceal: saveId !== undefined && phase !== 'read_only',
