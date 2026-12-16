@@ -1,3 +1,4 @@
+use super::preflight::{before_activation, verify_provider};
 use super::*;
 use reqwest::StatusCode;
 
@@ -6,12 +7,128 @@ async fn provider_readiness_times_out_without_a_verified_transport() {
     let dependency = Dependency::default();
     let started = Clock::now();
     let result = verify_provider(&dependency, std::future::pending()).await;
-    assert_eq!(started.elapsed(), PREREQUISITE_LIMIT);
+    assert_eq!(started.elapsed(), Duration::from_secs(4));
     assert_eq!(
         result.unwrap_err(),
         "Agent Manager readiness prerequisites expired before publication"
     );
     assert!(!dependency.has_failed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn slow_provider_finishes_the_same_checks_and_shares_only_the_remaining_time() {
+    let dependency = Dependency::default();
+    let mut stages = Vec::new();
+    let started = Clock::now();
+    let remaining = verify_provider(&dependency, async {
+        stages.push("first");
+        tokio::time::sleep(Duration::from_millis(1500)).await;
+        stages.push("second");
+        tokio::time::sleep(Duration::from_millis(1600)).await;
+        stages.push("verified");
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(stages, ["first", "second", "verified"]);
+    assert_eq!(remaining, Duration::from_millis(900));
+    let service = gate::Generation::new(Router::new(), None, None, Some(dependency.clone()));
+    assert!(wait_for_readiness(&service, &dependency, remaining)
+        .await
+        .is_err());
+    assert_eq!(started.elapsed(), Duration::from_secs(4));
+}
+
+#[tokio::test(start_paused = true)]
+async fn delayed_provider_wake_uses_elapsed_time_even_when_the_result_is_ready() {
+    for (delay_ms, expected) in [
+        (2100, Ok(Duration::from_millis(1900))),
+        (4000, Err(PREREQUISITE_TIMEOUT.to_owned())),
+        (4100, Err(PREREQUISITE_TIMEOUT.to_owned())),
+    ] {
+        let dependency = Dependency::default();
+        let (sender, receiver) = tokio::sync::oneshot::channel::<()>();
+        let mut check = std::pin::pin!(verify_provider(&dependency, async move {
+            receiver.await.map_err(|_| "cancelled".to_owned())
+        }));
+        assert!(futures_util::poll!(check.as_mut()).is_pending());
+        tokio::time::advance(Duration::from_millis(delay_ms)).await;
+        sender.send(()).unwrap();
+        assert_eq!(check.await, expected);
+        assert!(!dependency.has_failed());
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_explicit_provider_rejection_still_fails_immediately() {
+    let dependency = Dependency::default();
+    let started = Clock::now();
+    let result = verify_provider(&dependency, async {
+        tokio::time::sleep(Duration::from_millis(2300)).await;
+        Err("provider rejected".into())
+    })
+    .await;
+    assert_eq!(result.unwrap_err(), "provider rejected");
+    assert_eq!(started.elapsed(), Duration::from_millis(2300));
+    assert!(dependency.has_failed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn closing_the_gate_cancels_a_slow_provider_check_before_activation() {
+    let dependency = Dependency::default();
+    let gate = Gate::new();
+    let (sender, receiver) = tokio::sync::oneshot::channel::<()>();
+    let started = Clock::now();
+    let shutdown = async {
+        tokio::time::sleep(Duration::from_millis(2500)).await;
+        gate.close();
+    };
+    let topology = Dependency::default();
+    let check = before_activation(&gate, &dependency, &topology, async move {
+        receiver.await.map_err(|_| "cancelled".to_owned())
+    });
+    let (result, ()) = tokio::join!(check, shutdown);
+    assert_eq!(result.unwrap(), None);
+    assert_eq!(started.elapsed(), Duration::from_millis(2500));
+    assert!(sender.is_closed());
+    assert!(!dependency.has_failed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_shutdown_or_dependency_failure_prevents_activation() {
+    let dependency = Dependency::default();
+    let gate = Gate::new();
+    let topology = Dependency::default();
+    let completed = before_activation(&gate, &dependency, &topology, async {
+        gate.close();
+        Ok(())
+    })
+    .await;
+    assert_eq!(completed.unwrap(), None);
+
+    let gate = Gate::new();
+    topology.incompatible();
+    let failed = before_activation(&gate, &dependency, &topology, async {
+        panic!("provider should not run after a dependency failure");
+    })
+    .await;
+    assert!(failed.unwrap_err().contains("incompatible"));
+
+    for fail_topology in [true, false] {
+        let topology = Dependency::default();
+        let dependency = Dependency::default();
+        let failed = before_activation(&gate, &dependency, &topology, async {
+            let failed = if fail_topology {
+                &topology
+            } else {
+                &dependency
+            };
+            failed.incompatible();
+            Ok(())
+        })
+        .await;
+        assert!(failed.unwrap_err().contains("incompatible"));
+    }
 }
 
 #[tokio::test(start_paused = true)]
