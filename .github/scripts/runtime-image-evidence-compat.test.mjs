@@ -7,7 +7,7 @@ import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { qualifySlotControls, slotConversationShell, waitForWriterProgress } from './runtime-image-probe.mjs';
 import { assertPublicHomeSeed, sha256 } from './runtime-home-probe.mjs';
-import { assertInstallReceipt, assertInstallReplay, bootstrapPayloadSha256, bootstrapRequest, responseJson } from './runtime-bootstrap-probe.mjs';
+import { assertInstallReceipt, assertInstallReplay, bootstrapPayloadSha256, bootstrapRequest, responseJson, validateLedgerStatus } from './runtime-bootstrap-probe.mjs';
 import { pins, probeModules, validateEvidence, validateHistoricalEvidence } from './runtime-image-evidence.mjs';
 
 // Reviewer #1742 reproduction: a complete pre-change v1 record bound to its
@@ -50,6 +50,29 @@ test('runtime response readback bounds bytes before decoding and rejects sensiti
   assert.equal(cancelled, true);
   await assert.rejects(responseJson(new Response(Buffer.from([0xff]))), TypeError);
   await assert.rejects(responseJson(new Response('{"value":"private-marker"}'), ['private-marker']));
+});
+
+test('restart status accepts only the absent owner watermark for the current receiver', () => {
+  const identity = { sandbox_id: 'sandbox-fixture', generation: 2, home_identity: 'a'.repeat(43) };
+  const receiver = { ...identity, boot_id: '2'.repeat(32) };
+  const status = { ...receiver, installation_ready: true, credential_ready: false,
+    restore_pending: false, agent_processes: 0, agent_skill_install: true, agent_model_catalog: true };
+  const ledger = { format: 'indexed', counters: { store_id: '00000000-0000-0000-0000-000000000001',
+    revision: 1, receipt_scopes: 1, operations: 1, terminal: 1, max_terminal_per_scope: 1,
+    admitted: 0, started: 0, indeterminate: 0, authority: 1, logical_processes: 0,
+    allocated_bytes: 4096, maximum_bytes: 4096 } };
+  const watermark = { receiver, record: { state: 'absent' } };
+  const withWatermark = owner_watermark => validateLedgerStatus(
+    { runtime_contract: '4', runtime: { ...status, owner_watermark }, ledger },
+    identity, '1'.repeat(32), { installed: true, credentialed: false },
+  );
+  assert.equal(withWatermark(watermark).boot_id, status.boot_id);
+  for (const field of Object.keys(receiver)) {
+    assert.throws(() => withWatermark({ ...watermark, receiver: { ...receiver, [field]: 'other' } }));
+  }
+  assert.throws(() => withWatermark(null));
+  assert.throws(() => withWatermark({ ...watermark, record: { state: 'present', retired: false } }));
+  assert.throws(() => withWatermark({ ...watermark, unexpected: true }));
 });
 
 test('the slot fixture reopens the exact conversation recorded in the retained Agent home', () => {
