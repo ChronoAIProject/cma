@@ -1,0 +1,121 @@
+.body,
+.column,
+.footer {
+  display: contents;
+}
+
+.emptyDraft {
+  display: none;
+}
+
+@media (min-width: 64rem) {
+  .host.host {
+    flex: 1;
+    display: flex;
+    min-block-size: 0;
+    padding: 0;
+    overflow: hidden;
+  }
+
+  .host.host > .frame {
+    align-self: stretch;
+  }
+
+  .frame.frame {
+    position: relative;
+    flex: 1;
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    gap: 0;
+    min-block-size: 0;
+    background: var(--dsw-alias-bg-base);
+  }
+
+  .header.header {
+    min-block-size: 60px;
+    padding: 10px 20px 10px calc(var(--space-6) + 36px + var(--space-3));
+    border-block-end: 1px solid var(--dsw-alias-border-l1);
+  }
+
+  .frame .header h1 {
+    font-size: 15px;
+    line-height: 20px;
+    font-weight: 600;
+  }
+
+  .mascot {
+    position: absolute;
+    inset-block-start: 12px;
+    inset-inline-start: var(--space-6);
+    inline-size: 36px;
+    block-size: 36px;
+    transform: scale(0.75);
+    transform-origin: top left;
+  }
+
+  .frame .body {
+    display: block;
+    overflow-y: auto;
+    scrollbar-gutter: stable;
+    min-block-size: 0;
+  }
+
+  .frame .column {
+    display: grid;
+    gap: var(--space-5);
+    padding: 28px var(--agent-reading-gutter) 40px;
+  }
+
+  .frame .footer {
+    display: block;
+    padding: 0 var(--agent-reading-gutter) var(--space-4);
+  }
+
+  .frame .emptyDraft,
+  .frame .draft {
+    min-block-size: 122px;
+    border: 1px solid var(--dsw-alias-border-l2);
+    border-radius: 18px;
+    background: var(--dsw-specific-menu);
+    box-shadow: var(--dsw-shadow-lv1), var(--dsw-shadow-lv3);
+  }
+
+  .frame .emptyDraft {
+    display: block;
+  }
+
+  .frame .draft {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: var(--space-1) var(--space-2);
+  }
+
+  .frame .draft textarea {
+    --textarea-min-height: 72px;
+
+    grid-column: 1 / -1;
+    padding: 12px var(--space-4) 6px;
+    border: 0;
+    background: transparent;
+    font-size: 15px;
+    line-height: 24px;
+  }
+
+  .frame .draft > p,
+  .actions {
+    min-block-size: 44px;
+    align-content: center;
+  }
+
+  .frame .draft > p {
+    padding-inline-start: var(--space-4);
+    font-size: var(--text-note);
+  }
+
+  .actions {
+    padding-inline-end: var(--space-2);
+  }
+
+  .draftError {
+    grid-column: 1 / -1;
+  }
+}

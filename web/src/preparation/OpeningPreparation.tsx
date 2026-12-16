@@ -1,3 +1,4 @@
+import frame from './PreparationFrame.module.css';
 import type { ReactNode } from 'react';
 import type { AgentLifecycleOperationView } from '../api/client';
 import { PreparationView, type PreparationMotionContext } from './PreparationView';
@@ -20,8 +21,9 @@ export function OpeningPreparation({
   readonly disclosure?: PreparationDisclosure;
 }) {
   return (
-    <section className="agent-surface agent-preparation">
+    <section className={`agent-surface agent-preparation ${frame.host}`}>
       <PreparationView
+        framed
         model={derivePreparationView({
           receipt: { id: opening.id },
           operation: observed ?? (failure ? undefined : opening),

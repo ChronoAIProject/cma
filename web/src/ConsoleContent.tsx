@@ -478,7 +478,7 @@ export function ConsoleContent({
               route={route}
               managesTitle={consoleManagesTitle(route)}
               fallback={openingPreparationFallback(
-                taskPreparation.operation,
+                taskPreparation.fallback,
                 { client, viewerId: user.id, authEpoch, visible },
                 taskPreparation.disclosure,
               )}

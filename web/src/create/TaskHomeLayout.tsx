@@ -74,7 +74,7 @@ export function TaskHomeLayout({
           : 'What should your Agent work on?';
   return (
     <section
-      className="task-home"
+      className={submitted && !contextual ? `task-home ${styles.setup}` : 'task-home'}
       data-task-home
       data-contextual={contextual || undefined}
       data-first-visit={first || undefined}

@@ -37,12 +37,24 @@ export function useTaskPreparationHandoff(
     authEpoch: number;
     operation: AgentLifecycleOperationView;
   }>();
-  const opening =
+  const matchingHandoff =
+    handoff?.client === client &&
+    handoff.viewerId === viewerId &&
+    handoff.authEpoch === authEpoch &&
+    agentId !== undefined &&
+    handoff.operation.agent_id === agentId
+      ? handoff.operation
+      : undefined;
+  const canObserve =
     !accessUncertain &&
     access.status !== 'error' &&
     (access.status !== 'ready' || access.value.detail.access !== 'shared') &&
-    !agent.retained &&
-    (agent.state.status === 'idle' || agent.state.status === 'loading');
+    !agent.retained;
+  const opening =
+    canObserve &&
+    (agent.state.status === 'idle' ||
+      agent.state.status === 'loading' ||
+      (agent.state.status === 'ready' && agent.state.detail.id !== agentId));
   const firstMessage = agent.state.status === 'ready' ? agent.state.detail.firstMessage : undefined;
   const observingSetup =
     opening ||
@@ -54,21 +66,15 @@ export function useTaskPreparationHandoff(
     rootRef,
     agentId !== undefined && observingSetup,
   );
-  const current =
-    opening &&
-    handoff?.client === client &&
-    handoff.viewerId === viewerId &&
-    handoff.authEpoch === authEpoch &&
-    agentId !== undefined &&
-    handoff.operation.agent_id === agentId
-      ? handoff.operation
-      : undefined;
-  if (handoff && !current) setHandoff(undefined);
+  const finished =
+    agent.state.status === 'ready' && agent.state.detail.id === agentId && !observingSetup;
+  if (handoff && (!matchingHandoff || finished)) setHandoff(undefined);
   return {
     retain(operation: AgentLifecycleOperationView) {
       setHandoff({ client, viewerId, authEpoch, operation });
     },
-    operation: current,
+    operation: opening ? matchingHandoff : undefined,
+    fallback: canObserve && !finished ? matchingHandoff : undefined,
     disclosure,
   };
 }

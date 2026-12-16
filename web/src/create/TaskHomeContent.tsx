@@ -357,6 +357,7 @@ export function TaskHomeContent({
         </p>
       ) : null}
       <TaskCreationStatus
+        framed={!contextual}
         titleId={titleId}
         focusHeading={contextual}
         motion={{ client, viewerId, authEpoch: home?.authEpoch, visible: home?.visible }}
