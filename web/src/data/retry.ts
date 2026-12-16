@@ -66,7 +66,9 @@ export async function retryUsageRead<T>(
   state: UsageRetryState = { failures: 0, retryAt: 0 },
   changed: (waiting: boolean) => void = () => {},
   maxRetries = 3,
+  reportObservation = false,
 ): Promise<T> {
+  let pressureSince: number | undefined;
   while (true) {
     if (state.retryAt > Date.now()) {
       changed(true);
@@ -86,6 +88,9 @@ export async function retryUsageRead<T>(
       signal.throwIfAborted();
       if (!isTransientUsageFailure(error)) throw error;
       state.failures += 1;
+      if (reportObservation && error instanceof UsageBackoff && error.reportingBudget)
+        pressureSince ??= Date.now();
+      else pressureSince = undefined;
       const floor =
         error instanceof UsageBackoff
           ? error.retryAt
@@ -95,6 +100,11 @@ export async function retryUsageRead<T>(
         Date.now() + jitteredRetryDelay(Math.min(30_000, 1000 * 2 ** (state.failures - 1))),
       );
       if (state.failures > maxRetries) throw error;
+      // Keep the same attempt cap. Reserve the last report read for recovery
+      // from a 30-second pool cooldown instead of exhausting it during pressure.
+      if (pressureSince !== undefined && state.failures === maxRetries) {
+        state.retryAt = Math.max(state.retryAt, pressureSince + jitteredRetryDelay(30_000));
+      }
       // Status and attempt counts are useful diagnostics without report IDs or subjects.
       console.debug('Retrying usage read', {
         attempt: state.failures,

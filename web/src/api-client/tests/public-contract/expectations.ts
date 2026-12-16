@@ -227,6 +227,14 @@ export function expectation(
   }
   if (browserOperations.has(fixture.operation)) return 'browser-only';
   const body = problemBody(fixture);
+  if (
+    fixture.id === 'admin-sandbox-quota-lookup-422' ||
+    fixture.id === 'admin-sandbox-quota-change-422'
+  ) {
+    assert.equal(fixture.response.status, 422);
+    assert.equal(body.code, 'invalid_request');
+    return 'preflight-validation';
+  }
   if (fixture.id === 'runtime-switch-change-oversize') {
     assert.equal(fixture.operation, 'PATCH /api/v1/admin/settings/runtime-switches');
     assert.equal(fixture.response.status, 413);

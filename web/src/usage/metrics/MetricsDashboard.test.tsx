@@ -57,9 +57,18 @@ for (const admin of [false, true]) {
         total_count: count,
       });
       renderDashboard(api, admin);
-      expect(await screen.findByText(`${label} · 0 running`)).toBeVisible();
+      if (admin) expect(await screen.findByText(`${label} · 0 running`)).toBeVisible();
+      else {
+        await screen.findByRole('tab', { name: 'Sandboxes' });
+        const summary = screen.getByLabelText('Current allocation for this selection');
+        expect(within(summary).getByText('Total').nextElementSibling?.textContent).toBe(
+          label.split(' ')[0],
+        );
+        expect(within(summary).getByText('Running').nextElementSibling?.textContent).toBe('0');
+      }
       expect(await screen.findByText(`${label} · 50 per page · page 1`)).toBeVisible();
-      expect(screen.getByRole('heading', { name: 'Sandboxes' })).toBeVisible();
+      expect(screen.getByRole(admin ? 'heading' : 'tab', { name: 'Sandboxes' })).toBeVisible();
+      if (!admin) fireEvent.click(screen.getByRole('tab', { name: 'Resource usage' }));
       if (count === 0 && !admin)
         expect(
           screen.queryByRole('region', { name: 'Allocation comparison chart' }),

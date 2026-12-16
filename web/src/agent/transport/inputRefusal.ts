@@ -1,9 +1,22 @@
+import { ApiError } from '@cma/client';
 import type { InputRecord } from './journalRecord';
+
+export function unsupportedTurnCondition(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 422 &&
+    error.code === 'responses_field_unsupported' &&
+    error.extensions.param === 'after_turn_sequence'
+  );
+}
 
 export function responseBody(input: InputRecord) {
   return {
     input: input.input,
     stream: true as const,
+    ...(input.afterTurnSequence === undefined
+      ? {}
+      : { after_turn_sequence: input.afterTurnSequence }),
     ...(input.answerContext ? { answer_context: input.answerContext } : {}),
   };
 }

@@ -17,7 +17,7 @@ it.each([false, true])(
   async (prefetched) => {
     vi.useFakeTimers();
     vi.spyOn(Math, 'random').mockReturnValue(0);
-    window.history.replaceState(null, '', prefetched ? '/operations?tab=activity' : '/operations');
+    window.history.replaceState(null, '', prefetched ? '/operations?tab=settings' : '/operations');
     const client = operatorClient();
     client.adminUsageMetrics.create.mockResolvedValue({
       ...reportFixture(true),
@@ -26,7 +26,7 @@ it.each([false, true])(
       retry_after_seconds: 2,
     });
     const view = render(
-      <Operations client={client} capabilities={['read_all_sandboxes', 'read_activity_log']} />,
+      <Operations client={client} capabilities={['read_all_sandboxes', 'configure_platform']} />,
     );
     await flush();
     expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(1);
@@ -38,7 +38,7 @@ it.each([false, true])(
     // The completed admission is retained; only the selected job may be polled.
     fireEvent.click(screen.getByRole('button', { name: 'Usage time range' }));
     fireEvent.click(screen.getByRole('option', { name: 'Last 7 days' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+    expect(screen.queryByRole('button', { name: 'Apply usage filters' })).toBeNull();
     await flush();
     expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(2);
     const tab = screen.getByRole('tab', { name: 'Sandboxes & Usage' });
@@ -54,7 +54,7 @@ it.each([false, true])(
 );
 
 it('adopts an in-flight prefetch when the usage dashboard opens', async () => {
-  window.history.replaceState(null, '', '/operations?tab=activity');
+  window.history.replaceState(null, '', '/operations?tab=settings');
   const client = operatorClient();
   let resolve!: (report: ReturnType<typeof reportFixture>) => void;
   client.adminUsageMetrics.create.mockReturnValue(
@@ -63,7 +63,7 @@ it('adopts an in-flight prefetch when the usage dashboard opens', async () => {
     }),
   );
   const view = render(
-    <Operations client={client} capabilities={['read_all_sandboxes', 'read_activity_log']} />,
+    <Operations client={client} capabilities={['read_all_sandboxes', 'configure_platform']} />,
   );
   await flush();
   const signal = client.adminUsageMetrics.create.mock.calls[0]![1].signal as AbortSignal;

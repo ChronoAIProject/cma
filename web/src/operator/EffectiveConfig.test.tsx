@@ -8,16 +8,66 @@ import { configSnapshot } from '../api-client/tests/effective-config.fixture';
 import { chooseOptionValue } from '../test/select';
 import { EffectiveConfig } from './EffectiveConfig';
 import { Operations } from './Operations';
-import { operatorClient } from './testFixtures';
+import { operatorClient, stored } from './testFixtures';
 
 afterEach(() => window.history.replaceState(null, '', '/'));
 
 describe('Effective configuration', () => {
+  it('loads the direct startup snapshot before stored settings resolve', async () => {
+    const client = operatorClient();
+    let resolveSettings!: (value: typeof stored) => void;
+    const pending = new Promise<typeof stored>((resolve) => {
+      resolveSettings = resolve;
+    });
+    client.admin.readSettings.mockReturnValue(pending);
+    client.admin.readEffectiveConfig.mockResolvedValue(
+      parseEffectiveConfig(configSnapshot('agent-manager'), 'agent-manager'),
+    );
+    window.history.replaceState(
+      null,
+      '',
+      '/operations?tab=settings&section=service-configuration&item=startup-snapshot',
+    );
+    render(<Operations client={client} capabilities={['configure_platform']} />);
+    const table = await screen.findByRole('table', { name: 'Agent Manager settings' });
+    expect(within(table).getByText('[REDACTED]')).toBeVisible();
+    expect(screen.queryByRole('button', { name: 'Save settings' })).not.toBeInTheDocument();
+
+    await act(async () => resolveSettings(stored));
+    expect(screen.getByRole('table', { name: 'Agent Manager settings' })).toBe(table);
+    expect(client.admin.readEffectiveConfig).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([undefined, 'forbidden'])(
+    'allows snapshot refresh when the legacy settings read fails with code %s',
+    async (code) => {
+      const client = operatorClient();
+      client.admin.readSettings.mockRejectedValue(new ApiError(403, 'Settings unavailable', code));
+      client.admin.readEffectiveConfig.mockResolvedValue(
+        parseEffectiveConfig(configSnapshot('agent-manager'), 'agent-manager'),
+      );
+      window.history.replaceState(null, '', '/operations?tab=effective_config');
+      render(<Operations client={client} capabilities={['configure_platform']} />);
+      expect(await screen.findByRole('button', { name: 'Retry settings' })).toBeVisible();
+      expect(await screen.findByRole('table', { name: 'Agent Manager settings' })).toBeVisible();
+      await userEvent.click(screen.getByRole('button', { name: 'Refresh snapshot' }));
+      await waitFor(() => expect(client.admin.readEffectiveConfig).toHaveBeenCalledTimes(2));
+      expect(client.admin.readSettings).toHaveBeenCalledTimes(1);
+      const snapshot = screen.getByRole('region', { name: 'Effective configuration' });
+      expect(snapshot).not.toHaveTextContent('Settings unavailable');
+      expect(screen.queryByText('Settings unavailable')).not.toBeInTheDocument();
+      expect(
+        screen.getByText('This account does not have permission for this operation.'),
+      ).toBeVisible();
+    },
+  );
+
   it('only opens from Operations for a settings operator', async () => {
     const client = operatorClient();
     window.history.replaceState(null, '', '/operations?tab=effective_config');
     render(<Operations client={client} capabilities={['read_activity_log']} />);
-    await screen.findByRole('tab', { name: 'Activity', selected: true });
+    await screen.findByRole('region', { name: 'Operator activity' });
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Platform Settings' })).not.toBeInTheDocument();
     expect(client.admin.readEffectiveConfig).not.toHaveBeenCalled();
   });
@@ -56,7 +106,7 @@ describe('Effective configuration', () => {
     },
   );
 
-  it('moves focus to the selected Operations tab when access to the view disappears', async () => {
+  it('moves focus to the Operations heading when only audit access remains', async () => {
     const client = operatorClient();
     client.admin.readEffectiveConfig.mockResolvedValue(
       parseEffectiveConfig(configSnapshot('agent-manager'), 'agent-manager'),
@@ -68,7 +118,8 @@ describe('Effective configuration', () => {
     await screen.findByText('EXAMPLE_LIMIT');
     screen.getByRole('button', { name: 'Refresh snapshot' }).focus();
     rerender(<Operations client={client} capabilities={['read_activity_log']} />);
-    expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toHaveFocus();
+    expect(screen.getByRole('heading', { name: 'Operations', level: 1 })).toHaveFocus();
+    expect(screen.getByRole('region', { name: 'Operator activity' })).toBeVisible();
     expect(screen.queryByText('EXAMPLE_LIMIT')).not.toBeInTheDocument();
   });
 
@@ -121,10 +172,11 @@ describe('Effective configuration', () => {
     await user.keyboard('{Enter}');
     expect(refresh).toHaveFocus();
     expect(refresh).toHaveAttribute('aria-disabled', 'true');
-    expect(screen.queryByText('EXAMPLE_FLAG')).not.toBeInTheDocument();
+    expect(screen.getByText('EXAMPLE_FLAG')).toBeVisible();
 
     await act(async () => refuse(new ApiError(403, 'synthetic detail')));
     expect(screen.getByRole('status')).toHaveTextContent('does not have permission');
+    expect(screen.queryByText('EXAMPLE_FLAG')).not.toBeInTheDocument();
     expect(screen.queryByText('synthetic detail')).not.toBeInTheDocument();
     expect(refresh).toHaveFocus();
     await user.keyboard('{Enter}');

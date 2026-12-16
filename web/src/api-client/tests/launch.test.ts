@@ -14,6 +14,19 @@ import { command, transport } from './resource-fixtures.js';
 import { launchFixture, previewFixture } from './launch-fixtures.js';
 
 describe('public entry resources', () => {
+  it('preserves the shared desktop preview flag and rejects a malformed flag', async () => {
+    const test = transport();
+    const api = test.client.launches;
+    const preview = (machine_included: unknown) => ({
+      ...previewFixture,
+      technical: { ...previewFixture.technical, machine_included },
+    });
+    test.answer(preview(true));
+    expect(await api.preview('public-example')).toEqual(preview(true));
+    test.answer(preview('true'));
+    await expect(api.preview('public-example')).rejects.toBeInstanceOf(ProtocolError);
+  });
+
   it('consumes browser click evidence without launching or resolving bearer credentials', async () => {
     const test = transport();
     const api = test.client.launches;

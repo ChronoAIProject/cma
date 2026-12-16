@@ -20,7 +20,11 @@ it('lists all committed settings before editing and shows attribution on the cha
   });
   render(<PlatformSettings client={client} canReadAudit />);
   const overview = await screen.findByRole('navigation', { name: 'Settings overview' });
-  expect(within(overview).getAllByRole('link')).toHaveLength(19);
+  const trigger = within(overview).getByRole('button', { name: 'Settings overview' });
+  await userEvent.click(trigger);
+  const savedValues = await screen.findByRole('dialog', { name: 'Settings overview' });
+  expect(within(savedValues).getAllByRole('link')).toHaveLength(19);
+  await userEvent.keyboard('{Escape}');
   const card = screen.getByRole('region', { name: 'Agent log retention' });
   expect(within(card).getByText(/Last changed by Test administrator/)).toBeVisible();
   expect(card.querySelector('time')).toHaveAttribute('datetime', change.at);
@@ -34,7 +38,9 @@ it('lists all committed settings before editing and shows attribution on the cha
   const input = within(card).getByRole('spinbutton');
   await userEvent.clear(input);
   await userEvent.type(input, '42');
-  expect(within(overview).getByText('30 days')).toBeVisible();
+  await userEvent.click(trigger);
+  const saved = await screen.findByRole('dialog', { name: 'Settings overview' });
+  expect(within(saved).getByText('30 days')).toBeVisible();
   expect(within(card).getByText('30 days')).toBeVisible();
   expect(client.admin.replaceSettings).not.toHaveBeenCalled();
   expect(client.admin.listActivity).not.toHaveBeenCalled();

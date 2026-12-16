@@ -103,12 +103,16 @@ test('LOCAL Entry retains a fingerprint mismatch and stops dispatch after reload
   await page.reload();
   await flow.waitPosts(2);
   expect(flow.posts[1]?.status).toBe(422);
-  await expect(page.getByRole('alert')).toContainText('check the original result');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText(
+    'check the original result',
+  );
   await expect(page.getByRole('button', { name: 'Try it', exact: true })).toBeDisabled();
   expect(await flow.packet()).toEqual({ ...original, recoveryRequired: true });
   const retained = await flow.stored();
   await page.reload();
-  await expect(page.getByRole('alert')).toContainText('original request is saved');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText(
+    'original request is saved',
+  );
   await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled();
   expect(flow.posts).toHaveLength(2);
   expect(await flow.stored()).toBe(retained);
@@ -135,7 +139,9 @@ test('LOCAL legacy submitted Entry without byte proof remains saved without disp
   });
   const retained = await flow.stored();
   await page.reload();
-  await expect(page.getByRole('alert')).toContainText('original request is saved');
+  await expect(page.getByRole('main').getByRole('alert')).toContainText(
+    'original request is saved',
+  );
   await expect(page.getByRole('button', { name: 'Try it', exact: true })).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled();
   expect(flow.posts).toHaveLength(1);

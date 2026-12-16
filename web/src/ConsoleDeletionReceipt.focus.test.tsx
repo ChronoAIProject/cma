@@ -66,7 +66,9 @@ function setup({ remaining = true, stopped = false } = {}) {
 
 async function openSidebarReceipt(actor: ReturnType<typeof userEvent.setup>, count = 2) {
   await actor.click(
-    await screen.findByText(`Cleaning up ${count} ${count === 1 ? 'sandbox' : 'sandboxes'}`),
+    await screen.findByText(
+      count === 1 ? '1 deletion needs checking' : '2 deletions need checking',
+    ),
   );
   const progress = screen.getByRole('list', { name: 'Sandbox deletion progress' });
   const opener = within(progress).getAllByRole('button', { name: /^View status for/ })[0]!;

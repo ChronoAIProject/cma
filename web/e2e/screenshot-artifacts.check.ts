@@ -5,7 +5,19 @@ import { test } from './screenshot-regression.fixture';
 test.describe('Artifacts', () => {
   test.beforeEach(async ({ page, baseURL, appearance }) => {
     await new LocalDocuments().route(page, baseURL!);
-    await page.goto('/artifacts');
+    // The document load event can precede the lazy app and Artifacts modules on a cold server.
+    const [list] = await Promise.all([
+      page.waitForResponse((response) => {
+        const url = new URL(response.url());
+        return (
+          url.origin === baseURL &&
+          url.pathname === '/api/v1/documents' &&
+          response.request().method() === 'GET'
+        );
+      }),
+      page.goto('/artifacts'),
+    ]);
+    expect(list.status()).toBe(200);
     await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(
       appearance === 'dark' ? 1 : 0,
     );

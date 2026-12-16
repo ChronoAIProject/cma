@@ -8,6 +8,7 @@ import { canOpenOperations } from './operator/capabilities';
 import { AgentViewPositions } from './agent/viewPosition';
 import { useAgentDraft } from './agent/draft';
 import { AgentSidePanel } from './agent/AgentSidePanel';
+import { desktopResumeRefresh } from './agent/DesktopWorkspace';
 import { computerAvailability, prepareComputerReview, useConsoleComputer } from './ConsoleComputer';
 import { affectsCurrentAgent, affectsCurrentDetail } from './agent/resourceChange';
 import { useAgentController } from './agent/controller';
@@ -365,6 +366,12 @@ export function ConsoleContent({
               shared={access.sharedPanel}
               sharedAccess={access.sharedPanel ? agentAccess : undefined}
               detail={panelDetail}
+              onRefreshDesktopDetail={desktopResumeRefresh(
+                agent,
+                personalAgentId,
+                user.id,
+                panelDetail,
+              )}
               onStopForControl={agent.interruptForControl}
               onPrepareComputerReview={prepareComputerReview(
                 draft,

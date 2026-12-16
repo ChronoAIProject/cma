@@ -12,7 +12,7 @@ import { SandboxFundingContext } from '../data/sandboxStanding';
 import type { ConversationState } from './model';
 import { useActionFailureReporter, type InputErrorOwner } from './actionError';
 import type { AgentCommand, ApprovalDecision, MessageAcceptance } from './controllerTypes';
-import { ApiError, type AnswerContext } from '@cma/client';
+import { ApiError, TransportError, type AnswerContext } from '@cma/client';
 import { DraftBindingError } from './draftDelivery';
 import {
   isLegacySuggestionRefusal,
@@ -81,7 +81,7 @@ export function useAgentActions({
       onReceiptObserved?: (receipt: MessageAcceptance) => void,
       onRefused?: (reason?: 'answer_changed' | 'suggestions_unavailable') => void,
       mode: 'send' | 'steer' | 'interrupt' = 'send',
-      onOrdinaryInput?: () => void,
+      ordinaryInput?: { notify?: () => void; confirm?: () => number },
       answerContext?: AnswerContext,
     ) => {
       if (
@@ -164,7 +164,7 @@ export function useAgentActions({
         if (currentContext.current !== context) return;
         checked = true;
         if (session !== undefined) {
-          const sendInput = async (text: string, beforeSubmit?: () => void) => {
+          const sendInput = async (text: string, fallbackTurn?: () => number) => {
             submittedMode = 'send';
             recoveringInput = session.journal.read()?.state === 'pending';
             setInitialSend(recoveringInput ? undefined : 'send');
@@ -186,7 +186,7 @@ export function useAgentActions({
               },
               () => {
                 if (!recoveringInput) requireFunding();
-                beforeSubmit?.();
+                return fallbackTurn?.();
               },
               observation.dispatch,
             );
@@ -218,7 +218,7 @@ export function useAgentActions({
             if (result === undefined) {
               if (controller.signal.aborted || currentContext.current !== context) return;
               await sendInput(approval, () =>
-                interruption.confirmOrdinaryInput(current, stateRef.current, onOrdinaryInput),
+                interruption.confirmOrdinaryInput(current, stateRef.current, ordinaryInput?.notify),
               );
               return;
             }
@@ -239,7 +239,7 @@ export function useAgentActions({
               commandId: result.control.receipt.command_id,
               responseId: result.target.response_id,
             });
-          } else await sendInput(approval, onOrdinaryInput);
+          } else await sendInput(approval, ordinaryInput?.confirm);
           return;
         }
         if (answerContext !== undefined && !approving) {
@@ -287,6 +287,9 @@ export function useAgentActions({
           },
         );
       } catch (error: unknown) {
+        // Once AG-UI accepted the run, the read-only replay resumed below owns
+        // its outcome. Losing the POST stream is no reason to resend a message.
+        if (session === undefined && accepted && error instanceof TransportError) return;
         if (pausedSendRefused(error)) paused?.settle();
         if (error instanceof FundingDispatchDenied) {
           if (currentContext.current === context && !controller.signal.aborted) onRefused?.();

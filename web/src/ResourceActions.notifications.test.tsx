@@ -179,7 +179,9 @@ for (const kind of ['Agent', 'Sandbox'] as const)
       expect(screen.getByRole('list', { name: 'Current notifications' })).toHaveTextContent(
         failure === 'unknown'
           ? 'We couldn’t confirm 1 deletion request'
-          : `Deleting 2 ${kind === 'Sandbox' ? 'environments' : 'Agents'}`,
+          : kind === 'Sandbox'
+            ? '2 environment deletions unverified'
+            : 'Deleting 2 Agents',
       );
       expect(restoreDeletions('owner')).toHaveLength(storageFails ? 1 : 2);
       if (failure === 'remove-failure')
@@ -203,7 +205,12 @@ for (const kind of ['Agent', 'Sandbox'] as const)
       const row = within(progress).getByRole('listitem');
       expect(within(row).getByText(`${kind} 1`)).toBeVisible();
       await act(async () => fireEvent.click(within(row).getByRole('button')));
-      const status = await screen.findByRole('dialog', { name: `Deleting ${kind}` });
+      const status = await screen.findByRole('dialog', {
+        name:
+          kind === 'Sandbox' && failure !== 'unknown'
+            ? 'Sandbox deletion status'
+            : `Deleting ${kind}`,
+      });
       expect(status).not.toHaveTextContent(original);
       expect(within(status).getByRole('button', { name: 'Copy support reference' })).toBeVisible();
       expect(command).toHaveBeenCalledTimes(1);

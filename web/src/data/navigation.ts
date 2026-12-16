@@ -10,7 +10,7 @@ import {
 } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { detailReadSource } from '../api/detailReads';
-import type { SandboxSummary } from '../api/types';
+import type { SandboxSummary, WorkspaceDetail } from '../api/types';
 import type { NavigationSandbox, NavigationState } from '../shell/navigation';
 import { resourceScopeId, useResourceAuthority } from './resourceQuery';
 import { readOnce, useReadRuntime, useScheduledRead } from './readScheduler';
@@ -39,6 +39,50 @@ function maskNavigation(
     return true;
   });
   return { ...sample, items, omitted };
+}
+
+function hasChangingAgent(workspace: WorkspaceDetail) {
+  return workspace.agents.some(
+    ({ status }) => status === 'stopping' || status === 'restarting' || status === 'deleting',
+  );
+}
+
+function navigationResult(value: NavigationPublication) {
+  const pending = value.items.some(({ workspaces }) => workspaces.some(hasChangingAgent));
+  return { value, activity: pending ? ('pending' as const) : undefined };
+}
+
+async function readWorkspace(
+  client: CmaWebClient,
+  signal: AbortSignal,
+  sandboxId: string,
+  workspaceId: string,
+) {
+  const workspace = await client.readWorkspace(workspaceId, { signal });
+  if (workspace.id !== workspaceId || workspace.sandboxId !== sandboxId)
+    throw new Error('Workspace hierarchy referred to different resources.');
+  return workspace;
+}
+
+async function refreshChangingAgents(
+  client: CmaWebClient,
+  signal: AbortSignal,
+  previous: NavigationPublication,
+) {
+  const items = await Promise.all(
+    previous.items.map(async ({ sandbox, workspaces }) => ({
+      sandbox,
+      workspaces: await Promise.all(
+        workspaces.map((workspace) =>
+          hasChangingAgent(workspace)
+            ? readWorkspace(client, signal, sandbox.id, workspace.id)
+            : workspace,
+        ),
+      ),
+    })),
+  );
+  signal.throwIfAborted();
+  return { ...previous, items };
 }
 
 export async function allSandboxes(client: CmaWebClient, signal: AbortSignal) {
@@ -96,10 +140,7 @@ async function readHierarchy(
         const workspaces = await Promise.all(
           sandbox.workspaces.map(async (summary) => {
             if (omitBlockedPoint(['workspace', summary.id])) return undefined;
-            const workspace = await client.readWorkspace(summary.id, { signal });
-            if (workspace.id !== summary.id || workspace.sandboxId !== sandbox.id)
-              throw new Error('Workspace hierarchy referred to different resources.');
-            return workspace;
+            return readWorkspace(client, signal, sandbox.id, summary.id);
           }),
         );
         return { sandbox, workspaces: workspaces.filter((workspace) => workspace !== undefined) };
@@ -149,6 +190,7 @@ export function useNavigation(
   );
   const retained = useRef<{
     scope: typeof refusalScope;
+    loadedRevision?: number;
     refusals: Map<string, { error: ApiError; retryAt: number }>;
   }>(undefined);
   useEffect(
@@ -162,20 +204,34 @@ export function useNavigation(
     [refusalScope, enabled, selectedSandboxId],
   );
   const retry = useRef<typeof retryScope>(undefined);
-  const { observation, refresh } = useScheduledRead({
+  const requestedRevision = useRef(0);
+  const { observation, refresh } = useScheduledRead<NavigationPublication>({
     identity,
     resourceClass: 'hierarchy',
     activity: 'idle',
     enabled,
-    read: async (signal) => {
+    read: async (signal, _publish, previous) => {
       const generation = scope.snapshot();
       const recheck = retry.current === retryScope;
       retry.current = undefined;
       // An idle detail query can be collected while its Sandbox is still in the tree.
       if (retained.current?.scope !== refusalScope)
         retained.current = { scope: refusalScope, refusals: new Map() };
-      const { refusals } = retained.current;
+      const current = retained.current;
+      const { refusals } = current;
       const lifetime = session ? AbortSignal.any([signal, session]) : signal;
+      const requested = requestedRevision.current;
+      // Only a scheduled tick can reuse the tree. User actions, resource events
+      // and permission changes need a fresh inventory even during an Agent transition.
+      if (
+        previous?.activity === 'pending' &&
+        current.loadedRevision === requested &&
+        previous.value.generation === generation &&
+        !recheck
+      ) {
+        const updated = await refreshChangingAgents(client, lifetime, previous.value);
+        return navigationResult(maskNavigation(updated, scope, generation));
+      }
       const summaries = await allSandboxes(client, lifetime);
       lifetime.throwIfAborted();
       if (refusals.size) {
@@ -221,10 +277,14 @@ export function useNavigation(
         omitted.push(point);
         return true;
       });
-      return { value: maskNavigation({ ...value, generation, omitted }, scope, generation) };
+      current.loadedRevision = requested;
+      return navigationResult(maskNavigation({ ...value, generation, omitted }, scope, generation));
     },
   });
-  const refreshFromEvent = useCallback(() => refresh('event'), [refresh]);
+  const refreshFromEvent = useCallback(() => {
+    requestedRevision.current++;
+    refresh('event');
+  }, [refresh]);
   const revision = useRef({ hierarchyRevision, settlements });
   useEffect(() => {
     if (
@@ -239,6 +299,7 @@ export function useNavigation(
   const manualRefresh = useCallback(() => {
     if (!enabled) return;
     retry.current = retryScope;
+    requestedRevision.current++;
     refresh('user');
   }, [enabled, refresh, retryScope]);
   const refreshActions = { refresh: manualRefresh, refreshFromEvent };

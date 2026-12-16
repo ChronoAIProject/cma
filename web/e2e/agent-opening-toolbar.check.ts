@@ -26,10 +26,13 @@ for (const width of [320, 390, 640, 768, 1024, 1440]) {
           const pending = new Promise<void>((resolve) => {
             release = resolve;
           });
-          await page.route(`**/api/v1/workspaces/${fixture.boundary.workspace.id}`, async (route) => {
-            if (route.request().method() === 'GET') await pending;
-            await route.fallback();
-          });
+          await page.route(
+            `**/api/v1/workspaces/${fixture.boundary.workspace.id}`,
+            async (route) => {
+              if (route.request().method() === 'GET') await pending;
+              await route.fallback();
+            },
+          );
           try {
             await page.reload({ waitUntil: 'domcontentloaded' });
             await expect(loading).toBeVisible();

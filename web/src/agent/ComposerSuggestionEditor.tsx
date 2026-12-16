@@ -36,24 +36,23 @@ export function ComposerSuggestionEditor({
     onEdited?: (edited: boolean) => void;
   }>();
   if (restoreDisabled && confirmation?.restoring) setConfirmation(undefined);
+  function applyOrConfirm(text: string, restoring: boolean, onEdited?: (edited: boolean) => void) {
+    focusTarget(inputRef.current, { preventScroll: true });
+    if (content !== '' || (restoring && hasAttachments)) {
+      setConfirmation({ text, restoring, onEdited });
+      return;
+    }
+    setReplacement(undefined);
+    onChange(text);
+    onEdited?.(true);
+  }
   useImperativeHandle(editorRef, () => ({
     discardUndo: () => setReplacement(undefined),
     edit(text, onEdited) {
-      focusTarget(inputRef.current, { preventScroll: true });
-      if (content === '') {
-        setReplacement(undefined);
-        onChange(text);
-        onEdited?.(true);
-      } else setConfirmation({ text, onEdited });
+      applyOrConfirm(text, false, onEdited);
     },
     restore(text, onRestored) {
-      if (restoreDisabled) return;
-      focusTarget(inputRef.current, { preventScroll: true });
-      if (content === '' && !hasAttachments) {
-        setReplacement(undefined);
-        onChange(text);
-        onRestored();
-      } else setConfirmation({ text, restoring: true, onEdited: onRestored });
+      if (!restoreDisabled) applyOrConfirm(text, true, () => onRestored());
     },
   }));
   const cancel = () => setConfirmation(undefined);

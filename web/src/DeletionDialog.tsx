@@ -165,6 +165,7 @@ export function DeletionDialog({
     let agentEvents: DeletionObservation['agentEvents'] = [];
     let reading = false;
     let retirementFailed = false;
+    let verificationPaused = false;
     const startedAt = Date.now();
     const authorized = enabled && client === identity.client && viewerId === identity.viewerId;
     const observeRetirement = authorized && request.action.kind === 'delete_sandbox';
@@ -173,6 +174,7 @@ export function DeletionDialog({
       if (
         reading ||
         retirementFailed ||
+        verificationPaused ||
         controller.signal.aborted ||
         document.hidden ||
         settled() ||
@@ -210,6 +212,7 @@ export function DeletionDialog({
           agentEvents = next.agentEvents;
           setObservation(next);
           retirementFailed = next.retirementFailed === true;
+          verificationPaused = observeRetirement && request.accepted && !next.inProgress;
           setReadError(undefined);
           if ((next.inProgress || retirementFailed) && !request.accepted && !settled()) {
             persist({ ...request, accepted: true });
@@ -224,7 +227,7 @@ export function DeletionDialog({
             forgetDeletion(identity.viewerId, request.key);
             requestChanged.current?.(undefined);
             changed.current();
-          } else if (!retirementFailed)
+          } else if (!retirementFailed && !verificationPaused)
             timer = setTimeout(poll, request.accepted ? transitionRefreshDelay(startedAt) : 1500);
         })
         .catch((error: unknown) => {
@@ -236,6 +239,7 @@ export function DeletionDialog({
           )
             block(deletionCommandError(error));
           if (inaccessible) {
+            verificationPaused = observeRetirement && request.accepted;
             events = [];
             agentEvents = [];
             setObservation(undefined);
@@ -246,10 +250,10 @@ export function DeletionDialog({
             error instanceof DeletionBlocked
               ? undefined
               : inaccessible
-                ? 'Deletion could not be verified. The resource is no longer accessible with this account.'
+                ? 'Deletion could not be verified. This account cannot access the resource.'
                 : 'Deletion status could not be refreshed. Reconnecting; completion is not yet confirmed.',
           );
-          timer = setTimeout(poll, 5000);
+          if (!verificationPaused) timer = setTimeout(poll, 5000);
         })
         .finally(() => {
           reading = false;
@@ -463,10 +467,20 @@ export function DeletionDialog({
         onConfirm={() => void submit()}
       />
     );
+  const needsVerification =
+    request.action.kind === 'delete_sandbox' &&
+    request.accepted &&
+    !complete &&
+    !observation?.retirementFailed &&
+    (!observation?.inProgress || readError !== undefined);
   return (
     <Modal
       open
-      title={deletionStatusTitle(target, complete, observation)}
+      title={
+        needsVerification
+          ? 'Sandbox deletion status'
+          : deletionStatusTitle(target, complete, observation)
+      }
       description={deletionDisplayName(observation?.name, targetId(request.action), target)}
       dismissible={!sending}
       recoverFocusOnContentChange
@@ -478,7 +492,11 @@ export function DeletionDialog({
           complete={complete}
           sending={sending}
           enabled={enabled}
-          canRefresh={readError !== undefined || observation?.retirementFailed === true}
+          canRefresh={
+            readError !== undefined ||
+            observation?.retirementFailed === true ||
+            (needsVerification && !!observation)
+          }
           onClose={close}
           onRetry={() => void submit()}
           onAbandon={abandon}
@@ -488,6 +506,7 @@ export function DeletionDialog({
     >
       <DeletionStatusPanel
         request={request}
+        needsVerification={needsVerification}
         observation={observation}
         complete={complete}
         sending={sending}

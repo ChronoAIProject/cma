@@ -6,13 +6,10 @@ export function sameStopResponse(
   displayed: AgentResourceState,
   current: AgentResourceState,
 ): boolean {
-  const displayedV2 = displayed.status === 'ready' ? displayed.v2 : undefined;
-  const currentV2 = current.status === 'ready' ? current.v2 : undefined;
-  if (displayedV2 === undefined && currentV2 === undefined) return true;
   if (
     displayed.status !== 'ready' ||
     current.status !== 'ready' ||
-    displayedV2 !== currentV2 ||
+    displayed.v2 !== current.v2 ||
     displayed.detail.id !== current.detail.id ||
     displayed.conversation.activeRunId !== current.conversation.activeRunId
   )

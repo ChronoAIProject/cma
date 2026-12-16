@@ -110,7 +110,7 @@ it('places each visible Sandbox once, excludes deletion progress and preserves e
     for (const name of names) expect(within(region).getByText(`${name} fixture`)).toBeVisible();
   }
   expect(screen.getAllByRole('treeitem')).toHaveLength(7);
-  await actor.click(screen.getByText('Cleaning up 2 sandboxes'));
+  await actor.click(screen.getByText('1 deleting · 1 to check'));
   expect(screen.getByRole('button', { name: 'View status for retiring fixture' })).toBeVisible();
   expect(
     screen.getByRole('button', { name: 'View status for Deletion requested fixture' }),
@@ -216,7 +216,7 @@ it('uses the current rotation for the label and filter while preserving exact st
   for (const item of within(updating).getAllByRole('treeitem')) {
     expect(item).toHaveTextContent('Updating environment');
   }
-  expect(screen.getByText('Cleaning up 2 sandboxes')).toBeVisible();
+  expect(screen.getByText('1 deleting · 1 to check')).toBeVisible();
   view.rerender(<Tree {...input} statusFilter="paused" />);
   expect(screen.getByRole('treeitem')).toHaveTextContent('Settled pause');
   expect(screen.getByRole('treeitem')).toHaveTextContent('Paused');

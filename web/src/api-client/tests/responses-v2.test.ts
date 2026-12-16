@@ -82,6 +82,25 @@ describe('Responses v2 durable streams', () => {
     expect(t.fetch).not.toHaveBeenCalled();
   });
 
+  it.each([
+    { after_turn_sequence: 0 },
+    { after_turn_sequence: -1 },
+    { after_turn_sequence: 1.5 },
+    { after_turn_sequence: Number.MAX_SAFE_INTEGER + 1 },
+    { after_turn_sequence: 1, answer_context: { turn_sequence: 1, answer_sequence: 2 } },
+  ])('rejects an invalid predecessor before create or receipt lookup', async (fields) => {
+    const t = harness();
+    const body = { ...request, ...fields };
+    const options = { onEvent: t.onEvent, idempotencyKey: 'original-key' };
+    await expect(
+      t.client.responsesV2.createForAgent(agentId, body, options),
+    ).rejects.toBeInstanceOf(ValidationError);
+    expect(() => t.client.responsesV2.findAgentInputReceipt(agentId, body, options)).toThrow(
+      ValidationError,
+    );
+    expect(t.fetch).not.toHaveBeenCalled();
+  });
+
   it('retains the receipt before any frame and sends the same stable key through both aliases', async () => {
     const t = harness();
     const order: string[] = [];

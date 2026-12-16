@@ -254,7 +254,10 @@ for (const flow of ['operations', 'usage']) {
     await page.getByRole('listbox', { name: 'Usage time range' }).waitFor();
     observed.mark('interactive');
     await page.keyboard.press('Escape');
-    await expect(surface.locator('.usage-allocation-chart__plot .recharts-surface')).toBeVisible();
+    await surface.getByRole('tab', { name: 'Resource usage', exact: true }).click();
+    const plot = surface.getByRole('img', { name: 'CPU allocated core-hours by sandbox' });
+    await expect(plot.locator('svg')).toBeVisible();
+    observed.mark('chart');
     await page.waitForTimeout(500);
     const entry = await page
       .locator('script[type="module"][src]')

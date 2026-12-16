@@ -191,7 +191,7 @@ function PublisherEditor({
         </Alert>
       )}
       <div className="trigger-publisher__body">
-        <nav className="trigger-rail" aria-label="Your Triggers">
+        <nav className="trigger-rail" aria-label="Your Triggers" aria-busy={listLoading}>
           <label className="trigger-rail__mobile">
             <span>Your Triggers</span>
             <Picker
@@ -240,8 +240,12 @@ function PublisherEditor({
                 </a>
               </li>
             ))}
+            {listLoading ? (
+              <li>
+                <SkeletonRows label="Loading Triggers" />
+              </li>
+            ) : null}
           </ul>
-          {listLoading ? <SkeletonRows label="Loading Triggers" /> : null}
           <Presence>
             {listFailure ? (
               <Alert

@@ -11,6 +11,7 @@ import { useUsageResourceOptions } from '../../data/usageMembers';
 import { MetricsNotice } from './MetricsNotice';
 import type { MetricsClient, Selection } from './model';
 import { resourceLabelKey, useSelectedResourceLabel } from './selectedResourceLabel';
+import styles from './MetricFilters.module.css';
 
 /** Discovery is bounded and server-searched; no current table page defines the available choices. */
 export function ReportSelector({
@@ -103,7 +104,7 @@ export function ReportSelector({
         focusTarget(triggerRef.current, { preventScroll: true });
       }}
     >
-      <div className="usage-selector-header">
+      <div className={styles.header}>
         <span className="usage-filter-label">{label}</span>
         {kind === 'sandbox' && value && (
           <Button variant="outline" size="sm" onClick={() => onChange('')}>

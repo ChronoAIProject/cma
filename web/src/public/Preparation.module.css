@@ -1,0 +1,185 @@
+.frame:has(.preparation) {
+  min-height: 0;
+  height: 100dvh;
+  overflow: auto;
+  scrollbar-gutter: stable both-edges;
+}
+.axis:has(.preparation) {
+  max-width: none;
+}
+.axis:has(.preparation) .brand {
+  width: 96px;
+  margin-bottom: 0;
+}
+.preparation {
+  margin-bottom: 24px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 16px 12px;
+  max-width: 416px;
+  margin-inline: auto;
+  padding-top: clamp(16px, 50svh - 368px, 144px);
+}
+.preparation > :not(span, .observed) {
+  grid-column: 1 / -1;
+  min-width: 0;
+}
+.heading {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+  text-align: center;
+}
+/* Reserve the subtitle line when a read outage interrupts automatic progress. */
+.heading[data-reserve-subtitle] {
+  font: var(--dsw-font-s-14);
+  grid-template-rows: auto auto minmax(1lh, auto);
+}
+.preparation .heading h1,
+.preparation .heading p,
+.progress .observed {
+  margin: 0;
+}
+.heading p {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-s-14);
+}
+.progress .observed {
+  color: var(--dsw-alias-label-secondary);
+  text-align: right;
+  font: var(--dsw-font-xxs-12);
+  font-variant-numeric: tabular-nums;
+}
+/* Keep the live announcement when the current step already says "In progress". */
+.progress:has([aria-current='step']) > [data-tone='active'] {
+  position: absolute;
+  clip-path: inset(50%);
+}
+.progress:has([aria-current='step']) > [data-tone='active'] + .observed {
+  grid-column: 1 / -1;
+  text-align: center;
+}
+.progress > .alertRow,
+.progress > .updateNotice {
+  margin: 0;
+}
+.context {
+  margin: 8px 0 16px;
+  padding: 20px 0 0;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+  font: var(--dsw-font-s-14);
+}
+.context h2 {
+  margin: 0;
+  font: var(--dsw-font-base-strong-16);
+}
+.context .publisher {
+  margin: 4px 0 12px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+.context > section {
+  margin: 16px 0;
+}
+.context > section h2 {
+  font: var(--dsw-font-s-strong-14);
+}
+.context ol {
+  padding-left: 20px;
+  margin: 4px 0 0;
+}
+.context li {
+  padding: 2px 0;
+}
+.context > details {
+  margin: 0;
+}
+.context > details > summary {
+  font: var(--dsw-font-s-strong-14);
+}
+.steps {
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+.timeline {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.step {
+  position: relative;
+  padding: 14px 16px;
+}
+/* The prerequisite and first-message notices sit outside the provisioning list. */
+.step:not(:last-child)::after,
+.timeline:not(:last-child) > .step:last-child::after {
+  position: absolute;
+  inset: 38px auto -14px 26px;
+  width: 1px;
+  background: var(--dsw-alias-border-l2);
+  content: '';
+}
+.step[aria-current='step'] {
+  background: var(--dsw-alias-interactive-bg-hover-accent);
+  border-radius: 8px;
+}
+.line {
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+}
+.icon {
+  display: grid;
+  place-items: center;
+  height: 24px;
+  color: var(--dsw-alias-state-success-primary);
+}
+.step .line h2 {
+  margin: 0;
+  font: var(--dsw-font-base-strong-16);
+}
+.line[data-state='neutral'] h2,
+.stepState {
+  color: var(--dsw-alias-label-secondary);
+}
+.stepState {
+  padding-block: 2px;
+  font: var(--dsw-font-xs-13);
+}
+.line[data-state='ongoing'] .stepState {
+  color: var(--dsw-alias-brand-text);
+}
+.stepState[data-tone='warning'] {
+  color: var(--dsw-alias-state-warn-label);
+}
+.stepState[data-tone='error'] {
+  color: var(--dsw-alias-state-error-primary);
+}
+/* Two classes, to outrank the frame's paragraph margin. */
+.step .detail {
+  margin: 4px 0 0 32px;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+/* The sandbox summary may wrap its 32px activity button onto a second row. */
+.step div.detail {
+  display: flow-root;
+  min-block-size: calc(1lh + 8px + 32px);
+}
+.restartPlacement {
+  justify-self: start;
+}
+@media (max-width: 30rem) {
+  .line {
+    gap: 8px;
+  }
+  .step .line h2 {
+    font: var(--dsw-font-s-strong-14);
+  }
+  .step .detail {
+    margin-left: 28px;
+  }
+}

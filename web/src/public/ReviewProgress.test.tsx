@@ -310,7 +310,7 @@ describe('durable progress', () => {
     show(client, undefined, waiting.id);
     await screen.findByText('Connect required accounts to continue');
     await waitFor(() => expect(stream()).toBeDefined());
-    const row = screen.getByRole('region', { name: 'NyxID Service Connection Verification' });
+    const row = screen.getByRole('region', { name: 'Account connections' });
     expect(row).toHaveTextContent('Needs you');
     expect(row).not.toHaveTextContent('Done');
     const checked: Launch = {
@@ -337,11 +337,9 @@ describe('durable progress', () => {
         kind: { type: 'step_changed', step: checked.steps[1]! },
       });
     });
+    expect(screen.queryByRole('region', { name: 'Account connections' })).not.toBeInTheDocument();
     expect(
-      screen.queryByRole('region', { name: 'NyxID Service Connection Verification' }),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('heading', { name: 'Agent key scope configuration ready' }).closest('li'),
+      screen.getByRole('heading', { name: 'Agent permissions' }).closest('li'),
     ).toHaveTextContent('Waiting');
     expect(client.requests.start).not.toHaveBeenCalled();
   });
@@ -406,7 +404,13 @@ describe('durable progress', () => {
     });
     expect(screen.getByText('Preparing software')).toBeInTheDocument();
     expect(screen.getByText(/Updates are unavailable. Last checked/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Progress unavailable' })).toBeVisible();
+    expect(screen.queryByText(/open automatically/)).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Check again' })).toBeInTheDocument();
+    const progress = screen.getByRole('list', { name: 'Agent provisioning progress' });
+    expect(progress.compareDocumentPosition(screen.getByRole('alert'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
   });
 
   it('keeps the actual Agent available after first-message delivery fails', async () => {
@@ -442,9 +446,7 @@ describe('durable progress', () => {
     ).getAllByRole('listitem');
     expect(phases).toHaveLength(3);
     phases.forEach((phase) => expect(phase).toHaveTextContent('Done'));
-    expect(screen.getByRole('region', { name: 'Sending your first message' })).toHaveTextContent(
-      "Didn't work",
-    );
+    expect(screen.getByRole('region', { name: 'First message' })).toHaveTextContent("Didn't work");
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
     expect(navigate).toHaveBeenCalledWith({ kind: 'agent', agentId: 'agt_prepared' });
     expect(client.requests.createOrResumeBound).not.toHaveBeenCalled();

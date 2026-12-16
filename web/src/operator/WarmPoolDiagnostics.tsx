@@ -1,6 +1,8 @@
 import type { WarmPoolView } from '@cma/client';
 import { Timestamp } from './records';
 import { warmPoolIdentity } from './warmPoolLabels';
+import { WarmPoolDetails } from './WarmPoolDetails';
+import styles from './WarmPools.module.css';
 
 const RETIREMENT_STATUS = {
   pending: 'Pending',
@@ -45,62 +47,66 @@ function EpochTimestamp({ ms }: { readonly ms: number }) {
 export function WarmPoolDiagnostics({
   pool,
   poolLabel,
-  defaultOpen = false,
 }: {
   readonly pool: WarmPoolView;
   readonly poolLabel?: string | undefined;
-  readonly defaultOpen?: boolean;
 }) {
   if (!hasWarmPoolDiagnostics(pool)) return null;
   const failure = pool.reconciliation_failure;
   const resolvedLabel = poolLabel ?? warmPoolIdentity(pool);
   return (
-    <details className="warm-pool-config" open={defaultOpen || undefined}>
-      <summary aria-label={`Pool diagnostics — ${resolvedLabel}`}>Pool diagnostics</summary>
-      <dl className="warm-pool-diagnostics">
-        {pool.resource_name ? (
-          <>
-            <dt>Provider pool</dt>
-            <dd>
-              <code>{pool.resource_name}</code>
-            </dd>
-          </>
-        ) : null}
-        {pool.retirement_status !== undefined ? (
-          <>
-            <dt>Retirement</dt>
-            <dd>{RETIREMENT_STATUS[pool.retirement_status]}</dd>
-          </>
-        ) : null}
-        {failure !== undefined ? (
-          <>
-            <dt>Failure phase</dt>
-            <dd>
-              <code>{failure.phase}</code>
-            </dd>
-            <dt>Failure reason</dt>
-            <dd>
-              <code>{failure.reason}</code>
-            </dd>
-            {failure.subreason ? (
-              <>
-                <dt>Subreason</dt>
-                <dd>
-                  <code>{failure.subreason}</code>
-                </dd>
-              </>
-            ) : null}
-            <dt>Observed</dt>
-            <dd>
-              <EpochTimestamp ms={failure.observed_at_ms} />
-            </dd>
-            <dt>Next retry</dt>
-            <dd>
-              <EpochTimestamp ms={failure.retry_after_ms} />
-            </dd>
-          </>
-        ) : null}
-      </dl>
-    </details>
+    <>
+      {failure ? (
+        <p>
+          Reconciliation failed. Next retry <EpochTimestamp ms={failure.retry_after_ms} />.
+        </p>
+      ) : null}
+      <WarmPoolDetails label="Pool diagnostics" context={resolvedLabel}>
+        <dl className={styles.diagnostics}>
+          {pool.resource_name ? (
+            <>
+              <dt>Provider pool</dt>
+              <dd>
+                <code>{pool.resource_name}</code>
+              </dd>
+            </>
+          ) : null}
+          {pool.retirement_status !== undefined ? (
+            <>
+              <dt>Retirement</dt>
+              <dd>{RETIREMENT_STATUS[pool.retirement_status]}</dd>
+            </>
+          ) : null}
+          {failure !== undefined ? (
+            <>
+              <dt>Failure phase</dt>
+              <dd>
+                <code>{failure.phase}</code>
+              </dd>
+              <dt>Failure reason</dt>
+              <dd>
+                <code>{failure.reason}</code>
+              </dd>
+              {failure.subreason ? (
+                <>
+                  <dt>Subreason</dt>
+                  <dd>
+                    <code>{failure.subreason}</code>
+                  </dd>
+                </>
+              ) : null}
+              <dt>Observed</dt>
+              <dd>
+                <EpochTimestamp ms={failure.observed_at_ms} />
+              </dd>
+              <dt>Next retry</dt>
+              <dd>
+                <EpochTimestamp ms={failure.retry_after_ms} />
+              </dd>
+            </>
+          ) : null}
+        </dl>
+      </WarmPoolDetails>
+    </>
   );
 }

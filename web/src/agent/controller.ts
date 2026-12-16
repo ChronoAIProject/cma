@@ -4,12 +4,12 @@ import * as controlReadiness from './controlReadiness';
 import { useAgentTitle } from './useAgentTitle';
 import { usePreparationProgress } from './preparationProgress';
 import { queueObservationRevision } from './queueObservationRevision';
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react';
 import { useControllerMode } from './controllerMode';
 import { agentReadRetryAt, errorMessage, isAgentAccessIssue } from './controllerError';
 export { loadAgent, type ReadyAgent } from './loadAgent';
 import { CommandKeys, type CmaWebClient } from '../api/client';
-import type { AgentLiveEvent } from '../api/types';
+import type { AgentDetail, AgentLiveEvent } from '../api/types';
 import { accessCheckedInputAvailability, useSandboxInput } from './sandboxInput';
 import { ConversationHydration } from './transport/hydration';
 import { useRetainedAgentState } from './retainedState';
@@ -75,6 +75,7 @@ export function useAgentController(
     progressObservation,
     verifyInput,
     observeTerminal,
+    refreshParent,
   } = useSandboxInput(
     client,
     suspended ? undefined : agentId,
@@ -96,6 +97,21 @@ export function useAgentController(
   );
   const conversation =
     state.status === 'ready' && state.detail.id === agentId ? state.conversation : undefined;
+  // Another tab can resume a Machine without arming this tab's paused-send observation.
+  const onMachineResume = useEffectEvent((detail: AgentDetail) => {
+    const parent = progressObservation?.sandbox;
+    if (
+      !suspended &&
+      detail.desktop &&
+      detail.id === agentId &&
+      options.viewerId !== undefined &&
+      resourceAvailability.state === 'paused' &&
+      progressObservation?.stale === false &&
+      parent?.id === detail.sandbox.id &&
+      parent.owner === options.viewerId
+    )
+      refreshParent();
+  });
   const terminal = conversation?.lastClosedResponse;
   useLayoutEffect(() => observeTerminal(terminal), [observeTerminal, terminal]);
   const activeTurn = conversation?.activeRunId !== undefined;
@@ -265,6 +281,15 @@ export function useAgentController(
                 agentId,
                 current.historyLoading === true || current.historyUnavailable === true,
               );
+              if (
+                frame.type === 'cma.agent.event' &&
+                frame.data.kind?.type === 'status_changed' &&
+                frame.data.kind.from === 'paused' &&
+                (frame.data.kind.to === 'ready' || frame.data.kind.to === 'working') &&
+                conversation.cursor > current.conversation.cursor &&
+                Date.parse(frame.data.appended_at) > Date.parse(current.detail.updatedAt)
+              )
+                onMachineResume(current.detail);
               noteTerminalProjection(current.conversation, conversation, frame, controller.signal);
               liveCursor.current = conversation.cursor;
               setState({ ...current, conversation });
@@ -409,18 +434,13 @@ export function useAgentController(
         : async (content, onAccepted, onReceiptObserved, onRefused, onOrdinaryInput) => {
             if (!sameStopResponse(state, stateRef.current)) {
               if (!completedInterruptTarget(state, stateRef.current)) return onRefused?.();
-              return run(content, onAccepted, onReceiptObserved, onRefused, 'send', () =>
-                confirmOrdinaryInput(state, stateRef.current, onOrdinaryInput),
-              );
+              return run(content, onAccepted, onReceiptObserved, onRefused, 'send', {
+                confirm: () => confirmOrdinaryInput(state, stateRef.current, onOrdinaryInput),
+              });
             }
-            await run(
-              content,
-              onAccepted,
-              onReceiptObserved,
-              onRefused,
-              'interrupt',
-              onOrdinaryInput,
-            );
+            await run(content, onAccepted, onReceiptObserved, onRefused, 'interrupt', {
+              notify: onOrdinaryInput,
+            });
           },
     approve: (approvalId, decision) => run({ id: approvalId, decision }),
     ...lifecycle,

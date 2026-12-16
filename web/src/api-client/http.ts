@@ -132,12 +132,18 @@ export async function withDeadline<T>(
   config: ResolvedConfig,
   options: OperationOptions,
   operation: (signal: AbortSignal, requestId: string) => Promise<T>,
+  release: 'keep-body' | 'close-body' = 'keep-body',
 ): Promise<T> {
-  return withOperationDeadline(config, options, async (signal) => {
-    const requestId = await resolveRequestId(config, options.requestId);
-    throwIfSignalAborted(signal);
-    return operation(signal, requestId);
-  });
+  return withOperationDeadline(
+    config,
+    options,
+    async (signal) => {
+      const requestId = await resolveRequestId(config, options.requestId);
+      throwIfSignalAborted(signal);
+      return operation(signal, requestId);
+    },
+    release,
+  );
 }
 
 /** Execute work under a deadline that the operation may renew after progress. */
@@ -145,6 +151,7 @@ export async function withOperationDeadline<T>(
   config: ResolvedConfig,
   options: OperationOptions,
   operation: (signal: AbortSignal, renewDeadline: () => void) => Promise<T>,
+  release: 'keep-body' | 'close-body' = 'keep-body',
 ): Promise<T> {
   const timeoutMs = options.timeoutMs ?? config.requestTimeoutMs;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) {
@@ -188,6 +195,7 @@ export async function withOperationDeadline<T>(
   } finally {
     clearTimeout(timer);
     options.signal?.removeEventListener('abort', onAbort);
+    if (release === 'close-body') controller.abort();
   }
 }
 

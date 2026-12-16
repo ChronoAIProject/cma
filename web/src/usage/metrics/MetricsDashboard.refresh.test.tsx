@@ -84,6 +84,8 @@ it.each(['dashboard', 'Sandbox detail'] as const)(
       />,
     );
     await act(async () => {});
+    if (surface === 'dashboard')
+      fireEvent.click(screen.getByRole('tab', { name: 'Resource usage' }));
     fireEvent.click(
       screen.getByRole('button', {
         name: surface === 'dashboard' ? 'Home PVC disk' : 'Research Sandbox',

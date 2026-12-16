@@ -3,9 +3,8 @@ import { setupUsageRedesign } from './redesign-usage.fixture';
 
 const columns = [
   { label: 'Sandbox', sort: 'name' },
-  { label: 'CPU (core-hours)', sort: 'allocated_cpu_core_hours' },
-  { label: 'Memory (GiB-hours)', sort: 'allocated_memory_gib_hours' },
-  { label: 'Disk (GiB-hours)', sort: 'allocated_disk_gib_hours' },
+  { label: 'Status', sort: 'status' },
+  { label: 'Last activity (SGT)', sort: 'last_activity_at' },
 ] as const;
 
 const pickerOptions = [
@@ -33,18 +32,13 @@ for (const theme of ['light', 'dark']) {
     await page.goto('/usage');
     await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
     const dialog = page.getByRole('dialog', { name: 'Your usage' });
-    const region = dialog.getByRole('region', { name: 'Sandboxes and measured usage' });
+    const region = dialog.getByRole('region', { name: 'Sandbox inventory' });
     const picker = dialog.getByRole('button', { name: 'Sort usage inventory' });
     const direction = dialog.getByRole('button', { name: 'Sort ascending', exact: true });
     const firstRow = region.getByRole('button', { name: 'Example environment', exact: true });
     await expect(firstRow).toBeVisible();
 
-    for (const { label } of columns) {
-      const header = region.getByRole('columnheader', { name: label, exact: true });
-      await expect(header).toHaveCount(1);
-      await expect(header.getByRole('button')).toHaveCount(0);
-    }
-
+    await expect(region.getByRole('columnheader').getByRole('button')).toHaveCount(0);
     await picker.focus();
     for (const target of [direction, region, firstRow]) {
       await page.keyboard.press('Tab');
@@ -89,16 +83,17 @@ for (const theme of ['light', 'dark']) {
       theme,
       measured: true,
     });
-    let releaseDiskSort!: () => void;
-    const diskSort = new Promise<void>((resolve) => {
-      releaseDiskSort = resolve;
+    let releaseActivitySort!: () => void;
+    const activitySort = new Promise<void>((resolve) => {
+      releaseActivitySort = resolve;
     });
     await page.route(
       (url) =>
         url.pathname.endsWith('/sandboxes') &&
-        url.searchParams.get('sort') === 'allocated_disk_gib_hours',
+        url.searchParams.get('sort') === 'last_activity_at' &&
+        url.searchParams.get('order') === 'asc',
       async (route) => {
-        await diskSort;
+        await activitySort;
         await route.fallback();
       },
     );
@@ -107,7 +102,7 @@ for (const theme of ['light', 'dark']) {
     await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
     const dialog = page.getByRole('dialog', { name: 'Your usage' });
     const picker = dialog.getByRole('button', { name: 'Sort usage inventory' });
-    const region = dialog.getByRole('region', { name: 'Sandboxes and measured usage' });
+    const region = dialog.getByRole('region', { name: 'Sandbox inventory' });
     const firstRow = region.getByRole('button', { name: 'Example environment', exact: true });
     await expect(firstRow).toBeVisible();
 
@@ -130,7 +125,7 @@ for (const theme of ['light', 'dark']) {
         });
         await expect(sortedHeader).toHaveAttribute('aria-sort', 'ascending');
         await expect(sortedHeader.getByRole('button')).toBeFocused();
-        if (sort !== 'allocated_disk_gib_hours') {
+        if (sort !== 'last_activity_at') {
           await expect
             .poll(
               () =>
@@ -145,22 +140,28 @@ for (const theme of ['light', 'dark']) {
       await expect(picker).toBeFocused();
       await expect(picker).toBeInViewport();
     } finally {
-      releaseDiskSort();
+      releaseActivitySort();
     }
 
     await expect(firstRow).toBeVisible();
     expect(
       metrics.reads.filter((url) => url.pathname.endsWith('/sandboxes')).at(-1)?.search,
-    ).toContain('sort=allocated_disk_gib_hours&order=asc');
+    ).toContain('sort=last_activity_at&order=asc');
     await expect(picker).toBeFocused();
     await expect(picker).toBeInViewport();
     await expect(picker).not.toHaveCSS('box-shadow', 'none');
-    await expect(
-      region.getByRole('columnheader', { name: 'Disk (GiB-hours)', exact: true }),
-    ).toHaveAttribute('aria-sort', 'ascending');
+    await expect(region.getByRole('columnheader').getByRole('button')).toHaveCount(0);
+    await expect(picker).toHaveText('Last activity');
     await page.setViewportSize({ width: 1600, height: 900 });
-    await expect(region.getByRole('columnheader').getByRole('button')).toHaveCount(4);
+    await expect(region.getByRole('columnheader').getByRole('button')).toHaveCount(3);
+    await expect(
+      region.getByRole('columnheader', { name: 'Sort by Last activity (SGT) descending' }),
+    ).toHaveAttribute('aria-sort', 'ascending');
     await expect(picker).toBeFocused();
+    await firstRow.focus();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(region.getByRole('columnheader').getByRole('button')).toHaveCount(0);
+    await expect(firstRow).toBeFocused();
     expect(boundary.unexpected).toEqual([]);
     expect(boundary.errors).toEqual([]);
   });

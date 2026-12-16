@@ -26,7 +26,7 @@ const cases = [
   { label: 'ID prefix without sbx_', query: '01234567', rows: [target] },
   { label: 'shortened ID as displayed', query: displayId, rows: [target] },
   { label: 'misleading suffix in the name', query: 'fedcba9876543210', rows: [] },
-  { label: 'clear and apply', query: '', rows: [target, other] },
+  { label: 'clear search', query: '', rows: [target, other] },
 ] as const;
 
 test('LOCAL empty personal Sandbox search keeps the query available for keyboard recovery', async ({
@@ -73,7 +73,7 @@ test('LOCAL empty personal Sandbox search keeps the query available for keyboard
   expect(boundary.writes).toEqual([]);
 });
 
-test('LOCAL Sandbox choice search keeps report filter changes pending', async ({
+test('LOCAL Sandbox choice search preserves the applied report range', async ({
   page,
   baseURL,
 }) => {
@@ -84,26 +84,23 @@ test('LOCAL Sandbox choice search keeps report filter changes pending', async ({
   await metrics.session(page);
   await page.goto('/usage');
   const usage = page.getByRole('dialog', { name: 'Your usage' });
-  const originalUrl = page.url();
   await usage.getByRole('button', { name: 'Usage time range' }).click();
   await page.getByRole('option', { name: 'Last hour', exact: true }).click();
-  const notice = usage.getByText('Changes apply when you select Apply filters.');
-  await expect(notice).toBeVisible();
+  await expect(page).toHaveURL(/\?range=1h$/);
+  const originalUrl = page.url();
+  await expect(usage.getByRole('button', { name: 'Apply usage filters' })).toHaveCount(0);
   await usage.getByRole('button', { name: 'Sandbox: All my Sandboxes' }).click();
   const search = usage.getByRole('textbox', { name: 'Search sandbox choices', exact: true });
   await search.fill('empty');
   await search.press('Enter');
   await expect(page).toHaveURL(originalUrl);
-  await expect(notice).toBeVisible();
   await expect(usage.getByText('No matching sandbox choices.')).toBeVisible();
 
   await search.clear();
   await usage.getByRole('button', { name: 'Search sandbox choices', exact: true }).click();
   await expect(usage.getByRole('button', { name: 'Choose sandbox', exact: true })).toBeEnabled();
   await expect(page).toHaveURL(originalUrl);
-  await expect(notice).toBeVisible();
-  await usage.getByRole('button', { name: 'Apply usage filters' }).click();
-  await expect(page).toHaveURL(/\?range=1h$/);
+  await expect(usage.getByRole('button', { name: 'Usage time range' })).toHaveText('Last hour');
 });
 
 test('LOCAL an empty report search retains the chosen Sandbox name', async ({ page, baseURL }) => {
@@ -117,16 +114,14 @@ test('LOCAL an empty report search retains the chosen Sandbox name', async ({ pa
   const usage = page.getByRole('dialog', { name: 'Your usage' });
   const selected = usage.getByRole('button', { name: `Sandbox: ${sandboxName}`, exact: true });
   const search = usage.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
-  const apply = usage.getByRole('button', { name: 'Apply usage filters' });
   const row = usage.getByRole('row').filter({ hasText: sandboxName });
   await usage.getByRole('button', { name: 'Sandbox: All my Sandboxes' }).click();
   await usage.getByRole('button', { name: 'Choose sandbox', exact: true }).click();
   await page.getByRole('option', { name: `${sandboxName} (${sandboxId})`, exact: true }).click();
-  await apply.click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('sandbox')).toBe(sandboxId);
   await expect(row).toBeVisible();
   await expect(selected).toBeVisible();
   await search.fill('empty');
-  await apply.click();
   await expect(usage.getByText('No Sandboxes match this selection.')).toBeVisible();
   await expect(row).toHaveCount(0);
   await expect(selected).toBeVisible();
@@ -137,7 +132,7 @@ test('LOCAL an empty report search retains the chosen Sandbox name', async ({ pa
     usage.getByRole('button', { name: `Sandbox: ${sandboxId}`, exact: true }),
   ).toBeVisible();
   await search.clear();
-  await apply.click();
+  await expect.poll(() => new URL(page.url()).searchParams.get('search')).toBeNull();
   await expect(row).toBeVisible();
   await expect(selected).toBeVisible();
 });
@@ -171,6 +166,10 @@ for (const theme of ['light', 'dark'] as const) {
         });
       }, theme);
       await boundary.route(page, baseURL!);
+      await page.route(new URL('/api/v1/telemetry/browser', baseURL).href, async (route) => {
+        expect(route.request().method()).toBe('POST');
+        await route.fulfill({ status: 204 });
+      });
       await metrics.route(page);
       await metrics.session(page);
       await page.goto('/usage');
@@ -179,31 +178,37 @@ for (const theme of ['light', 'dark'] as const) {
       const resources = usage.getByRole('region', { name: 'Your usage resources' });
       await expect(page.locator('body[data-ds-dark-theme]')).toHaveCount(theme === 'dark' ? 1 : 0);
       const search = usage.getByRole('searchbox', { name: 'Sandbox name or ID starts with' });
-      const hint = 'Copy the ID below the Sandbox name.';
+      const hint = 'Open Sandbox details to copy the ID.';
       await expect(search).toHaveAccessibleDescription(hint);
       await expect(usage.getByText(hint)).toBeVisible();
       await search.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath('search-hint.png') });
-      const row = resources.getByRole('row').filter({ hasText: sandboxName });
-      await expect(row.getByText('Sandbox ID', { exact: true })).toBeVisible();
-      const id = row.getByRole('group', { name: `Sandbox ID: ${sandboxId}`, exact: true });
+      const table = resources.getByRole('table', { name: 'Sandbox inventory' });
+      const row = table.getByRole('row').filter({ hasText: sandboxName });
+      await row.getByRole('button', { name: `Details for ${sandboxName}`, exact: true }).click();
+      const details = page.getByRole('dialog', {
+        name: `Sandbox details for ${sandboxName}`,
+        exact: true,
+      });
+      await expect(details.getByText('Sandbox ID', { exact: true })).toBeVisible();
+      const id = details.getByRole('group', { name: `Sandbox ID: ${sandboxId}`, exact: true });
       await expect(id).toBeVisible();
       await expect(id).toHaveText(displayId);
       expect(await renderedTextLines(id.locator('code'))).toBe(1);
       expect(await id.evaluate((element) => element.scrollWidth <= element.clientWidth + 1)).toBe(
         true,
       );
-      await row.scrollIntoViewIfNeeded();
+      await id.scrollIntoViewIfNeeded();
       await page.screenshot({ path: info.outputPath('sandbox-id.png') });
       await id.focus();
       await page.keyboard.press('Tab');
-      const copy = row.getByRole('button', {
+      const copy = details.getByRole('button', {
         name: `Copy Sandbox ID for ${sandboxName}`,
         exact: true,
       });
       await expect(copy).toBeFocused();
       await page.keyboard.press('Enter');
-      await expect(row.getByRole('status')).toHaveText('Sandbox ID copied');
+      await expect(details.getByRole('status')).toHaveText('Sandbox ID copied');
       const copied = await page.evaluate(() => sessionStorage.getItem('copied-sandbox-id'));
       expect(copied).toBe(sandboxId);
       await page.evaluate(() => {
@@ -212,28 +217,29 @@ for (const theme of ['light', 'dark'] as const) {
         };
       });
       await page.keyboard.press('Enter');
-      await expect(row.getByRole('status')).toContainText('Copy unavailable');
-      const fullValue = row.getByText(sandboxId, { exact: true });
+      await expect(details.getByRole('status')).toContainText('Copy unavailable');
+      const fullValue = details.getByText(sandboxId, { exact: true });
       await expect(fullValue).toBeVisible();
       await expect(fullValue).toHaveCSS('white-space', 'normal');
       await expect(fullValue).toHaveCSS('overflow-wrap', 'anywhere');
       await expect(copy).toBeFocused();
+      await page.keyboard.press('Escape');
+      await expect(details).toHaveCount(0);
 
       for (const { label, query, rows } of cases) {
         await test.step(label, async () => {
           const value = label === 'copied full ID' ? copied! : query;
           await search.fill(value);
-          await usage.getByRole('button', { name: 'Apply usage filters' }).click();
           await expect.poll(() => new URL(page.url()).searchParams.get('search') ?? '').toBe(value);
           if (value) {
             await expect.poll(() => metrics.creates.at(-1)?.input.filters?.search).toBe(value);
           }
           const plural = rows.length === 1 ? 'Sandbox' : 'Sandboxes';
           await expect(
-            usage.getByText(`${rows.length} ${plural} · 0 running`, { exact: true }),
+            resources.getByText(`${rows.length} ${plural} · 50 per page · page 1`, { exact: true }),
           ).toBeVisible();
           for (const sandbox of [target, other]) {
-            const match = usage.getByRole('row').filter({ hasText: sandbox.name });
+            const match = table.getByRole('row').filter({ hasText: sandbox.name });
             await expect(match).toHaveCount(rows.some((result) => result === sandbox) ? 1 : 0);
           }
           if (rows.length === 0)
