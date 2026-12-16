@@ -43,6 +43,31 @@ async function opening() {
   return { h, eligible, selection, detail, transcript, usage, view };
 }
 
+it.each(['workspaceId', 'sandboxId'] as const)(
+  'skips opening reads after unchanged access revalidation and restarts on a changed %s',
+  async (key) => {
+    const h = harness();
+    const detail = vi.spyOn(h.client, 'readAgent');
+    const transcript = vi.spyOn(h.client, 'readAgentTranscript');
+    const view = renderHook(
+      (current) => useOpeningPreparation(h.client, 'agt_1', 'alice', true, false, current),
+      { initialProps: lineage },
+    );
+    await loadAgent(h.client, 'agt_1', new AbortController().signal, false, undefined, lineage);
+    expect(detail).toHaveBeenCalledOnce();
+    expect(transcript).toHaveBeenCalledOnce();
+    expect(h.snapshot).toHaveBeenCalledOnce();
+    await act(async () => view.rerender({ ...lineage }));
+    expect(detail).toHaveBeenCalledOnce();
+    expect(transcript).toHaveBeenCalledOnce();
+    expect(h.snapshot).toHaveBeenCalledOnce();
+    view.rerender({ ...lineage, [key]: 'replacement' });
+    await waitFor(() => expect(detail).toHaveBeenCalledTimes(2));
+    expect(h.post).not.toHaveBeenCalled();
+    view.unmount();
+  },
+);
+
 it.each([false, true])(
   'checks identity once for a synchronous opening and again after eligibility if needed (retained=%s)',
   async (retained) => {

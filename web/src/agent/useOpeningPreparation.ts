@@ -18,9 +18,20 @@ export function useOpeningPreparation(
 ) {
   const transport = client.agentTransport;
   const active = useRef<AgentOpeningPreparation | undefined>(undefined);
+  // Access revalidation can return a new object for the same resource hierarchy.
+  const { agentId: lineageAgentId, workspaceId, sandboxId } = lineage ?? {};
   const scope = useMemo(
-    () => ({ client, owner, agentId, epoch, lineage }),
-    [client, owner, agentId, epoch, lineage],
+    () => ({
+      client,
+      owner,
+      agentId,
+      epoch,
+      lineage:
+        lineageAgentId !== undefined && workspaceId !== undefined && sandboxId !== undefined
+          ? { agentId: lineageAgentId, workspaceId, sandboxId }
+          : undefined,
+    }),
+    [client, owner, agentId, epoch, lineageAgentId, workspaceId, sandboxId],
   );
   const handedOff = useRef<typeof scope>(undefined);
   useEffect(() => {
@@ -41,9 +52,9 @@ export function useOpeningPreparation(
     if (!authorized || refused || !agentId || !active.current) return;
     active.current.handoff();
     handedOff.current = scope;
-    const reads = prepareOpeningReads(client, agentId, active.current, lineage);
+    const reads = prepareOpeningReads(client, agentId, active.current, scope.lineage);
     return () => reads.release();
-  }, [client, transport, agentId, owner, authorized, refused, lineage, scope]);
+  }, [client, transport, agentId, owner, authorized, refused, scope]);
 }
 
 interface NavigationPreparation {
