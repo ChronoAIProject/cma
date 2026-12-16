@@ -67,7 +67,8 @@ it('keeps the draft copyable and guards navigation when the shared store is full
   expect(field).toHaveValue('Keep this text');
   const copy = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: copy } });
-  await act(async () => fireEvent.click(await screen.findByRole('button', { name: 'Copy draft' })));
+  const copyButton = await screen.findByRole('button', { name: 'Copy draft' });
+  await act(async () => fireEvent.click(copyButton));
   expect(copy).toHaveBeenCalledExactlyOnceWith('Keep this text');
   const leave = vi.fn();
   act(() => requestNavigation({ url: '/agents/agt_other', state: null }, leave));
