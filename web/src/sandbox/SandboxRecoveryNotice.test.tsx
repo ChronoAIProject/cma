@@ -173,7 +173,8 @@ it('shows useful recovery failure information without promising files were recov
     />,
   );
   expect(screen.getByRole('status')).toHaveTextContent('Sandbox recovery needs attention');
-  expect(screen.getByRole('alert')).toHaveTextContent('saved home could not be verified');
+  expect(screen.getByRole('alert')).toHaveTextContent('Recovery could not finish.');
+  expect(screen.getByRole('alert')).not.toHaveTextContent('saved home could not be verified');
   expect(screen.queryByText('Sandbox ready')).not.toBeInTheDocument();
 });
 
@@ -344,7 +345,8 @@ it.each(['restore_failed', 'runtime_lost'])(
         />,
       );
       expect(screen.getByRole('status')).toHaveTextContent('Sandbox recovery needs attention');
-      expect(screen.getByRole('alert')).toHaveTextContent('Review the original Sandbox.');
+      expect(screen.getByRole('alert')).toHaveTextContent('Review the Sandbox details');
+      expect(screen.getByRole('alert')).not.toHaveTextContent('Review the original Sandbox.');
       expect(screen.queryByText(/Last recorded interruption:/) !== null).toBe(withInterruption);
       view.unmount();
     }

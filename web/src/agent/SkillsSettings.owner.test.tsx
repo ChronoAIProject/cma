@@ -24,13 +24,16 @@ afterEach(() => {
 });
 
 function openSkills(ids: string[]) {
-  return render(
-    <CmaClientProvider client={agentClient(agentSkillsClient(createClient().agents))}>
+  const client = agentClient(agentSkillsClient(createClient().agents));
+  const draw = (busy: boolean) => (
+    <CmaClientProvider client={client}>
       {ids.map((id) => (
-        <SkillsSettings key={id} agentId={id} active busy={false} />
+        <SkillsSettings key={id} agentId={id} active busy={busy} />
       ))}
-    </CmaClientProvider>,
+    </CmaClientProvider>
   );
+  const view = render(draw(false));
+  return { ...view, setBusy: (busy: boolean) => view.rerender(draw(busy)) };
 }
 
 async function advance(ms: number) {
@@ -122,6 +125,53 @@ it('recovers an initial owner refusal automatically after Retry-After', async ()
   expect(fetch).toHaveBeenCalledTimes(1);
   await advance(1);
   expect(fetch).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('No additional skills installed.')).toBeVisible();
+});
+
+it.each(['busy-state event', 'foreground'] as const)(
+  'fences a withdrawn skill read on %s but allows explicit recovery',
+  async (trigger) => {
+    const fetch = vi
+      .fn(async () => Response.json(ready))
+      .mockResolvedValueOnce(
+        Response.json({ detail: 'The resource has been withdrawn.' }, { status: 410 }),
+      );
+    vi.stubGlobal('fetch', fetch);
+    const view = openSkills(['one']);
+    await advance(30_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    if (trigger === 'busy-state event') view.setBusy(true);
+    else fireEvent.focus(window);
+    await advance(30_000);
+    expect(fetch).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh skill status' }));
+    await advance(0);
+    expect(fetch).toHaveBeenCalledTimes(2);
+    expect(screen.getByText('No additional skills installed.')).toBeVisible();
+  },
+);
+
+it('recovers a pending installation after headerless 503 responses', async () => {
+  const failedRead = () =>
+    Response.json(
+      { code: 'instance_service_unavailable', detail: 'Agent skills are unavailable.' },
+      { status: 503 },
+    );
+  const fetch = vi
+    .fn(async () => Response.json(ready))
+    .mockResolvedValueOnce(Response.json({ ...ready, pending: true, can_install: false }))
+    .mockResolvedValueOnce(failedRead())
+    .mockResolvedValueOnce(failedRead());
+  vi.stubGlobal('fetch', fetch);
+  openSkills(['one']);
+  await advance(0);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  await advance(2_000);
+  expect(fetch).toHaveBeenCalledTimes(2);
+  await advance(60_000);
+  expect(fetch).toHaveBeenCalledTimes(4);
   expect(screen.getByText('No additional skills installed.')).toBeVisible();
 });
 

@@ -18,7 +18,7 @@ const uiModules = import.meta.glob<Record<string, unknown>>(
   { eager: true },
 );
 
-it('lists every shared UI component and glyph', () => {
+it('lists every shared UI component, glyph, and Environment page example', () => {
   const components = Object.values(uiModules).flatMap((module) =>
     Object.entries(module)
       .filter(([name, value]) => /^[A-Z][a-z]/.test(name) && typeof value === 'function')
@@ -35,5 +35,10 @@ it('lists every shared UI component and glyph', () => {
     ].flatMap(({ name, alsoCovers = [] }) => [name, ...alsoCovers]),
     ...Object.keys({ ...icons, ...glyphs }),
   ];
-  expect(listed.sort()).toEqual(components.sort());
+  const environmentPages = [
+    'Environment Overview',
+    'Environment Tools & Skills',
+    'Environment Machine',
+  ];
+  expect(listed.sort()).toEqual([...components, ...environmentPages].sort());
 });

@@ -1,9 +1,18 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import type { SandboxRuntimeUpdate } from '../api/types';
 import { SandboxRuntimeFacts } from './SandboxRuntimeFacts';
 
 afterEach(() => vi.unstubAllGlobals());
-const details = { sandboxId: 'sandbox-fixture', runtimeVersion: 'runtime@sha256:fixture' };
+const update = {
+  currentVersion: 'runtime@sha256:fixture',
+  latestVersion: 'runtime:new',
+  updateAvailable: true,
+  state: 'available',
+  canUpdate: true,
+  preservesHome: true,
+} satisfies SandboxRuntimeUpdate;
+
 function clipboard(writeText = vi.fn().mockResolvedValue(undefined)) {
   vi.stubGlobal('navigator', { clipboard: { writeText } });
   return writeText;
@@ -11,13 +20,13 @@ function clipboard(writeText = vi.fn().mockResolvedValue(undefined)) {
 const copy = async () =>
   act(async () => fireEvent.click(screen.getByRole('button', { name: 'Copy technical details' })));
 
-it('copies the displayed identity and runtime facts only after an explicit action', async () => {
+it('copies the displayed runtime facts only after an explicit action', async () => {
   const write = clipboard();
-  render(<SandboxRuntimeFacts {...details} copyable />);
+  render(<SandboxRuntimeFacts update={update} />);
   expect(write).not.toHaveBeenCalled();
   await copy();
   expect(write).toHaveBeenCalledExactlyOnceWith(
-    'Sandbox ID: sandbox-fixture\nCurrent runtime: runtime@sha256:fixture',
+    'Current runtime: runtime@sha256:fixture\nLatest runtime: runtime:new',
   );
   expect(screen.getByRole('status')).toHaveTextContent('Technical details copied.');
 });
@@ -27,7 +36,7 @@ it.each(['denied', 'unavailable'])(
   async (mode) => {
     if (mode === 'denied') clipboard(vi.fn().mockRejectedValue(new Error('Clipboard denied')));
     else vi.stubGlobal('navigator', {});
-    render(<SandboxRuntimeFacts {...details} copyable />);
+    render(<SandboxRuntimeFacts update={update} />);
     await copy();
     const field = screen.getByRole<HTMLTextAreaElement>('textbox', {
       name: 'Technical details to copy',
@@ -37,7 +46,7 @@ it.each(['denied', 'unavailable'])(
     expect(field).toHaveAttribute('readonly');
     expect(field.selectionStart).toBe(0);
     expect(field.selectionEnd).toBe(field.value.length);
-    expect(field.value).toContain(details.sandboxId);
+    expect(field.value).toContain(update.currentVersion);
   },
 );
 
@@ -50,12 +59,12 @@ it('does not report an older copy result for changed facts', async () => {
       }),
     ),
   );
-  const view = render(<SandboxRuntimeFacts {...details} copyable />);
+  const view = render(<SandboxRuntimeFacts update={update} />);
   await copy();
-  view.rerender(<SandboxRuntimeFacts {...details} runtimeVersion="runtime:new" copyable />);
+  view.rerender(<SandboxRuntimeFacts update={{ ...update, currentVersion: 'runtime:changed' }} />);
   await act(async () => resolve());
   expect(screen.queryByRole('status')).not.toBeInTheDocument();
-  expect(screen.getByText('runtime:new')).toBeVisible();
+  expect(screen.getByText('runtime:changed')).toBeVisible();
 });
 
 it('keeps the latest copy failure when an older attempt completes later', async () => {
@@ -70,7 +79,7 @@ it('keeps the latest copy failure when an older attempt completes later', async 
       )
       .mockRejectedValueOnce(new Error('Clipboard denied')),
   );
-  render(<SandboxRuntimeFacts {...details} copyable />);
+  render(<SandboxRuntimeFacts update={update} />);
   await copy();
   await copy();
   await act(async () => resolve());

@@ -3,13 +3,9 @@ import { useScheduledRead } from '../data/readScheduler';
 import { useResourceAuthority } from '../data/resourceQuery';
 import { useTransientRead } from '../data/transientRead';
 import { useAsyncAction } from '../ui/actions/useAsyncAction';
-import { AsyncStatus } from '../ui/AsyncStatus';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type SetStateAction } from 'react';
 import { useCmaClient } from '../api/context';
 import type { AgentDetail } from '../api/types';
-import { ConnectionWizard } from '../connections/ConnectionWizard';
-import { Button } from '../ui/Button';
-import { ScopePicker } from './ScopePicker';
 import { REQUIRED_AGENT_SCOPES } from './requiredScopes';
 import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
 import { useScopeConnections } from './scopeConnections';
@@ -20,7 +16,7 @@ const scopes = (value: readonly string[]) =>
 const same = (left: readonly string[], right: readonly string[]) =>
   JSON.stringify([...left].sort()) === JSON.stringify([...right].sort());
 
-export function ScopeSettings({
+export function useScopeSettings({
   detail,
   owner,
   active = true,
@@ -38,7 +34,6 @@ export function ScopeSettings({
   const [error, setError] = useState<string>();
   const [result, setResult] = useState<AgentAccessRequest>();
   const [conflict, setConflict] = useState(false);
-  const [connecting, setConnecting] = useState(false);
   const inFlight = useRef<object | undefined>(undefined);
   const cancelReload = useRef<(() => void) | undefined>(undefined);
   const read = useTransientRead();
@@ -119,7 +114,15 @@ export function ScopeSettings({
       : undefined;
 
   const save = async () => {
-    if (inFlight.current || !owner || saved.error || (!intent && !connections.ready)) return;
+    if (
+      !active ||
+      inFlight.current ||
+      !owner ||
+      saved.error ||
+      conflict ||
+      (!intent && !connections.ready)
+    )
+      return;
     const retained = intent ?? {
       key: crypto.randomUUID(),
       services: selected,
@@ -148,12 +151,9 @@ export function ScopeSettings({
         (cause instanceof DOMException && cause.name === 'AbortError')
       )
         return;
-      setConflict(cause instanceof AgentAccessError && cause.status === 409);
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : 'The update could not be confirmed. Retry the same request.',
-      );
+      const stale = cause instanceof AgentAccessError && cause.status === 409;
+      setConflict(stale);
+      if (!stale) setError('We couldn’t confirm the tool access change. Check its status again.');
     } finally {
       if (inFlight.current === operation) inFlight.current = undefined;
     }
@@ -161,7 +161,7 @@ export function ScopeSettings({
 
   const reloadAction = useAsyncAction({
     availability: { allowed: true },
-    pendingLabel: 'Checking current scope…',
+    pendingLabel: 'Checking tool access…',
     unknownMessage: 'Current access could not be checked.',
     reportUnexpectedError: (cause) =>
       console.warn('Could not reload Agent scope.', {
@@ -183,9 +183,8 @@ export function ScopeSettings({
         setConflict(false);
         setError(undefined);
         return { kind: 'succeeded', message: 'Current access checked.' };
-      } catch (cause) {
-        const message =
-          cause instanceof Error ? cause.message : 'Current access could not be checked.';
+      } catch {
+        const message = 'Current tool access could not be checked.';
         if (inFlight.current === request) setError(message);
         return { kind: 'rejected', message };
       } finally {
@@ -197,104 +196,39 @@ export function ScopeSettings({
     },
   });
   const pending = write.isPending || reloadAction.busy;
-  return (
-    <div className="agent-settings">
-      <ScopePicker
-        value={selected}
-        granted={granted}
-        onChange={(value) => {
-          setSelected(value);
-          setResult(undefined);
-        }}
-        replace
-        disabled={pending || !!intent || !!saved.error || !owner}
-      />
-      <p>Save updates the shared key for every Agent in this Sandbox without restarting them.</p>
-      {detail.sandbox.status === 'paused' ? (
-        <p>The Sandbox is paused. Saved access will be applied when you resume it.</p>
-      ) : null}
-      {connections.checking ? (
-        <AsyncStatus as="p" live="polite">
-          Checking service connections…
-        </AsyncStatus>
-      ) : null}
-      {connections.error ? (
-        <>
-          <p role="alert">{connections.error}</p>
-          <Button onClick={connections.retry}>Retry connection check</Button>
-        </>
-      ) : null}
-      {connections.needsConnection ? (
-        <>
-          {connections.missingServices?.length ? (
-            <AsyncStatus as="p" live="polite">
-              Verify connections for{' '}
-              {connections.missingServices.map((service) => service.display_name).join(', ')} before
-              saving.
-            </AsyncStatus>
-          ) : null}
-          <Button onClick={() => setConnecting(true)}>Connect services before saving</Button>
-          <Button onClick={connections.retry}>Check connections again</Button>
-        </>
-      ) : null}
-      {intent?.requestId && result?.connection ? (
-        <Button onClick={() => setConnecting(true)}>Review service connections</Button>
-      ) : null}
-      {connecting ? (
-        <ConnectionWizard
-          target={result?.connection?.target ?? connections.target}
-          expectedOwner={owner}
-          presentation="dialog"
-          description="Connect the selected services, then return here to save the Sandbox scope."
-          onCancel={() => setConnecting(false)}
-          onReady={(report) => {
-            connections.connected(report);
-            setConnecting(false);
-          }}
-        />
-      ) : null}
-      {saved.error || error || observationError ? (
-        <p role="alert">{saved.error ?? error ?? observationError}</p>
-      ) : null}
-      {result?.status === 'failed' || conflict ? (
-        <>
-          <p role="alert">
-            {result?.error ??
-              'Access could not be updated. Reload current access before trying again.'}
-          </p>
-          <Button disabled={pending} onClick={() => void reloadAction.run()}>
-            Reload current scope
-          </Button>
-        </>
-      ) : null}
-      {result?.status === 'succeeded' ? (
-        <AsyncStatus as="p" live="polite">
-          Agent key updated. Your Agent has been notified.
-        </AsyncStatus>
-      ) : null}
-      {intent?.requestId && result?.status !== 'failed' ? (
-        <AsyncStatus as="p" live="polite">
-          Updating the key and notifying your Agent…
-        </AsyncStatus>
-      ) : null}
-      <Button
-        variant="primary"
-        disabled={
-          pending ||
-          !owner ||
-          !!saved.error ||
-          !!intent?.requestId ||
-          conflict ||
-          (!intent && (!changed || !connections.ready))
-        }
-        onClick={() => void save()}
-      >
-        {pending
-          ? 'Saving scope…'
-          : intent && !intent.requestId
-            ? 'Retry scope update'
-            : 'Save scope'}
-      </Button>
-    </div>
-  );
+  const locked = !active || pending || !owner || Boolean(saved.error || intent);
+  const choose = (selection: SetStateAction<readonly string[]>) => {
+    if (locked) return;
+    setSelected(selection);
+    setResult(undefined);
+  };
+  return {
+    granted,
+    selected,
+    pending,
+    locked,
+    intent,
+    result,
+    connections,
+    needsReload: conflict || result?.status === 'failed' || result?.status === 'denied',
+    error: saved.error
+      ? 'The saved tool update could not be recovered.'
+      : (error ?? observationError),
+    canSave:
+      active &&
+      !pending &&
+      !!owner &&
+      !saved.error &&
+      !intent?.requestId &&
+      !conflict &&
+      (Boolean(intent) || (changed && connections.ready)),
+    remove(service: string) {
+      if (REQUIRED_AGENT_SCOPES.some((required) => required === service)) return;
+      choose((previous) => previous.filter((id) => id !== service));
+    },
+    choose,
+    discard: () => choose(granted),
+    save,
+    reload: () => void reloadAction.run(),
+  };
 }
