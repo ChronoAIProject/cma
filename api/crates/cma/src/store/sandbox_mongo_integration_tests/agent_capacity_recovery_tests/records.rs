@@ -5,7 +5,7 @@ use crate::store::agent_capacity_recovery::records;
 use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::agent_log_segments::transaction_scope::TransactionScope;
 use layer2_core::sandbox::agent_capacity_recovery::state::RecoveryPhase;
-use records::test_support::stored;
+use records::test_support::{agent, stored};
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
@@ -16,6 +16,7 @@ async fn capacity_carrier_insert_and_replace_obey_commit_abort_and_exact_cas() {
         .await
         .unwrap();
     let original = stored();
+    let current = agent();
     let key = original.work.request.key().unwrap();
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
@@ -45,14 +46,18 @@ async fn capacity_carrier_insert_and_replace_obey_commit_abort_and_exact_cas() {
         .await
         .unwrap();
     assert_eq!(
-        records::read(&store, &key, &mut scope).await.unwrap(),
+        records::read(&store, &key, &current, &mut scope)
+            .await
+            .unwrap(),
         Some(next.clone())
     );
     scope.release().abort_transaction().await.unwrap();
 
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert_eq!(
-        records::read(&store, &key, &mut scope).await.unwrap(),
+        records::read(&store, &key, &current, &mut scope)
+            .await
+            .unwrap(),
         Some(original.clone())
     );
     records::replace(&store, &original, &next, &mut scope)
@@ -67,7 +72,9 @@ async fn capacity_carrier_insert_and_replace_obey_commit_abort_and_exact_cas() {
     scope.release().abort_transaction().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert_eq!(
-        records::read(&store, &key, &mut scope).await.unwrap(),
+        records::read(&store, &key, &current, &mut scope)
+            .await
+            .unwrap(),
         Some(next)
     );
     scope.release().abort_transaction().await.unwrap();
@@ -84,6 +91,7 @@ async fn capacity_carrier_cannot_change_original_request_or_native_target() {
         .await
         .unwrap();
     let original = stored();
+    let current = agent();
     let key = original.work.request.key().unwrap();
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
@@ -114,7 +122,9 @@ async fn capacity_carrier_cannot_change_original_request_or_native_target() {
     }
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert_eq!(
-        records::read(&store, &key, &mut scope).await.unwrap(),
+        records::read(&store, &key, &current, &mut scope)
+            .await
+            .unwrap(),
         Some(original)
     );
     scope.release().abort_transaction().await.unwrap();
@@ -130,6 +140,7 @@ async fn capacity_carrier_corrupt_projection_and_unknown_fields_fail_closed() {
         .await
         .unwrap();
     let original = stored();
+    let current = agent();
     let key = original.work.request.key().unwrap();
     let mut session = client.start_session().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
@@ -168,7 +179,7 @@ async fn capacity_carrier_corrupt_projection_and_unknown_fields_fail_closed() {
             .unwrap();
         let mut scope = TransactionScope::start(&mut session).await.unwrap();
         assert!(matches!(
-            records::read(&store, &key, &mut scope).await,
+            records::read(&store, &key, &current, &mut scope).await,
             Err(TransactionLogError::Domain(SandboxStoreError::Corrupt(_)))
         ));
         scope.release().abort_transaction().await.unwrap();

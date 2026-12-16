@@ -72,7 +72,7 @@ impl RecoveryActivation {
             || !w.work_is_settled()
             || context.worktree.status != WorktreeStatus::Ready
             || a.validate_prerequisites(context.worktree).is_err()
-            || context.worktree.validate_prerequisites(w).is_err()
+            || !context.valid_recovery_worktree()
             || w.validate_prerequisites(s).is_err()
             || w.resolved_commit.as_ref() != Some(&context.worktree.base_commit)
             || a.validate_conversation().is_err()
