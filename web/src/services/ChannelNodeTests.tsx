@@ -159,7 +159,7 @@ export function ChannelNodeTests({
             ? 'Starts a short test turn with this consumer’s saved settings. It does not send a message to the external platform.'
             : 'Starts a short test turn with the default consumer. It does not test platform ingress or external message delivery.'}
       </p>
-      <Button disabled={!writable || busy} onClick={() => void test()}>
+      <Button variant="outline" size="sm" disabled={!writable || busy} onClick={() => void test()}>
         {busy
           ? source
             ? 'Checking configuration…'

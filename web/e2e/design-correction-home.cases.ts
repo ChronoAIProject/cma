@@ -415,7 +415,10 @@ export function registerDesignCorrectionHomeCases() {
         await expect(composer).toHaveCSS('outline-offset', '2px');
         await page.emulateMedia({ forcedColors: 'none' });
 
-        await expect(input).toHaveCSS('min-height', width === 1440 ? '96px' : '84px');
+        const taskHeight = width === 1440 ? 96 : 84;
+        await expect(composer).toHaveCSS('padding-top', '16px');
+        await expect(input).toHaveCSS('padding-top', '0px');
+        await expect(input).toHaveCSS('min-height', `${taskHeight - 16}px`);
         await expect(
           page.getByRole('heading', { name: /^Good (morning|afternoon|evening)\.$/ }),
         ).toHaveCSS('font-size', width === 1440 ? '32px' : '26px');

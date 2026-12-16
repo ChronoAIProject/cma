@@ -32,10 +32,14 @@ test('Usage changes the report request when a new range is applied', async ({ pa
   const original = metrics.creates.at(-1)?.input;
   await usage.getByRole('button', { name: 'Usage time range' }).click();
   await page.getByRole('option', { name: 'Last 7 days', exact: true }).click();
-  await usage.getByRole('button', { name: 'Apply usage filters' }).click();
+  await expect(usage.getByRole('button', { name: 'Apply usage filters' })).toHaveCount(0);
+  await expect.poll(() => metrics.creates.length).toBe(before + 1);
+  await expect(usage.locator('.usage-metrics')).toHaveAttribute('data-usage-requested-range', '7d');
   await expect(usage.locator('.usage-metrics')).toHaveAttribute('data-usage-state', 'committed');
-  await expect.poll(() => metrics.creates.length).toBeGreaterThan(before);
-  expect(metrics.creates.at(-1)?.input).not.toEqual(original);
+  expect(metrics.creates).toHaveLength(before + 1);
+  const updated = metrics.creates.at(-1)!.input;
+  expect(updated).not.toEqual(original);
+  expect(updated.to! - updated.from!).toBe(7 * 86400);
   expect(metrics.creates.every((request) => !request.admin)).toBe(true);
   expect(startup.writes).toEqual([]);
 });
