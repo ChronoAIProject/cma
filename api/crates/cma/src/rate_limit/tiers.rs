@@ -54,6 +54,8 @@ pub(super) fn request_tier(
     }
     if path == layer1_public::rest::creation_outcomes::LOOKUP_PATH
         || request.method() != Method::POST
+        // Recording or consuming a navigation cookie does not create a Launch.
+        || matches!(anonymous_public_route(path), Some(PublicRoute::Navigation))
         || matches!(
             path,
             "/api/v1/profile-authoring/repositories/resolve"
@@ -154,7 +156,7 @@ pub(super) fn uses_client_operation_key(path: &str) -> bool {
     path == "/openapi.json"
         || path == "/api/v1/conformance"
         || path == "/api/v1/account/deletion"
-        || is_public_trigger_preview(path)
+        || is_anonymous_public_route(path)
         || path == "/.well-known/agent-card.json"
         || path == "/auth"
         || path.starts_with("/auth/")
@@ -174,16 +176,36 @@ pub(super) fn is_rest_path(path: &str) -> bool {
         && path != "/api/v1/responses"
 }
 
-pub(super) fn is_public_trigger_preview(path: &str) -> bool {
-    exact_path_segments(path, &["api", "v1", "triggers", "public", "*"])
-        || exact_path_segments(path, &["api", "v1", "triggers", "public", "*", "badge.svg"])
+pub(super) fn is_anonymous_public_route(path: &str) -> bool {
+    anonymous_public_route(path).is_some()
 }
 
-pub(super) fn exact_path_segments(path: &str, expected: &[&str]) -> bool {
-    let mut segments = path.split('/').filter(|segment| !segment.is_empty());
-    expected.iter().all(|expected| {
-        segments
-            .next()
-            .is_some_and(|actual| *expected == "*" || actual == *expected)
-    }) && segments.next().is_none()
+enum PublicRoute {
+    Read,
+    Navigation,
+}
+
+fn anonymous_public_route(path: &str) -> Option<PublicRoute> {
+    let mut parts = path.strip_prefix("/api/v1/triggers/public/")?.split('/');
+    if parts.next()?.is_empty() {
+        return None;
+    }
+    match parts.next() {
+        None => Some(PublicRoute::Read),
+        Some("badge.svg") if parts.next().is_none() => Some(PublicRoute::Read),
+        Some("entry-intent") if parts.next().is_none() => Some(PublicRoute::Navigation),
+        Some(route @ ("open" | "button")) => {
+            let placement = parts.next()?;
+            if parts.next().is_some() || placement.is_empty() {
+                return None;
+            }
+            // Invalid placement names still share the anonymous budget on GET.
+            if route == "open" && (placement == "{placement_id}" || placement.starts_with("plc_")) {
+                Some(PublicRoute::Navigation)
+            } else {
+                Some(PublicRoute::Read)
+            }
+        }
+        _ => None,
+    }
 }

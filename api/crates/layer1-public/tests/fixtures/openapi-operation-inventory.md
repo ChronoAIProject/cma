@@ -840,7 +840,9 @@ original Workspace to observe eventual preparation success or failure.
 | `POST /api/v1/triggers` | CreateTriggerRequest; key | - | 201 TriggerView |
 | `GET /api/v1/triggers/public/{public_id}` | - | - | 200 TriggerPreviewView |
 | `GET /api/v1/triggers/public/{public_id}/badge.svg` | - | label, theme, placement | 200 SVG; 304 empty |
+| `GET /api/v1/triggers/public/{public_id}/button/{placement_id}` | - | lang, label | 200 HTML button for the registered origin |
 | `GET /api/v1/triggers/public/{public_id}/open/{placement_id}` | - | - | 303 public Trigger page |
+| `POST /api/v1/triggers/public/{public_id}/open/{placement_id}` | empty browser form | - | 303 public Trigger page |
 | `GET /api/v1/triggers/{id}` | - | - | 200 TriggerView |
 | `PUT /api/v1/triggers/{id}` | UpdateTriggerRequest; key | - | 200 TriggerView |
 | `DELETE /api/v1/triggers/{id}` | -; key | - | 204 empty |

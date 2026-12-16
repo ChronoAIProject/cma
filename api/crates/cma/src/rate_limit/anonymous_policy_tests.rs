@@ -7,6 +7,7 @@ use axum::{
     routing::any,
     Router,
 };
+use std::collections::BTreeSet;
 use std::net::SocketAddr;
 use std::num::NonZeroU32;
 use tower::ServiceExt;
@@ -15,6 +16,8 @@ const PUBLIC: &[(&str, &str)] = &[
     ("GET", "/api/v1/triggers/public/pub_one"),
     ("GET", "/api/v1/triggers/public/pub_one/badge.svg"),
     ("GET", "/api/v1/triggers/public/pub_one/open/plc_one"),
+    ("GET", "/api/v1/triggers/public/pub_one/button/plc_one"),
+    ("POST", "/api/v1/triggers/public/pub_one/open/plc_one"),
     ("POST", "/api/v1/triggers/public/pub_one/entry-intent"),
 ];
 
@@ -58,8 +61,12 @@ fn request(method: &str, path: &str, peer: u8, cookie: bool) -> Request {
 
 fn router(limits: Arc<RateLimiters>) -> Router {
     let mut app = Router::new();
-    for (_, path) in PUBLIC {
-        app = app.route(path, any(|| async { StatusCode::NO_CONTENT }));
+    let paths: BTreeSet<_> = PUBLIC.iter().map(|(_, path)| *path).collect();
+    for path in paths {
+        let path = path
+            .replace("pub_one", "{public_id}")
+            .replace("plc_one", "{placement_id}");
+        app = app.route(&path, any(|| async { StatusCode::NO_CONTENT }));
     }
     for path in [
         "/api/v1/triggers/public/{id}/launches",
@@ -116,6 +123,43 @@ async fn every_public_route_shares_one_budget_across_networks_and_ambient_identi
             }
         }
     }
+}
+
+#[tokio::test]
+async fn trigger_navigation_shares_public_reads_and_preserves_launch_capacity() {
+    let app = router(local(false, 100, 3));
+    let entry = "/api/v1/triggers/public/pub_one/entry-intent";
+    let launch = "/api/v1/triggers/public/pub_one/launches";
+    for (method, path, cookie) in [
+        (
+            "GET",
+            "/api/v1/triggers/public/pub_one/button/plc_one",
+            false,
+        ),
+        ("POST", "/api/v1/triggers/public/pub_one/open/plc_one", true),
+        ("POST", entry, false),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(request(method, path, 1, cookie))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NO_CONTENT, "{path}");
+    }
+    limited(
+        app.clone()
+            .oneshot(request("POST", entry, 1, true))
+            .await
+            .unwrap(),
+    )
+    .await;
+    let created = app
+        .clone()
+        .oneshot(request("POST", launch, 1, true))
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::NO_CONTENT);
+    limited(app.oneshot(request("POST", launch, 1, true)).await.unwrap()).await;
 }
 
 #[tokio::test]
@@ -221,6 +265,9 @@ fn malformed_or_unrelated_paths_are_outside_the_anonymous_policy() {
         "/api/v1/triggers/public//pub_one",
         "/api/v1/triggers/public/pub_one/badge.svg/extra",
         "/api/v1/triggers/public/pub_one/entry-intent/extra",
+        "/api/v1/triggers/public/pub_one/button",
+        "/api/v1/triggers/public/pub_one/button/",
+        "/api/v1/triggers/public/pub_one/button/plc_one/extra",
         "/api/v1/triggers/public/pub_one/open",
         "/api/v1/triggers/public/pub_one/open/plc_one/extra",
         "/api/v2/triggers/public/pub_one",
