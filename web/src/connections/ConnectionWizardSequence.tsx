@@ -39,7 +39,7 @@ export function ConnectionWizardSequence({
   openWhileChecking = false,
   onDialogOpen,
   dialogTitle = 'Connect required services',
-  description = 'Connect the accounts this Sandbox needs. CMA verifies each connection automatically, then continues opening your Sandbox.',
+  description = 'CMA checks the required connections automatically.',
   client = connectionClient,
 }: WizardProps & {
   readonly openWhileChecking?: boolean;

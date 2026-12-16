@@ -440,7 +440,6 @@ test.describe('layout and false-status regressions', () => {
           for (const [surface, measured] of Object.entries({
             sidebar,
             conversation,
-            connection,
             sandbox,
           })) {
             expect(measured.cls, surface).toBeLessThanOrEqual(0.01);

@@ -55,6 +55,7 @@ export function CreationFlow({
     return (
       <NewSandboxCard
         {...props}
+        opensSandbox
         onCreated={(sandbox) => onCreated({ kind: 'sandbox', sandboxId: sandbox.id })}
       />
     );
