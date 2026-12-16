@@ -125,6 +125,7 @@ function ViewerNavigation({
   const root = useRef<HTMLDivElement>(null);
   const statusButtonRef = useRef<HTMLButtonElement>(null);
   const filterButtonRef = useRef<HTMLButtonElement>(null);
+  const tasksButtonRef = useRef<HTMLButtonElement>(null);
   const { itemRef } = useFocusRecovery({
     rootRef: root,
     keys: ['show-all'],
@@ -136,6 +137,12 @@ function ViewerNavigation({
   const taskPanel = useRef<HTMLDivElement>(null);
   const taskFocus = useRef<HTMLElement | null>(null);
   const activeScope = view === 'sandbox' ? environmentScope : scope;
+  const personalAction = useFocusRecovery({
+    rootRef: root,
+    keys: scope ? ['personal'] : [],
+    fallbackRef: tasksButtonRef,
+    active: view === 'agent' && !sidebar?.collapsed,
+  }).itemRef('personal');
   const localChoices = useNavigationScope(choices === undefined ? client : undefined, activeScope);
   const scopeChoices = choices ?? localChoices;
   const filters = useNavigationFilterState(viewerId, activeScope);
@@ -300,6 +307,12 @@ function ViewerNavigation({
       }
       choices={scopeChoices}
       view={panelView}
+      onReturnToPersonal={() => {
+        filters.select('agent', statuses.agent, '');
+        setFiltersOpen(false);
+        selectScope('');
+      }}
+      returnToPersonalRef={panelView === 'agent' ? personalAction : undefined}
       statusFilter={
         panelView === 'agent' && view === 'sandbox' ? taskReturn.status : statuses[panelView]
       }
@@ -395,6 +408,7 @@ function ViewerNavigation({
   return (
     <div ref={root} tabIndex={-1} className="manager-navigation" data-navigation-view={view}>
       <NavigationFilters
+        tasksButtonRef={tasksButtonRef}
         statusButtonRef={statusButtonRef}
         filterButtonRef={filterButtonRef}
         scope={

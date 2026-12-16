@@ -49,6 +49,35 @@ async function environments(user: ReturnType<typeof userEvent.setup>) {
 }
 afterEach(() => vi.restoreAllMocks());
 
+it('returns from Shared to Tasks with the selected status filter', async () => {
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async () => Response.json({ items: [] }),
+  });
+  function Host() {
+    const [scope, setScope] = useState('shared');
+    return (
+      <ManagerNavigation
+        {...props}
+        viewerId="shared-return"
+        client={client}
+        scope={scope}
+        onScope={setScope}
+      />
+    );
+  }
+  const user = userEvent.setup();
+  render(<Host />);
+  await expandNavigationFilters(user);
+  await chooseOption(user, 'Agent status filter', /^Failed$/);
+  expect(await screen.findByText('No matching tasks')).toBeVisible();
+  await user.click(screen.getByRole('button', { name: 'Back to Personal' }));
+  expect(screen.getByRole('button', { name: 'Tasks' })).toHaveFocus();
+  expect(screen.queryByRole('button', { name: 'Back to Personal' })).not.toBeInTheDocument();
+  await expandNavigationFilters(user);
+  expect(screen.getByRole('button', { name: 'Agent status filter' })).toHaveTextContent('Failed');
+});
+
 it.each([
   ['shared', 'Shared', 'true', null],
   ['organization:org_research', 'Research (Organization)', 'false', 'org_research'],
@@ -102,7 +131,7 @@ it.each([
 
     await chooseOption(user, 'Navigation scope', scopeLabel);
     expect(screen.getByRole('button', { name: filter })).toHaveTextContent('All statuses');
-    await screen.findByText('No Agents match this scope and status on this page.');
+    await screen.findByText(shared === 'true' ? 'No shared tasks' : 'No tasks');
     expect(queries).toHaveLength(1);
     expect(queries[0]?.get('task_status')).toBeNull();
     expect(queries[0]?.get('shared')).toBe(shared);

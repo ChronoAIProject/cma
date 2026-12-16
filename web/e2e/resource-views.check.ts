@@ -42,6 +42,7 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
       return reply({
         items: [{ id: 'org', role: admin ? 'admin' : 'viewer', display_name: 'Research' }],
       });
+    if (path === '/api/v1/account/sandbox-standing') return route.fallback();
     if (
       revoked &&
       (path.startsWith(`/api/v1/agents/${agent.id}/`) ||
@@ -206,7 +207,8 @@ test('LOCAL organization inventory, retained creation export and shared Agent co
   await expect(page.getByRole('main').getByText(agent.title, { exact: true })).toHaveCount(0);
   await page.getByRole('button', { name: 'Show navigation', exact: true }).click();
   await page.getByRole('button', { name: 'Refresh Agents', exact: true }).click();
-  await expect(page.getByText('No Agents match this scope and status on this page.')).toBeVisible();
+  const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
+  await expect(sidebar.getByRole('status').filter({ hasText: /^No tasks$/ })).toBeVisible();
   await expect(page.getByRole('link', { name: agent.title, exact: true })).toHaveCount(0);
   expect(forbidden).toEqual([]);
   expect(boundary.unexpected).toEqual([]);

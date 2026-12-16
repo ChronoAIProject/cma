@@ -14,6 +14,56 @@ const task = {
   creation_origin: 'manual',
 };
 
+it.each([
+  { shared: true, status: 'all', empty: 'No shared tasks' },
+  { shared: false, status: 'all', empty: 'No tasks' },
+  { shared: true, status: 'failed', empty: 'No matching tasks' },
+])(
+  'keeps the empty $empty state quiet and hides unused pagination',
+  async ({ shared, status, empty }) => {
+    const client = createClient({
+      baseUrl: 'https://fixture.invalid',
+      fetch: async () => Response.json({ items: [] }),
+    });
+    const actor = userEvent.setup();
+    render(
+      <SharedAgentNavigation
+        client={client}
+        shared={shared}
+        organization={shared ? undefined : 'research'}
+        statusFilter={status}
+        onNavigate={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText(empty)).toBeVisible();
+    const inventory = screen.getByRole('link', { name: /^View all/ });
+    expect(inventory).toHaveTextContent('View all');
+    expect(screen.getByRole('button', { name: 'Refresh Agents' }).textContent).toBe('');
+    expect(screen.queryByRole('group', { name: 'Task pages' })).not.toBeInTheDocument();
+    await actor.hover(screen.getByRole('button', { name: 'Refresh Agents' }));
+    expect(await screen.findByRole('tooltip')).toHaveTextContent('Refresh tasks');
+  },
+);
+
+it('returns pager focus to Refresh when the only cursor disappears', async () => {
+  let next = 'next-page';
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async () => Response.json({ items: [], next: next || undefined }),
+  });
+  const actor = userEvent.setup();
+  render(<SharedAgentNavigation client={client} onNavigate={vi.fn()} />);
+  const previous = await screen.findByRole('button', { name: 'Previous Agents' });
+  const forward = screen.getByRole('button', { name: 'Next Agents' });
+  expect(previous).toBeDisabled();
+  next = '';
+  await actor.click(forward);
+  expect(await screen.findByRole('button', { name: 'Previous Agents' })).toBeEnabled();
+  await actor.click(screen.getByRole('button', { name: 'Previous Agents' }));
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh Agents' })).toHaveFocus());
+  expect(screen.queryByRole('group', { name: 'Task pages' })).not.toBeInTheDocument();
+});
+
 it('removes retained task rows when a refresh confirms access was revoked', async () => {
   let revoked = false;
   const client = createClient({
@@ -30,7 +80,7 @@ it('removes retained task rows when a refresh confirms access was revoked', asyn
   await screen.findByRole('treeitem', { name: /^Shared research/ });
   revoked = true;
   await userEvent.setup().click(screen.getByRole('button', { name: 'Refresh Agents' }));
-  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load tasks');
   expect(screen.queryByRole('treeitem', { name: /^Shared research/ })).not.toBeInTheDocument();
 });
 
@@ -106,7 +156,7 @@ it('retains shared tasks on a transient refresh failure, disables stale navigati
   await screen.findByRole('treeitem', { name: /^Shared research/ });
   failing = true;
   await user.click(screen.getByRole('button', { name: 'Refresh Agents' }));
-  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t refresh tasks');
   const retained = screen.getByRole('treeitem', { name: /^Shared research/ });
   expect(retained).toBeVisible();
   expect(retained).toHaveAttribute('aria-disabled', 'true');

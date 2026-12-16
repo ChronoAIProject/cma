@@ -54,7 +54,7 @@ for (const width of [390, 1600]) {
       const closeNavigation = page.getByRole('button', { name: 'Hide navigation', exact: true });
       await expect(inventory.getByRole('alert')).toContainText(unavailable);
       if (width === 390) await openNavigation.click();
-      await expect(sidebar.getByRole('alert')).toContainText(unavailable);
+      await expect(sidebar.getByRole('alert')).toHaveText('Couldn’t load tasks');
       await page.screenshot({ path: info.outputPath('sidebar-error.png'), animations: 'disabled' });
 
       recovering = true;
