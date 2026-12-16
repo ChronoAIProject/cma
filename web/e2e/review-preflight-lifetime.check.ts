@@ -1,6 +1,7 @@
 import { test, expect, type Page, type Request, type TestInfo } from '@playwright/test';
 import type { Launch, TriggerPreview } from '@cma/client';
 import { LocalStartup, recorded } from './agent-startup-fixtures';
+import { emulateHidden } from './fe-auth-reads.fixture';
 
 function gate() {
   let resolve!: () => void;
@@ -36,15 +37,13 @@ for (const exit of ['Cancel-Back', 'owner-B-then-A'] as const) {
         await page.goBack();
         await expect(page).toHaveURL(/\/launches\//);
       } else {
-        flow.setSubject('B');
-        await flow.focus();
+        await flow.returnAs('B');
         await expect(page.locator('.public-progress')).toHaveCount(0);
-        await expect(page.getByRole('alert')).toContainText(
+        await expect(page.getByRole('main').getByRole('alert')).toContainText(
           'This request is not available to your account.',
         );
         await expect.poll(() => flow.heldStatus()).toBe('failed');
-        flow.setSubject('A');
-        await flow.focus();
+        await flow.returnAs('A');
       }
       await expect(page.getByRole('region', { name: 'CMA sign-in required' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled();
@@ -102,13 +101,11 @@ test('LOCAL Start preflight must not dispatch after global owner change removes 
     await expect.poll(() => flow.heldCount()).toBe(1);
     const retained = await flow.stored();
     expect(flow.starts).toHaveLength(1);
-    flow.setSubject('B');
-    await flow.focus();
+    await flow.returnAs('B');
     await expect(page.locator('.public-progress')).toHaveCount(0);
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    await expect(page.getByRole('alert')).toContainText(
-      'This request is not available to your account.',
-    );
+    const denial = page.getByRole('main').getByRole('alert');
+    await expect(denial).toContainText('This request is not available to your account.');
     expect(flow.deniedReads()).toBe(1);
     await expect.poll(() => flow.heldStatus()).toBe('failed');
     expect(flow.starts).toHaveLength(1);
@@ -125,9 +122,7 @@ test('LOCAL Start preflight must not dispatch after global owner change removes 
     expect(flow.deniedStarts()).toBe(0);
     expect(await flow.stored()).toBe(retained);
     await expect(page.locator('.public-progress')).toHaveCount(0);
-    await expect(page.getByRole('alert')).toContainText(
-      'This request is not available to your account.',
-    );
+    await expect(denial).toContainText('This request is not available to your account.');
     expect(await flow.documentId()).toBe(documentId);
     flow.observe('late_preflight_cannot_dispatch_after_review_removed', {
       starts: 1,
@@ -135,8 +130,7 @@ test('LOCAL Start preflight must not dispatch after global owner change removes 
       recoveryUnchanged: true,
       browserStatus: flow.heldStatus(),
     });
-    flow.setSubject('A');
-    await flow.focus();
+    await flow.returnAs('A');
     await expect(page.getByRole('region', { name: 'CMA sign-in required' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled();
     expect(await flow.stored()).toBe(retained);
@@ -316,6 +310,15 @@ async function fixture(page: Page, baseURL: string) {
     await expect.poll(() => heldStatus).not.toBe('pending');
     await frame();
   };
+  const returnAs = async (next: 'A' | 'B') => {
+    const readsForSubject = () => sessions.filter((read) => !read.held && read.subject === next);
+    const earlierReads = readsForSubject().length;
+    await emulateHidden(page, true);
+    if (next === 'B') expect(heldStatus).toBe('pending');
+    subject = next;
+    await emulateHidden(page, false);
+    await expect.poll(() => readsForSubject().length).toBeGreaterThan(earlierReads);
+  };
   const finish = async (info: TestInfo, scenario: string) => {
     expect(unexpected).toEqual([]);
     expect(boundary.unexpected).toEqual([]);
@@ -333,7 +336,7 @@ async function fixture(page: Page, baseURL: string) {
       actualAppRouter: true,
       directHookCalls: false,
       directRecoveryWrites: false,
-      syntheticFocusOnlineEvents: true,
+      syntheticVisibilityFocusOnlineEvents: true,
       sessions,
       starts: starts.length,
       startSubjects,
@@ -372,11 +375,8 @@ async function fixture(page: Page, baseURL: string) {
     holdSession: () => {
       holdNext = true;
     },
-    setSubject: (next: 'A' | 'B') => {
-      subject = next;
-    },
+    returnAs,
     frame,
-    focus: () => page.evaluate(() => window.dispatchEvent(new Event('focus'))),
     stored,
     documentId,
     prepare,

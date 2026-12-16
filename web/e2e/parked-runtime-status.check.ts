@@ -8,6 +8,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
     baseURL,
   }, info) => {
     await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.clock.install();
     const boundary = new LocalStartup();
     boundary.sandbox = {
       ...boundary.sandbox,
@@ -180,6 +181,7 @@ for (const purpose of ['image_rotation', 'revive'] as const) {
         completed_at: localTime,
       },
     };
+    await page.clock.fastForward(5_000);
     await expect(
       page.getByRole('main').locator('header').getByText('Running', { exact: true }),
     ).toBeVisible();

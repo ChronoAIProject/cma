@@ -9,6 +9,7 @@ for (const width of [390, 1600]) {
       baseURL,
     }) => {
       await page.setViewportSize({ width, height: 900 });
+      await page.clock.install();
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       const boundary = new LocalStartup();
       await boundary.route(page, baseURL!);
@@ -39,6 +40,8 @@ for (const width of [390, 1600]) {
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       await page.getByRole('tab', { name: 'Machine', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Machine resources' })).toBeVisible();
+      await expect(page.getByRole('progressbar', { name: 'RAM' })).toBeVisible();
+      await page.clock.fastForward(5_000);
       await expect(page.getByText('CPU · 0.01 cores / 1 core', { exact: true })).toBeVisible({
         timeout: 12000,
       });
@@ -51,6 +54,8 @@ for (const width of [390, 1600]) {
       await page.getByRole('link', { name: /^Sandbox ·/ }).press('Enter');
       await page.getByRole('tab', { name: 'Machine', exact: true }).click();
       const machine = page.getByRole('tabpanel', { name: 'Machine', exact: true });
+      await expect(machine.getByRole('progressbar', { name: 'RAM' })).toBeVisible();
+      await page.clock.fastForward(5_000);
       await expect(machine.getByText('CPU · 0.01 cores / 1 core', { exact: true })).toBeVisible({
         timeout: 12000,
       });

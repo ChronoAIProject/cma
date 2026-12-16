@@ -62,6 +62,7 @@ for (const width of [1440, 390]) {
       baseURL,
     }, info) => {
       await page.setViewportSize({ width, height: 900 });
+      await page.clock.install();
       const boundary = new LocalStartup();
       const startedAt = new Date(Date.now() - 185_000).toISOString();
       const operation = {
@@ -143,6 +144,7 @@ for (const width of [1440, 390]) {
           ? route.fulfill({ status: 503, json: { title: 'Temporarily unavailable' } })
           : route.fulfill({ json: boundary.sandbox });
       });
+      await page.clock.fastForward(2_000);
       await expect(progress.getByText(/Status updates interrupted/)).toBeVisible({
         timeout: 10_000,
       });
@@ -155,6 +157,7 @@ for (const width of [1440, 390]) {
           operation: { ...operation, phase: 'fencing_rollback' },
         },
       };
+      await page.clock.fastForward(5_000);
       await expect(
         progress.getByText('The environment is returning to a safe state.', { exact: true }),
       ).toBeVisible({ timeout: 10_000 });
