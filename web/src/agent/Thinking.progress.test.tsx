@@ -255,6 +255,8 @@ it('advances elapsed time while text arrives every 100ms and measures silence fr
 });
 
 it('shows the phase and recorded progress without treating reconnects as activity', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-01T00:02:33Z'));
   const phaseStarted = '2026-11-01T00:01:00Z';
   const toolOutput = '2026-11-01T00:02:00Z';
   const control = (name: string) => screen.getByText(name).nextElementSibling;
@@ -272,7 +274,10 @@ it('shows the phase and recorded progress without treating reconnects as activit
   });
   view.rerender(<ActiveThinking conversation={state} />);
   expect(control('Current phase')).toHaveTextContent('Running a tool');
-  expect(control('Phase started')?.querySelector('time')).toHaveAttribute('datetime', phaseStarted);
+  expect(control('Oldest active tool')?.querySelector('time')).toHaveAttribute(
+    'datetime',
+    phaseStarted,
+  );
 
   state = foldAgentEvent(state, {
     seq: 3,
@@ -284,7 +289,10 @@ it('shows the phase and recorded progress without treating reconnects as activit
     },
   });
   view.rerender(<ActiveThinking conversation={{ ...state, agentCursor: 'reconnected' }} />);
-  expect(control('Phase started')?.querySelector('time')).toHaveAttribute('datetime', phaseStarted);
+  expect(control('Oldest active tool')?.querySelector('time')).toHaveAttribute(
+    'datetime',
+    phaseStarted,
+  );
   expect(control('Last recorded progress')?.querySelector('time')).toHaveAttribute(
     'datetime',
     toolOutput,
@@ -301,7 +309,7 @@ it('reports prolonged observed silence without changing accepted work or its too
   const before = structuredClone(state);
   render(<ActiveThinking conversation={state} />);
   advance(21_000);
-  expect(screen.getByText('21s')).toBeVisible();
+  expect(screen.queryByText('21s')).not.toBeInTheDocument();
   expect(notice()).not.toBeInTheDocument();
   advance(threshold - 21_001);
   expect(notice()).not.toBeInTheDocument();
@@ -313,6 +321,74 @@ it('reports prolonged observed silence without changing accepted work or its too
   expect(state).toEqual(before);
   expect(state.activeRunId).toBe('1');
   expect(state.turnOutcomes?.['1']).toBeUndefined();
+});
+
+const toolAt = (id: string, startedAt?: string, runId = '1') => ({
+  id,
+  runId,
+  title: id,
+  status: 'running',
+  startedAt,
+});
+
+it.each([false, true])(
+  'times the oldest pending tool through settlement and replay (reversed=%s)',
+  (reversed) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-11-01T00:02:33Z'));
+    const older = toolAt('Older tool', '2026-11-01T00:02:15Z');
+    const newer = toolAt('Newer tool', '2026-11-01T00:02:26Z');
+    const previous = toolAt('Previous tool', at, '0');
+    const state = start();
+    const pending = reversed ? [newer, older] : [older, newer];
+    const view = render(
+      <ActiveThinking conversation={{ ...state, toolCalls: [previous, ...pending] }} />,
+    );
+    const toggle = screen.getByRole('button', { name: 'View activity' });
+    toggle.focus();
+    fireEvent.click(toggle);
+    expect(screen.getByRole('status')).toHaveTextContent('Running 2 tools');
+    expect(screen.getByText('Current phase').nextElementSibling).toHaveTextContent(
+      'Running 2 tools',
+    );
+    expect(view.container.querySelector('.thinking__elapsed')).toHaveTextContent('18s');
+    expect(screen.getAllByRole('listitem')).toHaveLength(2);
+
+    const toolCalls = [previous, { ...older, status: 'completed' }, newer];
+    view.rerender(<ActiveThinking conversation={{ ...state, toolCalls }} />);
+    view.rerender(
+      <ActiveThinking conversation={{ ...state, toolCalls, agentCursor: 'replayed' }} />,
+    );
+    expect(toggle).toHaveFocus();
+    expect(screen.getByRole('status')).toHaveTextContent('Running a tool');
+    expect(screen.getByText('Current phase').nextElementSibling).toHaveTextContent(
+      'Running a tool',
+    );
+    expect(view.container.querySelector('.thinking__elapsed')).toHaveTextContent('7s');
+    expect(screen.getAllByRole('listitem')).toHaveLength(1);
+  },
+);
+
+it.each([
+  ['missing', undefined],
+  ['invalid', '2026-11-31T00:00:00Z'],
+  ['future', '2026-11-01T00:02:33.000001Z'],
+  ['before the turn', '2026-10-31T23:59:59Z'],
+])('omits the tool clock when one pending start is %s', (_case, startedAt) => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-11-01T00:02:33Z'));
+  const state = start();
+  const toolCalls = [
+    toolAt('Known start', '2026-11-01T00:02:15Z'),
+    toolAt('Other start', startedAt),
+  ];
+  const view = render(<ActiveThinking conversation={{ ...state, toolCalls }} />);
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+  expect(screen.getByRole('status')).toHaveTextContent('Running 2 tools');
+  expect(view.container.querySelector('.thinking__elapsed')).toBeNull();
+  expect(screen.getByText('Oldest active tool').nextElementSibling).toHaveTextContent(
+    'Unavailable',
+  );
 });
 
 it.each(['reply', 'reasoning', 'tool', 'plan'])(

@@ -247,9 +247,10 @@
 }
 
 .phase {
-  min-inline-size: 0;
+  min-inline-size: 13em;
 }
 
 .elapsed {
+  min-inline-size: 8ch;
   font-variant-numeric: tabular-nums;
 }

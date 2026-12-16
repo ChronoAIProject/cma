@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from '../test/agent';
@@ -135,7 +135,13 @@ it.each([false, true])(
     view.rerender(draw());
     expect(screen.queryByRole('link', { name: /^Current plan:/ })).not.toBeInTheDocument();
     expect(screen.getAllByRole('region', { name: 'Plan' })).toHaveLength(1);
-    expect(screen.getByText('Turn ended · Check unfinished plan steps and output.')).toBeVisible();
+    const plan = screen.getByRole('region', { name: 'Plan' });
+    expect(plan).not.toHaveTextContent('Turn ended');
+    expect(within(plan).getByRole('button', { name: 'Hide plan' })).toHaveAttribute(
+      'aria-expanded',
+      'true',
+    );
+    expect(within(plan).getByRole('progressbar')).toBeVisible();
     expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Retain next draft');
   },
 );

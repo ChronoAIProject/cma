@@ -1,4 +1,12 @@
-import { useId, useRef, useState } from 'react';
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { Button } from '../ui/Button';
 import { IconStopFill16 } from '../ui/icons';
@@ -6,6 +14,37 @@ import type { ResponseControlAvailability } from './controlReadiness';
 import { RESPONSE_STOP_COMMAND_NOTICE } from './stopAgentCopy';
 import type { StopRequestState } from './transport/controlStatus';
 import { stopStatusText, type StopDisplay } from './transport/stopPresentation';
+
+const StopHintHost = createContext<HTMLSpanElement | null>(null);
+const RegisterStopHintHost = createContext<((target: HTMLSpanElement | null) => void) | null>(null);
+
+export function StopHintProvider({ children }: { readonly children: ReactNode }) {
+  const [target, register] = useState<HTMLSpanElement | null>(null);
+  return (
+    <RegisterStopHintHost value={register}>
+      <StopHintHost value={target}>{children}</StopHintHost>
+    </RegisterStopHintHost>
+  );
+}
+
+export function StopHintTarget() {
+  const register = useContext(RegisterStopHintHost);
+  return register ? <span ref={register} /> : null;
+}
+
+function DelayedStopHint() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), 400);
+    return () => clearTimeout(timer);
+  }, []);
+  return visible ? (
+    <>
+      {' · '}
+      <span>Checking Stop...</span>
+    </>
+  ) : null;
+}
 
 export interface ResponseStopState {
   readonly turn?: string;
@@ -83,6 +122,8 @@ export function useResponseStop({
   return {
     enabled,
     inProgress,
+    checking: running && availability === 'checking' && !request && !state?.presentation,
+    turn: state?.turn,
     notice,
     stop,
     onCheckStatus,
@@ -101,10 +142,12 @@ export function ResponseStop({
 }) {
   const id = useId();
   const scopeId = `${id}-scope`;
+  const target = useContext(StopHintHost);
   const hint = control.notice ?? (shortcut ? 'Esc to stop' : undefined);
   const hiddenHint =
-    control.statusInConversation &&
-    (control.inProgress || control.notice === 'Checking Stop request…');
+    control.checking ||
+    (control.statusInConversation &&
+      (control.inProgress || control.notice === 'Checking Stop request…'));
   const description = [hint && id, control.enabled && scopeId].filter(Boolean).join(' ');
   const action = shortcut ? 'Stop response (Esc)' : 'Stop response';
   const feedback = (
@@ -133,6 +176,7 @@ export function ResponseStop({
         </span>
       ) : null}
       {statusSlot ? createPortal(feedback, statusSlot) : feedback}
+      {control.checking && target ? createPortal(<DelayedStopHint />, target, control.turn) : null}
       <Button
         placement="agent-composer__submit agent-composer__submit--stop"
         variant="primary"
