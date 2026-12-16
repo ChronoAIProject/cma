@@ -24,8 +24,17 @@ const THREE_MINUTES: &str = "2026-09-05T00:03:00Z";
 
 async fn allocated_fixture() -> Fixture {
     let mut fixture = Fixture::new(true).await;
+    promote_allocated_fixture(&fixture.client, &fixture.db).await;
+    fixture.store = fixture
+        .store
+        .with_usage_capture(Some(config()))
+        .await
+        .unwrap();
     fixture
-        .db
+}
+
+async fn promote_allocated_fixture(client: &Client, database: &Database) {
+    database
         .collection::<Document>(SETTINGS)
         .insert_many(
             format_v1::proposed_documents()
@@ -34,22 +43,24 @@ async fn allocated_fixture() -> Fixture {
         )
         .await
         .unwrap();
-    let mut session = fixture.client.start_session().await.unwrap();
+    let mut session = client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
-    usage_writer::promote(&fixture.db, &mut session, &"a".repeat(64), &"b".repeat(64))
+    usage_writer::promote(database, &mut session, &"a".repeat(64), &"b".repeat(64))
         .await
         .unwrap();
     assert!(matches!(
         commit_transaction(&mut session).await,
         CommitOutcome::Committed
     ));
-    fixture.store = fixture
-        .store
-        .clone()
-        .with_usage_capture(Some(config()))
-        .await
-        .unwrap();
-    fixture
+}
+
+impl MongoSandboxStore {
+    pub(crate) async fn with_allocated_rehearsal_capture(self) -> Self {
+        let database = self.client.database(&self.sandboxes.namespace().db);
+        Fixture::prepare_database(&database).await;
+        promote_allocated_fixture(&self.client, &database).await;
+        self.with_usage_capture(Some(config())).await.unwrap()
+    }
 }
 
 async fn record_source(
@@ -302,8 +313,11 @@ async fn allocated_source_continuity_after_pool_open_pause_and_resume() {
 }
 
 async fn events(fixture: &Fixture, sandbox: &str) -> Vec<FrozenUsageEvent> {
-    let rows: Vec<Document> = fixture
-        .db
+    events_from_database(&fixture.db, sandbox).await
+}
+
+async fn events_from_database(database: &Database, sandbox: &str) -> Vec<FrozenUsageEvent> {
+    let rows: Vec<Document> = database
         .collection(OUTBOX)
         .find(doc! {"sandbox_id":sandbox})
         .sort(doc! {"sequence":1})

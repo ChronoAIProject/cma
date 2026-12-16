@@ -12,9 +12,10 @@ use layer3_adapter::agent_sandbox::{NativePoolBinding, NativePoolControl};
 use layer3_adapter::codex::CodexAdapter;
 use layer3_adapter::owner_protocol::{OWNER_HEADER, SANDBOX_OWNER_HEADER};
 use layer3_adapter::wire::v4::{
-    BootstrapPreparedRuntimeRequest, BootstrapPreparedRuntimeResponse, InitializeWorkspaceRequest,
-    InitializeWorkspaceResponse, OpenAgentCompleteReceipt, OpenAgentCompleteRequest,
-    OpenAgentCompleteResponse, INITIALIZE_WORKSPACE_PATH, OPEN_AGENT_COMPLETE_PATH,
+    BootstrapPreparedRuntimeRequest, BootstrapPreparedRuntimeResponse, BootstrapRuntimeRequest,
+    BootstrapRuntimeResponse, InitializeWorkspaceRequest, InitializeWorkspaceResponse,
+    OpenAgentCompleteReceipt, OpenAgentCompleteRequest, OpenAgentCompleteResponse,
+    INITIALIZE_WORKSPACE_PATH, OPEN_AGENT_COMPLETE_PATH,
 };
 use layer3_adapter::wire::{RequestFrame, ResponseFrame};
 use layer3_adapter::{
@@ -415,6 +416,13 @@ impl SandboxAdapter for ObservingAdapter {
             }
         }
         outcome
+    }
+    async fn bootstrap_runtime(
+        &self,
+        handle: &RuntimeHandle,
+        request: &BootstrapRuntimeRequest,
+    ) -> layer3_adapter::Result<BootstrapRuntimeResponse> {
+        self.inner.bootstrap_runtime(handle, request).await
     }
     async fn bootstrap_prepared_runtime(
         &self,
