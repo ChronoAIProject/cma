@@ -1,4 +1,3 @@
-import { refreshSandboxCapacity } from './sandbox/useSandboxCapacity';
 import { usePresenceExiting } from './ui/Presence';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CmaWebClient } from './api/client';
@@ -37,8 +36,11 @@ import {
   DeletionStatusPanel,
   deletionStatusTitle,
 } from './DeletionStatusPanel';
-import { transitionRefreshDelay } from './sandbox/lifecycle';
 import { deletionCommandError, deletionDisplayName } from './deletionDisplayName';
+import { useSessionReadSignal } from './auth/context';
+import { AsyncStatus } from './ui/AsyncStatus';
+import { useDeletionObservation } from './useDeletionObservation';
+
 export function DeletionDialog({
   client,
   viewerId,
@@ -51,6 +53,7 @@ export function DeletionDialog({
   backgroundOnAcceptance = false,
   agentPermissions,
   enabled = true,
+  checkingSignIn = false,
   settlements,
   getReturnFocus,
   onClose,
@@ -66,25 +69,30 @@ export function DeletionDialog({
   readonly backgroundOnAcceptance?: boolean;
   readonly agentPermissions?: AgentDeletionPermissions;
   readonly enabled?: boolean;
+  readonly checkingSignIn?: boolean;
   readonly settlements?: DeletionSettlements;
   readonly getReturnFocus?: () => HTMLElement | null;
   readonly onClose: () => void;
 }) {
   const exiting = usePresenceExiting();
+  const sessionSignal = useSessionReadSignal();
   const [request, setRequest] = useState(initial);
   const [started, setStarted] = useState(restored);
   const [sendingScope, setSendingScope] = useState<object>();
+  const [writing, setWriting] = useState(false);
   const latestRequest = useRef(initial);
   const [identity] = useState({ client, viewerId });
   const [observation, setObservation] = useState<DeletionObservation>();
+  const [observationScope, setObservationScope] = useState<object>();
   const [readError, setReadError] = useState<string>();
   const [commandError, setCommandError] = useState<string>();
   const [revision, setRevision] = useState(0);
   const inFlight = useRef(false);
-  const backgrounded = useRef(false);
+  const writeInFlight = useRef(false);
+  const backgroundedRef = useRef(false);
   const changed = useRef(onChanged);
   const requestChanged = useRef(onRequestChanged);
-  const completed = useRef(false);
+  const completedRef = useRef(false);
   const autoDelete = useRef(false);
   const blockedRevision = useRef(0);
   const stopAllowed = agentPermissions?.stopAgent;
@@ -100,8 +108,8 @@ export function DeletionDialog({
     [viewerId, stopAllowed, deleteAllowed],
   );
   const scope = useMemo(
-    () => ({ client, viewerId, key: initial.key, enabled, exiting, authority }),
-    [client, viewerId, initial.key, enabled, exiting, authority],
+    () => ({ client, viewerId, key: initial.key, enabled, exiting, authority, sessionSignal }),
+    [client, viewerId, initial.key, enabled, exiting, authority, sessionSignal],
   );
   const complete =
     observation?.complete === true ||
@@ -111,8 +119,10 @@ export function DeletionDialog({
       settlements.viewerId === identity.viewerId &&
       viewerId === identity.viewerId &&
       settlements.requests.some((item) => sameDeletionRequest(item, request)));
-  const sending = sendingScope === scope && !complete;
-  const activeScope = useRef<{ token: object; controller: AbortController } | undefined>(undefined);
+  const sending = (sendingScope === scope || writing) && !complete;
+  const activeScope = useRef<{ token: typeof scope; controller: AbortController } | undefined>(
+    undefined,
+  );
   useLayoutEffect(() => {
     const lifetime = { token: scope, controller: new AbortController() };
     activeScope.current = lifetime;
@@ -156,123 +166,36 @@ export function DeletionDialog({
     },
     [persist],
   );
-  useEffect(() => {
-    if (exiting) return;
-    backgrounded.current = false;
-    const controller = new AbortController();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let events: DeletionObservation['events'] = [];
-    let agentEvents: DeletionObservation['agentEvents'] = [];
-    let reading = false;
-    let retirementFailed = false;
-    let verificationPaused = false;
-    const startedAt = Date.now();
-    const authorized = enabled && client === identity.client && viewerId === identity.viewerId;
-    const observeRetirement = authorized && request.action.kind === 'delete_sandbox';
-    const settled = () => completed.current || deletionWasSettled(client, latestRequest.current);
-    const poll = () => {
-      if (
-        reading ||
-        retirementFailed ||
-        verificationPaused ||
-        controller.signal.aborted ||
-        document.hidden ||
-        settled() ||
-        backgrounded.current
-      )
-        return;
-      clearTimeout(timer);
-      reading = true;
-      void Promise.resolve()
-        .then(() => {
-          if (controller.signal.aborted || settled()) return;
-          if (
-            request.stop &&
-            !request.accepted &&
-            (!authorized || !authority?.permissions.stopAgent || !authority.permissions.deleteAgent)
-          )
-            throw new DeletionBlocked(
-              'Your current access does not allow this Stop and delete request.',
-            );
-          return observeDeletion(
-            client,
-            request.action,
-            controller.signal,
-            request.accepted,
-            events,
-            agentEvents,
-            authority && { ...authority, stopBeforeDelete: request.stop !== undefined },
-          );
-        })
-        .then((next) => {
-          if (controller.signal.aborted || !next || (settled() && !next.complete)) return;
-          const blocked = stopDeletionBlock(latestRequest.current, next);
-          if (blocked) throw new DeletionBlocked(blocked);
-          events = next.events;
-          agentEvents = next.agentEvents;
-          setObservation(next);
-          retirementFailed = next.retirementFailed === true;
-          verificationPaused = observeRetirement && request.accepted && !next.inProgress;
-          setReadError(undefined);
-          if ((next.inProgress || retirementFailed) && !request.accepted && !settled()) {
-            persist({ ...request, accepted: true });
-            setStarted(true);
-            changed.current();
-          }
-          if (observeRetirement) requestChanged.current?.(latestRequest.current, retirementFailed);
-          if (next.complete) {
-            completed.current = true;
-            if (request.action.kind === 'delete_sandbox')
-              void refreshSandboxCapacity(client, viewerId);
-            forgetDeletion(identity.viewerId, request.key);
-            requestChanged.current?.(undefined);
-            changed.current();
-          } else if (!retirementFailed && !verificationPaused)
-            timer = setTimeout(poll, request.accepted ? transitionRefreshDelay(startedAt) : 1500);
-        })
-        .catch((error: unknown) => {
-          if (controller.signal.aborted || settled()) return;
-          const inaccessible = error instanceof ApiError && [401, 403, 404].includes(error.status);
-          if (
-            error instanceof DeletionBlocked ||
-            (error instanceof ApiError && [400, 401, 403, 404, 409, 422].includes(error.status))
-          )
-            block(deletionCommandError(error));
-          if (inaccessible) {
-            verificationPaused = observeRetirement && request.accepted;
-            events = [];
-            agentEvents = [];
-            setObservation(undefined);
-            if (observeRetirement) requestChanged.current?.(latestRequest.current, false);
-          }
-          // A missing resource can mean access loss, not proven deletion.
-          setReadError(
-            error instanceof DeletionBlocked
-              ? undefined
-              : inaccessible
-                ? 'Deletion could not be verified. This account cannot access the resource.'
-                : 'Deletion status could not be refreshed. Reconnecting; completion is not yet confirmed.',
-          );
-          if (!verificationPaused) timer = setTimeout(poll, 5000);
-        })
-        .finally(() => {
-          reading = false;
-        });
-    };
-    document.addEventListener('visibilitychange', poll);
-    poll();
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-      document.removeEventListener('visibilitychange', poll);
-    };
-  }, [client, request, revision, viewerId, exiting, authority, identity, enabled, block, persist]);
+  useDeletionObservation({
+    client,
+    request,
+    revision,
+    viewerId,
+    exiting,
+    authority,
+    identity,
+    enabled,
+    block,
+    persist,
+    scope,
+    sessionSignal,
+    backgroundedRef,
+    completedRef,
+    latestRequest,
+    changed,
+    requestChanged,
+    setObservation,
+    setObservationScope,
+    setStarted,
+    setReadError,
+    onAuthorityLost: onClose,
+  });
   const submit = useCallback(
     async (source: 'user' | 'observation' = 'user') => {
       const lifetime = activeScope.current;
       const beforeRead = blockedRevision.current;
       const blocked = () =>
-        completed.current ||
+        completedRef.current ||
         deletionWasSettled(client, latestRequest.current) ||
         blockedBeforeDelete(latestRequest.current) ||
         blockedRevision.current !== beforeRead;
@@ -281,9 +204,12 @@ export function DeletionDialog({
         activeScope.current === lifetime &&
         lifetime.token === scope &&
         !lifetime.controller.signal.aborted &&
+        !scope.sessionSignal?.aborted &&
         enabled &&
         !exiting;
-      if (!current() || blocked() || inFlight.current || request.accepted) return;
+      if (!current() || blocked() || inFlight.current || writeInFlight.current || request.accepted)
+        return;
+      if (scope.sessionSignal && observationScope !== scope) return;
       if (
         !started &&
         (observation === undefined || readError !== undefined || observation.blocked !== undefined)
@@ -301,7 +227,6 @@ export function DeletionDialog({
         return;
       }
       inFlight.current = true;
-      setStarted(true);
       setSendingScope(scope);
       if (source === 'user') setCommandError(undefined);
       let submitted: DeletionRequest =
@@ -318,8 +243,13 @@ export function DeletionDialog({
                 worktreeId: observation.agent!.worktreeId,
               },
             };
+      let sent = false;
+      const markSent = () => {
+        sent = writeInFlight.current = true;
+        setWriting(true);
+        setStarted(true);
+      };
       try {
-        if (persist(submitted)?.accepted) return;
         if (submitted.action.kind === 'delete_agent' && (authority || submitted.stop)) {
           if (!authority || identity.client !== client || identity.viewerId !== viewerId)
             throw new DeletionBlocked('Current Agent access must be checked before continuing.');
@@ -332,7 +262,7 @@ export function DeletionDialog({
             [],
             { ...authority, stopBeforeDelete: submitted.stop !== undefined },
           );
-          if (!current() || blocked() || persist(submitted)?.accepted) return;
+          if (!current() || blocked()) return;
           setObservation(fresh);
           const refusal = stopDeletionBlock(submitted, fresh) ?? fresh.blocked;
           if (refusal) throw new DeletionBlocked(refusal);
@@ -347,6 +277,8 @@ export function DeletionDialog({
               );
             autoDelete.current = true;
             if (source === 'user' && submitted.stop.phase === 'requested') {
+              if (persist(submitted)?.accepted) return;
+              markSent();
               await client.stopAgent(submitted.action.agentId, {
                 idempotencyKey: submitted.stop.key,
               });
@@ -361,20 +293,31 @@ export function DeletionDialog({
             return;
           }
         }
-        if (!current() || blocked() || persist(submitted)?.accepted) return;
+        if (!current() || blocked()) return;
         autoDelete.current = false;
-        if (submitted.stop) {
-          submitted = { ...submitted, deleteSent: true };
-          persist(submitted);
-        }
+        if (submitted.stop) submitted = { ...submitted, deleteSent: true };
+        if (persist(submitted)?.accepted) return;
+        markSent();
         await requestDeletion(client, submitted);
         if (!current() || blocked()) {
-          acknowledgeRetainedDeletion(identity.viewerId, submitted);
+          const accepted = acknowledgeRetainedDeletion(identity.viewerId, submitted);
+          const active = activeScope.current?.token;
+          if (
+            accepted &&
+            active?.viewerId === identity.viewerId &&
+            active.client === identity.client &&
+            active.key === submitted.key &&
+            !active.exiting
+          ) {
+            persist(accepted);
+            if (active.enabled) changed.current();
+            onAccepted?.(accepted);
+          }
           return;
         }
         const accepted = acceptedDeletion(submitted);
         persist(accepted);
-        backgrounded.current = backgroundOnAcceptance;
+        backgroundedRef.current = backgroundOnAcceptance;
         changed.current();
         onAccepted?.(accepted);
       } catch (error: unknown) {
@@ -396,6 +339,10 @@ export function DeletionDialog({
           setStarted(false);
         }
       } finally {
+        if (sent) {
+          writeInFlight.current = false;
+          setWriting(false);
+        }
         if (current()) {
           inFlight.current = false;
           setSendingScope(undefined);
@@ -412,6 +359,7 @@ export function DeletionDialog({
       request,
       started,
       observation,
+      observationScope,
       readError,
       authority,
       persist,
@@ -440,7 +388,7 @@ export function DeletionDialog({
   };
   const close = () => {
     invalidate();
-    if (!started || completed.current) persist(undefined);
+    if (!started || completedRef.current) persist(undefined);
     onClose();
   };
   const abandon = () => {
@@ -460,7 +408,8 @@ export function DeletionDialog({
         viewerId={viewerId}
         action={request.action}
         observation={observation}
-        enabled={enabled}
+        enabled={enabled && !sending && (!sessionSignal || observationScope === scope)}
+        checkingSignIn={checkingSignIn}
         readError={readError}
         commandError={commandError}
         onCancel={close}
@@ -491,11 +440,12 @@ export function DeletionDialog({
           request={request}
           complete={complete}
           sending={sending}
-          enabled={enabled}
+          enabled={enabled && (!sessionSignal || observationScope === scope)}
           canRefresh={
-            readError !== undefined ||
-            observation?.retirementFailed === true ||
-            (needsVerification && !!observation)
+            enabled &&
+            (readError !== undefined ||
+              observation?.retirementFailed === true ||
+              (needsVerification && !!observation))
           }
           onClose={close}
           onRetry={() => void submit()}
@@ -504,6 +454,7 @@ export function DeletionDialog({
         />
       }
     >
+      {checkingSignIn && <AsyncStatus kind="refresh" message="Checking your sign-in..." />}
       <DeletionStatusPanel
         request={request}
         needsVerification={needsVerification}

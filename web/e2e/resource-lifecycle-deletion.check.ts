@@ -1,6 +1,7 @@
 import { registerDeletionConfirmationCases } from './redesign-deletion.cases';
 import { test, expect, type Page } from '@playwright/test';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
+import { emulateHidden, heldResponse } from './fe-auth-reads.fixture';
 import {
   environments,
   expand,
@@ -45,6 +46,157 @@ async function pauseFixture(page: Page, origin: string) {
     return route.fulfill({ status: 202, json: boundary.sandbox });
   });
   return { boundary, path, pausing, pauseKeys };
+}
+
+for (const outcome of [
+  'held',
+  'transient failure',
+  'withdrawn',
+  'resource refused',
+  'signed out',
+  'other owner',
+  'late receipt',
+  'late receipt after sign-out',
+] as const) {
+  test(`LOCAL deletion confirmation during sign-in renewal: ${outcome}`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    const fixture = new LocalStartup();
+    const accountStarted = heldResponse();
+    const releaseAccount = heldResponse();
+    const deleteStarted = heldResponse();
+    const releaseDelete = heldResponse();
+    const resourceStarted = heldResponse();
+    const releaseResource = heldResponse();
+    const confirm = page.getByRole('dialog', { name: 'Delete Sandbox', exact: true });
+    const submit = confirm.getByRole('button', { name: 'Request deletion' });
+    const acknowledge = confirm.getByRole('checkbox');
+    const checking = confirm.getByText('Checking your sign-in...', { exact: true });
+    const deletions: string[] = [];
+    const late = outcome === 'late receipt' || outcome === 'late receipt after sign-out';
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await fixture.route(page, baseURL!);
+    let renewTarget = false;
+    await page.route(`**/api/v1/sandboxes/${fixture.sandbox.id}`, async (route) => {
+      if (route.request().method() !== 'DELETE') {
+        if (!renewTarget) return route.fallback();
+        resourceStarted.release();
+        await releaseResource.ready;
+        return outcome === 'resource refused'
+          ? route.fulfill({ status: 403, json: { code: 'forbidden' } })
+          : route.fallback();
+      }
+      const key = route.request().headers()['idempotency-key'];
+      if (!key) throw new Error('Deletion request did not include an idempotency key');
+      deletions.push(key);
+      deleteStarted.release();
+      if (late) await releaseDelete.ready;
+      return route.fulfill({ status: 202, json: { ...fixture.sandbox, status: 'retiring' } });
+    });
+    await page.goto(`/sandboxes/${fixture.sandbox.id}`);
+    await page.getByRole('button', { name: 'More actions' }).click();
+    await page.getByRole('menuitem', { name: /^Delete Sandbox/ }).click();
+    await acknowledge.check();
+    await expect(submit).toBeEnabled();
+    if (late) {
+      await submit.click();
+      await deleteStarted.ready;
+    }
+    await page.route(
+      '**/auth/session',
+      async (route) => {
+        accountStarted.release();
+        await releaseAccount.ready;
+        if (outcome === 'transient failure')
+          return route.fulfill({
+            status: 503,
+            json: { code: 'identity_unavailable', retryable: true },
+          });
+        if (outcome === 'signed out' || outcome === 'late receipt after sign-out')
+          return route.fulfill({ status: 401, json: { authenticated: false } });
+        if (outcome === 'withdrawn' || outcome === 'other owner')
+          return route.fulfill({
+            json: {
+              authenticated: true,
+              subject: outcome === 'other owner' ? 'another-owner' : 'local-owner',
+              display_name: 'Fixture owner',
+              capabilities:
+                outcome === 'withdrawn'
+                  ? ['use_own_sandboxes']
+                  : ['use_own_sandboxes', 'delete_own_sandbox'],
+            },
+          });
+        return route.fallback();
+      },
+      { times: 1 },
+    );
+    try {
+      await emulateHidden(page, true);
+      await emulateHidden(page, false);
+      await accountStarted.ready;
+      if (!late) {
+        await expect(checking).toBeVisible();
+        await expect(submit).toBeDisabled();
+        await expect(acknowledge).toBeChecked();
+        expect(deletions).toEqual([]);
+        if (outcome === 'held')
+          await page.screenshot({ path: info.outputPath('checking-sign-in.png') });
+      } else
+        await expect(page.getByText('Checking your sign-in...', { exact: true })).toBeVisible();
+      renewTarget = outcome === 'held' || outcome === 'resource refused';
+      releaseAccount.release();
+      if (renewTarget) {
+        await resourceStarted.ready;
+        await expect(submit).toBeDisabled();
+        expect(deletions).toEqual([]);
+        releaseResource.release();
+      }
+      if (
+        outcome === 'withdrawn' ||
+        outcome === 'resource refused' ||
+        outcome === 'signed out' ||
+        outcome === 'other owner'
+      ) {
+        await expect(confirm).toHaveCount(0);
+        expect(deletions).toEqual([]);
+        return;
+      }
+      if (late) {
+        await expect(page.getByText('Checking your sign-in...', { exact: true })).toHaveCount(0);
+        if (outcome === 'late receipt after sign-out') {
+          await expect(page.getByRole('dialog', { name: 'Deleting Sandbox' })).toHaveCount(0);
+        } else {
+          await expect(page.getByRole('button', { name: 'Check request' })).toBeDisabled();
+        }
+        expect(deletions).toHaveLength(1);
+        releaseDelete.release();
+        if (outcome === 'late receipt after sign-out') {
+          await expect
+            .poll(() =>
+              page.evaluate(() => {
+                const stored = localStorage.getItem('cma:deletion:local-owner');
+                return stored !== null && JSON.parse(stored).accepted === true;
+              }),
+            )
+            .toBe(true);
+          await expect(page.getByText('1 deletion needs checking', { exact: true })).toHaveCount(0);
+        } else {
+          await expect(page.getByText('1 deletion needs checking', { exact: true })).toBeVisible();
+        }
+      } else {
+        await expect(submit).toBeEnabled({ timeout: 12000 });
+        expect(deletions).toEqual([]);
+        await submit.click();
+        await deleteStarted.ready;
+      }
+      expect(deletions).toHaveLength(1);
+    } finally {
+      releaseAccount.release();
+      releaseDelete.release();
+      releaseResource.release();
+    }
+  });
 }
 
 test('LOCAL Pause settles after a working Agent becomes quiet', async ({ page, baseURL }) => {

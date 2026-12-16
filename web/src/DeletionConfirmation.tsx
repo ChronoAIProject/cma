@@ -9,6 +9,7 @@ export function DeletionConfirmation({
   action,
   observation,
   enabled,
+  checkingSignIn = false,
   readError,
   commandError,
   onCancel,
@@ -19,6 +20,7 @@ export function DeletionConfirmation({
   readonly action: DeleteAction;
   readonly observation: DeletionObservation | undefined;
   readonly enabled: boolean;
+  readonly checkingSignIn?: boolean;
   readonly readError: string | undefined;
   readonly commandError: string | undefined;
   readonly onCancel: () => void;
@@ -56,7 +58,13 @@ export function DeletionConfirmation({
         readError !== undefined ||
         observation.blocked !== undefined
       }
-      status={observation === undefined ? 'Checking deletion availability.' : observation.blocked}
+      status={
+        checkingSignIn
+          ? 'Checking your sign-in...'
+          : observation === undefined
+            ? 'Checking deletion availability.'
+            : observation.blocked
+      }
       failure={commandError ?? readError}
       onCancel={onCancel}
       onConfirm={onConfirm}

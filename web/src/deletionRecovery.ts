@@ -149,8 +149,8 @@ export function acceptedDeletion(request: DeletionRequest): DeletionRequest {
     : { ...request, accepted: true };
 }
 
-export function acknowledgeRetainedDeletion(viewerId: string, sent: DeletionRequest): void {
+export function acknowledgeRetainedDeletion(viewerId: string, sent: DeletionRequest) {
   const retained = matchingDeletion(viewerId, sent);
-  if (!retained?.stop || retained.deleteSent === false) return;
-  persistDeletion(viewerId, acceptedDeletion(retained));
+  if (!retained || retained.deleteSent === false) return;
+  return persistDeletion(viewerId, acceptedDeletion(retained));
 }
