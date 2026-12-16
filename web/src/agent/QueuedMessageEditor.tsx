@@ -159,6 +159,12 @@ export function QueuedMessageEditor({
           disabled={unavailable ? localLocked : locked}
           readOnly={unavailable}
           onChange={(event) => setText(event.target.value)}
+          onFocus={(event) =>
+            event.currentTarget.parentElement?.scrollIntoView?.({
+              block: 'nearest',
+              inline: 'nearest',
+            })
+          }
           onCompositionStart={() => {
             composing.current = true;
           }}
@@ -225,9 +231,7 @@ export function QueuedMessageEditor({
           {error}
         </p>
       ) : null}
-      <div
-        className={`queued-message-editor__actions${unavailable ? '' : ` ${styles.editActions}`}`}
-      >
+      <div className="queued-message-editor__actions">
         {uploadAttachment && !unavailable ? (
           <ComposerAttachmentPicker enabled={!locked} locked={locked} add={add} />
         ) : null}

@@ -233,3 +233,52 @@ for (const theme of ['light', 'dark'] as const) {
     });
   }
 }
+
+for (const viewport of [
+  { width: 195, height: 422 },
+  { width: 390, height: 440 },
+]) {
+  test(`LOCAL queued editor keeps keyboard targets visible at ${viewport.width}×${viewport.height}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const fixture = new LocalAgentV2();
+    fixture.queued.enabled = true;
+    fixture.queued.admit('Review the handoff notes.\nInclude the next steps in the summary.');
+    fixture.append(
+      { type: 'turn_started', turn_sequence: 1 },
+      { response_id: 'resp_active', command_id: 'cmd_active', turn_sequence: 1 },
+    );
+    try {
+      await page.setViewportSize(viewport);
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      if (viewport.width === 195) {
+        await page.addInitScript(() => localStorage.setItem('cma:system-text-size', 'large'));
+      }
+      await fixture.route(page, baseURL!);
+      await page.goto('/agents/agt_contract');
+      const card = page.getByRole('article', { name: 'Queued message 1', exact: true });
+      await card.getByRole('button', { name: 'Edit queued message content' }).press('Enter');
+      const editor = card.getByRole('textbox', { name: 'Queued message', exact: true });
+      const attach = card.getByRole('button', { name: 'Attach files', exact: true });
+      await expect(editor).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(attach).toBeFocused();
+
+      if (viewport.width === 195) {
+        await page.keyboard.press('Tab');
+        await expect(card.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
+        await page.keyboard.press('Tab');
+        const save = card.getByRole('button', { name: 'Save', exact: true });
+        await expect(save).toBeFocused();
+        await expect(save).toBeInViewport({ ratio: 1 });
+      } else {
+        await page.keyboard.press('Shift+Tab');
+        await expect(editor).toBeFocused();
+        await expect(editor.locator('..')).toBeInViewport({ ratio: 1 });
+      }
+    } finally {
+      await fixture.close(page);
+    }
+  });
+}
