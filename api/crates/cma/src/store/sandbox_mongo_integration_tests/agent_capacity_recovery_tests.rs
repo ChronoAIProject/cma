@@ -6,6 +6,7 @@ mod discovery;
 mod fixture;
 mod observations;
 mod pacing;
+mod pressure;
 mod records;
 mod restart;
 mod segmented_admission;
