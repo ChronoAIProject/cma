@@ -141,6 +141,27 @@ async fn a_pending_claim_withholds_finality_after_the_controller_send_is_settled
     ));
 
     journal.refuse_post(&post).await.unwrap();
+    // The Claim refusal can coexist with a lost direct Sandbox response. Only the
+    // direct journal can settle that send, even when both named GETs return 404.
+    let unresolved_direct = Journal {
+        closed: true.into(),
+        record: Mutex::new(journal.record.lock().unwrap().clone()),
+        claim: Mutex::new(journal.claim.lock().unwrap().clone()),
+        ..Journal::default()
+    };
+    unresolved_direct
+        .record
+        .lock()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .refused = false;
+    assert!(client
+        .finalize_create_allocation(&rollback, &unresolved_direct)
+        .await
+        .unwrap()
+        .is_none());
+
     // Isolate the refused Claim from the direct controller's inventory reads.
     let claim_only = Journal {
         closed: true.into(),
