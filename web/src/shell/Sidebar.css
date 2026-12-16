@@ -89,13 +89,6 @@
   opacity: 0.4;
   cursor: not-allowed;
 }
-.sidebar__reason {
-  margin: 0;
-  padding: 0 2px;
-  color: var(--dsw-alias-label-secondary);
-  font-size: 0.75rem;
-  line-height: 1rem;
-}
 .sidebar__kbd {
   flex: none;
   color: var(--dsw-alias-label-tertiary);
