@@ -144,6 +144,7 @@ export function ConsoleContent({
     navigationScope,
     scopeAccess,
     accessUncertain,
+    taskUnavailable: access.taskUnavailable,
     isHome,
     onCreate: onCreate && (() => onCreate({ kind: 'new_agent' })),
   });
