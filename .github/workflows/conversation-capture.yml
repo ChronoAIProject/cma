@@ -2,6 +2,7 @@ name: "Conversation capture"
 on:
   push:
     branches: ["tl/qa/conversation-capture-1216"]
+    paths: [".github/workflows/conversation-capture.yml", "web/e2e/conversation-capture.*.ts"]
 permissions:
   contents: read
 jobs:

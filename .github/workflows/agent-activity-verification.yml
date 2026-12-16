@@ -1,0 +1,62 @@
+name: Agent activity verification
+on:
+  push:
+    branches: ["tl/qa/conversation-capture-1216"]
+    paths: [".github/workflows/agent-activity-verification.yml"]
+permissions:
+  contents: read
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [regressions, browser]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    defaults:
+      run:
+        shell: bash
+        working-directory: web
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09
+        with:
+          ref: 12e7144bde79f5a7d60509771ae509c0c7076a53
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: "24.15.0"
+          package-manager-cache: false
+      - run: npm ci
+      - name: Reproduce both findings at the previous revision
+        if: matrix.check == 'regressions'
+        run: |
+          git restore --source=HEAD^ src/agent/ThinkingProgress.tsx src/agent/liveMessage.ts src/agent/liveReasoning.ts src/agent/model.ts
+          if npm test -- --maxWorkers=2 src/agent/Thinking.progress.test.tsx -t 'uses the sequence|older chunk arrives late' > /tmp/activity-before.log 2>&1; then
+            cat /tmp/activity-before.log
+            exit 1
+          fi
+          cat /tmp/activity-before.log
+          grep -F '6 failed' /tmp/activity-before.log
+      - name: Verify the activity and projection tests
+        if: matrix.check == 'regressions' && always()
+        run: |
+          git restore src/agent/ThinkingProgress.tsx src/agent/liveMessage.ts src/agent/liveReasoning.ts src/agent/model.ts
+          npm test -- --maxWorkers=2 src/agent/Thinking src/agent/ActiveThinking src/agent/liveMessage.test.ts src/agent/transport/projection src/agent/transport/externalApprovalProjection.test.tsx src/brand/agentVisual.activity.test.ts
+      - name: Build the application and run the activity journey
+        if: matrix.check == 'browser'
+        env:
+          CMA_WAITING_STATUS_OUTPUT: /tmp/agent-activity
+          PLAYWRIGHT_NO_COPY_PROMPT: "1"
+        run: |
+          node node_modules/playwright/cli.js install --with-deps chromium
+          npm run build
+          node node_modules/playwright/cli.js test --config e2e/agent-waiting-status.config.ts --workers=2
+      - name: Save the activity pictures
+        if: matrix.check == 'browser' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: agent-activity-pictures
+          path: /tmp/agent-activity
+          if-no-files-found: error
+          retention-days: 7
