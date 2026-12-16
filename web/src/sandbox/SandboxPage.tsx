@@ -33,7 +33,12 @@ import { Button } from '../ui/Button';
 import { IconPauseOutline16, IconPlayOutline16 } from '../ui/icons';
 import { MoreActions } from '../ui/MoreActions';
 import { sandboxCreateReason, sandboxHeaderMenu } from './sandboxHeaderActions';
-import { canResumeSandbox, sandboxLifecycleAction, sandboxTone } from './lifecycle';
+import {
+  canResumeSandbox,
+  sandboxLifecycleAction,
+  sandboxPauseWaitExceeded,
+  sandboxTone,
+} from './lifecycle';
 import { environmentActivityLabel } from '../vocabulary/sandboxProgress';
 import { Badge } from '../ui/Badge';
 import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
@@ -285,6 +290,16 @@ export function SandboxPage({
     canResume || (resumeCheck?.request === request && (sandbox.status === 'paused' || busy));
   const verifyConnectionsOnOpen = needsConnections && !stale && !resumeOwnsConnections;
   const lifecycleReason = permissions.pauseSandbox ? lifecycleAction.reason : undefined;
+  const pauseTimedOut = sandboxPauseWaitExceeded(sandbox) !== undefined;
+  const alerts = (
+    <SandboxAlerts
+      sandbox={sandbox}
+      pollError={pollError}
+      stale={stale}
+      heading={headingRef}
+      onViewProgress={viewProgress}
+    />
+  );
   const actionContext = { busy: submitting, lifecycleBusy, stale, needsConnections };
   const created = environmentDate(sandbox.createdAt);
   const changeAlwaysOn = async (alwaysOn: boolean) => {
@@ -422,6 +437,7 @@ export function SandboxPage({
           </>
         }
       >
+        {pauseTimedOut ? alerts : null}
         <SandboxSections
           key={`${sandbox.id}:${sandbox.owner ?? ''}:${JSON.stringify(sandbox.profile)}`}
           client={client}
@@ -457,13 +473,7 @@ export function SandboxPage({
           funding={ownerFunding}
           paused={!stale && sandbox.status === 'paused'}
         />
-        <SandboxAlerts
-          sandbox={sandbox}
-          pollError={pollError}
-          stale={stale}
-          heading={headingRef}
-          onViewProgress={viewProgress}
-        />
+        {pauseTimedOut ? null : alerts}
         {ownerView && client.inspectSandboxRecovery ? (
           <SandboxRetainedRecovery
             key={`${sandbox.id}:${viewerId}`}

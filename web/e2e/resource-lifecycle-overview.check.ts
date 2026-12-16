@@ -37,7 +37,7 @@ for (const width of [1440, 390]) {
       });
     });
     await page.goto(`/sandboxes/${boundary.sandbox.id}`);
-    const main = page.locator('.sandbox-page');
+    const main = page.getByRole('main');
     await expect(main.getByRole('tab', { name: 'Overview', exact: true })).toHaveAttribute(
       'aria-selected',
       'true',
@@ -45,25 +45,32 @@ for (const width of [1440, 390]) {
     await expect(
       main.getByRole('region', { name: 'Tasks' }).locator(`a[href="/agents/${boundary.agent.id}"]`),
     ).toBeVisible();
-    await main.getByRole('tab', { name: 'Machine', exact: true }).click();
-    await expect(main.getByText('Model access', { exact: true })).toBeVisible();
-    await expect(main.getByText('Chrono LLM (public)', { exact: true })).toBeVisible();
-    const row = main
-      .getByRole('row')
-      .filter({ has: page.locator(`a[href="/workspaces/${boundary.workspace.id}"]`) });
-    await expect(row.getByText(boundary.workspace.path, { exact: true })).toBeVisible();
-    await expect(main.getByText('Managed by NyxID', { exact: true })).toBeVisible();
-    await row
-      .getByRole('button', { name: 'New agent in project', exact: true })
-      .click({ trial: true });
-    await main.getByRole('tab', { name: 'Tools & Skills', exact: true }).click();
     await expect(main.getByRole('link', { name: 'GitHub', exact: true })).toHaveAttribute(
       'href',
       'https://catalog.example.test/services/catalog-github',
     );
+    await main.getByRole('tab', { name: 'Machine', exact: true }).click();
+    const machine = main.getByRole('tabpanel', { name: 'Machine', exact: true });
+    const details = machine.getByText('Machine details', { exact: true });
+    await details.click();
+    await expect(main.getByText('Model access', { exact: true })).toBeVisible();
+    await expect(main.getByText('Chrono LLM (public)', { exact: true })).toBeVisible();
+    const workspaces = machine.getByRole('region', { name: 'Workspace list' });
+    await expect(
+      workspaces.getByRole('link', { name: boundary.workspace.path, exact: true }),
+    ).toHaveAttribute('href', `/workspaces/${boundary.workspace.id}`);
+    await expect(machine.getByText('Owner', { exact: true })).toBeVisible();
+    await workspaces
+      .getByRole('button', { name: 'New agent in project', exact: true })
+      .click({ trial: true });
+    await main.getByRole('tab', { name: 'Tools & Skills', exact: true }).click();
+    const tools = main.getByRole('list', { name: 'Connected tools' });
+    await expect(tools.getByText('GitHub', { exact: true })).toBeVisible();
+    await expect(tools.getByText('Access granted', { exact: true })).toBeVisible();
+    await expect(tools.getByRole('button', { name: 'View GitHub connections' })).toBeEnabled();
     await expect(
       main
-        .getByRole('region', { name: 'Skills by workspace' })
+        .getByRole('list', { name: 'Agent skill status' })
         .getByText('TypeScript', { exact: true }),
     ).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
@@ -76,7 +83,7 @@ for (const width of [1440, 390]) {
     const more = page.getByRole('button', { name: 'More actions', exact: true });
     await more.click();
     await page.getByRole('menuitem', { name: 'Machine details', exact: true }).click();
-    const machine = page.getByRole('tabpanel', { name: 'Machine', exact: true });
+    await expect(machine).toBeVisible();
     await expect(machine.getByText('Workspace limit', { exact: true })).toBeVisible();
     await insideViewport(main);
     for (const dark of [false, true]) {
@@ -279,7 +286,7 @@ for (const width of [1440, 390]) {
       if (state === 'unconfirmed') {
         await runtime.getByRole('button', { name: 'Update runtime', exact: true }).click();
         await expect(runtime.getByRole('alert')).toContainText(
-          'The update request is not yet confirmed.',
+          'We couldn’t confirm the update. Check its status again.',
         );
         const nextDetail = page.waitForResponse(
           (response) =>
@@ -376,7 +383,7 @@ for (const width of [1440, 390]) {
         expect(commands[0]!.key).toBeTruthy();
         await runtime.getByRole('button', { name: 'Retry update request', exact: true }).click();
         await expect(runtime.getByRole('alert')).toContainText(
-          'The update request is not yet confirmed.',
+          'We couldn’t confirm the update. Check its status again.',
         );
         expect(commands).toHaveLength(2);
         expect(commands[1]).toEqual(commands[0]);

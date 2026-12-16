@@ -248,7 +248,7 @@ for (const width of [1440, 390, 320]) {
       await page.getByRole('dialog').getByLabel('Close', { exact: true }).click();
       await navigation(page, true);
       const footer = page.locator('.manager-navigation > .deletion-progress');
-      await expect(footer.locator('summary')).toHaveText('2 deletions need checking');
+      await expect(footer.locator('summary')).toHaveText('1 deleting · 1 to check');
       await footer.locator('summary').focus();
       await page.keyboard.press('Enter');
       await expect(footer.getByText('Deletion not confirmed', { exact: true })).toBeVisible();
