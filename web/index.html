@@ -43,18 +43,9 @@
         position: fixed;
         inset: 0;
         display: flex;
-        animation: cma-startup-reveal 200ms step-end both;
       }
-      @keyframes cma-startup-reveal {
-        from {
-          visibility: hidden;
-        }
-        to {
-          visibility: visible;
-        }
-      }
-      [data-cma-startup-failed] #cma-startup {
-        animation: none;
+      [data-cma-startup='waiting']:not([data-cma-startup-failed]) .shell-loading--branded {
+        visibility: hidden;
       }
       [data-cma-startup-failed] #cma-startup .shell-loading__page > .skeleton {
         display: none;
@@ -85,7 +76,11 @@
       (function () {
         var url = window.location;
         if (window.top !== window || url.pathname !== '/' || url.search || url.hash) return;
-        document.documentElement.dataset.cmaStartup = '';
+        var root = document.documentElement;
+        root.dataset.cmaStartup = 'waiting';
+        window.setTimeout(function () {
+          root.dataset.cmaStartup = 'ready';
+        }, 200);
 
         function isEntry(event) {
           return (

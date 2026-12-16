@@ -6,12 +6,20 @@ import { describe, expect, it } from 'vitest';
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8');
 
-async function openDocument(path = '/', framed = false) {
+async function openDocument(path = '/', framed = false, onDeadline?: (delay: number) => void) {
   const dom = new JSDOM(html, {
     url: new URL(path, 'https://example.test'),
     runScripts: 'outside-only',
   });
   const { window } = dom;
+  let reveal: (() => void) | undefined;
+  if (onDeadline) {
+    window.setTimeout = (callback: () => void, delay: number) => {
+      reveal = callback;
+      onDeadline(delay);
+      return 1;
+    };
+  }
   if (framed) dom.reconfigure({ windowTop: new JSDOM().window });
   const { document } = window;
   const startup = document.querySelector('#cma-startup-script');
@@ -26,10 +34,24 @@ async function openDocument(path = '/', framed = false) {
       resolve();
     }
   });
-  return { document, entry, recovery, fire: (type: string) => new window.Event(type) };
+  return { document, entry, recovery, reveal, fire: (type: string) => new window.Event(type) };
 }
 
 describe('pre-script startup', () => {
+  it('keeps the same reveal deadline after the entry loads', async () => {
+    const deadlines: number[] = [];
+    const { document, entry, reveal, fire } = await openDocument('/', false, (delay) =>
+      deadlines.push(delay),
+    );
+    expect(deadlines).toEqual([200]);
+    expect(document.documentElement.dataset.cmaStartup).toBe('waiting');
+    entry.dispatchEvent(fire('load'));
+    expect(document.documentElement.dataset.cmaStartup).toBe('waiting');
+    reveal?.();
+    expect(document.documentElement.dataset.cmaStartup).toBe('ready');
+    expect(deadlines).toEqual([200]);
+  });
+
   it('includes the brand before React runs and reveals recovery on an entry load error', async () => {
     const { document, entry, recovery, fire } = await openDocument();
     expect(document.documentElement.hasAttribute('data-cma-startup')).toBe(true);
