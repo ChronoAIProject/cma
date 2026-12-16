@@ -355,7 +355,7 @@ export function TaskHomeContent({
         connectionRequired={Boolean(lifecycle.connection)}
         draft={preparationDraft}
         intent={accountBlocked ? undefined : intent}
-        operation={operation}
+        operation={lifecycle.timelineOperation}
         failure={failure}
         pending={lifecycle.pending}
         hasFollowUp={Boolean(preparationDraft.text || preparationDraft.error)}

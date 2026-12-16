@@ -11,6 +11,7 @@ import { observeRetryAfter, type ReadRetryMetadata } from '../readRetry';
 export interface BusinessReadProblem extends ReadRetryMetadata {
   readonly status: number;
   readonly code?: string;
+  readonly bodyTimedOut?: true;
 }
 
 export class BusinessReadError extends ApiError {
@@ -41,7 +42,8 @@ export async function readBusinessProblem(
   };
   const controller = createRequestCancellation();
   const abort = () => controller.abort(signal?.reason);
-  const timer = setTimeout(() => controller.abort(), 1000);
+  const timeout = new Error('Lifecycle status response body timed out.');
+  const timer = setTimeout(() => controller.abort(timeout), 1000);
   signal?.addEventListener('abort', abort, { once: true });
   let rejectAborted: (() => void) | undefined;
   try {
@@ -96,6 +98,8 @@ export async function readBusinessProblem(
     });
   } catch {
     if (signal?.aborted) throw signal.reason;
+    if (controller.signal.reason === timeout)
+      return Object.freeze({ ...common, shape: 'invalid', bodyTimedOut: true });
     return Object.freeze({ ...common, shape: 'invalid' });
   } finally {
     clearTimeout(timer);
