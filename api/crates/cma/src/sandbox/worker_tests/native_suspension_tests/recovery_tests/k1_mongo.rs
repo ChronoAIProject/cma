@@ -8,6 +8,8 @@ use mongodb::bson::{doc, Document};
 mod process_loss;
 #[path = "k1_mongo/recovery_audit.rs"]
 mod recovery_audit;
+#[path = "k1_mongo/routed_restart.rs"]
+mod routed_restart;
 
 async fn active_native() -> (FencedNativeFixture, Sandbox) {
     let fixture = FencedNativeFixture::new().await;
@@ -19,16 +21,7 @@ async fn active_native() -> (FencedNativeFixture, Sandbox) {
 }
 
 async fn observe_loss(fixture: &FencedNativeFixture, active: &Sandbox) -> Sandbox {
-    let now = after_durable_boundary(active).await;
-    SandboxReconciler::new(
-        fixture.store.clone(),
-        fixture.adapter(&runtime_image()),
-        Arc::new(fixture.policy()),
-        "test".into(),
-    )
-    .initialize(now)
-    .await
-    .unwrap();
+    admit_observed_loss(&fixture.store, active).await;
     let recovering = fixture.stored(&active.id).await;
     assert_eq!(recovering.status, SandboxStatus::Reviving);
     assert_eq!(recovering.lifecycle.home, active.lifecycle.home);
@@ -38,6 +31,92 @@ async fn observe_loss(fixture: &FencedNativeFixture, active: &Sandbox) -> Sandbo
     );
     assert!(recovering.runtime.is_none());
     recovering
+}
+
+// These worker cases start from committed provider loss, including a Pod already gone.
+// The routed restart cases exercise discovery and publication before entering Op 7.
+async fn admit_observed_loss(store: &MongoSandboxStore, sandbox: &Sandbox) {
+    let row = store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+    let at = after_durable_boundary(&row).await;
+    let outcome = store
+        .recover_runtime_loss(SandboxRuntimeLossRequest {
+            sandbox_id: row.id.clone(),
+            expected_revision: row.revision,
+            expected_lease: row.operation_lease().cloned(),
+            expected_runtime: row.runtime.clone(),
+            native_retirement_finality: false,
+            retain_runtime: true,
+            interruption_cause: Default::default(),
+            observed_at: rfc3339_at(at),
+        })
+        .await
+        .unwrap();
+    assert_eq!(outcome, SandboxRuntimeLossOutcome::RecoveryScheduled);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn native_process_loss_after_settled_revive_reopens_the_original_agent() {
+    let (mut fixture, active) = active_native().await;
+    let agent = fixture.prepare_agent(&active, SystemTime::now(), 1).await;
+    let active = fixture.stored(&active.id).await;
+    let paused = fixture.pause(&active).await;
+    fixture
+        .store
+        .schedule_sandbox_lifecycle(SandboxLifecycleCommand::revive(
+            paused.id,
+            paused.owner,
+            layer2_core::now_rfc3339(),
+            SandboxReviveCause::ExplicitRequest,
+        ))
+        .await
+        .unwrap();
+    let before = fixture
+        .drive(&active.id, SandboxStatus::Active, &runtime_image())
+        .await;
+    let prior = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_eq!(prior.status, AgentStatus::Ready);
+    assert!(prior.operation_lease().is_none());
+    assert!(prior.operation_fence() > 0);
+
+    fixture.backend().lose_process().await;
+    let recovering = observe_loss(&fixture, &before).await;
+    let parked = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    let lease = parked
+        .operation_lease()
+        .expect("a settled child needs authority for this Revive");
+    assert_eq!(parked.status, AgentStatus::Paused);
+    assert_eq!(lease.op_id, recovering.in_flight_operation().unwrap().op_id);
+    assert_eq!(lease.op_fence, prior.operation_fence() + 1);
+
+    let due = SystemTime::UNIX_EPOCH
+        + Duration::from_millis(
+            u64::try_from(recovering.in_flight_operation().unwrap().lease_until_ms).unwrap(),
+        );
+    fixture
+        .step(
+            &before.id,
+            due + Duration::from_millis(10),
+            &runtime_image(),
+        )
+        .await;
+    let after = fixture
+        .drive(&before.id, SandboxStatus::Active, &runtime_image())
+        .await;
+    let restored = fixture.store.get_agent(&agent.id).await.unwrap().unwrap();
+    assert_ne!(
+        after.runtime.as_ref().unwrap().boot_id,
+        before.runtime.as_ref().unwrap().boot_id
+    );
+    assert_eq!(after.lifecycle.home, before.lifecycle.home);
+    assert_eq!(restored.status, AgentStatus::Ready);
+    assert_eq!(
+        restored.conversation.conversation_id,
+        prior.conversation.conversation_id
+    );
+    assert_eq!(restored.operation_fence(), lease.op_fence);
+    assert!(restored.operation_lease().is_none());
+    fixture.finish().await;
 }
 
 #[tokio::test]
@@ -141,6 +220,7 @@ async fn stale_loss_observation_and_worker_cannot_suspend_a_newer_recovery() {
     let stale_observation = SandboxRuntimeLossRequest {
         sandbox_id: active.id.clone(),
         expected_revision: active.revision,
+        expected_lease: active.operation_lease().cloned(),
         expected_runtime: active.runtime.clone(),
         native_retirement_finality: false,
         retain_runtime: true,
@@ -195,7 +275,7 @@ async fn stale_loss_observation_and_worker_cannot_suspend_a_newer_recovery() {
     );
     let worker = fixture.worker_for(&runtime_image(), &stale.lease.owner_member);
     assert!(worker
-        .prove_stopped_without_revive_launch(store, &stale)
+        .prove_stopped_without_revive_launch(store, &stale, &|| true)
         .await
         .unwrap()
         .is_none());
@@ -209,6 +289,48 @@ async fn stale_loss_observation_and_worker_cannot_suspend_a_newer_recovery() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn process_loss_retains_object_home_and_conversations_across_every_worker_restart() {
     process_loss::retains_object_home_and_conversations_across_every_worker_restart().await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn routed_binding_page_recovers_in_place_process_restart() {
+    routed_restart::recover_in_place_process_restart(routed_restart::RestartCase::Live).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a failpoint-enabled replica set"]
+async fn routed_loss_retries_two_delayed_aborts_and_interrupts_once() {
+    routed_restart::recover_in_place_process_restart(routed_restart::RestartCase::DelayedAborts)
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a failpoint-enabled replica set"]
+async fn routed_loss_settles_a_delayed_commit_and_interrupts_once() {
+    routed_restart::recover_in_place_process_restart(routed_restart::RestartCase::DelayedCommit)
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a failpoint-enabled replica set"]
+async fn routed_loss_proves_the_committed_recovery_of_a_starting_sibling() {
+    routed_restart::recover_in_place_process_restart(routed_restart::RestartCase::UnknownCommit)
+        .await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn expired_unlaunched_loss_recovers_in_place_process_restart() {
+    routed_restart::recover_in_place_process_restart(routed_restart::RestartCase::Expired).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn expired_loss_readmits_a_fence_only_parked_agent_and_reopens_its_conversation() {
+    routed_restart::recover_in_place_process_restart(
+        routed_restart::RestartCase::ExpiredWithSettledChild,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -248,16 +370,7 @@ async fn missing_original_home_or_provider_object_never_creates_an_empty_replace
             state.rows.get_mut(api::MEMBER).unwrap()["spec"]["operatingMode"] =
                 serde_json::json!("Suspended");
         }
-        let harness = Harness::new(Vec::new(), 0, Duration::from_secs(60)).await;
-        SandboxReconciler::new(
-            store.clone(),
-            native.adapter.clone(),
-            Arc::new(harness.policy),
-            "test".into(),
-        )
-        .initialize(after_durable_boundary(&active).await)
-        .await
-        .unwrap();
+        admit_observed_loss(&store, &active).await;
         let recovering = store.get_sandbox(&active.id).await.unwrap().unwrap();
         assert_eq!(recovering.status, SandboxStatus::Reviving);
         assert!(recovering.runtime.is_none());

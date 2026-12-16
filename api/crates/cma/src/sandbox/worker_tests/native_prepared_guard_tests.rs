@@ -592,6 +592,7 @@ async fn prepared_phase_r() {
         .await
     };
     let staged = child_rows().await;
+    let startup = fixture.store.read_rollback_startup(&parent).await.unwrap();
     // Admission alone writes the managed credential's mint guard. The fenced
     // sweeps must neither add a debt nor touch that guard.
     let admission_debts = debts().await;
@@ -835,6 +836,18 @@ async fn prepared_phase_r() {
         assert_eq!(status, Some("failed"), "{collection}: {row:?}");
     }
     let events = events_of().await;
+    {
+        use layer2_core::sandbox::store::AgentStore;
+        let child = fixture.store.get_agent(&slot.id).await.unwrap().unwrap();
+        let mut expected = startup.agent.conversation.first_message.clone().unwrap();
+        expected.fail_startup(failed.updated_at.clone()).unwrap();
+        assert_eq!(child.conversation.first_message, Some(expected));
+        assert_eq!(
+            child.conversation.last_seq,
+            startup.agent.conversation.last_seq + 1
+        );
+        assert!(child.operation_lease().is_none());
+    }
     let recorded = events.iter().filter(|event| {
         matches!(&event.kind, SandboxEventKind::Failed { failure } if Some(failure) == failed.failure.as_ref())
     });

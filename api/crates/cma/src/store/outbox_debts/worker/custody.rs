@@ -1,6 +1,4 @@
-//! Settle a retirement-linked credential debt together with its exact local
-//! custody in one transaction. A revoked credential's local material never
-//! outlives its settlement, and a failed local delete leaves the debt owed.
+//! Settle Home and credential debts together with their local custody.
 
 use super::*;
 use crate::store::{
@@ -22,11 +20,11 @@ pub(super) const LINEAGE_FIELDS: [&str; 2] = [CREDENTIAL_ISSUANCE_AUTHORITY, SUP
 /// Parent counter each custody settlement increments as its write fence.
 const PARENT_FENCE: &str = "retirement_custody_fence";
 
-/// Every credential settlement takes the transactional path. Its local custody
-/// is finalized when the row carries sealed lineage or its parent's exact
-/// retirement seal authorizes it, as an inherited row without lineage is.
-pub(super) fn credential(effect: &Document) -> bool {
-    effect.get_str("kind").ok() == Some(CompensationDebtKind::CredentialRevoke.as_str())
+pub(super) fn requires_transaction(effect: &Document) -> bool {
+    matches!(
+        effect.get_str("kind"),
+        Ok("credential_revoke" | "home_storage_release")
+    )
 }
 
 impl OutboxDebtStore {
@@ -115,24 +113,52 @@ async fn stage(
     };
     let debt = candidate(&row)?;
     if matches!(debt.payload, DebtPayload::Invalid(_)) {
-        return Err(WriterError::Invalid(
-            "claimed credential debt changed before settlement",
-        ));
+        let reason = match debt.kind {
+            CompensationDebtKind::HomeStorageRelease => {
+                "claimed Home debt changed before settlement"
+            }
+            _ => "claimed credential debt changed before settlement",
+        };
+        return Err(WriterError::Invalid(reason));
     }
-    let lineage = LINEAGE_FIELDS.iter().any(|field| row.contains_key(field));
     let parents = database.collection::<Document>("sandboxes");
-    let parent = parents
-        .find_one(parent_filter(&debt))
+    if debt.kind == CompensationDebtKind::HomeStorageRelease {
+        let mut failed = parent_filter(&debt);
+        failed.extend(doc! {"status": "failed", "retired_at": Bson::Null});
+        parents
+            .update_one(failed, doc! {"$set": {"op_home_released": true}})
+            .session(&mut *session)
+            .await?;
+    } else {
+        stage_credential(session, database, &parents, &row, &debt).await?;
+    }
+    let changed = rows
+        .update_one(filter.clone(), update.clone())
         .session(&mut *session)
         .await?;
-    if lineage || sealed(parent.as_ref(), &debt) {
+    Ok(changed.matched_count == 1)
+}
+
+async fn stage_credential(
+    session: &mut ClientSession,
+    database: &Database,
+    parents: &mongodb::Collection<Document>,
+    row: &Document,
+    debt: &DebtCandidate,
+) -> Result<(), WriterError> {
+    let lineage = LINEAGE_FIELDS.iter().any(|field| row.contains_key(field));
+    let parent = parents
+        .find_one(parent_filter(debt))
+        .session(&mut *session)
+        .await?;
+    if lineage || sealed(parent.as_ref(), debt) {
         if parent.is_none() {
             return Err(WriterError::Superseded);
         }
         // A real parent write conflicts with any concurrent seal replay,
         // supplemental admission or purge. A snapshot read alone permits skew.
         let fenced = parents
-            .update_one(parent_filter(&debt), doc! {"$inc": {PARENT_FENCE: 1_i64}})
+            .update_one(parent_filter(debt), doc! {"$inc": {PARENT_FENCE: 1_i64}})
             .session(&mut *session)
             .await?;
         if fenced.matched_count != 1 {
@@ -141,16 +167,12 @@ async fn stage(
         finalize_retired_credential_custody(
             session,
             database,
-            &debt,
+            debt,
             debt.credential_issuance_authority.as_ref(),
         )
         .await?;
     }
-    let changed = rows
-        .update_one(filter.clone(), update.clone())
-        .session(&mut *session)
-        .await?;
-    Ok(changed.matched_count == 1)
+    Ok(())
 }
 
 fn parent_filter(debt: &DebtCandidate) -> Document {

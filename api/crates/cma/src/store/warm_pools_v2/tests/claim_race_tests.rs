@@ -56,6 +56,37 @@ const RACE_POOL: &str = "pool-race-concurrent";
 const ADOPTERS: usize = 25;
 const SETTLERS: usize = 25;
 
+#[tokio::test]
+async fn pool_and_outbox_share_local_writers_without_blocking_other_pools() {
+    let client = mongodb::Client::with_uri_str("mongodb://127.0.0.1:1")
+        .await
+        .unwrap();
+    let store = crate::store::MongoSandboxStore::audit_handles(&client, "pool_writers");
+    let pools = MongoWarmPoolV2Store::for_sandbox_store(&store, "fixture");
+    let outbox = store.clone().outbox_debts();
+    let held = pools.outbox().writes.lock_pool(RACE_POOL).await;
+    assert!(tokio::time::timeout(
+        Duration::from_millis(10),
+        outbox.writes.lock_pool(RACE_POOL),
+    )
+    .await
+    .is_err());
+    drop(
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            outbox.writes.lock_pool("other-pool"),
+        )
+        .await
+        .expect("different pools must progress independently"),
+    );
+    drop(held);
+    drop(
+        tokio::time::timeout(Duration::from_secs(1), outbox.writes.lock_pool(RACE_POOL))
+            .await
+            .expect("a cancelled waiter must release its turn"),
+    );
+}
+
 async fn seed_active_pool(db: &Database, pool_id: &str, now: i64) {
     let row = WarmPoolTargetDoc {
         target: WarmPoolTarget {
@@ -266,7 +297,38 @@ async fn fifty_concurrent_tasks_race_one_claim_and_decrement_it_exactly_once() {
         .await
         .unwrap();
     assert_eq!(activated, GuardOutcome::Applied(OutboxStatus::Pending));
-    let token = claim_cleanup(&store, &receipt, sandbox_id, Some(name)).await;
+    // A waiter must recheck its claim after a successor takes custody.
+    let stale = claim_cleanup(&store, &receipt, sandbox_id, Some(name)).await;
+    let token = {
+        let held = store.outbox().writes.lock_pool(RACE_POOL).await;
+        let evidence = format!("k8s-claim-absent:{}:uid:stale", receipt.claim_name);
+        let pending = store.outbox().settle_pool_claim_cleanup_tx(
+            &stale,
+            &receipt.claim_key,
+            &evidence,
+            now_ms(),
+        );
+        tokio::pin!(pending);
+        assert!(futures_util::poll!(&mut pending).is_pending());
+        let expired = db
+            .collection::<Document>(OUTBOX_DEBTS)
+            .update_one(
+                doc! {"_id":&stale.debt_key},
+                doc! {"$set":{"claim.expires_at_ms":now_ms()-1}},
+            )
+            .await
+            .unwrap();
+        assert_eq!(expired.matched_count, 1);
+        let successor = claim_cleanup(&store, &receipt, sandbox_id, Some(name)).await;
+        assert!(successor.revision > stale.revision);
+        drop(held);
+        let outcome = pending.await.unwrap();
+        assert_eq!(outcome.disposition, WriteDisposition::Superseded);
+        assert!(outcome.decremented_pool_id.is_none());
+        assert_eq!(active_claims(&targets, RACE_POOL).await, 1);
+        assert_eq!(rows(&leases, doc! { "pool_id": RACE_POOL }).await, live);
+        successor
+    };
 
     // 25 Txn-2 adoptions and 25 cleanup settlements start together on the same claim key.
     let authority = synthetic_detached_authority(sandbox_id, RACE_POOL, &receipt.claim_name, IMAGE);

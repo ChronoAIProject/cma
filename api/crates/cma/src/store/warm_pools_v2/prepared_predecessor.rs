@@ -18,7 +18,8 @@ use super::{
     MongoWarmPoolV2Store, WarmPoolV2StoreError,
 };
 use crate::store::outbox_debts::{
-    DebtResource, GuardOutcome, Origin, PoolClaimCleanupPayload, POOL_CLAIM_ADOPTED_EVIDENCE,
+    DebtResource, GuardOutcome, Origin, PoolClaimCleanupPayload, WriterError,
+    POOL_CLAIM_ADOPTED_EVIDENCE,
 };
 
 pub(super) fn thin_reservation_filter() -> Document {
@@ -243,7 +244,7 @@ async fn exact_debt(
     payload: &PoolClaimCleanupPayload,
     session: &mut ClientSession,
 ) -> Result<Option<Document>, WarmPoolV2StoreError> {
-    Ok(debts
+    let row = debts
         .find_one(doc! {
             "_id":origin.debt_key(CompensationDebtKind::PoolClaimCleanup),
             "kind":"pool_claim_cleanup", "sandbox_id":&payload.sandbox_id,
@@ -255,7 +256,24 @@ async fn exact_debt(
             "payload.is_prepared_refill":true,
         })
         .session(session)
-        .await?)
+        .await?;
+    if let Some(row) = &row {
+        let stored = row
+            .get_document("payload")
+            .map_err(|_| WarmPoolV2StoreError::Invalid("predecessor_cleanup_payload"))?;
+        let expected = mongodb::bson::serialize_to_document(payload)
+            .map_err(|_| WarmPoolV2StoreError::Invalid("predecessor_cleanup_payload"))?;
+        // Legacy guards may lack checkpoints, but no stored identity may change.
+        if stored
+            .iter()
+            .any(|(field, value)| expected.get(field) != Some(value))
+        {
+            return Err(WarmPoolV2StoreError::Conflict(
+                "predecessor_cleanup_identity_changed",
+            ));
+        }
+    }
+    Ok(row)
 }
 
 async fn activate_exact_cleanup(
@@ -280,17 +298,31 @@ async fn activate_exact_cleanup(
         GuardOutcome::Applied(OutboxStatus::Pending)
             | GuardOutcome::Existing(OutboxStatus::Pending)
     );
-    if pending
-        && exact_debt(debts, origin, payload, session)
-            .await?
-            .is_some_and(|debt| member_matches(&debt, payload))
-    {
-        Ok(())
-    } else {
-        Err(WarmPoolV2StoreError::Conflict(
-            "predecessor_cleanup_unproven",
-        ))
+    let unproven = || WarmPoolV2StoreError::Conflict("predecessor_cleanup_unproven");
+    if !pending {
+        return Err(unproven());
     }
+    let debt = exact_debt(debts, origin, payload, session)
+        .await?
+        .ok_or_else(unproven)?;
+    let stored = debt.get_document("payload").map_err(|_| unproven())?;
+    // Old guards predate the adoption checkpoint. Bind the original UIDs
+    // before a worker can observe Pending, without replacing a live claim.
+    let expected = mongodb::bson::serialize_to_document(payload).map_err(|_| unproven())?;
+    if stored.len() != expected.len() {
+        let matched = debts
+            .update_one(
+                doc! {"_id":origin.debt_key(CompensationDebtKind::PoolClaimCleanup),
+                "status":"pending", "claim":{"$exists":false}, "payload":stored},
+                doc! {"$set":{"payload":expected}},
+            )
+            .session(session)
+            .await?;
+        if matched.matched_count != 1 {
+            return Err(unproven());
+        }
+    }
+    Ok(())
 }
 
 fn settlement_evidence(row: &Document) -> Option<&str> {
@@ -307,7 +339,15 @@ fn member_matches(row: &Document, payload: &PoolClaimCleanupPayload) -> bool {
 }
 
 fn absence_proven(row: &Document, payload: &PoolClaimCleanupPayload, evidence: &str) -> bool {
-    settlement_evidence(row) == Some(evidence) && member_matches(row, payload)
+    let Some(receipt) = settlement_evidence(row) else {
+        return false;
+    };
+    let matches_claim = receipt == evidence
+        || payload
+            .claim_uid
+            .as_deref()
+            .is_some_and(|uid| !uid.is_empty() && receipt == format!("{evidence}:uid:{uid}"));
+    matches_claim && member_matches(row, payload)
 }
 
 pub(super) async fn recover_lane_predecessors(
@@ -322,14 +362,27 @@ pub(super) async fn recover_lane_predecessors(
         .await
         .map_err(|error| error.to_string())?;
     while let Some(row) = rows.try_next().await.map_err(|error| error.to_string())? {
-        recover_predecessor(
+        match recover_predecessor(
             pools,
             native_prepared,
             &row,
             DateTime::now().timestamp_millis(),
         )
         .await
-        .map_err(|error| error.to_string())?;
+        {
+            Ok(()) => {}
+            Err(WarmPoolV2StoreError::Invalid(reason) | WarmPoolV2StoreError::Conflict(reason)) => {
+                tracing::warn!(
+                    lane = lane.as_str(),
+                    reason,
+                    "prepared predecessor held for recovery"
+                );
+            }
+            Err(WarmPoolV2StoreError::Outbox(error)) if !matches!(error, WriterError::Mongo(_)) => {
+                tracing::warn!(lane = lane.as_str(), %error, "prepared predecessor cleanup held");
+            }
+            Err(error) => return Err(error.to_string()),
+        }
     }
     Ok(())
 }
@@ -351,4 +404,42 @@ pub(super) fn extract_slot_image(doc: &Document) -> Option<String> {
         .and_then(|payload| payload.get_document("plan").ok())
         .and_then(|plan| plan.get_str("runtime_version").ok())
         .map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn predecessor_accepts_original_and_legacy_receipts_but_rejects_replacements() {
+        let payload = PoolClaimCleanupPayload {
+            claim_key: "claim-key".into(),
+            pool_id: "pool".into(),
+            claim_name: "original-claim".into(),
+            sandbox_id: "prepared-slot".into(),
+            is_prepared_refill: true,
+            claim_uid: Some("original-uid".into()),
+            last_known_sandbox_name: Some("original-member".into()),
+            last_known_sandbox_uid: None,
+            last_known_pvc_uid: None,
+        };
+        let legacy = "k8s-claim-absent:original-claim";
+        let check = |receipt: &str, member: &str| {
+            let debt = doc! {
+                "payload": {"last_known_sandbox_name": member},
+                "settlement": {"evidence_id": receipt},
+            };
+            absence_proven(&debt, &payload, legacy)
+        };
+        let current = format!("{legacy}:uid:original-uid");
+        assert!(check(legacy, "original-member"));
+        assert!(check(&current, "original-member"));
+        assert!(!check(&current, "replacement-member"));
+        assert!(!check(&format!("{legacy}:uid:other"), "original-member"));
+        assert!(!check(&format!("{legacy}:uid:"), "original-member"));
+        assert!(!check(
+            "k8s-claim-absent:other:uid:original-uid",
+            "original-member"
+        ));
+    }
 }

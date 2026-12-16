@@ -17,7 +17,7 @@ use super::{
     synthetic_detached_authority, synthetic_op_ctx,
 };
 use crate::store::{
-    outbox_debts::{ClaimOutcome, GuardOutcome, WriteDisposition},
+    outbox_debts::{ClaimOutcome, GuardOutcome, WriteDisposition, WriterError},
     warm_pools_v2::{
         documents::encode_target, Op1BClaimGuardInput, PoolStatusTransitionInput,
         PreparedRefillGuardInput, PromoteLaneCandidateInput, StageLaneCandidateInput,
@@ -440,23 +440,21 @@ async fn fifty_way_adopt_vs_pool_claim_cleanup_race_never_double_decrements() {
             ),
         );
 
-        // Cleanup always wins the Pending row; adoption sees Superseded on the activated guard.
-        // Regardless of transaction interleaving, active_claims MUST be exactly 0!
-        let mut decrements = 0_u32;
-        if let Ok(Some(_)) = adopt_res {
-            decrements += 1;
-        }
-        if let Ok(settled) = clean_res {
-            if settled.disposition == WriteDisposition::Applied(OutboxStatus::Settled)
-                && settled.decremented_pool_id.is_some()
-            {
-                decrements += 1;
-            }
-        }
-        assert_eq!(
-            decrements, 1,
-            "round {round}: exactly one decrement must win"
+        // Cleanup owns the Pending guard. Adoption may observe the settled replay.
+        assert!(
+            matches!(
+                adopt_res,
+                Err(WarmPoolV2StoreError::Outbox(WriterError::Superseded)) | Ok(None)
+            ),
+            "round {round}: unexpected adoption result {adopt_res:?}"
         );
+        let settled = clean_res.unwrap();
+        assert_eq!(
+            settled.disposition,
+            WriteDisposition::Applied(OutboxStatus::Settled),
+            "round {round}: cleanup must win without a retry"
+        );
+        assert_eq!(settled.decremented_pool_id.as_deref(), Some("pool-race"));
         assert_eq!(
             store
                 .get_target("pool-race")

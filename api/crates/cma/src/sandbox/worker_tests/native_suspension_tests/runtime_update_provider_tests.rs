@@ -329,6 +329,35 @@ impl SandboxAdapter for UpdateRuntime {
         Some(self)
     }
 
+    async fn inspect_runtime(
+        &self,
+        request: &RuntimeAdoptionRequest,
+    ) -> Result<Option<layer3_adapter::RuntimeInspection>> {
+        self.verify_home(request);
+        let status = self.runtime_status(&request.handle).await?;
+        assert_eq!(request.spec.sandbox_id, self.sandbox_id);
+        assert_eq!(request.generation, status.generation);
+        assert_eq!(
+            request.expected_image.as_ref(),
+            Some(&self.state.lock().unwrap().image)
+        );
+        Ok(Some(layer3_adapter::RuntimeInspection {
+            observation: layer3_adapter::RuntimeObservation {
+                sandbox_id: self.sandbox_id.clone(),
+                generation: status.generation,
+                handle: self.handle.clone(),
+                image_sha256: "fixture-image".into(),
+                spec_fingerprint: "fixture-spec".into(),
+                runtime_contract: layer3_adapter::RUNTIME_CONTRACT_VERSION.to_string(),
+                lifecycle: layer3_adapter::RuntimeLifecycle {
+                    state: "Running".into(),
+                    reason: None,
+                },
+            },
+            status: Some(status),
+        }))
+    }
+
     async fn runtime_status(&self, handle: &RuntimeHandle) -> Result<RuntimeStatus> {
         assert_eq!(*handle, self.handle);
         if self.refuse_status.load(Ordering::SeqCst) {

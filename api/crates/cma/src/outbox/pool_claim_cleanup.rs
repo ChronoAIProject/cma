@@ -82,7 +82,7 @@ impl PoolClaimCleanupEffects {
         &self,
         store: &OutboxDebtStore,
         row: &crate::store::outbox_debts::DebtCandidate,
-        claim: &ClaimToken,
+        claim: &mut ClaimToken,
         now_ms: i64,
     ) -> bool {
         let crate::store::outbox_debts::DebtPayload::PoolClaimCleanup(payload) = &row.payload
@@ -90,16 +90,8 @@ impl PoolClaimCleanupEffects {
             panic!("expected pool cleanup");
         };
         assert!(claim.invalid().is_none());
-        let mut claim = claim.clone();
         match self
-            .execute(
-                store,
-                payload,
-                row.origin.as_ref(),
-                &mut claim,
-                &|| true,
-                now_ms,
-            )
+            .execute(store, payload, row.origin.as_ref(), claim, &|| true, now_ms)
             .await
         {
             PoolClaimCleanupOutcome::Retry(AttemptError::Unavailable) => false,

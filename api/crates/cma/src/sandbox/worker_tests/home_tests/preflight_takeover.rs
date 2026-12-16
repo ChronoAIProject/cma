@@ -5,14 +5,22 @@ use layer3_adapter::provider::PersistentHomeVolumes;
 use mongodb::bson::{doc, Document};
 use serde_json::{json, Value};
 
+mod detached;
+mod lost_dispatch;
+mod unresolved;
+
 #[derive(Default)]
 struct PvcApi {
     fail_template: AtomicBool,
     fail_pvc: AtomicBool,
     hold_post: AtomicBool,
+    hold_reply: AtomicBool,
+    reply_held: Notify,
+    release_reply: Notify,
     arrived: Notify,
     release: Notify,
     sends: AtomicUsize,
+    deletes: AtomicUsize,
     disk: Mutex<Option<Value>>,
 }
 
@@ -48,6 +56,32 @@ async fn lookup(State(api): State<Arc<PvcApi>>) -> (StatusCode, Json<Value>) {
     }
 }
 
+async fn inventory(State(api): State<Arc<PvcApi>>) -> Json<Value> {
+    let items: Vec<_> = api.disk.lock().unwrap().clone().into_iter().collect();
+    Json(json!({"apiVersion":"v1","kind":"PersistentVolumeClaimList","metadata":{},"items":items}))
+}
+
+async fn delete(
+    State(api): State<Arc<PvcApi>>,
+    axum::extract::Path(name): axum::extract::Path<String>,
+    Json(options): Json<Value>,
+) -> (StatusCode, Json<Value>) {
+    let mut disk = api.disk.lock().unwrap();
+    let Some(claim) = disk
+        .as_ref()
+        .filter(|claim| claim["metadata"]["name"] == name)
+    else {
+        return error(StatusCode::NOT_FOUND, "NotFound");
+    };
+    if options["preconditions"]["uid"] != claim["metadata"]["uid"]
+        || options["preconditions"]["resourceVersion"] != claim["metadata"]["resourceVersion"]
+    {
+        return error(StatusCode::CONFLICT, "Conflict");
+    }
+    api.deletes.fetch_add(1, Ordering::SeqCst);
+    (StatusCode::OK, Json(disk.take().unwrap()))
+}
+
 async fn allocate(
     State(api): State<Arc<PvcApi>>,
     Json(mut claim): Json<Value>,
@@ -57,18 +91,31 @@ async fn allocate(
         api.arrived.notify_one();
         api.release.notified().await;
     }
-    let mut disk = api.disk.lock().unwrap();
-    if disk.is_some() {
-        return error(StatusCode::CONFLICT, "AlreadyExists");
+    {
+        let mut disk = api.disk.lock().unwrap();
+        if disk.is_some() {
+            return error(StatusCode::CONFLICT, "AlreadyExists");
+        }
+        claim["metadata"]["uid"] = "original-pvc".into();
+        claim["metadata"]["resourceVersion"] = "1".into();
+        *disk = Some(claim.clone());
     }
-    claim["metadata"]["uid"] = "original-pvc".into();
-    claim["metadata"]["resourceVersion"] = "1".into();
-    *disk = Some(claim.clone());
+    if api.hold_reply.swap(false, Ordering::SeqCst) {
+        api.reply_held.notify_one();
+        api.release_reply.notified().await;
+    }
     (StatusCode::CREATED, Json(claim))
 }
 
 async fn with_provider(api: Arc<PvcApi>) -> (ColdHomeFixture, tokio::task::JoinHandle<()>) {
-    let mut fixture = ColdHomeFixture::new(Vec::new()).await;
+    provider_fixture(api, false).await
+}
+
+async fn provider_fixture(
+    api: Arc<PvcApi>,
+    journaled: bool,
+) -> (ColdHomeFixture, tokio::task::JoinHandle<()>) {
+    let mut fixture = ColdHomeFixture::with_dispatch(Vec::new(), journaled).await;
     let routes = Router::new()
         .route(
             "/apis/snapshot.storage.k8s.io/v1/namespaces/runtime/volumesnapshots/seed",
@@ -76,11 +123,11 @@ async fn with_provider(api: Arc<PvcApi>) -> (ColdHomeFixture, tokio::task::JoinH
         )
         .route(
             "/api/v1/namespaces/runtime/persistentvolumeclaims/{name}",
-            get(lookup),
+            get(lookup).delete(delete),
         )
         .route(
             "/api/v1/namespaces/runtime/persistentvolumeclaims",
-            axum::routing::post(allocate),
+            get(inventory).post(allocate),
         )
         .with_state(api);
     let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
@@ -123,7 +170,11 @@ async fn take_over(fixture: &ColdHomeFixture) -> OperationContext {
     let Confirmed::Applied(next) = fixture
         .store
         .sandbox_phases("provisioning")
-        .claim_expired_operation(&previous, "successor", previous.owner_epoch + 1)
+        .claim_expired_operation(
+            &previous,
+            &format!("successor-{}", previous.owner_epoch + 1),
+            previous.owner_epoch + 1,
+        )
         .await
         .unwrap()
     else {
@@ -145,6 +196,7 @@ async fn failed_home_preflight_leaves_the_first_post_for_takeover() {
             Err(PhaseBError::RetryAfter(_))
         ));
         assert_eq!(api.sends.load(Ordering::SeqCst), 0);
+        assert!(fixture.provider.mint_requests().is_empty());
         api.fail_template.store(false, Ordering::SeqCst);
         api.fail_pvc.store(false, Ordering::SeqCst);
         let next = take_over(&fixture).await;
@@ -155,6 +207,7 @@ async fn failed_home_preflight_leaves_the_first_post_for_takeover() {
             "the successor must issue the first PVC POST"
         );
         let active = fixture.publish(&next, result.unwrap()).await;
+        assert_eq!(fixture.provider.mint_requests().len(), 1);
         assert_eq!(
             active
                 .lifecycle

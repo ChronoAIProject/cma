@@ -18,10 +18,8 @@ use layer3_adapter::{
 use super::fenced_timeout::{OperationContext, PhaseBError};
 use super::initial_runtime::InitialRuntimePurpose;
 use super::provision_timing::ProvisionTiming;
-#[cfg(test)]
-pub(crate) use super::support::create_issuance_refusal;
-pub(crate) use super::support::settle_create_credential;
 use super::support::{adapter_failure, issue_create_credential};
+pub(crate) use super::support::{create_issuance_refusal, settle_create_credential};
 use super::{with_confirmed_sandbox_receiver, SandboxWorker};
 use crate::sandbox::credential::{ManagedSandboxCredentials, SandboxCredentialCustody};
 use crate::sandbox::runtime_mapping::sandbox_spec;
@@ -67,10 +65,16 @@ pub(crate) struct CreateStartup {
 }
 
 #[cfg_attr(test, derive(Clone))]
+pub(crate) enum RollbackHome {
+    Observed(Box<layer3_adapter::HomeVolumeReceipt>),
+    Outstanding,
+}
+
+#[cfg_attr(test, derive(Clone))]
 pub(crate) struct CreateRollbackReceipt {
     pub(crate) parent: Sandbox,
     pub(crate) startup: Option<CreateStartup>,
-    pub(crate) observed_home: Option<layer3_adapter::HomeVolumeReceipt>,
+    pub(crate) observed_home: Option<RollbackHome>,
     pub(crate) detached_home:
         Option<crate::store::warm_pools_v2::adapter_contract::DetachedHomeAuthority>,
     pub(crate) claim_cleanup: Option<layer3_adapter::agent_sandbox::NativePoolCleanup>,
@@ -260,29 +264,25 @@ impl SandboxWorker {
         let workspace = ColdWorkspaceSeed { id, profile };
         let execution = parent.work.execution.unwrap_or(self.config.execution);
         let plan = workspace.plan(execution.clone_depth)?;
-        let (home_txn_barrier, mut home_txn_rx) = crate::sandbox::worker::HomeTxnBarrier::pair();
-        let mint = async {
-            let _ = home_txn_rx.wait_for(|done| *done).await;
-            if parent.credential.source.is_managed() {
-                let credentials = credentials.ok_or(PhaseBError::Fatal)?;
-                Ok(issue_create_credential(credentials, custody, &parent, ctx).await)
-            } else {
-                // Provided keys are staged by admission and never cross the issuer boundary.
-                custody
-                    .get(&parent.id, 1)
-                    .await
-                    .map_err(|_| retry(ctx))?
-                    .ok_or_else(|| retry(ctx))
-                    .map(Ok)
+        // Binding and mint custody both write the parent. A failed allocation
+        // must leave the one credential dispatch available for recovery.
+        let freshly_bound = crate::sandbox::home_native::COLD_CREATE_ALLOCATION
+            .scope((), self.bind_cold_runtime(store, ctx, parent.clone()))
+            .await?;
+        let material = if parent.credential.source.is_managed() {
+            let credentials = credentials.ok_or(PhaseBError::Fatal)?;
+            match issue_create_credential(credentials, custody, &parent, ctx).await {
+                Ok(material) => material,
+                Err(error) => return Err(create_issuance_refusal(store, ctx, error).await),
             }
+        } else {
+            // Provided keys are staged by admission and never cross the issuer boundary.
+            custody
+                .get(&parent.id, 1)
+                .await
+                .map_err(|_| retry(ctx))?
+                .ok_or_else(|| retry(ctx))?
         };
-        let allocate = crate::sandbox::home_native::COLD_CREATE_ALLOCATION.scope(
-            (),
-            self.bind_cold_runtime(store, ctx, parent.clone(), home_txn_barrier),
-        );
-        let (bound, material) = tokio::join!(allocate, mint);
-        let (freshly_bound, material) =
-            settle_create_credential(store, ctx, bound, material).await?;
         timing.completed("cold_runtime_and_credential_ready");
         let (parent, credential, bootstrap) = self
             .execute_cold_bootstrap_with_bound(store, ctx, plan, material, freshly_bound)

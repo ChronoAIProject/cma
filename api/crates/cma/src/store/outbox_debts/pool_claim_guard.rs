@@ -325,6 +325,16 @@ impl OutboxDebtStore {
         if evidence_id.len() > 256 {
             return Err(WriterError::Invalid("settlement evidence id"));
         }
+        // Schedule local decrements before taking a snapshot. The claimed
+        // payload is only a scheduling hint, never the authority to release.
+        let _pool_guard = match claim
+            .stored_effect
+            .get_document("payload")
+            .and_then(|payload| payload.get_str("pool_id"))
+        {
+            Ok(pool) => Some(self.writes.lock_pool(pool).await),
+            Err(_) => None,
+        };
         let mut session = self.rows.client().start_session().await?;
         start_transaction(&mut session).await?;
         let tx_result = self
