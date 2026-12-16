@@ -214,16 +214,15 @@ it('shows a failed Files save while a deliverable preview is open and keeps the 
   await act(async () =>
     pending.reject(new AgentFileError('The file service is temporarily unavailable.', 503)),
   );
-  const notices = screen.getByRole('list', { name: 'Current notifications' });
-  expect(
-    await within(notices).findByText(
-      "We couldn't confirm the save. Check the file before trying again.",
-    ),
-  ).toBeVisible();
+  const main = within(screen.getByRole('main'));
+  const notice = await main.findByText('Save failed. Service unavailable.');
+  expect(notice).toBeVisible();
+  expect(notice).toHaveAttribute('role', 'alert');
+  expect(screen.queryByRole('list', { name: 'Current notifications' })).toBeNull();
   expect(preview).toBeVisible();
 
-  fireEvent.click(within(preview).getByRole('button', { name: 'Close preview' }));
-  fireEvent.click(await openFiles());
+  fireEvent.click(main.getByRole('button', { name: 'Open draft' }));
+  expect(screen.queryByRole('complementary', { name: 'Deliverable preview' })).toBeNull();
   expect(await editor()).toHaveValue(draft);
   expect(screen.getByRole('button', { name: /^Save$/ })).toBeEnabled();
   expect(write).toHaveBeenCalledOnce();
