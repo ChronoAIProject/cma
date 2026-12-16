@@ -265,7 +265,7 @@ export function FileWorkspace({
       setContent(saved);
       setNotice('File saved.');
       const listing = lifetime.current?.signal;
-      if (listing) await load(selected.path.split('/').slice(0, -1).join('/'), listing);
+      if (listing) void load(selected.path.split('/').slice(0, -1).join('/'), listing);
     }, 'save');
   };
   const download = useFileDownload({

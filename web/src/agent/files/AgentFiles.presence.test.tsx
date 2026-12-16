@@ -149,6 +149,33 @@ it('guards reload and navigation while a closed Files save is pending or fails',
   );
 });
 
+it('releases the leave warning on a confirmed write while the directory is refreshing', async () => {
+  const { files } = fixture();
+  const receipt = deferred<Awaited<ReturnType<AgentFilesClient['write']>>>();
+  const listing = deferred<Awaited<ReturnType<AgentFilesClient['list']>>>();
+  vi.mocked(files.write).mockReturnValue(receipt.promise);
+  await userEvent.click(await screen.findByRole('button', { name: 'draft.txt' }));
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Contents of draft.txt' }), {
+    target: { value: 'saved edit' },
+  });
+  await userEvent.click(screen.getByRole('button', { name: 'Save' }));
+  const reloadBlocked = () => !fireEvent(window, new Event('beforeunload', { cancelable: true }));
+  expect(reloadBlocked()).toBe(true);
+  const listCount = vi.mocked(files.list).mock.calls.length;
+  vi.mocked(files.list).mockReturnValue(listing.promise);
+  await act(async () =>
+    receipt.resolve({ path: 'draft.txt', size_bytes: 10, sha256: 'b'.repeat(64) }),
+  );
+  expect(await screen.findByText('File saved.')).toBeVisible();
+  expect(files.list).toHaveBeenCalledTimes(listCount + 1);
+  expect(reloadBlocked()).toBe(false);
+  const proceed = vi.fn();
+  act(() => requestNavigation({ url: '/agents/agent-two', state: null }, proceed));
+  expect(proceed).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  await act(async () => listing.resolve([]));
+});
+
 it('cancels a hidden save when the Agent changes', async () => {
   const { files, view, rerender } = fixture();
   const receipt = deferred<void>();
