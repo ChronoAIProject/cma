@@ -33,6 +33,87 @@
     -->
     <link rel="apple-touch-icon" href="./src/assets/brand/pixel/apple-touch-icon.png?no-inline" />
     <title>ChronoAI Managed Agent (CMA)</title>
+    <link rel="stylesheet" href="./src/styles/design-platform.css" />
+    <link rel="stylesheet" href="./src/ui/Skeleton.css" />
+    <style>
+      #cma-startup {
+        display: none;
+      }
+      [data-cma-startup] #cma-startup {
+        position: fixed;
+        inset: 0;
+        display: flex;
+      }
+      [data-cma-startup='waiting']:not([data-cma-startup-failed]) .shell-loading--branded {
+        visibility: hidden;
+      }
+      [data-cma-startup-failed] #cma-startup .shell-loading__page > .skeleton {
+        display: none;
+      }
+      #cma-startup-recovery:not([hidden]) {
+        display: grid;
+        justify-items: center;
+        gap: 16px;
+        color: var(--dsw-alias-label-primary);
+      }
+      #cma-startup a {
+        display: inline-grid;
+        min-height: 40px;
+        padding-inline: 14px;
+        place-items: center;
+        color: inherit;
+        border: 1px solid var(--dsw-alias-border-l3);
+        border-radius: 10px;
+        font-size: 14px;
+        text-decoration: none;
+      }
+      #cma-startup a:focus-visible {
+        outline: 2px solid currentColor;
+        outline-offset: 3px;
+      }
+    </style>
+    <script id="cma-startup-script">
+      (function () {
+        var url = window.location;
+        if (window.top !== window || url.pathname !== '/' || url.search || url.hash) return;
+        var root = document.documentElement;
+        root.dataset.cmaStartup = 'waiting';
+        window.setTimeout(function () {
+          root.dataset.cmaStartup = 'ready';
+        }, 200);
+
+        function isEntry(event) {
+          return (
+            event.target === document.querySelector('script[type="module"][src]:not([src^="/@"])')
+          );
+        }
+        function stop() {
+          document.removeEventListener('load', loaded, true);
+          document.removeEventListener('error', failed, true);
+        }
+        function loaded(event) {
+          if (isEntry(event)) stop();
+        }
+        function showFailure() {
+          var recovery = document.getElementById('cma-startup-recovery');
+          if (!recovery) return;
+          document.documentElement.dataset.cmaStartupFailed = '';
+          recovery.hidden = false;
+          recovery.querySelector('[role="alert"]').textContent = 'This page couldn’t open';
+        }
+        function failed(event) {
+          if (!isEntry(event)) return;
+          stop();
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', showFailure, { once: true });
+          } else {
+            showFailure();
+          }
+        }
+        document.addEventListener('load', loaded, true);
+        document.addEventListener('error', failed, true);
+      })();
+    </script>
   </head>
   <body>
     <!--
@@ -47,7 +128,7 @@
       Storage can throw — private modes and blocked cookies both do — and a
       theme preference is never worth failing to render the page over.
     -->
-    <script>
+    <script id="cma-appearance-script">
       (function () {
         var choice = 'dark';
         try {
@@ -65,7 +146,42 @@
         document.body.toggleAttribute('data-ds-dark-theme', dark);
       })();
     </script>
-    <div id="root"></div>
+    <div id="root">
+      <div id="cma-startup" class="shell-loading shell-loading--branded">
+        <div class="shell-loading__rail" aria-hidden="true">
+          <div class="shell-loading__brand">
+            <img
+              src="./src/assets/brand/pixel/lockup-light.svg"
+              width="128"
+              height="40"
+              alt=""
+              data-light
+            />
+            <img
+              src="./src/assets/brand/pixel/lockup-dark.svg"
+              width="128"
+              height="40"
+              alt=""
+              data-dark
+            />
+          </div>
+          <span class="skeleton skeleton-block"></span>
+          <span class="skeleton skeleton-block"></span>
+          <span class="skeleton skeleton-block"></span>
+          <span class="skeleton skeleton-block"></span>
+        </div>
+        <div class="shell-loading__page">
+          <span class="skeleton skeleton-block" aria-hidden="true"></span>
+          <span class="skeleton skeleton-block" aria-hidden="true"></span>
+          <span class="skeleton skeleton-block" aria-hidden="true"></span>
+          <span class="skeleton skeleton-block" aria-hidden="true"></span>
+          <section id="cma-startup-recovery" class="console__empty" hidden>
+            <h1 role="alert"></h1>
+            <a href="/">Reload page</a>
+          </section>
+        </div>
+      </div>
+    </div>
     <script src="/browser-telemetry.js"></script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
