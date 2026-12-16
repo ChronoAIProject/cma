@@ -118,7 +118,7 @@ export function QueuedMessageEditor({
   return (
     <form
       ref={form}
-      className="queued-message-editor"
+      className={`queued-message-editor ${styles.editor}`}
       aria-label={unavailable ? 'Retained message draft' : 'Edit queued message'}
       onSubmit={(event) => {
         event.preventDefault();

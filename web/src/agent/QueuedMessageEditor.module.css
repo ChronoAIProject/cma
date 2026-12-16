@@ -1,3 +1,7 @@
+.editor {
+  scroll-margin-block: var(--space-1);
+}
+
 .draftPanel {
   --textarea-panel-focus-ring: none;
   --textarea-panel-min-height: 88px;
