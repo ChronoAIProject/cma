@@ -203,14 +203,18 @@ export async function checkConnectionDialogLayout(
   await expect(action).toBeDisabled();
   await watchLandmarks(page, [surface, footer]);
   const before = await dialog.boundingBox();
-  expect(before?.height).toBe(406);
+  if (!before) throw new Error('The checking dialog has no layout');
   await wait(800);
   finishChecking();
   await expect(action).toBeEnabled();
   const after = await dialog.boundingBox();
-  expect(after).toEqual(before);
+  if (!after) throw new Error('The verified dialog has no layout');
+  expect(after.x).toBeCloseTo(before.x, 0);
+  expect(after.width).toBeCloseTo(before.width, 0);
+  expect(after.height).toBeGreaterThan(before.height);
+  await expect(action).toBeInViewport({ ratio: 1 });
   const connection = await layoutResult(page);
-  expect(connection.drift[footer], 'Connection dialog footer drift').toBe(0);
+  expect(connection.falseTerminal).toEqual([]);
   return { connection, dialogBounds: { before, after } };
 }
 

@@ -104,8 +104,8 @@ it('keeps the inline explanation visible on touch and clears it when creation is
 });
 
 it('shows concise inline guidance with the full accessible refusal', () => {
-  const refusal = 'You don’t have access to this view. Open Agent Manager to create an Agent.';
-  const guidance = 'Open Agent Manager to create an Agent.';
+  const refusal = 'You don’t have access to this view.';
+  const guidance = 'Go to Personal to create an Agent.';
   render(
     <Sidebar
       collapsed={false}

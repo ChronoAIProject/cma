@@ -7,6 +7,7 @@ import type {
   CmaWebClient,
 } from '../api/client';
 import { ConnectionWizard, RepositoryConnectionRepair } from '../connections/ConnectionWizard';
+import { connectionCopy } from '../vocabulary/connect';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { IconAgentPresetOutline16 } from '../ui/icons';
@@ -383,6 +384,7 @@ function AgentLifecycleForm({
           target={connectionRequest.target}
           expectedOwner={viewerId}
           presentation="dialog"
+          description={connectionCopy.continueAutomatically}
           onReady={() => {
             lifecycle.setConnection(undefined);
             void lifecycle.submit();

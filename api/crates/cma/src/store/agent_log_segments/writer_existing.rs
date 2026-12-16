@@ -73,8 +73,11 @@ pub(in crate::store) async fn publish_prepared(
     // transaction. Existing-segment appends require no new activation admission.
     let rollover = if adoption.is_none()
         && input.capacity == crate::store::agent_log_integrity::AppendCapacity::Normal
-        && writer_plan::needs_normal_rollover(captured.active_head(), input.logs)?
-    {
+        && writer_plan::needs_normal_rollover(
+            captured.active_head(),
+            input.logs,
+            input.current.conversation.active_turn,
+        )? {
         Some(
             writer_admission::admit(
                 &store.client.database(&store.agents.namespace().db),

@@ -1,6 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { connectionCopy } from '../vocabulary/connect';
+import { connectionCopy, describeConnectionChoice } from '../vocabulary/connect';
 import { Alert } from '../ui/Alert';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
@@ -89,7 +89,7 @@ export function ConnectionWizardView({
   terminalError,
   done,
   forceSubscription,
-  description,
+  description: verificationDescription,
   presentation,
   dialogTitle,
   openWhileChecking,
@@ -103,6 +103,8 @@ export function ConnectionWizardView({
   repositoryRepair: repositoryTarget,
 }: ViewProps) {
   const formId = useId();
+  const [scroll, setScroll] = useState<HTMLElement | null>(null);
+  const [overflows, setOverflows] = useState(false);
   const [copiedCode, setCopiedCode] = useState<string>();
   const waiting = retryFloor.remaining() > 0;
   const open =
@@ -115,6 +117,16 @@ export function ConnectionWizardView({
   useLayoutEffect(() => {
     if (open) onDialogOpen?.();
   }, [open, onDialogOpen]);
+  useLayoutEffect(() => {
+    const content = scroll?.firstElementChild;
+    if (!scroll || !content) return;
+    const measure = () => setOverflows(scroll.scrollHeight > scroll.clientHeight);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(scroll);
+    observer.observe(content);
+    return () => observer.disconnect();
+  }, [scroll]);
   const connected = report?.services.filter((row) => row.state === 'satisfied').length ?? 0;
   const missing = report?.services.filter((row) => row.state !== 'satisfied') ?? [];
   const repositoryRepair = Boolean(repositoryTarget && report && needsManualGitHubRepair(report));
@@ -126,6 +138,23 @@ export function ConnectionWizardView({
     !running &&
     onCancel !== undefined &&
     missing.some((row) => row.kind === 'nyxid');
+  const connectLabel = busy
+    ? 'Preparing sign-in…'
+    : resumeRequired && report?.ready && !forceSubscription
+      ? 'Continue'
+      : handoff !== undefined
+        ? 'Open sign-in window'
+        : forceSubscription
+          ? 'Sign in to your ChatGPT subscription again'
+          : missing.length === 1 && missing[0]?.service === subscriptionService
+            ? 'Sign in to your ChatGPT subscription'
+            : 'Connect all';
+  const description =
+    resumeRequired && verificationDescription !== connectionCopy.retryAfterAuthorization
+      ? undefined
+      : offersAuthorization && !done
+        ? describeConnectionChoice(verificationDescription, connectLabel)
+        : verificationDescription;
   const submitting = useRef(false);
   const form = useForm<{ action: ConnectionAction }>({
     defaultValues: { action: 'connect' },
@@ -223,6 +252,16 @@ export function ConnectionWizardView({
             {connectionCopy.sameTab}
           </a>
         )}
+        {offersAuthorization ? (
+          <Button
+            variant="outline"
+            placement={styles.authorizationPlacement}
+            onClick={() => submit('authorize')}
+            disabled={busy}
+          >
+            Authorize required services
+          </Button>
+        ) : null}
         {running || onCancel !== undefined ? (
           <Button variant="ghost" onClick={cancel}>
             Cancel
@@ -233,11 +272,6 @@ export function ConnectionWizardView({
             Verify again
           </Button>
         ) : null}
-        {offersAuthorization ? (
-          <Button variant="outline" onClick={() => submit('authorize')} disabled={busy}>
-            Authorize required services
-          </Button>
-        ) : null}
         <Button
           variant="primary"
           type={presentation === 'dialog' ? 'submit' : 'button'}
@@ -245,17 +279,7 @@ export function ConnectionWizardView({
           onClick={presentation === 'inline' ? () => submit('connect') : undefined}
           disabled={!canConnect}
         >
-          {busy
-            ? 'Preparing sign-in…'
-            : resumeRequired && report?.ready && !forceSubscription
-              ? 'Continue'
-              : handoff !== undefined
-                ? 'Open sign-in window'
-                : forceSubscription
-                  ? 'Sign in to your ChatGPT subscription again'
-                  : missing.length === 1 && missing[0]?.service === subscriptionService
-                    ? 'Sign in to your ChatGPT subscription'
-                    : 'Connect all'}
+          {connectLabel}
         </Button>
       </>
     );
@@ -264,12 +288,10 @@ export function ConnectionWizardView({
   const actions = renderActions();
 
   const body = (
-    <section
-      className={styles.wizard}
-      aria-label="Required connections"
-      aria-busy={busy || checking}
-    >
-      {presentation === 'inline' ? <p className={styles.description}>{description}</p> : null}
+    <div className={styles.wizard}>
+      {presentation === 'inline' && description ? (
+        <p className={styles.description}>{description}</p>
+      ) : null}
       {waiting ? (
         <ConnectionRetryNotice key={retryFloor.notBefore} retryFloor={retryFloor} />
       ) : null}
@@ -369,6 +391,7 @@ export function ConnectionWizardView({
                       return (
                         <ListRow
                           key={row.service}
+                          layout="adaptive"
                           leading={<StateDot size={10} state={dotState} />}
                           title={connectionName(row)}
                           trailing={
@@ -417,10 +440,22 @@ export function ConnectionWizardView({
       {presentation === 'inline' && actions !== null ? (
         <div className={styles.inlineActions}>{actions}</div>
       ) : null}
-    </section>
+    </div>
   );
 
-  if (presentation === 'inline') return body;
+  const connections = (
+    <section
+      ref={presentation === 'dialog' ? setScroll : undefined}
+      className={presentation === 'dialog' ? styles.scroll : undefined}
+      data-connection-error={actionError !== undefined || terminalError ? '' : undefined}
+      tabIndex={presentation === 'dialog' ? (overflows ? 0 : -1) : undefined}
+      aria-label="Required connections"
+      aria-busy={busy || checking}
+    >
+      {body}
+    </section>
+  );
+  if (presentation === 'inline') return connections;
   // Check connected accounts without moving focus. Open recovery only when
   // the server reports work to do, or verification needs a retry.
   return (
@@ -431,6 +466,7 @@ export function ConnectionWizardView({
       footer={actions ?? undefined}
       onClose={cancel}
       placement={styles.dialogPlacement}
+      bodyPlacement={styles.bodyPlacement}
     >
       <Form
         id={formId}
@@ -441,7 +477,7 @@ export function ConnectionWizardView({
           submit('connect');
         }}
       >
-        {body}
+        {connections}
       </Form>
     </Modal>
   );

@@ -3,7 +3,7 @@ import { LocalStartup, localTime } from './agent-startup-fixtures';
 
 const title = 'Example Agent';
 
-for (const width of [390, 1600]) {
+for (const width of [390, 1440]) {
   for (const theme of ['light', 'dark'] as const) {
     test(`LOCAL Agent detail recovers at ${width}px in ${theme}`, async ({
       page,
@@ -14,7 +14,7 @@ for (const width of [390, 1600]) {
       const detailPath = `/agents/${agentId}`;
       let unavailable = true;
       let workspaceUnavailable = true;
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.emulateMedia({ colorScheme: theme, reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       await boundary.route(page, baseURL!);
@@ -63,9 +63,11 @@ for (const width of [390, 1600]) {
       await expect(heading).toBeFocused({ timeout: 2500 });
       await expect(failure).toMatchAriaSnapshot(`
         - alert:
+          - /children: equal
           - heading "Agent unavailable" [level=1]
-          - paragraph: CMA could not open this Agent. Try again or return to Agents.
       `);
+      await expect(heading).toHaveCSS('outline-style', 'none');
+      await expect(heading).toHaveCSS('box-shadow', 'none');
       await expect(failure).not.toContainText(agentId);
       await expect(retry).toBeInViewport();
       await expect(back).toBeInViewport();
@@ -73,6 +75,18 @@ for (const width of [390, 1600]) {
       await expect(page.getByRole('button', { name: /Account menu for/ })).toBeVisible();
       await page.reload();
       await expect(heading).toBeFocused();
+      const panel = failure.locator('..');
+      const pane = main.locator('.agent-surface').filter({
+        has: page.getByRole('heading', { name: 'Agent unavailable' }),
+      });
+      const [paneBox, panelBox] = await Promise.all([pane.boundingBox(), panel.boundingBox()]);
+      if (!paneBox || !panelBox) throw new Error('Missing Agent failure layout');
+      expect(
+        Math.abs(paneBox.x + paneBox.width / 2 - panelBox.x - panelBox.width / 2),
+      ).toBeLessThanOrEqual(1);
+      expect(
+        Math.abs(paneBox.y + paneBox.height / 2 - panelBox.y - panelBox.height / 2),
+      ).toBeLessThanOrEqual(1);
       await page.screenshot({ path: info.outputPath('agent-unavailable.png') });
       unavailable = false;
       const bootstrap = page.waitForResponse(
@@ -86,6 +100,7 @@ for (const width of [390, 1600]) {
       await expect(failure).not.toContainText(boundary.workspace.id);
       await page.keyboard.press('Tab');
       await expect(retry).toBeFocused();
+      await expect(retry).not.toHaveCSS('box-shadow', 'none');
       await page.keyboard.press('Tab');
       await expect(back).toBeFocused();
       await page.keyboard.press('Enter');
@@ -198,6 +213,46 @@ for (const width of [390, 1600]) {
     });
   }
 }
+
+test('LOCAL a paused Agent reloads and retries a failed read without resuming its Sandbox', async ({
+  page,
+  baseURL,
+}) => {
+  const boundary = new LocalStartup();
+  boundary.sandbox = { ...boundary.sandbox, status: 'paused' };
+  boundary.agent = {
+    ...boundary.agent,
+    title: 'Paused task',
+    status: 'paused',
+    sandbox: { ...boundary.agent.sandbox, status: 'paused' },
+  };
+  await boundary.route(page, baseURL!);
+  const path = `/agents/${boundary.agent.id}`;
+  const main = page.getByRole('main');
+  const ready = main.getByRole('heading', { name: 'Paused task', exact: true });
+  await page.goto(path);
+  await expect(ready).toBeVisible();
+  await page.reload();
+  await expect(ready).toBeVisible();
+
+  const readPath = `/api/v1${path}`;
+  await page.route(
+    `**${readPath}`,
+    (route) => route.fulfill({ status: 409, json: { code: 'conflict' } }),
+    { times: 1 },
+  );
+  await page.reload();
+  await expect(main.getByRole('heading', { name: 'Agent unavailable' })).toBeFocused();
+  const recovered = page.waitForResponse(
+    (response) => new URL(response.url()).pathname === readPath && response.ok(),
+  );
+  await main.getByRole('button', { name: 'Try again', exact: true }).press('Enter');
+  await recovered;
+  await expect(ready).toBeVisible();
+  await expect(main.getByText('Paused', { exact: true }).first()).toBeVisible();
+  expect(boundary.writes).toEqual([]);
+  expect(boundary.errors).toEqual([]);
+});
 
 test('LOCAL a failed Agent render can be retried without losing Agent Manager', async ({
   page,

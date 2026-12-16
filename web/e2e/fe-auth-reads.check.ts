@@ -144,9 +144,10 @@ test.describe('layout and false-status regressions', () => {
       ).toBeVisible();
       await expect(create).not.toHaveAttribute('aria-busy', 'true');
       await expect(create).toBeDisabled();
-      const guidance = 'Open Agent Manager to create an Agent.';
+      const guidance = 'Agent creation is unavailable in this view.';
       await expect(create).toHaveAccessibleDescription(guidance);
       const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
+      await expect(sidebar.locator('p').filter({ hasText: guidance })).toHaveCount(0);
       const announcements = await sidebar.getByRole('status').allTextContents();
       expect(announcements.filter(Boolean)).toEqual([guidance]);
       await wait(250);
@@ -439,7 +440,6 @@ test.describe('layout and false-status regressions', () => {
           for (const [surface, measured] of Object.entries({
             sidebar,
             conversation,
-            connection,
             sandbox,
           })) {
             expect(measured.cls, surface).toBeLessThanOrEqual(0.01);
