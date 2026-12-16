@@ -3,6 +3,7 @@ import type { AgentCreationCategory } from '@cma/client';
 import type { CmaWebClient } from '../api/client';
 import { useCmaClient } from '../api/context';
 import { detailReadSource } from '../api/detailReads';
+import { useResourceAuthority } from '../data/resourceQuery';
 import type {
   AgentDetail,
   SandboxDetail,
@@ -40,6 +41,7 @@ export class OwnerViews {
   constructor(
     readonly client: CmaWebClient,
     readonly viewerId: string,
+    readonly epoch: number,
   ) {}
   forgetSandbox(id: string) {
     this.sandboxes.delete(id);
@@ -58,7 +60,8 @@ export function OwnerViewsProvider({
   readonly children: ReactNode;
 }) {
   const client = detailReadSource(useCmaClient());
-  const views = useMemo(() => new OwnerViews(client, viewerId), [client, viewerId]);
+  const { epoch } = useResourceAuthority();
+  const views = useMemo(() => new OwnerViews(client, viewerId, epoch), [client, viewerId, epoch]);
   return <RetainedOwnerViews value={views}>{children}</RetainedOwnerViews>;
 }
 

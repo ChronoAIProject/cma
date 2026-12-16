@@ -44,6 +44,7 @@ it('waits for a post-connection read when a preflight was already in flight', as
   const { result } = renderHook(() =>
     useScopeConnections('agent-one', 'owner', ['documents'], true),
   );
+  await act(() => vi.advanceTimersByTimeAsync(0));
   expect(check).toHaveBeenCalledTimes(1);
 
   act(() => result.current.connected(ready));

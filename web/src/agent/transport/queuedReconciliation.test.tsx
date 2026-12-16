@@ -47,10 +47,12 @@ it('reconciles nine admitted messages across three discovery pages into six deli
   expect(hook.result.current.items).toHaveLength(9);
   h.setRows([]);
   h.command.mockImplementation(async (id) => json(status(id, id <= 6 ? 'completed' : 'expired')));
-  await advance(4000);
+  await advance(2000);
+  expect(hook.result.current.outcomes.filter((row) => row.kind === 'completed')).toHaveLength(6);
+  await advance(2000);
   const view = hook.result.current;
   expect(view.items).toEqual([]);
-  expect(view.outcomes.filter((row) => row.kind === 'completed')).toHaveLength(6);
+  expect(view.outcomes.filter((row) => row.kind === 'completed')).toEqual([]);
   expect(view.outcomes.filter((row) => row.kind === 'expired')).toHaveLength(3);
   const presented = queuePresentation(
     {
@@ -370,8 +372,8 @@ it.each([1, 2, 8])('uses adjacent read proofs to reconcile %i commands', async (
   }).open('agt_1');
   h.currentUser.mockClear();
   h.journal.queuedInputs.remember(Array.from({ length: count }, (_, i) => `cmd_${i + 1}`));
-  const tracker = new QueuedCommandTracker(session!);
-  await tracker.observe(new AbortController().signal, false, identity);
+  const tracker = new QueuedCommandTracker(session!, 0);
+  await tracker.observe(new AbortController().signal, () => false, identity);
   expect(h.list).toHaveBeenCalledOnce();
   expect(h.command).toHaveBeenCalledTimes(count);
   expect(tracker.snapshot().outcomes).toHaveLength(count);
@@ -390,12 +392,13 @@ it.each(['expired', 'invalidated'] as const)(
         now.mockReturnValue(1251);
         h.currentUser.mockResolvedValue('bob');
       } else h.journal.invalidate();
+      return new Set<string>();
     });
-    const tracker = new QueuedCommandTracker(h.session);
+    const tracker = new QueuedCommandTracker(h.session, 0);
     await expect(
       tracker.observe(
         new AbortController().signal,
-        false,
+        () => false,
         (error) => error instanceof IdentityChangedError,
       ),
     ).rejects.toBeInstanceOf(IdentityChangedError);
@@ -413,11 +416,11 @@ it('rechecks identity after a failed read while another worker is still waiting'
       return unavailable(503);
     })
     .mockReturnValueOnce(delayed.promise);
-  const tracker = new QueuedCommandTracker(h.session);
+  const tracker = new QueuedCommandTracker(h.session, 0);
   await expect(
     tracker.observe(
       new AbortController().signal,
-      false,
+      () => false,
       (error) => error instanceof IdentityChangedError,
     ),
   ).rejects.toBeInstanceOf(IdentityChangedError);
@@ -435,8 +438,8 @@ it('stops an adjacent batch if the first command read aborts observation', async
     request.abort();
     return json(status(1, 'completed'));
   });
-  const tracker = new QueuedCommandTracker(h.session);
-  await expect(tracker.observe(request.signal, false, identity)).rejects.toBeInstanceOf(
+  const tracker = new QueuedCommandTracker(h.session, 0);
+  await expect(tracker.observe(request.signal, () => false, identity)).rejects.toBeInstanceOf(
     RequestAborted,
   );
   expect(h.command).toHaveBeenCalledOnce();

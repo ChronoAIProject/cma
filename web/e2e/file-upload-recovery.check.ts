@@ -12,9 +12,12 @@ const replacement = Buffer.from('A different local file with the same name');
 const otherFile = Buffer.from('An unrelated local file');
 
 async function openFiles(page: Page) {
-  await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+  await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
   const computer = page.getByRole('complementary', { name: 'Agent computer' });
-  await computer.getByRole('tab', { name: 'Files', exact: true }).click();
+  await expect(computer.getByRole('tab', { name: 'Files', exact: true })).toHaveAttribute(
+    'aria-selected',
+    'true',
+  );
   return computer.getByRole('tabpanel', { name: 'Files', exact: true });
 }
 
@@ -60,6 +63,7 @@ for (const theme of ['light', 'dark']) {
               json: {
                 path: target,
                 size_bytes: bytes.length,
+                deleted: null,
                 sha256: createHash('sha256').update(bytes).digest('hex'),
               },
             });

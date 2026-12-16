@@ -40,6 +40,20 @@ function page(
   );
 }
 
+it('uses the same header and scroller while the initial detail is pending', async () => {
+  let resolveDetail: (detail: SandboxDetail) => void = () => {};
+  page(() => new Promise((resolve) => (resolveDetail = resolve)));
+  const heading = screen.getByRole('heading', { name: 'Sandbox' });
+  const scroller = heading.closest('.sandbox-page');
+  expect(scroller).toHaveAttribute('aria-busy', 'true');
+  expect(screen.getByRole('button', { name: 'Try again' })).toBeDisabled();
+  await act(async () => {});
+  await act(async () => resolveDetail(sandboxFixture()));
+  expect(screen.getByRole('heading', { name: 'Atlas' })).toBe(heading);
+  expect(heading.closest('.sandbox-page')).toBe(scroller);
+  expect(scroller).not.toHaveAttribute('aria-busy');
+});
+
 it('opens the tab the URL names and keeps the selection in the query', async () => {
   window.history.replaceState(null, '', '/sandboxes/sbx_1?tab=access');
   page();
@@ -195,7 +209,11 @@ it.each([true, false])(
     const workspaces = screen.getByRole('tab', { name: 'Machine' });
     (focused ? progress : workspaces).focus();
 
-    await act(async () => fireEvent(document, new Event('visibilitychange')));
+    const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+    act(() => fireEvent(document, new Event('visibilitychange', { bubbles: true })));
+    hidden.mockReturnValue(false);
+    await act(async () => fireEvent(document, new Event('visibilitychange', { bubbles: true })));
+    hidden.mockRestore();
     expect(progress).not.toBeInTheDocument();
     expect(focused ? screen.getByRole('heading', { level: 1 }) : workspaces).toHaveFocus();
     expect(screen.getByRole('tab', { name: 'Overview' })).toHaveAttribute('aria-selected', 'true');

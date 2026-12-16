@@ -10,7 +10,7 @@ import { SandboxPage } from './SandboxPage';
 
 const tick = (ms = 0) => act(() => vi.advanceTimersByTimeAsync(ms));
 const sandboxId = WIRE_SANDBOX_DETAIL.id;
-const foreground = () => fireEvent(document, new Event('visibilitychange'));
+const foreground = () => fireEvent(document, new Event('visibilitychange', { bubbles: true }));
 
 afterEach(() => {
   vi.useRealTimers();
@@ -18,7 +18,9 @@ afterEach(() => {
 });
 
 function fixture(status: 429 | 503, initialFailure = true) {
-  vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'performance'] });
+  vi.useFakeTimers({
+    toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance'],
+  });
   const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(false);
   let fail = initialFailure;
   let sandbox = { name: 'Atlas', revision: 8, pauseAllowed: true };
@@ -117,7 +119,7 @@ it('keeps revision 8 stale after the delayed read returns revision 7, then recov
   await tick();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeEnabled();
   f.fail(true);
-  await tick(5000);
+  await tick(60_000);
   expect(screen.getByText(/Progress could not be refreshed/)).toBeVisible();
   expect(screen.getByRole('button', { name: 'Pause' })).toBeDisabled();
   view.rerender(f.draw(sandboxId, 1));

@@ -2,6 +2,7 @@ import { AsyncStatus } from './ui/AsyncStatus';
 import { Suspense, useContext, useState } from 'react';
 import { useCmaClient, useCreationClient, useProfileViewsClient } from './api/context';
 import type { User } from './auth/types';
+import { accountCan } from './auth/accessPolicy';
 import { lazyRoute } from './routing/lazyRoute';
 import type { AppRoute, BotRoute } from './routing/routes';
 import type { CmaWebClient } from './api/client';
@@ -9,9 +10,7 @@ import { UnavailableView } from './ConsoleViews';
 import { QueryIdentity } from './data/queryIdentity';
 
 export function canManageBots(user: User, client: CmaWebClient): boolean {
-  return (
-    !user.visitor && user.capabilities.includes('manage_own_bots') && client.botViews !== undefined
-  );
+  return !user.visitor && accountCan(user, 'manage_own_bots') && client.botViews !== undefined;
 }
 
 const BotPage = lazyRoute(() =>
@@ -33,11 +32,7 @@ export function BotManagement({
   const [scope, setScope] = useState({ client, viewer: user.id, generation: 0 });
   if (scope.client !== client || scope.viewer !== user.id)
     setScope({ client, viewer: user.id, generation: scope.generation + 1 });
-  if (
-    user.visitor ||
-    !user.capabilities.includes('manage_own_bots') ||
-    client.botViews === undefined
-  )
+  if (!canManageBots(user, client) || client.botViews === undefined)
     return (
       <UnavailableView
         title="Bot management unavailable"
@@ -57,9 +52,7 @@ export function BotManagement({
         viewer={user.id}
         viewerLabel={user.email ?? user.displayName ?? user.handle}
         profiles={profiles}
-        agentProfiles={
-          user.capabilities.includes('manage_own_profiles') ? profileViews?.agent : undefined
-        }
+        agentProfiles={accountCan(user, 'manage_own_profiles') ? profileViews?.agent : undefined}
         route={route}
         onNavigate={onNavigate}
       />

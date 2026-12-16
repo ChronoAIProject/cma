@@ -38,6 +38,18 @@ const options = [
 ];
 const noop = () => undefined;
 
+function PressButtonExample() {
+  const description = useId();
+  return (
+    <Sample state="Focusable while unavailable">
+      <PressButton aria-disabled="true" aria-describedby={description}>
+        New agent
+      </PressButton>
+      <p id={description}>Switch to Personal to create an Agent.</p>
+    </Sample>
+  );
+}
+
 function FormExample() {
   const fieldId = useId();
   const searchId = useId();
@@ -256,7 +268,7 @@ export const controlExamples: readonly Example[] = [
       </Sample>
     ),
   },
-  { name: 'Form', alsoCovers: ['PressButton', 'SearchInput'], render: FormExample },
+  { name: 'Form', alsoCovers: ['SearchInput'], render: FormExample },
   {
     name: 'FormField',
     render: () => (
@@ -287,5 +299,6 @@ export const controlExamples: readonly Example[] = [
     ),
   },
   { name: 'ActionButton', render: ActionExamples },
+  { name: 'PressButton', render: PressButtonExample },
   { name: 'ShareRecipientSearch', render: RecipientExamples },
 ];

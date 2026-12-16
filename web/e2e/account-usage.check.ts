@@ -207,7 +207,7 @@ test('LOCAL account Usage preserves the Agent, owner scope, focus and browser hi
   await metrics.session(page, ['use_own_sandboxes', 'read_all_sandboxes']);
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.goto('/agents/agt_contract');
-  await page.getByRole('button', { name: 'Show Agent computer', exact: true }).click();
+  await page.getByRole('button', { name: 'Show Agent files', exact: true }).click();
   const editor = page.getByRole('textbox', { name: 'Message', exact: true });
   await editor.fill('Keep this unsent draft');
   await editor.evaluate((node) => node.setAttribute('data-retained-usage-proof', 'true'));
@@ -266,10 +266,10 @@ test('LOCAL account Usage preserves the Agent, owner scope, focus and browser hi
     }
   }
   await page.setViewportSize({ width: 1440, height: 1000 });
-  // The responsive Agent panel can briefly take focus as an overlay during resize.
-  // Wait for its desktop column before starting the dialog's keyboard-trap check.
-  await expect(page.getByRole('separator', { name: 'Resize the details column' })).toBeVisible();
-  await dialog.getByRole('button', { name: 'Close', exact: true }).focus();
+  const close = dialog.getByRole('button', { name: 'Close', exact: true });
+  await expect(close).toBeInViewport();
+  await close.focus();
+  await expect(close).toBeFocused();
   await page.keyboard.press('Shift+Tab');
   expect(await dialog.evaluate((node) => node.contains(document.activeElement))).toBe(true);
   await page.keyboard.press('Escape');
@@ -278,6 +278,7 @@ test('LOCAL account Usage preserves the Agent, owner scope, focus and browser hi
   await expect(editor).toHaveValue('Keep this unsent draft');
   await expect(editor).toHaveAttribute('data-retained-usage-proof', 'true');
   await expect(trigger).toBeFocused();
+  await expect(page.getByRole('separator', { name: 'Resize the details column' })).toBeVisible();
   await page.goForward();
   await expect(dialog).toBeVisible();
   await page.goBack();

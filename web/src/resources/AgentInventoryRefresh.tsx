@@ -8,16 +8,28 @@ export function AgentInventoryRefreshProvider({ children }: { readonly children:
 }
 
 /** Each view retries its own authorized query, including its current filters and page. */
-export function useAgentInventoryRefresh(scope: string, reload: () => void): () => void {
+export function useAgentInventoryRefresh(
+  scope: string,
+  reload: () => void,
+  initiate?: () => boolean,
+): () => void {
   const events = useContext(AgentInventoryRefreshContext);
+  const [view] = useState(() => ({}));
   const type = `refresh:${scope}`;
   useEffect(() => {
     if (events === null) return;
-    events.addEventListener(type, reload);
-    return () => events.removeEventListener(type, reload);
-  }, [events, type, reload]);
+    const refresh = (event: Event) => {
+      if ((event as CustomEvent<unknown>).detail !== view) reload();
+    };
+    events.addEventListener(type, refresh);
+    return () => events.removeEventListener(type, refresh);
+  }, [events, type, reload, view]);
   return useCallback(() => {
-    if (events === null) reload();
-    else events.dispatchEvent(new Event(type));
-  }, [events, type, reload]);
+    if (initiate && !initiate()) return;
+    if (events === null) {
+      if (!initiate) reload();
+    } else {
+      events.dispatchEvent(new CustomEvent(type, { detail: initiate ? view : undefined }));
+    }
+  }, [events, type, reload, initiate, view]);
 }

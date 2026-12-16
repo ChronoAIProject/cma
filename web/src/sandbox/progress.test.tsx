@@ -118,7 +118,7 @@ it('polls incremental Sandbox events, preserves progress on read failure, and sl
   const readSandbox = vi
     .fn()
     .mockResolvedValueOnce({ ...sandboxFixture('provisioning'), workspaces: [] })
-    .mockRejectedValueOnce(new Error('offline'))
+    .mockRejectedValueOnce(new TypeError('offline'))
     .mockResolvedValue({ ...sandboxFixture(), workspaces: [] });
   const readSandboxEvents = vi.fn(async (_id, options) =>
     options.cursor === 0 ? [event(1, { type: 'created' })] : [],
@@ -158,7 +158,7 @@ it('polls incremental Sandbox events, preserves progress on read failure, and sl
     within(screen.getByRole('region', { name: 'Sandbox progress' })).getByText('Starting'),
   ).toBeVisible();
   await act(async () => {
-    await vi.advanceTimersByTimeAsync(1500);
+    await vi.advanceTimersByTimeAsync(2000);
   });
   expect(screen.getByText('Progress could not be refreshed. Reconnecting.')).toBeInTheDocument();
   expect(screen.getByRole('region', { name: 'Sandbox progress' })).toBeInTheDocument();
@@ -167,10 +167,11 @@ it('polls incremental Sandbox events, preserves progress on read failure, and sl
   });
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   expect(readSandboxEvents.mock.calls.at(-1)?.[1].cursor).toBe(1);
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(10000);
-  });
-  expect(readSandbox).toHaveBeenCalledTimes(5);
+  expect(readSandbox).toHaveBeenCalledTimes(3);
+  await act(() => vi.advanceTimersByTimeAsync(59999));
+  expect(readSandbox).toHaveBeenCalledTimes(3);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(readSandbox).toHaveBeenCalledTimes(4);
   expect(readSandboxEvents.mock.calls.at(-1)?.[1].cursor).toBe(1);
   expect(screen.queryByRole('region', { name: 'Sandbox progress' })).not.toBeInTheDocument();
   view.unmount();

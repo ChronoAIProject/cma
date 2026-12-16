@@ -37,7 +37,16 @@ test('LOCAL operator cutoff after an available capacity snapshot preserves the t
       closed = true;
       return route.fulfill({
         status: 429,
-        json: { code: 'sandbox_limit_reached', limit: 0, live: 1 },
+        contentType: 'application/problem+json',
+        json: {
+          type: 'about:blank',
+          title: 'Too Many Requests',
+          status: 429,
+          detail: 'The owner has reached the live resource limit.',
+          code: 'sandbox_limit_reached',
+          limit: 0,
+          live: 1,
+        },
       });
     }
     return route.fulfill({ status: 202, json: { id: 'cutoff-retry', status: 'queued' } });

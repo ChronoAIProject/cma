@@ -21,7 +21,9 @@ let startedAt = 0;
 
 beforeEach(() => {
   startedAt = wallNow();
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
+  vi.useFakeTimers({
+    toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'],
+  });
   vi.setSystemTime(new Date('2026-12-04T00:00:00Z'));
   vi.stubEnv('VITE_CONNECTION_INTENT_RECOVERY_ENABLED', 'false');
   sessionStorage.clear();

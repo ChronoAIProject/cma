@@ -31,6 +31,71 @@ const page = () =>
     data: [entry(1)],
     next_after: null,
   });
+
+it('keeps a stream hint on observer replacement through a compatibility 404', async () => {
+  const h = reconciliationHarness();
+  const hook = renderHook(
+    ({ enabled, revision }) => useQueuedInputs(h.session, enabled, true, revision, identity),
+    { initialProps: { enabled: true, revision: '0' } },
+  );
+  await advance();
+  expect(h.list).toHaveBeenCalledOnce();
+  hook.rerender({ enabled: false, revision: '0' });
+
+  h.setRows([2]);
+  h.list.mockResolvedValueOnce(unavailable(404));
+  hook.rerender({ enabled: true, revision: '1' });
+  await advance();
+  expect(h.list).toHaveBeenCalledTimes(2);
+
+  await advance(1999);
+  expect(h.list).toHaveBeenCalledTimes(2);
+  expect(hook.result.current.items).toEqual([]);
+
+  await advance(101);
+  expect(h.list).toHaveBeenCalledTimes(3);
+  expect(hook.result.current.items.map(({ input }) => input)).toEqual(['Message 2']);
+  expect(h.fetch.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  hook.unmount();
+});
+
+it('retains a hint received before an interrupted list is replaced', async () => {
+  const h = reconciliationHarness();
+  const first = deferred<Response>();
+  h.list.mockReturnValueOnce(first.promise);
+  const hook = renderHook(
+    ({ enabled, revision }) => useQueuedInputs(h.session, enabled, false, revision, identity),
+    { initialProps: { enabled: true, revision: '0' } },
+  );
+  try {
+    await advance();
+    expect(h.list).toHaveBeenCalledOnce();
+    h.setRows([2]);
+    hook.rerender({ enabled: true, revision: '1' });
+    await advance();
+    hook.rerender({ enabled: false, revision: '1' });
+    await advance(100);
+    h.list.mockResolvedValueOnce(unavailable(404));
+    hook.rerender({ enabled: true, revision: '1' });
+    await advance();
+    first.resolve(unavailable(404));
+    await advance(1999);
+    expect(h.list).toHaveBeenCalledTimes(2);
+    await advance(101);
+    expect(h.list).toHaveBeenCalledTimes(3);
+    expect(hook.result.current.items.map(({ input }) => input)).toEqual(['Message 2']);
+
+    hook.rerender({ enabled: false, revision: '1' });
+    h.list.mockResolvedValueOnce(unavailable(404));
+    hook.rerender({ enabled: true, revision: '1' });
+    await advance(5100);
+    expect(h.list).toHaveBeenCalledTimes(4);
+    expect(h.fetch.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  } finally {
+    hook.unmount();
+  }
+});
+
 function mutationHarness() {
   const h = reconciliationHarness();
   h.setRows([1]);
@@ -92,15 +157,20 @@ it.each(['discovery', 'command'])(
     await advance(2000);
     await act(() => hook.result.current.remove(row));
     expect(hook.result.current.outcomes[0]?.kind).toBe('cancelled');
+    h.setRows([1]);
     await act(async () => late.resolve(source === 'discovery' ? page() : json(status(1))));
     await advance(100);
     expect(hook.result.current.items).toEqual([]);
     expect(hook.result.current.outcomes[0]?.kind).toBe('cancelled');
-    h.setRows([1]);
     act(() => hook.result.current.refresh());
     await advance(100);
     expect(hook.result.current.items).toEqual([]);
     expect(hook.result.current.outcomes[0]?.kind).toBe('cancelled');
+    h.setRows([]);
+    act(() => hook.result.current.refresh());
+    await advance(100);
+    expect(hook.result.current.items).toEqual([]);
+    expect(h.journal.queuedInputs.managedCommands().has('cmd_1')).toBe(false);
     hook.unmount();
   },
 );
@@ -134,6 +204,7 @@ it('reuses the original cancellation key and body after an inconclusive read and
   await advance();
   const queue = second.result.current;
   expect(queue.items[0]?.needsRecovery).toBe(true);
+  h.list.mockResolvedValueOnce(page());
   await act(() => second.result.current.recover(queue.items[0]!));
   expect(h.journal.queuedInputs.read()).toEqual([]);
   const writes = h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
@@ -142,6 +213,9 @@ it('reuses the original cancellation key and body after an inconclusive read and
   expect(new Headers(writes[1]?.[1]?.headers).get('idempotency-key')).toBe(intent.key);
   expect(second.result.current.items).toEqual([]);
   expect(second.result.current.outcomes[0]?.kind).toBe('cancelled');
+  act(() => second.result.current.refresh());
+  await advance();
+  expect(h.journal.queuedInputs.managedCommands().has('cmd_1')).toBe(false);
   second.unmount();
 });
 
@@ -257,9 +331,8 @@ it('rechecks only the retried removal when its source is parked for review', asy
   expect(h.command.mock.calls.slice(2)).toEqual([[1], [1]]);
   expect(h.journal.queuedInputs.read()).toEqual([removal(2)]);
   expect(hook.result.current.items).toMatchObject([{ commandId: 'cmd_2', needsRecovery: true }]);
-  expect(hook.result.current.outcomes).toContainEqual(
-    expect.objectContaining({ commandId: 'cmd_1', kind: 'cancelled', terminal: true }),
-  );
+  expect(hook.result.current.outcomes).toMatchObject([{ commandId: 'cmd_2', kind: 'review' }]);
+  expect(h.journal.queuedInputs.managedCommands().has('cmd_1')).toBe(false);
   const writes = h.fetch.mock.calls.filter(([, init]) => init?.method === 'POST');
   expect(writes).toHaveLength(2);
   expect(writes[1]?.[1]?.body).toBe(writes[0]?.[1]?.body);

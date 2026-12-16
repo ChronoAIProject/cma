@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
-import { createClient } from '@cma/client';
+import { ApiError, createClient } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import type { AgentEvent, AgentLiveEvent, AgentTranscript, ResourcePage } from '../api/types';
 import { agentClient, AGENT_TRANSCRIPT } from '../test/agent';
@@ -377,4 +377,25 @@ it('rejects a late head after its original display authority expires', async () 
   vi.spyOn(Date, 'now').mockReturnValue(authorization.value.deadline + 1);
   test.pendingHead.resolve(head);
   await expect(pending).rejects.toThrow('Agent access changed');
+});
+
+it('withdraws the shared view during a held access refresh after history refusal', async () => {
+  const test = fixture();
+  test.show();
+  await waitFor(() => expect(test.replayAgent).toHaveBeenCalledOnce());
+  const stream = test.replayAgent.mock.calls[0]![1].signal;
+  expect(screen.getByRole('heading', { name: detail.title })).toBeInTheDocument();
+  const access = vi
+    .spyOn(test.client.resourceAccess, 'effective')
+    .mockRejectedValueOnce(new ApiError(403, 'Synthetic refusal'))
+    .mockImplementation(() => new Promise(() => {}));
+  await act(async () => test.transcript.resolve(AGENT_TRANSCRIPT));
+  expect(test.onAccessChanged).toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh access' }));
+  expect(access).toHaveBeenCalledTimes(2);
+  expect(stream?.aborted).toBe(true);
+  expect(screen.getByRole('heading', { name: 'Opening Agent' })).toBeInTheDocument();
+  expect(screen.queryByRole('heading', { name: detail.title })).not.toBeInTheDocument();
+  expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
+  expect(screen.queryByText('The repository is ready.')).not.toBeInTheDocument();
 });

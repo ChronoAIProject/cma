@@ -1,19 +1,19 @@
-import type { AuthorizedRead } from '../data/authorizedTypes';
+import type { useAgentAccess } from '../data/agentAccess';
 import type { AppRoute } from '../routing/routes';
 import { SkeletonRows } from '../ui/Skeleton';
 import { AgentDetailFailure } from './AgentDetailFailure';
 
 export function AgentAccessPending({
-  access: { state, reload },
+  access: { state, retry, retrying },
   onNavigate,
 }: {
-  readonly access: { readonly state: AuthorizedRead<unknown>; readonly reload: () => void };
+  readonly access: Pick<ReturnType<typeof useAgentAccess>, 'state' | 'retry' | 'retrying'>;
   readonly onNavigate: (route: AppRoute) => void;
 }) {
-  if (state.status === 'error')
+  if (state.status === 'error' && !retrying)
     return (
       <AgentDetailFailure
-        onRetry={reload}
+        onRetry={retry}
         onBack={() => onNavigate({ kind: 'inventory' })}
         retryAt={state.retryAt}
       />

@@ -3,9 +3,9 @@
 import { beforeEach, vi } from 'vitest';
 import { connectionClient } from '../connections/client';
 
-beforeEach(() => {
+export function mockConnectedAccount(owner: string) {
   vi.spyOn(connectionClient, 'check').mockResolvedValue({
-    owner: 'owner',
+    owner,
     ready: true,
     checked_at: '2026-09-11T00:00:00Z',
     services: [
@@ -18,4 +18,6 @@ beforeEach(() => {
       },
     ],
   });
-});
+}
+
+beforeEach(() => mockConnectedAccount('owner'));

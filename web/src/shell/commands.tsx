@@ -56,7 +56,6 @@ export function shellCommands({
       searchTerms: [sandbox.id],
       group: 'Sandboxes',
       label: sandbox.name,
-      meta: sandbox.id,
       hint: sandboxLifecycleLabel(sandbox),
       icon: <IconDataOutline16 />,
       navigates: true,

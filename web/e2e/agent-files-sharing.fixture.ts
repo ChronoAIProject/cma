@@ -27,7 +27,12 @@ export async function files(page: Page, writable = true) {
       contents.set(body.path, text);
       writes.push({ method: 'POST', path: body.path });
       return route.fulfill({
-        json: { path: body.path, size_bytes: Buffer.byteLength(text), sha256: digest(text) },
+        json: {
+          path: body.path,
+          size_bytes: Buffer.byteLength(text),
+          sha256: digest(text),
+          deleted: null,
+        },
       });
     }
     if (request.method() === 'DELETE') {

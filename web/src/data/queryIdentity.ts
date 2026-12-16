@@ -30,6 +30,11 @@ export const QueryIdentity = createContext<QueryAuthority>({
   canRead: () => true,
 });
 
+function protectedQueries(query: { readonly queryKey: readonly unknown[] }) {
+  const [viewer, , source, service, kind] = query.queryKey;
+  return viewer !== null || source !== 'scheduled-read' || service !== 'auth' || kind !== 'account';
+}
+
 export function useQueryIdentity(
   client: QueryClient,
   epoch: number,
@@ -51,8 +56,8 @@ export function useQueryIdentity(
     const pause = () => {
       // A session recheck revokes pending observations immediately, even when
       // Auth still retains the account and drafts for an outage.
-      void client.cancelQueries();
-      void client.invalidateQueries({ refetchType: 'none' });
+      void client.cancelQueries({ predicate: protectedQueries });
+      void client.invalidateQueries({ predicate: protectedQueries, refetchType: 'none' });
     };
     sessionSignal?.addEventListener('abort', pause, { once: true });
     return () => sessionSignal?.removeEventListener('abort', pause);
@@ -61,9 +66,9 @@ export function useQueryIdentity(
   useEffect(() => {
     if (clearedEpoch === epoch) return;
     let live = true;
-    void client.cancelQueries().then(() => {
+    void client.cancelQueries({ predicate: protectedQueries }).then(() => {
       if (!live || committedEpoch.current !== epoch) return;
-      client.clear();
+      client.removeQueries({ predicate: protectedQueries });
       onClear?.(client);
       setClearedEpoch(epoch);
     });

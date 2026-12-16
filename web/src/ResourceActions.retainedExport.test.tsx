@@ -80,7 +80,7 @@ it('reports an incomplete event read without downloading partial history', async
     view.result.current.select({ kind: 'export_retained_conversation', agentId: 'agt_1' }),
   );
   expect(downloadAgentHistory).not.toHaveBeenCalled();
-  expect(view.result.current.error).toMatch(/saved sequence/);
+  expect(view.result.current.error).toBe('Couldn’t export the conversation. Try again.');
 });
 
 it.each(['identity', 'revocation', 'client', 'unmount'])(

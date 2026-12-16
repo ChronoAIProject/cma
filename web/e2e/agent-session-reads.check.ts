@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { expect, test, type Page } from '@playwright/test';
+import { emulateHidden } from './fe-auth-reads.fixture';
 import { LocalStartup, localTime } from './agent-startup-fixtures';
 
 test.skip(({ browserName }) => browserName !== 'chromium', 'Uses Chromium lifecycle controls');
@@ -35,32 +36,27 @@ async function setup(page: Page, baseURL: string, content = answerText) {
     { seq: 4, appended_at: localTime, kind: { type: 'turn_completed', turn_sequence: 1 } },
   ];
   await fixture.route(page, baseURL);
-  const started = gate();
   const resume = gate();
   let armed = false;
+  let renewalRead = false;
   await page.route('**/auth/session', async (route) => {
     if (armed) {
       armed = false;
-      started.release();
+      expect(route.request().method()).toBe('GET');
+      renewalRead = true;
       await Promise.all([delay(350), resume.pending]);
     }
     await route.fallback();
   });
   async function refocus(check: () => Promise<void>) {
-    const cdp = await page.context().newCDPSession(page);
     try {
-      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: false });
-      await cdp.send('Page.setWebLifecycleState', { state: 'frozen' });
+      await emulateHidden(page, true);
       armed = true;
-      await cdp.send('Page.setWebLifecycleState', { state: 'active' });
-      await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-      // Headless activation does not reliably emit the OS window focus event.
-      await page.evaluate(() => window.dispatchEvent(new FocusEvent('focus')));
-      await started.pending;
+      await emulateHidden(page, false);
+      await expect.poll(() => renewalRead).toBe(true);
       await check();
     } finally {
       resume.release();
-      await cdp.detach();
     }
   }
   return { refocus, fixture };

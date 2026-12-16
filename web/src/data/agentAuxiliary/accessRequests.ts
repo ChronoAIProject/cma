@@ -1,11 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
-import {
-  accessRequests,
-  AgentAccessError,
-  type AgentAccessRequest,
-} from '../../agent/accessRequests';
-import { observeAccessRequests } from '../../agent/accessRequestObservation';
-import { useAgentDetailRequest } from '../agentDetails/request';
+import { useEffect, useRef } from 'react';
+import { accessRequests, type AgentAccessRequest } from '../../agent/accessRequests';
+import { useScheduledRead, type ReadResult } from '../readScheduler';
 import { useResourceAuthority } from '../resourceQuery';
 
 const progress = {
@@ -18,7 +13,19 @@ const progress = {
 } satisfies Record<AgentAccessRequest['status'], number>;
 
 function currentRequest(previous: AgentAccessRequest | undefined, observed: AgentAccessRequest) {
-  return previous && progress[previous.status] > progress[observed.status] ? previous : observed;
+  if (!previous || previous.status === observed.status) return observed;
+  return progress[previous.status] >= progress[observed.status] ? previous : observed;
+}
+
+function accessReadResult(
+  value: readonly AgentAccessRequest[],
+): ReadResult<readonly AgentAccessRequest[]> {
+  return {
+    value,
+    activity: value.some(({ status }) => progress[status] < progress.succeeded)
+      ? 'pending'
+      : undefined,
+  };
 }
 
 export function useAccessRequests(
@@ -28,80 +35,52 @@ export function useAccessRequests(
   running: boolean,
   eventRevision: string | number,
 ) {
-  const read = useAgentDetailRequest(agentId, owner);
-  const { enabled: authorized, subject, session } = useResourceAuthority();
-  const ready = enabled && authorized && (subject === undefined || subject === owner);
-  const scope = useMemo(() => ({ agentId, read, session, ready }), [agentId, read, session, ready]);
-  const [state, setState] = useState<{
-    scope: typeof scope;
-    requests: readonly AgentAccessRequest[];
-    error?: string;
-  }>();
-  const observer = useRef<ReturnType<typeof observeAccessRequests> | undefined>(undefined);
-  const observedRevision = useRef(eventRevision);
-  const currentRunning = useRef(running);
+  const { enabled: authorized, subject, epoch } = useResourceAuthority();
+  const ready =
+    enabled && authorized && owner !== undefined && (subject === undefined || subject === owner);
+  const { observation, refresh, updateResult } = useScheduledRead<readonly AgentAccessRequest[]>({
+    identity: [owner ?? null, epoch, 'manager', 'agent', agentId, 'access-requests'],
+    resourceClass: 'accessRequests',
+    activity: running ? 'running' : 'idle',
+    enabled: ready,
+    read: async (signal, _publish, previous, refusal) => {
+      const observed = await accessRequests.list(agentId, signal);
+      const retained = new Map(
+        refusal ? [] : previous?.value.map((request) => [request.id, request]),
+      );
+      return accessReadResult(
+        observed.map((request) => currentRequest(retained.get(request.id), request)),
+      );
+    },
+  });
+  const result =
+    observation.kind === 'ready'
+      ? observation.result
+      : observation.kind === 'error'
+        ? observation.retained
+        : undefined;
+  const requests = ready ? (result?.value ?? []) : [];
+  const observed = useRef({ running, eventRevision });
   useEffect(() => {
-    const started = !currentRunning.current && running;
-    currentRunning.current = running;
-    if (started) observer.current?.refresh();
-  }, [running]);
-  useEffect(() => {
-    if (!scope.ready) return;
-    const next = observeAccessRequests({
-      running: () => currentRunning.current,
-      read: (intent) =>
-        scope.read('access-requests', intent, (signal) =>
-          accessRequests.list(scope.agentId, signal),
-        ),
-      publish: (requests) =>
-        setState((previous) => {
-          const retained = new Map(
-            previous?.scope === scope
-              ? previous.requests.map((request) => [request.id, request])
-              : [],
-          );
-          return {
-            scope,
-            requests: requests.map((request) => currentRequest(retained.get(request.id), request)),
-          };
-        }),
-      failed: (cause) => {
-        if (scope.session?.aborted) return;
-        const refused = cause instanceof AgentAccessError && [401, 403, 404].includes(cause.status);
-        setState((previous) => ({
-          scope,
-          requests: !refused && previous?.scope === scope ? previous.requests : [],
-          error:
-            cause instanceof Error ? cause.message : 'Agent access requests could not be checked.',
-        }));
-      },
-    });
-    observer.current = next;
-    return () => {
-      next.dispose();
-      observer.current = undefined;
-    };
-  }, [scope]);
-  useEffect(() => {
-    if (observedRevision.current !== eventRevision) {
-      observedRevision.current = eventRevision;
-      if (running) observer.current?.hint();
-    }
-  }, [eventRevision, running]);
+    if (running && !observed.current.running) refresh('mutation');
+    else if (running && observed.current.eventRevision !== eventRevision) refresh('event');
+    observed.current = { running, eventRevision };
+  }, [running, eventRevision, refresh]);
+
   return {
-    requests: ready && state?.scope === scope ? state.requests : [],
-    error: ready && state?.scope === scope ? state.error : undefined,
-    refresh: () => observer.current?.refresh(),
-    update: (value: AgentAccessRequest) =>
-      setState((previous) =>
-        previous?.scope === scope
-          ? {
-              ...previous,
-              requests: previous.requests.map((request) =>
-                request.id === value.id ? currentRequest(request, value) : request,
-              ),
-            }
-          : previous,
-      ),
+    requests,
+    error: ready && observation.kind === 'error' ? ('unavailable' as const) : undefined,
+    refresh: () => refresh('user'),
+    update: (value: AgentAccessRequest) => {
+      if (value.agent_id !== agentId) return;
+      updateResult((current) => {
+        const observed = current.value.find((request) => request.id === value.id);
+        if (!observed) return current;
+        const decision = currentRequest(observed, value);
+        if (decision === observed) return current;
+        const next = current.value.map((request) => (request.id === value.id ? decision : request));
+        return { ...current, ...accessReadResult(next) };
+      });
+    },
   };
 }

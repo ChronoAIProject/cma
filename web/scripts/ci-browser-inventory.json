@@ -122,7 +122,10 @@
       "LOCAL answer deliveries retain versions and save verified bytes at 1440px in light",
       "LOCAL answer deliveries retain versions and save verified bytes at 390px in dark",
       "LOCAL answer deliveries retain versions and save verified bytes at 390px in light",
-      "LOCAL long history fetches visible references only and keeps the reader still when metadata arrives"
+      "LOCAL confirmed refusal on tab return clears answer deliveries and preview",
+      "LOCAL long history fetches visible references only and keeps the reader still when metadata arrives",
+      "LOCAL tab return keeps mounted answer deliveries at 1440px",
+      "LOCAL tab return keeps mounted answer deliveries at 390px"
     ]
   },
   {
@@ -132,7 +135,23 @@
     "titles": [
       "LOCAL an idle live head applies the selected model before the next history page",
       "LOCAL complete opening 205-row history",
-      "LOCAL complete opening 4MiB-trimmed history"
+      "LOCAL complete opening 4MiB-trimmed history",
+      "LOCAL history feedback fits 1440x900 dark large",
+      "LOCAL history feedback fits 1440x900 dark medium",
+      "LOCAL history feedback fits 1440x900 light large",
+      "LOCAL history feedback fits 1440x900 light medium",
+      "LOCAL history feedback fits 195x422 dark large",
+      "LOCAL history feedback fits 195x422 dark medium",
+      "LOCAL history feedback fits 195x422 light large",
+      "LOCAL history feedback fits 195x422 light medium",
+      "LOCAL history feedback fits 390x844 dark large",
+      "LOCAL history feedback fits 390x844 dark medium",
+      "LOCAL history feedback fits 390x844 light large",
+      "LOCAL history feedback fits 390x844 light medium",
+      "LOCAL history feedback fits 720x450 dark large",
+      "LOCAL history feedback fits 720x450 dark medium",
+      "LOCAL history feedback fits 720x450 light large",
+      "LOCAL history feedback fits 720x450 light medium"
     ]
   },
   {

@@ -138,10 +138,10 @@
   color: var(--dsw-alias-label-secondary);
 }
 
-.frame__center:has([data-agent-toolbar]) {
+.frame__center:has([data-agent-toolbar], [data-agent-route]) {
   position: relative;
 }
-.frame__center:has([data-agent-toolbar]) > .frame__topbar {
+.frame__center:has([data-agent-toolbar], [data-agent-route]) > .frame__topbar {
   position: absolute;
   inset: 0 auto auto 0;
   z-index: 1;
@@ -149,8 +149,13 @@
   padding-inline-start: 4px;
   background: transparent;
 }
-.frame__center:has([data-agent-toolbar]) .frame__title {
+.frame__center:has([data-agent-toolbar], [data-agent-route]) .frame__title {
   display: none;
+}
+
+/* Keep the menu overlay anchored while an Agent route is still opening. */
+.frame[data-phone] [data-agent-route]:not(:has([data-agent-toolbar])) {
+  padding-block-start: 52px;
 }
 
 .frame__menu {

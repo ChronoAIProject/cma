@@ -102,8 +102,9 @@ async function setup(prior: 'accepted' | 'empty' | 'sent' = 'accepted') {
   expect(h.post).toHaveBeenCalledTimes(prior === 'sent' ? 1 : 0);
   const previous = journal.read();
   const refresh = async () => {
-    fireEvent(document, new Event('visibilitychange'));
-    await flush();
+    const reads = readSandbox.mock.calls.length;
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(readSandbox.mock.calls.length).toBeGreaterThan(reads);
   };
   return { h, journal, previous, readSandbox, field, view, Agent, ready, refresh };
 }

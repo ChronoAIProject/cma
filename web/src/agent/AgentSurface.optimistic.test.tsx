@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { connectionClient, type ConnectionReport } from '../connections/client';
 import { accepted, binding, json, queuedPage } from './transport/controller.fixture';
 import { status } from './transport/queuedReconciliation.fixture';
@@ -12,7 +12,6 @@ import {
 } from './AgentSurface.optimistic.fixture';
 
 optimisticSetup();
-afterEach(() => vi.useRealTimers());
 
 it('does not flash a queue card when discovery finishes before the idle Send receipt', async () => {
   const { h } = await setup();
@@ -20,16 +19,15 @@ it('does not flash a queue card when discovery finishes before the idle Send rec
   h.post.mockReturnValueOnce(response.promise);
   click();
   await waitFor(() => expect(h.post).toHaveBeenCalledOnce());
-  h.listQueued.mockImplementation(async () => json(queuedPage('Immediate local message')));
   const reads = h.listQueued.mock.calls.length;
-  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date', 'performance'] });
-  fireEvent(window, new Event('focus'));
-  await act(() => vi.advanceTimersByTimeAsync(2000));
-  expect(h.listQueued.mock.calls.length).toBeGreaterThan(reads);
-  vi.useRealTimers();
+  const discovery = deferred<Response>();
+  h.listQueued.mockReturnValueOnce(discovery.promise);
+  await act(async () => h.durable(1, { type: 'status_changed', from: 'ready', to: 'working' }));
+  await waitFor(() => expect(h.listQueued).toHaveBeenCalledTimes(reads + 1), { timeout: 3000 });
+  await act(async () => discovery.resolve(json(queuedPage('Immediate local message'))));
   expect(document.querySelector('.queued-messages')).toBeNull();
   expect(bubbles('Immediate local message')).toHaveLength(1);
-  await act(async () => h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding));
+  await act(async () => h.durable(2, { type: 'turn_started', turn_sequence: 1 }, binding));
   expect(document.querySelector('.queued-messages')).toBeNull();
   expect(bubbles('Immediate local message')).toHaveLength(1);
   await act(async () => response.resolve(accepted()));
@@ -53,11 +51,11 @@ it('keeps idle input in one ordinary bubble through queued discovery and its own
   await act(async () => h.durable(1, { type: 'turn_started', turn_sequence: 1 }, binding));
   expect(document.querySelector('.queued-messages')).toBeNull();
   expect(bubbles('Immediate local message')).toHaveLength(1);
+  const nextReads = h.listQueued.mock.calls.length;
   await act(async () => {
     h.durable(2, { type: 'message', role: 'user', content: 'Immediate local message' });
     h.durable(3, { type: 'turn_completed', turn_sequence: 1 });
   });
-  const nextReads = h.listQueued.mock.calls.length;
   await waitFor(() => expect(h.listQueued.mock.calls.length).toBeGreaterThan(nextReads));
   expect(document.querySelector('.queued-messages')).toBeNull();
   expect(bubbles('Immediate local message')).toHaveLength(1);
@@ -280,13 +278,21 @@ it('retains two separately accepted identical messages until their own command a
   expect(bubbles('Immediate local message')).toHaveLength(2);
   expect(screen.getAllByText('Sent', { selector: '.message__delivery' })).toHaveLength(1);
   view.unmount();
+  const readsBeforeReopen = h.fetch.mock.calls.filter(([url]) =>
+    String(url).endsWith('/commands/cmd_2'),
+  ).length;
   render(<Agent />);
-  // The last accepted request stays visible while its current status is unavailable.
-  await screen.findAllByText('Message status could not be confirmed. Refresh status.');
+  await waitFor(() =>
+    expect(
+      h.fetch.mock.calls.filter(([url]) => String(url).endsWith('/commands/cmd_2')),
+    ).toHaveLength(readsBeforeReopen + 1),
+  );
+  expect(bubbles('Immediate local message')).toHaveLength(1);
+  expect(screen.queryByText('Message status could not be confirmed. Refresh status.')).toBeNull();
   expect(h.post).toHaveBeenCalledTimes(2);
   const next = deferred<Response>();
   h.post.mockReturnValueOnce(next.promise);
-  fireEvent.change(screen.getByRole('textbox', { name: 'Message' }), {
+  fireEvent.change(await screen.findByRole('textbox', { name: 'Message' }), {
     target: { value: 'After reload' },
   });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled());

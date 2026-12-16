@@ -1,8 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { AccessStatusPanel } from './AccessStatusPanel';
 import { ScopedNavigation } from './ScopedNavigation';
-import { createClient } from '@cma/client';
+import { ApiError, createClient } from '@cma/client';
+import { renderWithQueryClient } from '../test/query';
+import { useNavigationScope } from './NavigationScope';
 
 const choices = {
   options: [
@@ -84,3 +87,67 @@ it('returns focus to access after retry restores organization choices', async ()
   expect(screen.getByLabelText('Current draft')).toHaveValue('Retain my draft');
   expect(navigate).not.toHaveBeenCalled();
 });
+
+it.each(['success', 'another error'] as const)(
+  'keeps the real organization retry focused and guarded until %s',
+  async (outcome) => {
+    const fetch = vi.fn();
+    const client = createClient({ fetch });
+    type Organizations = Awaited<ReturnType<typeof client.resourceAccess.organizations>>;
+    let settle!: (result: Organizations | ApiError) => void;
+    const pending = new Promise<Organizations>((resolve, reject) => {
+      settle = (result) => (result instanceof ApiError ? reject(result) : resolve(result));
+    });
+    const unavailable = new ApiError(503, 'Temporarily unavailable');
+    const organizations = vi
+      .spyOn(client.resourceAccess, 'organizations')
+      .mockRejectedValueOnce(unavailable)
+      .mockReturnValueOnce(pending);
+    const navigate = vi.fn();
+    const user = userEvent.setup();
+
+    function Navigation() {
+      const observed = useNavigationScope(client, '');
+      return (
+        <ScopedNavigation
+          client={client}
+          personal={<textarea aria-label="Current draft" defaultValue="Retain my draft" />}
+          scope=""
+          choices={observed}
+          onNavigate={navigate}
+        />
+      );
+    }
+
+    renderWithQueryClient(<Navigation />);
+    const trigger = await screen.findByRole('button', { name: 'Review access' });
+    await user.click(trigger);
+    await screen.findByText('Your organizations didn’t load');
+    expect(screen.getByRole('heading', { name: 'Personal' })).toBeVisible();
+
+    const retry = screen.getByRole('button', { name: 'Try again' });
+    await user.click(retry);
+    await waitFor(() => expect(organizations).toHaveBeenCalledTimes(2));
+    expect(retry).toHaveAttribute('aria-disabled', 'true');
+    expect(retry).toHaveFocus();
+    await user.click(retry);
+    await user.keyboard('{Enter}');
+    expect(organizations).toHaveBeenCalledTimes(2);
+    expect(retry).toHaveFocus();
+
+    await act(async () => settle(outcome === 'success' ? { items: [] } : unavailable));
+    await screen.findByText(
+      outcome === 'success'
+        ? 'Organization choices are available'
+        : 'Your organizations didn’t load',
+    );
+    expect(screen.getByRole('button', { name: 'Try again' })).toBe(retry);
+    expect(retry).not.toHaveAttribute('aria-disabled');
+    expect(retry).toHaveFocus();
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(trigger).toHaveFocus());
+    expect(screen.getByLabelText('Current draft')).toHaveValue('Retain my draft');
+    expect(navigate).not.toHaveBeenCalled();
+    expect(fetch).not.toHaveBeenCalled();
+  },
+);

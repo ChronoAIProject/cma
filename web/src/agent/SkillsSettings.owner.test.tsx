@@ -1,3 +1,4 @@
+import { createClient } from '@cma/client';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CmaClientProvider } from '../api/context';
@@ -7,7 +8,10 @@ import { SkillsSettings } from './SkillsSettings';
 
 const ready = { items: [], pending: false, can_install: true };
 const refused = (code = 'agent_owner_unavailable') =>
-  Response.json({ code }, { status: 503, headers: { 'Retry-After': '1' } });
+  Response.json(
+    { code, detail: 'Agent skills are unavailable.' },
+    { status: 503, headers: { 'Retry-After': '1' } },
+  );
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -21,7 +25,7 @@ afterEach(() => {
 
 function openSkills(ids: string[]) {
   return render(
-    <CmaClientProvider client={agentClient(agentSkillsClient())}>
+    <CmaClientProvider client={agentClient(agentSkillsClient(createClient().agents))}>
       {ids.map((id) => (
         <SkillsSettings key={id} agentId={id} active busy={false} />
       ))}

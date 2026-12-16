@@ -83,12 +83,23 @@ for (const theme of ['light', 'dark'] as const) {
       expect(writes).toHaveLength(1);
 
       fixture.boundary.sandbox = { ...paused, status: 'failed' };
-      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
-      await expect(
-        page.getByText('This Sandbox is unavailable. Messages cannot be sent.', { exact: true }),
-      ).toBeVisible();
-      release();
+      const sandboxCheck = page.waitForResponse(
+        (response) =>
+          response.request().method() === 'GET' &&
+          new URL(response.url()).pathname === `/api/v1/sandboxes/${paused.id}`,
+      );
       holdCheck = false;
+      release();
+      const failedSandbox = await sandboxCheck;
+      expect(failedSandbox.ok()).toBe(true);
+      expect(await failedSandbox.json()).toMatchObject({ status: 'failed' });
+      await expect(
+        page
+          .locator('.agent-composer')
+          .getByText('This Sandbox is unavailable. Messages cannot be sent.', {
+            exact: true,
+          }),
+      ).toBeVisible();
       await expect(outgoing).toContainText('Not sent');
       await expect(page.getByText('Awaiting confirmation', { exact: true })).toHaveCount(0);
       await expect(page.getByRole('button', { name: 'Recover pending request' })).toHaveCount(0);
@@ -101,7 +112,16 @@ for (const theme of ['light', 'dark'] as const) {
       });
 
       fixture.boundary.sandbox = paused;
-      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      // An idle Sandbox observation must be stale before foreground return revalidates it.
+      await page.clock.setFixedTime(new Date(Date.now() + 65_000));
+      await page.evaluate(() => {
+        Object.defineProperty(document, 'hidden', { configurable: true, value: true });
+        Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+        Reflect.deleteProperty(document, 'hidden');
+        Reflect.deleteProperty(document, 'visibilityState');
+        document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+      });
       await expect(send).toBeEnabled();
       expect(writes).toHaveLength(1);
       await send.click();

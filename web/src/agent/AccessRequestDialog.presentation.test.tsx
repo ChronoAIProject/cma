@@ -11,7 +11,10 @@ const catalog = vi.hoisted(() => ({
   listServices: vi.fn(),
   listRequestableServices: vi.fn(),
 }));
-vi.mock('../api/context', () => ({ useProfileViewsClient: () => ({ authoring: catalog }) }));
+vi.mock('../api/context', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../api/context')>()),
+  useProfileViewsClient: () => ({ authoring: catalog }),
+}));
 
 const request: AgentAccessRequest = {
   id: 'review-one',

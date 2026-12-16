@@ -1,6 +1,7 @@
 import type { AgentResourceState, AgentController } from './controllerTypes';
 import type { AgentSurfaceProps } from './AgentSurfaceProps';
 import { agentHeaderMenu } from './headerActions';
+import { currentSandboxLifecycle } from './retiredPresentation';
 import { setupEnvironmentRoute } from './setupEnvironment';
 
 export function ownerAgentEnvironment(
@@ -20,13 +21,12 @@ export function ownerAgentEnvironment(
     observed,
   );
   const reviewEnvironment = setupRoute ? () => onNavigate(setupRoute) : undefined;
-  const currentSandbox = observed?.sandbox.id === detail.sandbox.id ? observed.sandbox : undefined;
-  const parentSandbox = (observed?.stale === false ? currentSandbox : undefined) ?? detail.sandbox;
+  const currentSandbox = currentSandboxLifecycle(observed, detail.sandbox.id, viewerId);
   const headerMenu = agentHeaderMenu(detail.status, readOnly ? undefined : permissions, {
     sandbox: currentSandbox,
     viewerId,
     stale: observed?.stale,
     busy: actionsBusy,
   });
-  return { reviewEnvironment, currentSandbox, parentSandbox, headerMenu };
+  return { reviewEnvironment, currentSandbox, headerMenu };
 }

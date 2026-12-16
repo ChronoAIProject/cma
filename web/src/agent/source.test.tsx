@@ -1,11 +1,13 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import type { ReactNode } from 'react';
 import type { AgentSource } from '@cma/client';
 import { CmaClientProvider } from '../api/context';
 import { unavailableClient } from '../api/client';
 import type { MenuEntry } from '../ui/Menu';
 import { agentOriginEntries, useAgentSource } from './source';
+
+afterEach(() => vi.useRealTimers());
 
 const value: AgentSource = {
   agent_id: 'agt_one',
@@ -150,6 +152,7 @@ it('does not leak an earlier Agent source while the selected Agent is changing',
 });
 
 it('keeps source failures independent and removes previously loaded actions on access loss', async () => {
+  vi.useFakeTimers();
   const readAgentSource = vi
     .fn()
     .mockResolvedValueOnce(value)
@@ -159,8 +162,11 @@ it('keeps source failures independent and removes previously loaded actions on a
     <CmaClientProvider client={client}>{children}</CmaClientProvider>
   );
   const { result } = renderHook(() => useAgentSource('agt_one', true), { wrapper });
-  await waitFor(() => expect(result.current.status).toBe('ready'));
-  await act(async () => document.dispatchEvent(new Event('visibilitychange')));
-  await waitFor(() => expect(result.current.status).toBe('unavailable'));
+  await act(async () => {});
+  expect(result.current.status).toBe('ready');
+  await act(() => vi.advanceTimersByTimeAsync(300_000));
+  expect(readAgentSource).toHaveBeenCalledOnce();
+  await act(async () => window.dispatchEvent(new Event('focus')));
+  expect(result.current.status).toBe('unavailable');
   expect(result.current).not.toHaveProperty('value');
 });

@@ -67,7 +67,7 @@ export function AgentAccessRequests({
       : undefined;
   const controls = (
     <>
-      {error ? <Alert tone="warning">{error}</Alert> : null}
+      {error ? <Alert tone="warning">Service access could not be loaded.</Alert> : null}
       {request && !open ? (
         <AccessReviewEntry
           buttonRef={reviewButton}

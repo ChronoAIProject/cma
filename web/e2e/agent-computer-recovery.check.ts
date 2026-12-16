@@ -21,7 +21,7 @@ test('LOCAL Computer recovers across independent control-plane outage windows an
     fixture.phase = 'environment-only';
     fixture.faults.set('environment', 503);
     await fixture.foreground(page);
-    await expect(computer).toContainText('We couldn’t check screen availability.');
+    await expect(computer).toContainText('We couldn’t check file availability.');
     for (const [name, subject] of [
       ['Files', 'file'],
       ['Operations', 'operation'],
@@ -41,12 +41,13 @@ test('LOCAL Computer recovers across independent control-plane outage windows an
     const composer = page.getByRole('textbox', { name: 'Message', exact: true });
     await composer.fill('Unsent outage draft');
     fixture.faults.set('identity', 503);
-    await fixture.foreground(page);
-    await expect(
-      page.getByText('The identity service is temporarily unavailable. Retrying shortly.', {
-        exact: true,
-      }),
-    ).toBeVisible();
+    await fixture.hidden(page, true);
+    await fixture.hidden(page, false);
+    const identityNotice = page.getByRole('alert').filter({
+      hasText: 'Your sign-in could not be checked',
+    });
+    await expect(identityNotice).toBeVisible();
+    await expect(identityNotice.getByRole('button', { name: 'Retry now' })).toBeVisible();
     expect(fixture.count('identity', 503)).toBeGreaterThan(0);
     await expect(computer).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'New file', exact: true })).toHaveCount(0);
@@ -55,11 +56,7 @@ test('LOCAL Computer recovers across independent control-plane outage windows an
     fixture.faults.delete('identity');
     fixture.phase = 'identity-recovered';
     await fixture.advance(page, 30_000);
-    await expect(
-      page.getByText('The identity service is temporarily unavailable. Retrying shortly.', {
-        exact: true,
-      }),
-    ).toHaveCount(0);
+    await expect(identityNotice).toHaveCount(0);
     await fixture.recovered(page);
     await expect(composer).toHaveValue('Unsent outage draft');
 

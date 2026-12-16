@@ -36,14 +36,7 @@ it('shows authorized history while later pages load and preserves the editable d
   });
   function HydratingAgent() {
     const controller = useAgentController(client, 'agt_1');
-    return (
-      <AgentSurface
-        agentId="agt_1"
-        controller={controller}
-
-        onNavigate={vi.fn()}
-      />
-    );
+    return <AgentSurface agentId="agt_1" controller={controller} onNavigate={vi.fn()} />;
   }
   render(
     <CmaClientProvider client={client}>
@@ -51,8 +44,11 @@ it('shows authorized history while later pages load and preserves the editable d
     </CmaClientProvider>,
   );
   expect(await screen.findByText('The repository is ready.')).toBeInTheDocument();
-  const loadingNotice = screen.getByText('Loading conversation activity.');
-  expect(loadingNotice).toBeVisible();
+  const loadingMessage = screen.getByText('Loading conversation activity.');
+  expect(loadingMessage).toBeVisible();
+  const loadingNotice = loadingMessage.closest('p');
+  expect(loadingNotice).toBeInTheDocument();
+  expect(loadingNotice).toHaveClass('sr-only');
   const draft = screen.getByRole('textbox', { name: 'Message' });
   expect(draft).toBeEnabled();
   fireEvent.change(draft, { target: { value: 'Keep this draft' } });
@@ -83,12 +79,7 @@ it('preserves a draft and visible history while incomplete event activity retrie
     return (
       <>
         <button onClick={controller.reload}>Reload conversation</button>
-        <AgentSurface
-          agentId="agt_1"
-          controller={controller}
-
-          onNavigate={vi.fn()}
-        />
+        <AgentSurface agentId="agt_1" controller={controller} onNavigate={vi.fn()} />
       </>
     );
   }
@@ -100,18 +91,33 @@ it('preserves a draft and visible history while incomplete event activity retrie
   try {
     await act(() => vi.advanceTimersByTimeAsync(0));
     expect(screen.getByText('The repository is ready.')).toBeInTheDocument();
-    expect(screen.getByText('Earlier activity could not be loaded. Retrying…')).toBeVisible();
+    const retryMessage = screen.getByText('Earlier activity could not be loaded. Retrying…');
+    expect(retryMessage).toBeVisible();
+    const retryNotice = retryMessage.closest('p');
+    expect(retryNotice).toBeInTheDocument();
+    expect(retryNotice).not.toHaveClass('sr-only');
+    await act(() => vi.advanceTimersByTimeAsync(1));
+    expect(announcement).toHaveBeenCalledWith(
+      'Earlier activity could not be loaded. Retrying…',
+      'polite',
+    );
     const draft = screen.getByRole('textbox', { name: 'Message' });
     expect(draft).toBeEnabled();
     fireEvent.change(draft, { target: { value: 'Retain this unsubmitted draft' } });
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     unavailable = false;
     await act(() => vi.advanceTimersByTimeAsync(5000));
+    expect(retryNotice).toHaveAttribute('data-presence', 'exiting');
+    expect(retryNotice).toHaveAttribute('inert');
+    expect(retryNotice).toHaveAttribute('aria-hidden', 'true');
+    expect(retryNotice).toBeEmptyDOMElement();
+    expect(retryMessage).not.toBeInTheDocument();
     expect(
       screen.queryByText('Earlier activity could not be loaded. Retrying…'),
     ).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled();
     await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(retryNotice).not.toBeInTheDocument();
     expect(
       screen.queryByText('Earlier activity could not be loaded. Retrying…'),
     ).not.toBeInTheDocument();
@@ -127,6 +133,32 @@ it('preserves a draft and visible history while incomplete event activity retrie
     view.unmount();
     vi.useRealTimers();
   }
+});
+
+it('offers the new conversation prompt only after empty history settles', () => {
+  const conversation = conversationFromTranscript({ ...AGENT_TRANSCRIPT, turns: [] });
+  const draw = (historyLoading: boolean, historyUnavailable: boolean) => (
+    <AgentSurface
+      agentId="agt_1"
+      controller={controller({
+        status: 'ready',
+        detail: AGENT_DETAIL,
+        workspace: workspaceFixture(),
+        conversation,
+        historyLoading,
+        historyUnavailable,
+      })}
+      onNavigate={vi.fn()}
+    />
+  );
+  const prompt = /Tell the Agent what you need/;
+  const { rerender } = render(draw(true, false));
+  expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+  rerender(draw(false, true));
+  expect(screen.getByText('Earlier activity could not be loaded. Retrying…')).toBeVisible();
+  expect(screen.queryByText(prompt)).not.toBeInTheDocument();
+  rerender(draw(false, false));
+  expect(screen.getByText(prompt)).toBeVisible();
 });
 
 it('shows the Workspace HTTP 503 and retry countdown while opening the Agent', async () => {
@@ -384,7 +416,7 @@ it('names the full lineage and exposes messages, approvals, tools, reasoning, us
   );
   await actor.click(screen.getByRole('button', { name: 'Allow' }));
   expect(approve).toHaveBeenCalledWith('approval_1', 'allow');
-  await actor.click(screen.getByRole('link', { name: /^Sandbox ·/ }));
+  await actor.click(screen.getByRole('link', { name: 'Sandbox' }));
   expect(onNavigate).toHaveBeenCalledWith({ kind: 'sandbox', sandboxId: AGENT_DETAIL.sandbox.id });
 });
 
@@ -427,41 +459,3 @@ it('removes completed preparation while preserving active and failed preparation
   );
 });
 import '../test/connectedAccounts';
-
-it('routes desktop access through the common computer panel while preserving the conversation', async () => {
-  const client = agentClient();
-  const openComputer = vi.fn();
-  const draw = (desktop = true, accessUncertain = false) => (
-    <CmaClientProvider client={client}>
-      <AgentSurface
-        agentId="agt_1"
-        accessUncertain={accessUncertain}
-        controller={controller({
-          status: 'ready',
-          detail: { ...AGENT_DETAIL, desktop },
-          workspace: workspaceFixture(),
-          conversation: conversationFromTranscript(AGENT_TRANSCRIPT),
-        })}
-        onFilesOpenChange={openComputer}
-
-        onNavigate={vi.fn()}
-      />
-    </CmaClientProvider>
-  );
-  const view = render(draw());
-  const input = screen.getByRole('textbox', { name: 'Message' });
-  const history = screen.getByText('The repository is ready.');
-  fireEvent.change(input, { target: { value: 'Open a terminal on the desktop' } });
-  expect(screen.queryByRole('region', { name: 'Machine desktop' })).not.toBeInTheDocument();
-  const desktop = screen.getByRole('button', { name: 'Show Agent computer' });
-  fireEvent.click(desktop);
-  expect(openComputer).toHaveBeenCalledWith(true, desktop);
-  expect(screen.getByRole('textbox', { name: 'Message' })).toBe(input);
-  expect(input).toHaveValue('Open a terminal on the desktop');
-  expect(screen.getByText('The repository is ready.')).toBe(history);
-  view.rerender(draw(true, true));
-  expect(screen.queryByRole('region', { name: 'Machine desktop' })).not.toBeInTheDocument();
-  expect(screen.queryByRole('button', { name: /machine desktop/ })).not.toBeInTheDocument();
-  view.rerender(draw(false));
-  expect(screen.queryByRole('region', { name: 'Machine desktop' })).not.toBeInTheDocument();
-});

@@ -6,6 +6,7 @@ import { SandboxFundingNotice } from '../usage/SandboxFundingNotice';
 import type { TaskHomeProps } from './TaskHome.types';
 export type { TaskHomeProps } from './TaskHome.types';
 import { Button } from '../ui/Button';
+import { Alert } from '../ui/Alert';
 import { taskSubmission, submitTaskOnShortcut, taskTemplateForSubmission } from './taskSubmission';
 import { useTaskCreationSupport } from './useTaskCreationSupport';
 import { useTaskTemplateAvailability } from './TaskTemplateFields';
@@ -15,6 +16,7 @@ import { lifecycleFailureMessage } from './lifecycleFailure';
 import { useLifecycleAgent } from './lifecycleAgent';
 import { useLifecycleTransport } from './lifecycleTransport';
 import { TaskCreationFailure, TaskCreationStatus, TaskQuotaNotice } from './TaskCreationStatus';
+import { useTaskHomeAdmission } from './taskHomeAdmission';
 import { TaskHomeLayout } from './TaskHomeLayout';
 import { TaskTemplatePanel } from './TaskTemplatePanel';
 import { TaskComposer } from './TaskComposer';
@@ -71,7 +73,7 @@ function TaskHomeContent({
   onRefresh,
 }: TaskHomeProps & { readonly onRefresh: () => void }) {
   const funding = useContext(SandboxFundingContext);
-  const policy = useTaskExperience(client, viewerId);
+  const policy = useTaskExperience(client, viewerId, { requireFreshAdmission: true });
   const titleModeSupported = useTaskTitleModeSupport(client);
   const contextual = Boolean(workspaceId || sandboxId);
   const capacity = useSandboxCapacity(client, viewerId, !contextual);
@@ -108,8 +110,6 @@ function TaskHomeContent({
     2: templateV2Availability,
     3: websiteAvailability,
   }[template?.version ?? 1];
-  const templateSupported =
-    templateAvailability === 'checking' ? undefined : templateAvailability === 'supported';
   const form = useRef<HTMLFormElement>(null);
   const templateDraft = useTaskTemplateDraftSwitch(draft, form, input, () =>
     setValidation(undefined),
@@ -123,6 +123,8 @@ function TaskHomeContent({
   const canCreate = Boolean(viewerId && (workspaceId || sandboxId || canCreateSandbox));
   const machineIncludedAvailable = Boolean(viewerId && !contextual && canCreateSandbox);
   const lifecycle = useLifecycleIntent(client, viewerId, workspaceId, sandboxId);
+  const accountBlocked =
+    lifecycle.failure?.kind === 'account' || lifecycle.failure?.kind === 'account-unconfirmed';
   const { intent, operation } = lifecycle;
   const connections = useConnectionGate(!!viewerId, client, undefined, !!intent?.body.repository);
   const preparationDraft = usePreparationDraft(
@@ -135,7 +137,6 @@ function TaskHomeContent({
     operation?.status === 'failed' && operation.failure?.code === 'sandbox_limit_reached'
       ? operation.failure
       : undefined;
-  const quotaFailed = quotaFailure !== undefined;
   const failure = lifecycleFailureMessage(
     lifecycle.failure,
     intent?.receipt ? retryTaskStatus : lifecycle.connection ? continueTask : recoverTask,
@@ -179,20 +180,22 @@ function TaskHomeContent({
     {
       machine: machineIncludedAvailable,
       repository: repositorySupported,
-      template: templateSupported,
+      template:
+        templateAvailability === 'checking' ? undefined : templateAvailability === 'supported',
     },
   );
-  const submissionDisabled =
+  const admissionBlocked =
     funding?.blocked ||
     !policy.task_home_admission ||
     capacityUnavailable ||
-    checkingCapacity ||
     lifecycle.pending ||
     lifecycle.blocked ||
     Boolean(intent) ||
     !canCreate ||
     titleModeSupported === undefined ||
     supported !== true;
+  const canSubmit = useTaskHomeAdmission(!admissionBlocked);
+  const submissionDisabled = admissionBlocked || checkingCapacity;
   const presentation = selectTaskHomePresentation({
     navigation: home?.navigation,
     scope: home?.scope,
@@ -210,6 +213,7 @@ function TaskHomeContent({
     visible: home?.visible,
     enabled: !contextual && !draft.template && !intent,
   });
+  const showCapabilityFallback = policy.settled && !policy.task_home_admission && !intent;
   return (
     <TaskHomeLayout
       titleId={titleId}
@@ -220,23 +224,25 @@ function TaskHomeContent({
       submitted={Boolean(intent)}
       onNavigate={home?.onNavigate ?? onCreated}
       previews={previews}
+      capabilityFallback={
+        showCapabilityFallback ? (
+          <>
+            <p className="task-home__status" role="status">
+              Task creation is unavailable. You can create an Agent and start a conversation.
+            </p>
+            <Button
+              variant="outline"
+              placement="task-home__action"
+              disabled={lifecycle.blocked || !canCreate}
+              onClick={() => setManual(true)}
+            >
+              New agent
+            </Button>
+          </>
+        ) : null
+      }
     >
       <SandboxFundingNotice funding={funding} />
-      {policy.settled && !policy.task_home_admission && !intent ? (
-        <>
-          <p className="task-home__status" role="status">
-            Task creation is unavailable. You can create an Agent and start a conversation.
-          </p>
-          <Button
-            variant="outline"
-            placement="task-home__action"
-            disabled={lifecycle.blocked || !canCreate}
-            onClick={() => setManual(true)}
-          >
-            New agent
-          </Button>
-        </>
-      ) : null}
       {manual ? (
         <AgentLifecycleCard
           client={client}
@@ -257,7 +263,7 @@ function TaskHomeContent({
           onKeyDown={submitTaskOnShortcut}
           onSubmit={async (event) => {
             event.preventDefault();
-            if (submissionDisabled) return;
+            if (checkingCapacity || titleModeSupported === undefined || !canSubmit()) return;
             setValidation(submission.issue);
             if (submission.issue) {
               const target = submission.issue.field
@@ -277,6 +283,7 @@ function TaskHomeContent({
               setCheckingCapacity(false);
               if (!current || current.available === 0) return;
             }
+            if (!canSubmit()) return;
             void lifecycle.submit(
               taskCreateRequest(
                 { ...draft, template, text: submission.text },
@@ -305,7 +312,7 @@ function TaskHomeContent({
               input={input}
               validation={validation?.message}
               errorId={errorId}
-              disabled={submissionDisabled}
+              disabled={submissionDisabled || accountBlocked}
               capacity={
                 !contextual ? (
                   <SandboxCapacityPanel
@@ -390,7 +397,7 @@ function TaskHomeContent({
         motion={{ client, viewerId, authEpoch: home?.authEpoch, visible: home?.visible }}
         connectionRequired={Boolean(lifecycle.connection)}
         draft={preparationDraft}
-        intent={intent}
+        intent={accountBlocked ? undefined : intent}
         operation={operation}
         failure={failure}
         pending={lifecycle.pending}
@@ -457,7 +464,7 @@ function TaskHomeContent({
           onRecheck={() => void lifecycle.submit()}
         />
       ) : null}
-      {quotaFailed ? <TaskQuotaNotice quotaUsage={quotaFailure?.quota_usage} /> : null}
+      {quotaFailure && <TaskQuotaNotice quotaUsage={quotaFailure.quota_usage} />}
       <RepositoryPreparationHelp
         client={client}
         viewerId={viewerId}
@@ -467,7 +474,7 @@ function TaskHomeContent({
       {intent?.receipt && operation?.status === 'failed' ? (
         <Button
           disabled={
-            (quotaFailed && capacityUnavailable) ||
+            (!!quotaFailure && capacityUnavailable) ||
             Boolean(preparationDraft.text || preparationDraft.error)
           }
           variant="outline"
@@ -490,7 +497,33 @@ function TaskHomeContent({
           {draft.error}
         </p>
       ) : null}
-      {failure && !intent ? (
+      {accountBlocked ? (
+        <Alert
+          tone="warning"
+          actions={
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={
+                intent
+                  ? lifecycle.pending || lifecycle.blocked
+                  : submissionDisabled || !submission.text.trim()
+              }
+              onClick={() => {
+                if (intent) void lifecycle.submit();
+                else form.current?.requestSubmit();
+              }}
+            >
+              Try again
+            </Button>
+          }
+        >
+          <p>{failure}</p>
+          {intent?.body.initial_message ? (
+            <p className="task-submitted__literal">{intent.body.initial_message}</p>
+          ) : null}
+        </Alert>
+      ) : failure && !intent ? (
         <TaskCreationFailure message={failure} restoreFocus={lifecycle.failure?.kind === 'quota'} />
       ) : null}
       {connections.error ? (

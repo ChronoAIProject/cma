@@ -1,5 +1,6 @@
 import type { CmaWebClient } from './api/client';
 import type { User } from './auth/types';
+import { accountCan } from './auth/accessPolicy';
 import type { AppRoute } from './routing/routes';
 import { TaskHome } from './create/TaskHome';
 import { WelcomeView } from './ConsoleViews';
@@ -25,7 +26,7 @@ export function ConsoleLanding({
     <TaskHome
       client={client}
       viewerId={user.id}
-      canCreateSandbox={user.capabilities.includes('create_sandbox')}
+      canCreateSandbox={accountCan(user, 'create_sandbox')}
       onCreated={onCreated}
       home={home}
     />

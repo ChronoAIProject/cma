@@ -1,9 +1,86 @@
 import { act, renderHook, waitFor } from '@testing-library/react';
+import { useState, type PropsWithChildren } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { QueryAuthorityEpoch, QueryIdentityReady } from '../data/queryIdentity';
 import { agentClient } from '../test/agent';
 import { useAgentController } from './controller';
+import { useQueuedInputs } from './transport/queuedInputsStatus';
+import { deferred, entry, reconciliationHarness } from './transport/queuedReconciliation.fixture';
+import { json } from './transport/controller.fixture';
 
 afterEach(() => vi.useRealTimers());
+
+it('opens the same mounted Agent when its authority becomes ready', async () => {
+  const client = agentClient();
+  const readAgent = vi.spyOn(client, 'readAgent');
+  const readSandbox = vi.spyOn(client, 'readSandbox');
+  let setReady!: (ready: boolean) => void;
+  function Authority({ children }: PropsWithChildren) {
+    const [ready, update] = useState(false);
+    setReady = update;
+    return (
+      <QueryAuthorityEpoch value={1}>
+        <QueryIdentityReady value={ready}>{children}</QueryIdentityReady>
+      </QueryAuthorityEpoch>
+    );
+  }
+  const view = renderHook(() => useAgentController(client, 'agt_1'), { wrapper: Authority });
+  try {
+    await act(async () => {});
+    expect(readAgent).not.toHaveBeenCalled();
+    expect(readSandbox).not.toHaveBeenCalled();
+    act(() => setReady(true));
+    await waitFor(() => expect(view.result.current.state.status).toBe('ready'));
+    expect(readAgent).toHaveBeenCalledExactlyOnceWith(
+      'agt_1',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
+  } finally {
+    view.unmount();
+  }
+});
+
+it('withdraws old queued evidence when the mounted transport changes authority epoch', async () => {
+  vi.useFakeTimers();
+  sessionStorage.clear();
+  const h = reconciliationHarness();
+  h.setRows([1]);
+  let changeEpoch!: (epoch: number) => void;
+  function Authority({ children }: PropsWithChildren) {
+    const [epoch, update] = useState(1);
+    changeEpoch = update;
+    return <QueryAuthorityEpoch value={epoch}>{children}</QueryAuthorityEpoch>;
+  }
+  const onIdentityChange = vi.fn(() => false);
+  const view = renderHook(() => useQueuedInputs(h.session, true, true, '0', onIdentityChange), {
+    wrapper: Authority,
+  });
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(view.result.current.items.map(({ commandId }) => commandId)).toEqual(['cmd_1']);
+    const fresh = deferred<Response>();
+    h.list.mockReturnValueOnce(fresh.promise);
+    act(() => changeEpoch(2));
+    expect(view.result.current.items).toEqual([]);
+    await act(() => vi.advanceTimersByTimeAsync(0));
+    expect(h.list).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      fresh.resolve(
+        json({
+          object: 'cma.agent.queued_inputs',
+          agent_id: 'agt_1',
+          data: [entry(2)],
+          next_after: null,
+        }),
+      );
+    });
+    expect(view.result.current.items.map(({ commandId }) => commandId)).toEqual(['cmd_2']);
+    expect(onIdentityChange).not.toHaveBeenCalled();
+  } finally {
+    view.unmount();
+    sessionStorage.clear();
+  }
+});
 
 it('reattaches an accepted AG-UI turn after access recovery without sending it again', async () => {
   let runSignal: AbortSignal | undefined;

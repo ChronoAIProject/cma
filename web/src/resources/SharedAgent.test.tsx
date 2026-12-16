@@ -40,7 +40,7 @@ it('retains an unsaved file draft when write access is withdrawn but read access
     },
   });
   test.show();
-  await userEvent.click(await screen.findByRole('button', { name: 'Show Agent computer' }));
+  await userEvent.click(await screen.findByRole('button', { name: 'Show Agent files' }));
   await userEvent.click(screen.getByRole('tab', { name: 'Files' }));
   await userEvent.click(await screen.findByRole('button', { name: 'notes.txt' }));
   const editor = await screen.findByRole('textbox', { name: 'Contents of notes.txt' });
@@ -194,11 +194,10 @@ it('shares the authorized conversation observation with the computer and clears 
     replayAgent,
   });
   test.show();
-  await userEvent.click(await screen.findByRole('button', { name: 'Show Agent computer' }));
-  await userEvent.click(screen.getByRole('tab', { name: 'Operations' }));
+  await userEvent.click(await screen.findByRole('button', { name: /Ran 1 command/i }));
+  await userEvent.click(await screen.findByRole('button', { name: 'View in Operations' }));
   expect(await screen.findByText('shared-proof', { exact: true })).toBeInTheDocument();
-  await userEvent.click(screen.getByRole('tab', { name: 'Screen' }));
-  await userEvent.click(screen.getByRole('tab', { name: 'Operations' }));
+  expect(screen.queryByRole('tab', { name: 'Screen' })).toBeNull();
   expect(replayAgent).toHaveBeenCalledOnce();
   test.state.capabilities = ['view_details'];
   test.state.policy += 1;
@@ -292,6 +291,24 @@ it('refuses a send after shared access is revoked while history is still pending
   expect(test.fetch.mock.calls.some(([url]) => String(url).endsWith('/input'))).toBe(false);
   expect(screen.queryByRole('textbox', { name: 'Message' })).not.toBeInTheDocument();
   expect(historySignal?.aborted).toBe(true);
+});
+
+it('preserves the draft and withholds upstream details when a shared Agent command fails', async () => {
+  const test = fixture(['view_details', 'view_history', 'interact']);
+  const upstreamDetail = 'agent-1234567890abcdef1234567890abcdef: invalid authority';
+  vi.spyOn(test.sdk.agents, 'input').mockRejectedValueOnce(new Error(upstreamDetail));
+  test.show();
+  const user = userEvent.setup();
+  const composer = await screen.findByRole('textbox', { name: 'Message' });
+  await user.type(composer, 'Keep my draft');
+  await user.click(screen.getByRole('button', { name: 'Send message' }));
+  expect(
+    await screen.findByText(
+      'The action didn’t complete. Refresh the conversation to check its status.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText(upstreamDetail)).not.toBeInTheDocument();
+  expect(composer).toHaveValue('Keep my draft');
 });
 
 registerSharedAgentReplayCases();

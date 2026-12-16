@@ -39,6 +39,8 @@ export interface RequestOptions extends OperationOptions {
   readonly beforeDispatch?: () => void;
   readonly cache?: RequestCache;
   readonly redirect?: RequestRedirect;
+  readonly referrerPolicy?: ReferrerPolicy;
+  readonly credentials?: 'same-origin';
   readonly method?: string;
   readonly body?: unknown;
   /** Binary body for upload endpoints; mutually exclusive with JSON body. */
@@ -47,6 +49,7 @@ export interface RequestOptions extends OperationOptions {
   readonly requireJson?: boolean;
   readonly rejectDuplicateKeys?: boolean;
   readonly expectedStatus?: number | readonly number[];
+  readonly decodeFailure?: (response: Response, signal: AbortSignal) => Promise<ApiError>;
 }
 
 interface CompletedResponse {
@@ -73,13 +76,26 @@ export async function request(
   path: string,
   options: RequestOptions = {},
 ): Promise<unknown> {
-  return withDeadline(config, options, async (signal, requestId) => {
-    const { response, metadata } = await send(config, path, options, signal, requestId);
-    await requireSuccess(response, options.expectedStatus, signal, metadata.requestId);
+  return requestDecoded(config, path, options, async (response, signal) => {
     if (response.status === 204) {
       return null;
     }
     return readJsonBody(response, signal, !options.requireJson, options.rejectDuplicateKeys);
+  });
+}
+
+/** Decode a successful response while the request deadline still covers its body. */
+export function requestDecoded<T>(
+  config: ResolvedConfig,
+  path: string,
+  options: RequestOptions,
+  decode: (response: Response, signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  return withDeadline(config, options, async (signal, requestId) => {
+    const { response, metadata } = await send(config, path, options, signal, requestId);
+    if (!response.ok && options.decodeFailure) throw await options.decodeFailure(response, signal);
+    await requireSuccess(response, options.expectedStatus, signal, metadata.requestId);
+    return decode(response, signal);
   });
 }
 
@@ -106,11 +122,9 @@ export async function requestBytes(
   options: RequestOptions = {},
   maxBytes = MAX_RESPONSE_BYTES,
 ): Promise<Uint8Array> {
-  return withDeadline(config, options, async (signal, requestId) => {
-    const { response, metadata } = await send(config, path, options, signal, requestId);
-    await requireSuccess(response, options.expectedStatus, signal, metadata.requestId);
-    return readBytes(response, signal, maxBytes);
-  });
+  return requestDecoded(config, path, options, (response, signal) =>
+    readBytes(response, signal, maxBytes),
+  );
 }
 
 /** Execute a request under one caller-visible deadline and correlation id. */
@@ -243,11 +257,16 @@ export async function send(
   const response = await config.fetch(url, {
     method: options.method ?? 'GET',
     headers,
-    credentials: config.cookies ? 'include' : 'omit',
+    credentials: config.cookies
+      ? config.baseUrl === '' || config.baseUrl.startsWith('/')
+        ? (options.credentials ?? 'include')
+        : 'include'
+      : 'omit',
     body,
     signal,
     ...(options.cache === undefined ? {} : { cache: options.cache }),
     ...(options.redirect === undefined ? {} : { redirect: options.redirect }),
+    ...(options.referrerPolicy === undefined ? {} : { referrerPolicy: options.referrerPolicy }),
   });
   throwIfSignalAborted(signal);
   const metadata = await observeResponse(config, response);

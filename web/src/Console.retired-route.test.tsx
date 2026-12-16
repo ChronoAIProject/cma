@@ -7,6 +7,7 @@ import { CmaClientProvider } from './api/context';
 import { Console } from './Console';
 import type { ConsoleProps } from './ConsoleTypes';
 import { AGENT_TRANSCRIPT } from './test/agent';
+import { sandboxFixture } from './test/hierarchy';
 import { renderAgentRoute } from './test/renderAgentRoute';
 import { WIRE_AGENT } from './test/rest';
 import { harness } from './agent/transport/controller.fixture';
@@ -31,8 +32,18 @@ const props: ConsoleProps = {
 function fixture() {
   const h = harness();
   const sdk = createClient({ fetch: async () => Response.json({ items: [] }) });
+  vi.spyOn(sdk.resourceAccess, 'effective').mockResolvedValue({
+    capabilities: ['view_details', 'view_history'],
+    owner: { kind: 'person', is_current_person: true },
+    revalidate_at: null,
+    policy_revision: 1,
+  });
   const readAccessible = vi.spyOn(sdk.agents, 'readAccessible').mockResolvedValue(personal);
-  const client = { ...h.client, resourceViews: sdk };
+  const client = {
+    ...h.client,
+    resourceViews: sdk,
+    readSandbox: async () => ({ ...sandboxFixture('retired'), owner: 'alice' }),
+  };
   const prepare = vi.spyOn(client.agentTransport!, 'prepareOpening');
   const readAgent = vi.spyOn(client, 'readAgent').mockResolvedValue(agentDetail(personal));
   const transcript = vi.spyOn(client, 'readAgentTranscript').mockResolvedValue(AGENT_TRANSCRIPT);

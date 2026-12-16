@@ -1,3 +1,4 @@
+import { files, environment, available } from './agent/AgentSidePanel.availability.fixture';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { useState } from 'react';
@@ -9,6 +10,7 @@ import { ToastRegion } from './ui/ToastRegion';
 import { ConsoleContent } from './ConsoleContent';
 import type { ConsoleProps } from './ConsoleTypes';
 import { AGENT_DETAIL, AGENT_TRANSCRIPT, agentClient } from './test/agent';
+import { sandboxFixture } from './test/hierarchy';
 import { renderAgentRoute } from './test/renderAgentRoute';
 import { persistDeletion, restoreDeletions } from './deletionRecovery';
 import type { SelectedRetiredAgent } from './useDeletionNoticeReconciliation';
@@ -33,6 +35,25 @@ const retired = {
   sandbox: { ...AGENT_DETAIL.sandbox, status: 'retired' as const },
 };
 
+it('holds embedded retirement until the current parent Sandbox confirms it', async () => {
+  let returnSandbox!: (sandbox: ReturnType<typeof sandboxFixture>) => void;
+  const parent = new Promise<ReturnType<typeof sandboxFixture>>((resolve) => {
+    returnSandbox = resolve;
+  });
+  const readSandbox = vi.fn(() => parent);
+  const client = agentClient({ readAgent: async () => retired, readSandbox });
+  render(
+    <CmaClientProvider client={client}>
+      <Console {...props} />
+    </CmaClientProvider>,
+  );
+  await act(async () => {});
+  expect(screen.queryByRole('group', { name: 'Retired' })).not.toBeInTheDocument();
+  await act(async () => returnSandbox({ ...sandboxFixture(), owner: 'owner' }));
+  expect(await screen.findByRole('link', { name: 'Sandbox · Running' })).toBeVisible();
+  expect(screen.queryByRole('group', { name: 'Retired' })).not.toBeInTheDocument();
+});
+
 it('projects the authorized selected retired Agent despite an empty hierarchy and no current activity', async () => {
   const request = {
     action: { kind: 'delete_sandbox' as const, sandboxId: 'sbx_1' },
@@ -49,6 +70,7 @@ it('projects the authorized selected retired Agent despite an empty hierarchy an
   persistDeletion('owner', sibling);
   const client = agentClient({
     readAgent: async () => retired,
+    readSandbox: async () => ({ ...sandboxFixture('retired'), owner: 'owner' }),
     listSandboxes: async () => ({ items: [] }),
   });
   const draw = (changes: Partial<ConsoleProps> = {}) => (
@@ -87,6 +109,7 @@ it('projects the authorized selected retired Agent despite an empty hierarchy an
 it('withdraws a retained sidebar witness immediately on an authentication epoch change', async () => {
   const client = agentClient({
     readAgent: async () => retired,
+    readSandbox: async () => ({ ...sandboxFixture('retired'), owner: 'owner' }),
     listSandboxes: async () => ({ items: [] }),
   });
   const draw = (authEpoch: number) => (
@@ -165,7 +188,10 @@ it.each(['ready', 'error'] as const)(
       },
     });
     const readAccessible = vi.spyOn(resourceViews.agents, 'readAccessible');
-    const client = agentClient({ resourceViews });
+    const client = agentClient({
+      resourceViews,
+      files: files(async () => ({ ...environment, files: available })),
+    });
     const transcript = vi.spyOn(client, 'readAgentTranscript');
     const replay = vi.spyOn(client, 'replayAgent');
     const draw = (selectedRetired?: SelectedRetiredAgent, authEpoch = 7) => (
@@ -186,8 +212,8 @@ it.each(['ready', 'error'] as const)(
     expect(screen.getByText('The repository is ready.')).toBeVisible();
     await waitFor(() => expect(replay).toHaveBeenCalled());
     const liveSignal = replay.mock.lastCall![1].signal;
-    fireEvent.click(screen.getByRole('button', { name: 'Show Agent computer' }));
-    if (outcome === 'ready') fireEvent.click(screen.getByRole('tab', { name: 'Files' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Show Agent files' }));
+    expect(screen.getByRole('tab', { name: 'Files', selected: true })).toBeVisible();
     expect(screen.getByRole('complementary', { name: 'Agent computer' })).toBeVisible();
     const storedDraft = readAgentDraft('owner', 'agt_1');
     expect(storedDraft.content).toBe('Keep this unsent draft');
@@ -300,6 +326,11 @@ it('reuses a retired request in personal Home after an explicit organization sco
   const runAgent = vi.fn();
   const client = agentClient({
     resourceViews,
+    readSandbox: async () => ({
+      ...sandboxFixture('retired'),
+      id: WIRE_AGENT.sandbox.id,
+      owner: 'owner',
+    }),
     readAgentOriginalRequest,
     createAgentLifecycle,
     runAgent,
