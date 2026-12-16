@@ -1,3 +1,4 @@
+import frame from '../preparation/PreparationFrame.module.css';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -140,8 +141,10 @@ function PreparationHost(
   if (opening && !props.accessUncertain) {
     const observed = matched && operation?.id === opening.id ? operation : undefined;
     return (
-      <section ref={preparationRef} className="agent-surface agent-preparation">
+      <section ref={preparationRef} className={`agent-surface agent-preparation ${frame.host}`}>
         <PreparationView
+          framed
+          composerHeight={props.openingComposerHeight}
           model={derivePreparationView({
             receipt: { id: opening.id },
             operation: observed ?? (failure ? undefined : opening),
@@ -239,8 +242,9 @@ function PreparationHost(
     environmentReady: sandboxStatus === 'active' && detail.status !== 'starting',
   });
   return (
-    <section ref={preparationRef} className="agent-surface agent-preparation">
+    <section ref={preparationRef} className={`agent-surface agent-preparation ${frame.host}`}>
       <PreparationView
+        framed
         model={model}
         motion={{
           client,

@@ -21,7 +21,10 @@ export interface TaskHomeOverview {
   readonly scope?: string;
   readonly onRetry?: () => void;
   readonly onNavigate?: (route: AppRoute) => void;
-  readonly onSetupHandoff?: (operation: AgentLifecycleOperationView) => void;
+  readonly onSetupHandoff?: (
+    operation: AgentLifecycleOperationView,
+    composerHeight?: number,
+  ) => void;
   readonly onEnvironments?: () => void;
   readonly onReviewRuntime?: () => void;
   readonly attention?: RuntimeAttention;
@@ -74,7 +77,7 @@ export function TaskHomeLayout({
           : 'What should your Agent work on?';
   return (
     <section
-      className="task-home"
+      className={submitted && !contextual ? `task-home ${styles.setup}` : 'task-home'}
       data-task-home
       data-contextual={contextual || undefined}
       data-first-visit={first || undefined}

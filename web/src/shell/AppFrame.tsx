@@ -392,7 +392,10 @@ export function AppFrame({
         {/* The drawer wraps reverse Tab from its first control to this link. */}
         {sidebarOverlay ? skipLink : null}
       </div>
-      <div className="frame__center" inert={sidebarOverlay || detailsModal || undefined}>
+      <div
+        className={`frame__center ${masthead.center}`}
+        inert={sidebarOverlay || detailsModal || undefined}
+      >
         {phone && sidebarOwnsToggle ? (
           <header className={`frame__topbar ${homeHeader}`}>
             {sidebarLocked ? null : (
