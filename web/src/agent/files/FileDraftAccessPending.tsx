@@ -22,7 +22,7 @@ export function FileDraftAccessPending({
       />
       {retry && (
         <Button size="sm" onClick={retry}>
-          Check access again
+          Try again
         </Button>
       )}
     </>

@@ -29,6 +29,7 @@ export interface FileSaveScope {
   readonly shared: boolean;
   readonly runtimeVersion?: string;
   readonly incarnation?: string;
+  readonly policyRevision?: number;
 }
 
 export interface FileSaveInput {
@@ -134,7 +135,22 @@ interface FileSaves {
   readonly isPending: (scope: FileSaveScope) => boolean;
 }
 
-export type FileSaveAvailability = 'checking' | 'available' | 'write-withdrawn' | 'withdrawn';
+export type FileSaveAvailability =
+  'checking' | 'available' | 'read-only' | 'write-withdrawn' | 'withdrawn';
+
+function withdrawsWrite(
+  record: FileSaveScope,
+  current: FileSaveScope,
+  availability: FileSaveAvailability,
+) {
+  return (
+    availability === 'write-withdrawn' ||
+    (availability === 'read-only' &&
+      record.policyRevision !== undefined &&
+      current.policyRevision !== undefined &&
+      current.policyRevision > record.policyRevision)
+  );
+}
 
 const FileSaveContext = createContext<FileSaves | undefined>(undefined);
 const toastResource = 'files-save';
@@ -245,12 +261,21 @@ export function FileSaveProvider({
         ) {
           clear(record.scope, record.input.path, record.id);
           invalidateToasts({ resource: toastResource });
-        } else if (availability === 'write-withdrawn' && record.kind === 'pending') {
-          clear(record.scope, record.input.path, record.id);
+        } else if (record.kind === 'pending' && withdrawsWrite(record.scope, scope, availability)) {
+          record.cancel();
+          const { id, input } = record;
+          saveRecord(saveKey(scope, input.path), {
+            id,
+            scope: record.scope,
+            input,
+            kind: 'settled',
+            outcome: { kind: 'uncertain' },
+            feedback: 'waiting',
+          });
         }
       }
     },
-    [clear],
+    [clear, saveRecord],
   );
   const clearAgent = useCallback(
     (agentId: string) => {
@@ -328,14 +353,28 @@ export function useFileSaveAvailability(
     shared,
     runtimeVersion,
     incarnation,
+    policyRevision,
   }: Omit<FileSaveScope, 'client'> & { readonly client?: AgentFilesClient },
   availability: FileSaveAvailability,
 ) {
   const withdraw = useFileSaveOwner()?.withdraw;
   useLayoutEffect(() => {
     if (client)
-      withdraw?.({ client, agentId, viewerId, shared, runtimeVersion, incarnation }, availability);
-  }, [client, agentId, viewerId, shared, runtimeVersion, incarnation, availability, withdraw]);
+      withdraw?.(
+        { client, agentId, viewerId, shared, runtimeVersion, incarnation, policyRevision },
+        availability,
+      );
+  }, [
+    client,
+    agentId,
+    viewerId,
+    shared,
+    runtimeVersion,
+    incarnation,
+    policyRevision,
+    availability,
+    withdraw,
+  ]);
 }
 
 export function useFileSaveRecord(

@@ -17,6 +17,7 @@ export interface FileExplorerProps {
   readonly shared?: boolean;
   readonly runtimeVersion?: string;
   readonly incarnation?: string;
+  readonly policyRevision?: number;
   readonly preserveListing?: boolean;
   readonly client: AgentFilesClient;
   readonly agentId: string;
@@ -29,11 +30,19 @@ export interface FileExplorerProps {
 }
 
 export function FileExplorer(props: FileExplorerProps) {
-  const { client, agentId, viewerId, shared = false, runtimeVersion, incarnation } = props;
+  const {
+    client,
+    agentId,
+    viewerId,
+    shared = false,
+    runtimeVersion,
+    incarnation,
+    policyRevision,
+  } = props;
   const reads = useAgentFileReads(client, agentId, viewerId);
   const saveScope = useMemo(
-    () => ({ client, agentId, viewerId, shared, runtimeVersion, incarnation }),
-    [client, agentId, viewerId, shared, runtimeVersion, incarnation],
+    () => ({ client, agentId, viewerId, shared, runtimeVersion, incarnation, policyRevision }),
+    [client, agentId, viewerId, shared, runtimeVersion, incarnation, policyRevision],
   );
   return (
     <FileWorkspace

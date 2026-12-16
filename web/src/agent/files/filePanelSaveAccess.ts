@@ -7,7 +7,6 @@ export function filePanelSaveAccess({
   environment,
   reportsEnvironment,
   lifecycleHeld,
-  previousWritablePolicy,
   sandboxChecking,
   shared,
 }: {
@@ -15,7 +14,6 @@ export function filePanelSaveAccess({
   readonly environment: ReturnType<typeof useAgentEnvironment>;
   readonly reportsEnvironment: boolean;
   readonly lifecycleHeld: boolean;
-  readonly previousWritablePolicy: number | undefined;
   readonly sandboxChecking: boolean;
   readonly shared: boolean;
 }) {
@@ -39,13 +37,9 @@ export function filePanelSaveAccess({
     (!shared || authorized?.capabilities.includes('operate_agent') === true) &&
     (filesFeature?.writable ?? (!reportsEnvironment || environmentReady));
   const writeGrantWithdrawn =
-    (shared &&
-      access.state.status === 'ready' &&
-      !authorized?.capabilities.includes('operate_agent')) ||
-    (features?.files.state === 'available' &&
-      !features.files.writable &&
-      previousWritablePolicy !== undefined &&
-      features.policy_revision > previousWritablePolicy);
+    shared &&
+    access.state.status === 'ready' &&
+    !authorized?.capabilities.includes('operate_agent');
   const saveAccessWithdrawn =
     (lifecycleHeld && !sandboxChecking) ||
     (shared &&
@@ -62,6 +56,8 @@ export function filePanelSaveAccess({
       ? 'checking'
       : writeGrantWithdrawn
         ? 'write-withdrawn'
-        : 'available';
+        : filesFeature?.state === 'available' && !filesFeature.writable
+          ? 'read-only'
+          : 'available';
   return { mayWrite, saveAccessWithdrawn, saveAvailability };
 }

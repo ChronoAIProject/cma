@@ -111,7 +111,6 @@ export function AgentSidePanel({
     runtimeVersion?: string;
     runtime?: { incarnation: string; revision: number };
     listingAllowed?: boolean;
-    writablePolicy?: number;
   }>();
   const sameFileAgent =
     fileEnvironment?.client === client &&
@@ -205,10 +204,6 @@ export function AgentSidePanel({
   const sameFileEnvironment = sameFileAgent && fileEnvironment.runtimeVersion === runtimeVersion;
   const listingAllowed = sameFileEnvironment ? fileEnvironment.listingAllowed : undefined;
   const previousRuntime = sameFileAgent ? fileEnvironment.runtime : undefined;
-  const previousWritablePolicy = sameFileAgent ? fileEnvironment.writablePolicy : undefined;
-  const writablePolicy = features?.files.writable
-    ? features.policy_revision
-    : previousWritablePolicy;
   const incarnation = features?.runtime_incarnation;
   const runtime =
     incarnation && incarnation !== previousRuntime?.incarnation
@@ -222,12 +217,7 @@ export function AgentSidePanel({
   const nextListingAllowed = environmentReady
     ? environmentAllowsListing
     : recheckingEnvironment && listingAllowed;
-  if (
-    !sameFileEnvironment ||
-    listingAllowed !== nextListingAllowed ||
-    runtime !== previousRuntime ||
-    writablePolicy !== previousWritablePolicy
-  )
+  if (!sameFileEnvironment || listingAllowed !== nextListingAllowed || runtime !== previousRuntime)
     setFileEnvironment({
       client,
       agentId,
@@ -235,7 +225,6 @@ export function AgentSidePanel({
       runtimeVersion,
       runtime,
       listingAllowed: nextListingAllowed,
-      writablePolicy,
     });
   const hasFileAccess =
     computerOpen &&
@@ -261,7 +250,6 @@ export function AgentSidePanel({
     environment,
     reportsEnvironment: !!client.files?.environment,
     lifecycleHeld,
-    previousWritablePolicy,
     sandboxChecking: resourceAvailability?.state === 'checking',
     shared,
   });
@@ -273,6 +261,7 @@ export function AgentSidePanel({
       shared,
       runtimeVersion,
       incarnation: runtime?.incarnation,
+      policyRevision: features?.policy_revision,
     },
     saveAvailability,
   );
@@ -385,6 +374,7 @@ export function AgentSidePanel({
               shared={shared}
               runtimeVersion={runtimeVersion}
               incarnation={runtime?.incarnation}
+              policyRevision={features?.policy_revision}
               preserveListing={preserveListing}
               client={client.files}
               agentId={agentId}
