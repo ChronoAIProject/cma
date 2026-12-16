@@ -367,7 +367,14 @@ export function Composer(props: ComposerProps) {
               }
             }}
           />
-          <div className="agent-composer__controls" data-steering={showPicker ? '' : undefined}>
+          <div
+            className={
+              action.draftOnly && !action.showSubmit
+                ? `agent-composer__controls ${styles.draftStopControls}`
+                : 'agent-composer__controls'
+            }
+            data-steering={showPicker ? '' : undefined}
+          >
             {uploadAttachment === undefined ? null : (
               <span className="agent-composer__attach">
                 <ComposerAttachmentPicker

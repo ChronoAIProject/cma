@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { QueryObserver } from '@tanstack/react-query';
 import { ApiError, raceWithAbortSignal } from '@cma/client';
 import { expired, readOptions, ready, updateReadResult } from './readOptions';
@@ -350,16 +350,11 @@ export function useScheduledRead<T>(
   const authority = useResourceAuthority();
   const identity = JSON.stringify(descriptor.identity);
   const enabled = descriptor.enabled && (descriptor.identity[0] === null || authority.enabled);
-  const readCurrent = useEffectEvent(
-    (scope: string, ...args: Parameters<ReadDescriptor<T>['read']>) => {
-      if (scope !== identity || !enabled) throw new DOMException('Read unavailable', 'AbortError');
-      return descriptor.read(...args);
-    },
-  );
-  const pause = useEffectEvent((scope: string) => {
-    if (scope === identity && enabled) descriptor.onHidden?.();
+  // Visibility and query callbacks can be delivered synchronously by external subscriptions.
+  const committed = useRef({ descriptor, identity, enabled });
+  useLayoutEffect(() => {
+    committed.current = { descriptor, identity, enabled };
   });
-  const currentDescriptor = useEffectEvent(() => descriptor);
   const subscription = useRef<ReadSubscription<T>>(undefined);
   const [current, setCurrent] = useState<{
     identity: string;
@@ -369,10 +364,18 @@ export function useScheduledRead<T>(
   useEffect(() => {
     if (!enabled) return;
     const stableDescriptor = {
-      ...currentDescriptor(),
+      ...committed.current.descriptor,
       identity: JSON.parse(identity) as ReadIdentity,
-      onHidden: () => pause(identity),
-      read: (...args: Parameters<ReadDescriptor<T>['read']>) => readCurrent(identity, ...args),
+      onHidden: () => {
+        const latest = committed.current;
+        if (latest.identity === identity && latest.enabled) latest.descriptor.onHidden?.();
+      },
+      read: (...args: Parameters<ReadDescriptor<T>['read']>) => {
+        const latest = committed.current;
+        if (latest.identity !== identity || !latest.enabled)
+          throw new DOMException('Read unavailable', 'AbortError');
+        return latest.descriptor.read(...args);
+      },
     };
     const active = watchRead(runtime, stableDescriptor, (observation) =>
       setCurrent({ identity, lifetime: authority.session, observation }),
