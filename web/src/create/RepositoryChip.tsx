@@ -46,7 +46,7 @@ export function RepositoryChip({
             trigger={
               <Button
                 id={triggerId}
-                placement={`task-home__repo-name ${styles.repoButton}`}
+                placement={styles.repoButton}
                 icon={<IconGithub16 />}
                 disabled={Boolean(unavailableReason)}
                 aria-describedby={unavailableReason ? `${refId} ${reasonId}` : refId}

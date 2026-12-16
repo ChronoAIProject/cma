@@ -48,8 +48,7 @@
 .task-home__model {
   margin-inline-end: auto;
 }
-.task-home__tool,
-.task-home__repo-name {
+.task-home__tool {
   height: 36px;
 }
 .task-home__tool[aria-expanded='true'] {
@@ -283,11 +282,6 @@
   box-shadow: inset 0 0 0 1px var(--dsw-specific-task-border);
   border-radius: 999px;
   padding-left: 8px;
-}
-.task-home__repo-name {
-  gap: 8px;
-  padding: 0;
-  min-width: 0;
 }
 .task-home__ref {
   display: inline-flex;
