@@ -39,6 +39,16 @@ pub(crate) trait HomeRetirementAuthority: Send + Sync {
         prior: &NativePoolCleanup,
         observed: &NativePoolCleanup,
     ) -> Result<NativePoolCleanup, HomeReleaseFailure>;
+
+    async fn observe_retirement_usage(
+        &self,
+        _debt: &DebtCandidate,
+        _claim: &ClaimToken,
+        _pools: &dyn NativePoolControl,
+        _origin: &NativePoolHomeOrigin,
+    ) -> Result<(), HomeReleaseFailure> {
+        Ok(())
+    }
 }
 
 pub(crate) struct RecoveredHome {

@@ -39,6 +39,38 @@ pub(in crate::store) async fn append_after_status_change(
     .await
 }
 
+pub(in crate::store) async fn append_retirement(
+    store: &MongoSandboxStore,
+    session: &mut ClientSession,
+    sandbox_id: &SandboxId,
+    appended_at: String,
+    previous_revision: u64,
+    limits: layer2_core::sandbox_usage::RetirementUsageLimits,
+) -> Result<(), TransactionEventError> {
+    use layer2_core::sandbox::SandboxStatus;
+    let (event, document) = append_event(
+        store,
+        session,
+        sandbox_id,
+        appended_at,
+        SandboxEventKind::StatusChanged {
+            from: SandboxStatus::Retiring,
+            to: SandboxStatus::Retired,
+        },
+        None,
+    )
+    .await?;
+    crate::store::sandbox_usage::retirement::record(
+        store,
+        session,
+        &document,
+        &event,
+        previous_revision,
+        limits,
+    )
+    .await
+}
+
 fn is_sequence_duplicate_key(error: &mongodb::error::Error) -> bool {
     use mongodb::error::ErrorKind;
     if is_duplicate_key(error) {

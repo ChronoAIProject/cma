@@ -61,6 +61,12 @@ pub trait NativePoolControl: Send + Sync {
     async fn adopt_home(&self, original: &NativePoolClaim) -> Result<HomeVolumeAttachment>;
     async fn plan_cleanup(&self, original: &NativePoolCleanup) -> Result<NativePoolCleanup>;
     async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()>;
+    async fn retirement_presence(
+        &self,
+        _origin: &super::NativePoolHomeOrigin,
+    ) -> Result<(bool, bool)> {
+        Ok((false, false))
+    }
     /// Whether Warm Pool v2 zero-LIST mode disables legacy fleet LIST endpoints.
     fn zero_list_enabled(&self) -> bool {
         false
@@ -150,5 +156,11 @@ impl NativePoolControl for AgentSandboxPools {
     }
     async fn cleanup(&self, original: &NativePoolCleanup) -> Result<()> {
         self.cleanup(original).await
+    }
+    async fn retirement_presence(
+        &self,
+        origin: &super::NativePoolHomeOrigin,
+    ) -> Result<(bool, bool)> {
+        self.retirement_presence(origin).await
     }
 }

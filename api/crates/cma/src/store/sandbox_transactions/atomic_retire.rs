@@ -8,7 +8,7 @@ use cma_am_mongo_primitives::guarded::{
 use cma_am_mongo_primitives::guarded_update;
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, SandboxStatus};
 use layer2_core::sandbox::store::SandboxStoreError;
-use layer2_core::sandbox::{Sandbox, SandboxEventKind};
+use layer2_core::sandbox::Sandbox;
 use layer2_core::{SandboxId, SubjectId};
 use mongodb::bson::{doc, Bson, Document};
 use mongodb::ClientSession;
@@ -18,7 +18,7 @@ use super::{ApplyError, MongoSandboxStore};
 use crate::sandbox::native_retire::{
     retirement_time, RetireTarget, RetirementPublication, RetirementReceipt,
 };
-use crate::store::sandbox_events::append_after_status_change;
+use crate::store::sandbox_events::append_retirement;
 
 use crate::store::native_retirement_action::{
     debt_writer_error, settled_home_fields, validate_expected_debts,
@@ -270,6 +270,16 @@ pub(in crate::store) async fn publish_in_transaction(
         return Ok(Pending);
     }
 
+    let limits = store
+        .outbox_debts()
+        .retirement_usage_limits(
+            tx,
+            &origin(&seal.receipt, target.write_fence),
+            &seal.debts.home,
+            &parent.aggregate,
+        )
+        .await
+        .map_err(debt_writer_error)?;
     let at = retirement_time(now_ms, Duration::ZERO).map_err(ApplyError::Domain)?;
     let purge_after = retirement_time(now_ms, retention).map_err(ApplyError::Domain)?;
     let mut fields = status_fields(&parent, SandboxStatus::Retired, &at)?;
@@ -308,16 +318,13 @@ pub(in crate::store) async fn publish_in_transaction(
         TransitionOutcome::StaleFence => return Ok(StaleFence),
         TransitionOutcome::Superseded => return Ok(Superseded),
     }
-    append_after_status_change(
+    append_retirement(
         store,
         tx,
         target.sandbox_id,
         at,
-        SandboxEventKind::StatusChanged {
-            from: SandboxStatus::Retiring,
-            to: SandboxStatus::Retired,
-        },
         parent.aggregate.revision,
+        limits,
     )
     .await?;
     Ok(Retired { purge_after })

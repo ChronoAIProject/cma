@@ -1,6 +1,14 @@
 use layer2_core::sandbox::{SandboxHome, SandboxNativePool};
 
 pub(in crate::store) fn native_home(id: &layer2_core::SandboxId) -> SandboxHome {
+    native_home_with_resources(id, 2048, 8)
+}
+
+pub(in crate::store) fn native_home_with_resources(
+    id: &layer2_core::SandboxId,
+    memory_mib: u32,
+    capacity_gib: u32,
+) -> SandboxHome {
     use layer3_adapter::agent_sandbox::*;
     use layer3_adapter::{
         HomeVolumeMode, HomeVolumePolicy, HomeVolumeReceipt, HomeVolumeScope, RuntimeImage,
@@ -9,7 +17,7 @@ pub(in crate::store) fn native_home(id: &layer2_core::SandboxId) -> SandboxHome 
     let policy = HomeVolumePolicy {
         mode: HomeVolumeMode::NativeVctFullHomeV2,
         storage_class: "standard-rwo".into(),
-        capacity_gib: 8,
+        capacity_gib,
         template_name: String::new(),
         template_generation: String::new(),
     };
@@ -35,7 +43,7 @@ pub(in crate::store) fn native_home(id: &layer2_core::SandboxId) -> SandboxHome 
                     ]),
                 },
                 cpu_millis: 1000,
-                memory_mib: 2048,
+                memory_mib,
                 home: policy,
             },
             pod_policy: NativePoolPodPolicy {

@@ -12,6 +12,9 @@ use crate::{
     seconds_from_rfc3339, SandboxId, SubjectId,
 };
 
+mod retirement;
+pub use retirement::{close_retirement, RetirementUsageLimits};
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Allocation {
@@ -131,10 +134,10 @@ pub struct SandboxUsage {
 impl SandboxUsage {
     /// Legacy terminal rows can retain compute allocation until the next checkpoint.
     pub fn current_allocation(&self) -> Allocation {
-        if matches!(self.status.as_str(), "failed" | "retired") {
-            self.allocation.clone().without_compute()
-        } else {
-            self.allocation.clone()
+        match self.status.as_str() {
+            "retiring" => Allocation::default(),
+            "failed" | "retired" => self.allocation.clone().without_compute(),
+            _ => self.allocation.clone(),
         }
     }
 
@@ -311,7 +314,11 @@ fn observe_inner(
     }
     // Concurrent callers may carry a timestamp sampled before a newer committed
     // transition. Clamp to that transition; never manufacture negative usage.
-    let ended_at = observed.max(previous.last_observed_at);
+    let ended_at = if previous.status == "retiring" && status == "retiring" {
+        previous.last_observed_at
+    } else {
+        observed.max(previous.last_observed_at)
+    };
     let source_advanced =
         source_seq != previous.source_seq || sandbox.revision != previous.source_revision;
     if unchanged

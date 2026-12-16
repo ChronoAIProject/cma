@@ -185,6 +185,14 @@ impl HomeRelease {
         };
         require_current(current)?;
 
+        if let Some(origin) = attachment
+            .as_ref()
+            .and_then(|home| home.receipt.native_authority.as_deref())
+        {
+            self.authority
+                .observe_retirement_usage(debt, claim, pools, origin)
+                .await?;
+        }
         clean_and_confirm(pools, storage, &durable, attachment.as_ref(), current).await?;
         let evidence_id = digest(&("home_absent", effect, &identity, &durable))?;
         Ok(HomeReleaseFinality {

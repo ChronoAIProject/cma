@@ -29,6 +29,7 @@ pub(in crate::store) mod interval_index;
 mod prior;
 pub(in crate::store) mod raw_event;
 mod reads;
+pub(super) mod retirement;
 use prior::prior_lifecycle;
 pub(super) mod save;
 

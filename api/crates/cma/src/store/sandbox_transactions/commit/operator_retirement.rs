@@ -1,5 +1,6 @@
 use super::*;
 use crate::store::outbox_debts::{DebtResource, GuardRef, Origin, WriterError};
+use crate::store::sandbox_events::append_after_status_change;
 use crate::store::sandbox_transactions::sandbox_save::operation_phase::{
     guarded_error, unavailable, value,
 };
@@ -216,7 +217,7 @@ async fn stage(
     if result.matched_count != 1 {
         return Err(conflict());
     }
-    let event = append_in_transaction(
+    let event = append_after_status_change(
         store,
         session,
         &next.id,
@@ -225,6 +226,7 @@ async fn stage(
             from: current.status,
             to: next.status,
         },
+        current.revision,
     )
     .await?;
     Ok(Admission {

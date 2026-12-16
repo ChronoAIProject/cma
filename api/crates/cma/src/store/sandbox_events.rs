@@ -5,7 +5,7 @@ mod retry;
 
 pub(super) use append::{
     append_access_grant_in_transaction, append_after_sandbox_update, append_after_status_change,
-    append_in_transaction, append_with_receipt,
+    append_in_transaction, append_retirement, append_with_receipt,
 };
 
 use crate::store::transaction_terminal::GuardedTerminal as _;
