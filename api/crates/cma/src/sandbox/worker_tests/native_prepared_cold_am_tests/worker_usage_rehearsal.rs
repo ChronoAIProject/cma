@@ -14,7 +14,8 @@ use layer2_core::sandbox::{
     store::{
         AgentAdmissionStore, PageRequest, SandboxAdmission, SandboxAdmissionName,
         SandboxAdmissionResult, SandboxAdmissionStore, SandboxEventStore, SandboxStore,
-        WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionResult, WorkspaceStore,
+        WorkspaceAdmission, WorkspaceAdmissionKind, WorkspaceAdmissionResult,
+        WorkspaceAdmissionStore, WorkspaceStore,
     },
     AgentOrigin, SandboxEventKind, SandboxOrigin, SandboxStatus, WorkspaceOrigin, WorkspaceStatus,
     WorkspaceWorkState,
