@@ -442,6 +442,7 @@ export function MessageStream({
             }
           }
           onClose={() => setSelectedActivity(undefined)}
+          getActivityTrigger={() => document.getElementById(triggerId(selectedActivity.runId))}
           getReturnFocus={() =>
             activityReturnFocus(
               triggerId(selectedActivity.runId),

@@ -32,7 +32,8 @@ export function ActivityDialog({
   conversation,
   activeRunId,
   onClose,
-  getReturnFocus,
+  getActivityTrigger,
+  getReturnFocus = getActivityTrigger,
   now: externalTime,
   getActivityHeader,
   stopPresentation,
@@ -43,6 +44,7 @@ export function ActivityDialog({
   readonly conversation: ConversationState;
   readonly activeRunId?: string;
   readonly onClose: () => void;
+  readonly getActivityTrigger: () => HTMLElement | null;
   readonly getReturnFocus?: () => HTMLElement | null;
   readonly now?: number;
   readonly getActivityHeader?: () => Element | null | undefined;
@@ -116,11 +118,11 @@ export function ActivityDialog({
       : undefined;
   const openOperations = useCallback(
     (id: string) => {
-      const opener = getReturnFocus?.();
+      const opener = getActivityTrigger();
       onClose();
       computer?.selectTerminal(id, opener instanceof HTMLButtonElement ? opener : undefined);
     },
-    [computer, getReturnFocus, onClose],
+    [computer, getActivityTrigger, onClose],
   );
   return (
     <Modal

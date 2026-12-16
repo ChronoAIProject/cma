@@ -71,7 +71,7 @@ export function ActiveThinking({
           stopPresentation={stop}
           stopConfirmed={status === 'stopping'}
           onClose={() => setOpen(false)}
-          getReturnFocus={() => trigger.current?.querySelector('button') ?? null}
+          getActivityTrigger={() => trigger.current?.querySelector('button') ?? null}
         />
       )}
     </>
