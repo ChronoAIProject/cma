@@ -356,7 +356,11 @@ it.each(['observation_pending', 'runtime_not_ready'])(
       files: { ...available, state: 'temporarily_unavailable', reason, writable: false },
     });
     await act(async () => fireEvent.focus(window));
-    expect(await screen.findByText('We couldn’t check file availability.')).toBeVisible();
+    expect(
+      await within(screen.getByRole('tabpanel', { name: 'Files' })).findByText(
+        'We couldn’t check file availability.',
+      ),
+    ).toBeVisible();
     expect(signal?.aborted).toBe(false);
 
     writeGranted = false;
