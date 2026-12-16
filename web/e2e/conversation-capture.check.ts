@@ -1,0 +1,253 @@
+import { writeFile } from 'node:fs/promises';
+import { setTimeout as delay } from 'node:timers/promises';
+import { expect, test } from '@playwright/test';
+import { binding, LocalAgentV2 } from './agent-v2.fixture';
+
+for (const viewport of [
+  { width: 1440, height: 900 },
+  { width: 390, height: 844 },
+]) {
+  for (const theme of ['light', 'dark'] as const) {
+    test.describe(`${viewport.width}-${theme}`, () => {
+      test.use({
+        viewport,
+        colorScheme: theme,
+        deviceScaleFactor: 1,
+        video: { mode: 'on', size: viewport },
+      });
+      test('starts, approves and stops a conversation, then reloads and copies', async ({
+        page,
+        baseURL,
+      }, info) => {
+        if (baseURL === undefined) throw new Error('A loopback preview is required.');
+        const fixture = new LocalAgentV2();
+        fixture.externalApprovals = true;
+        const task = 'Summarize the checklist.';
+        const partial = 'The first item is to confirm the schedule.';
+        const agentPath = `/agents/${fixture.boundary.agent.id}`;
+        const operation = 'stop-reload-task';
+        const creations: unknown[] = [];
+        const cancellationRequests: string[] = [];
+        const progress = page.getByRole('region', { name: 'What the agent is working through' });
+        const partialReply = page.getByRole('article', { name: 'Chrono Agent' }).filter({
+          has: page.getByText(partial, { exact: true }),
+        });
+        const answer = partialReply.getByText(partial, { exact: true });
+        const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+        const stop = page.getByRole('button', { name: 'Stop response', exact: true });
+        const header = page.locator('[data-agent-toolbar]');
+        const video = page.video();
+        const pageErrors: string[] = [];
+        page.on('pageerror', (error) => pageErrors.push(error.message));
+
+        const frames: Record<string, number> = {};
+        const startedAt = performance.now();
+        async function frame(name: string, hold = 1000) {
+          frames[name] = Math.round(performance.now() - startedAt);
+          await page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' });
+          await delay(hold);
+        }
+
+        try {
+          page.on('request', (request) => {
+            const path = new URL(request.url()).pathname;
+            if (request.method() === 'POST' && /\/responses\/[^/]+\/controls$/.test(path)) {
+              cancellationRequests.push(path);
+            }
+          });
+          await page.emulateMedia({ reducedMotion: 'reduce' });
+          await page.addInitScript((selectedTheme) => {
+            localStorage.setItem('cma:appearance', selectedTheme);
+            const nativeWriteText = navigator.clipboard?.writeText.bind(navigator.clipboard);
+            if (nativeWriteText)
+              Object.defineProperty(navigator.clipboard, 'writeText', {
+                value: async (text: string) => {
+                  await nativeWriteText(text);
+                  document.documentElement.dataset.copiedText = text;
+                },
+              });
+          }, theme);
+          await page
+            .context()
+            .route('https://identity.example.test/**', (route) =>
+              route.fulfill({
+                contentType: 'text/html',
+                body: '<title>Review access</title><button>Approve</button>',
+              }),
+            );
+          await fixture.route(page, baseURL);
+          await page.route(/\/api\/v1\/(sandboxes|agents)(\?.*)?$/, (route) => {
+            if (route.request().method() === 'GET' && creations.length === 0) {
+              return route.fulfill({ json: { items: [] } });
+            }
+            return route.fallback();
+          });
+          await page.route('**/api/v2/ui/task-experience', (route) =>
+            route.fulfill({
+              json: {
+                object: 'cma.ui.task_experience',
+                schema_version: 1,
+                account_id: fixture.owner,
+                capabilities: {
+                  task_home_admission: true,
+                  desktop_enable: false,
+                  suggested_followup_admission: false,
+                  browser_takeover: false,
+                  replay_presentation: false,
+                },
+              },
+            }),
+          );
+          await page.route('**/api/agent-manager/v1/agents', (route) => {
+            if (route.request().method() !== 'POST') return route.fallback();
+            expect(fixture.snapshots).toBe(0);
+            creations.push(route.request().postDataJSON());
+            fixture.boundary.agent = {
+              ...fixture.boundary.agent,
+              status: 'working',
+              first_message: {
+                state: 'execution_observed',
+                purpose: 'task',
+                queued_at: fixture.started,
+                turn_sequence: 1,
+              },
+            };
+            fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+            fixture.append({ type: 'message', role: 'user', content: task });
+            return route.fulfill({ status: 202, json: { id: operation, status: 'queued' } });
+          });
+          await page.route(`**/api/agent-manager/v1/agent-lifecycle/${operation}`, (route) =>
+            route.fulfill({
+              json: {
+                id: operation,
+                status: 'succeeded',
+                phase: 'agent_startup',
+                agent_id: fixture.boundary.agent.id,
+                events: [],
+              },
+            }),
+          );
+
+          await test.step('Start a task from Home', async () => {
+            await page.goto('/agent-manager');
+            await page.getByLabel('Your task', { exact: true }).fill(task);
+            await expect
+              .poll(() => page.locator('body').getAttribute('data-ds-dark-theme'))
+              .toBe(theme === 'dark' ? '' : null);
+            await frame('01-start');
+            await page.getByRole('button', { name: 'Start task', exact: true }).click();
+            await expect(page).toHaveURL(new URL(agentPath, baseURL).href);
+            expect(creations).toEqual([expect.objectContaining({ initial_message: task })]);
+            await expect.poll(() => fixture.streams.size).toBe(1);
+            await expect(header.getByText('Working', { exact: true })).toBeVisible();
+            await frame('02-working');
+          });
+
+          await test.step('Review approval and resume the same turn', async () => {
+            const approval = {
+              approval_id: 'ea_fixture',
+              provider: 'nyxid',
+              turn_sequence: 1,
+            };
+            const url = 'https://identity.example.test/assistant/approvals';
+            fixture.append({
+              ...approval,
+              type: 'external_approval_requested',
+              revision: 1,
+              waiting_since: fixture.started,
+              deadline_at: new Date(Date.parse(fixture.started) + 300_000).toISOString(),
+              approve_url: url,
+            });
+            const wait = page.getByRole('heading', { name: 'Waiting for your approval' });
+            await expect(wait).toBeVisible();
+            await frame('03-approval');
+            const popupOpened = page.waitForEvent('popup');
+            await page.getByRole('link', { name: 'Review and approve' }).click();
+            const popup = await popupOpened;
+            await expect(popup).toHaveURL(url);
+            await popup.getByRole('button', { name: 'Approve' }).click();
+            await popup.close();
+            await page.bringToFront();
+            fixture.append({
+              ...approval,
+              type: 'external_approval_resolved',
+              revision: 2,
+              resolution: 'approved',
+            });
+            await expect(wait).toHaveCount(0);
+            await expect(progress.getByRole('status')).toHaveText('Working');
+            await frame('04-approved-working');
+          });
+
+          await test.step('Receive part of the answer', async () => {
+            fixture.live('text_delta', partial);
+            await expect(answer).toBeVisible();
+            await expect(progress.getByRole('status')).toHaveText('Responding');
+            await frame('05-responding');
+          });
+
+          await test.step('Stop that answer and wait for durable cancellation', async () => {
+            await stop.click();
+            await expect(progress.getByRole('status')).toHaveText('Stopping…');
+            await frame('06-stopping');
+            await expect
+              .poll(() => fixture.writes)
+              .toEqual([
+                expect.objectContaining({
+                  path: '/api/v2/agents/agt_contract/responses/resp_1/controls',
+                  key: expect.any(String),
+                  body: {
+                    turn_sequence: 1,
+                    expected_agent_revision: 10,
+                    command: { type: 'cancel' },
+                  },
+                }),
+              ]);
+            fixture.append({ type: 'message', role: 'assistant', content: partial });
+            fixture.append({ type: 'turn_cancelled', turn_sequence: 1 });
+            fixture.boundary.agent = { ...fixture.boundary.agent, status: 'ready' };
+            fixture.append({ type: 'status_changed', from: 'working', to: 'ready' });
+            await expect(progress).toHaveCount(0);
+            await expect(answer).toBeVisible();
+            await expect(header.getByText('Ready', { exact: true })).toBeVisible();
+          });
+
+          await test.step('Reload and copy the recorded partial answer', async () => {
+            const snapshots = fixture.snapshots;
+            await page.reload();
+            await expect.poll(() => fixture.snapshots).toBeGreaterThan(snapshots);
+            await expect.poll(() => fixture.streams.size).toBe(1);
+            await expect(answer).toHaveCount(1);
+            await expect(answer).toBeVisible();
+            await expect(header.getByText('Ready', { exact: true })).toBeVisible();
+            await expect(progress).toHaveCount(0);
+            await expect(stop).toHaveCount(0);
+            await expect(composer).toBeEditable();
+            await frame('07-reloaded');
+            const copy = partialReply.getByRole('button', { name: 'Copy content', exact: true });
+            await answer.hover();
+            await copy.click();
+            await expect(copy).toHaveAttribute('title', 'Copied');
+            await expect(page.locator('html')).toHaveAttribute('data-copied-text', partial);
+            await frame('08-copied', 350);
+            await delay(Math.max(0, 15_500 - (performance.now() - startedAt)));
+            expect(cancellationRequests).toEqual([
+              '/api/v2/agents/agt_contract/responses/resp_1/controls',
+            ]);
+            expect(fixture.writes).toHaveLength(1);
+            expect(creations).toHaveLength(1);
+            expect(fixture.errors).toEqual([]);
+            expect(fixture.boundary.errors).toEqual([]);
+            expect(fixture.boundary.unexpected).toEqual([]);
+            expect(fixture.boundary.writes).toEqual([]);
+          });
+        } finally {
+          await writeFile(info.outputPath('frames.json'), JSON.stringify(frames, null, 2));
+          await fixture.close(page);
+          await video?.saveAs(info.outputPath('conversation.webm'));
+          await writeFile(info.outputPath('page-errors.json'), JSON.stringify(pageErrors));
+        }
+      });
+    });
+  }
+}
