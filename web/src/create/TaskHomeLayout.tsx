@@ -9,6 +9,7 @@ import { AgentMascot } from '../brand/AgentMascot';
 import { TaskCrew } from './TaskCrew';
 import { selectTaskHomePresentation } from './taskHomePresentation';
 import { HomeRuntimeAttention } from './HomeRuntimeAttention';
+import styles from './TaskHome.module.css';
 
 function revealTaskComposer({ target }: FocusEvent<HTMLElement>) {
   if (target instanceof HTMLTextAreaElement)
@@ -37,7 +38,6 @@ export function TaskHomeLayout({
   submitted,
   onNavigate,
   previews,
-  capabilityFallback,
   children,
 }: {
   readonly titleId: string;
@@ -48,7 +48,6 @@ export function TaskHomeLayout({
   readonly submitted: boolean;
   readonly onNavigate: (route: AppRoute) => void;
   readonly previews?: Readonly<Record<string, AssistantReplyPreview>>;
-  readonly capabilityFallback?: ReactNode;
   readonly children: ReactNode;
 }) {
   const [hour] = useState(() => new Date().getHours());
@@ -113,7 +112,7 @@ export function TaskHomeLayout({
           environment.
         </p>
       ) : null}
-      <div className="task-home__content">{children}</div>
+      <div className={`task-home__content ${styles.content}`}>{children}</div>
       {personalOverview && !first ? (
         <TaskCrew
           navigation={navigation}
@@ -122,7 +121,6 @@ export function TaskHomeLayout({
           previews={previews}
         />
       ) : null}
-      {personalOverview && navigation?.status === 'loading' ? null : capabilityFallback}
     </section>
   );
 }

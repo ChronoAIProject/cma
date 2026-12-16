@@ -130,34 +130,36 @@ test('LOCAL Personal Usage shows all lifecycle states and revalidates across clo
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
   const dialog = page.getByRole('dialog', { name: 'Your usage' });
 
-  await expect(tableRow(dialog, 'Healthy Sandbox')).toContainText('Live');
-  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Updating runtime');
+  await expect(tableRow(dialog, 'Healthy Sandbox')).toContainText('Running');
+  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Updating environment');
 
   const parkedRow = tableRow(dialog, 'Parked Rotation Sandbox');
-  await expect(parkedRow).toContainText('Runtime update needs attention');
-  await expect(parkedRow).not.toContainText('Updating runtime');
+  await expect(parkedRow).toContainText('Update needs attention');
+  await expect(parkedRow).not.toContainText('Updating environment');
 
   const parkedReviveRow = tableRow(dialog, 'Parked Revive Sandbox');
-  await expect(parkedReviveRow).toContainText('Runtime update needs attention');
+  await expect(parkedReviveRow).toContainText('Update needs attention');
   await expect(parkedReviveRow).not.toContainText('Resuming');
 
   await expect(tableRow(dialog, 'Failed Sandbox')).toContainText('Needs attention');
 
   const unavailableRow = tableRow(dialog, 'Unavailable Status Sandbox');
   await expect(unavailableRow).toContainText('Status unavailable');
-  await expect(unavailableRow).not.toContainText('Updating runtime');
+  await expect(unavailableRow).not.toContainText('Updating environment');
 
   await dialog.getByRole('button', { name: 'Unavailable Status Sandbox', exact: true }).click();
   const detail = dialog.getByRole('region', { name: 'Sandbox usage details' });
   await expect(detail).toContainText('Status unavailable');
-  await expect(detail).toContainText('Current lifecycle status could not be verified.');
+  await expect(detail).toContainText(
+    'We couldn’t confirm the environment’s status. Refresh to check again.',
+  );
 
   await dialog.getByRole('button', { name: 'Parked Rotation Sandbox', exact: true }).click();
-  await expect(detail).toContainText('Runtime update needs attention');
-  await expect(detail).not.toContainText('Updating runtime');
-  await expect(detail).toContainText('A runtime update did not finish and needs attention.');
+  await expect(detail).toContainText('Update needs attention');
+  await expect(detail).not.toContainText('Updating environment');
+  await expect(detail).toContainText('The update stopped. Review the update before retrying.');
 
-  // Close and reopen within the cache window after a retry starts: must revalidate to Updating runtime.
+  // Close and reopen within the cache window after a retry starts: must revalidate to Updating environment.
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   metrics.presentationRows = metrics.presentationRows.map((row) =>
@@ -173,10 +175,10 @@ test('LOCAL Personal Usage shows all lifecycle states and revalidates across clo
   await page.getByRole('button', { name: /Account menu for/ }).click();
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
   await expect(dialog).toBeVisible();
-  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).toContainText('Updating runtime');
-  await expect(detail).toContainText('Updating runtime');
+  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).toContainText('Updating environment');
+  await expect(detail).toContainText('Updating environment');
 
-  // Close and reopen again after recovery completes: must revalidate to Live and never restore Updating runtime.
+  // Close and reopen again after recovery completes: must revalidate to Running and never restore Updating environment.
   await dialog.getByRole('button', { name: 'Close', exact: true }).click();
   await expect(dialog).not.toBeVisible();
   metrics.presentationRows = metrics.presentationRows.map((row) =>
@@ -190,11 +192,13 @@ test('LOCAL Personal Usage shows all lifecycle states and revalidates across clo
   await page.getByRole('button', { name: /Account menu for/ }).click();
   await page.getByRole('menuitem', { name: 'Usage', exact: true }).click();
   await expect(dialog).toBeVisible();
-  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).toContainText('Live');
-  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).not.toContainText('Updating runtime');
-  await expect(detail).toContainText('Live');
+  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).toContainText('Running');
+  await expect(tableRow(dialog, 'Parked Rotation Sandbox')).not.toContainText(
+    'Updating environment',
+  );
+  await expect(detail).toContainText('Running');
 
-  // Refresh while an active transition is displayed: show Status stale while refreshing, then updated state.
+  // Refresh while an active transition is displayed: show Last known status while refreshing, then updated state.
   holdNextCreate = true;
   metrics.presentationRows = metrics.presentationRows.map((row) =>
     row.sandbox_id === 'sbx-updating'
@@ -205,12 +209,12 @@ test('LOCAL Personal Usage shows all lifecycle states and revalidates across clo
       : row,
   );
   await dialog.getByRole('button', { name: 'Refresh usage', exact: true }).click();
-  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Status stale');
-  await expect(tableRow(dialog, 'Updating Sandbox')).not.toContainText('Updating runtime');
+  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Last known status');
+  await expect(tableRow(dialog, 'Updating Sandbox')).not.toContainText('Updating environment');
   holdNextCreate = false;
   releaseCreate?.();
-  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Live');
-  await expect(tableRow(dialog, 'Updating Sandbox')).not.toContainText('Updating runtime');
+  await expect(tableRow(dialog, 'Updating Sandbox')).toContainText('Running');
+  await expect(tableRow(dialog, 'Updating Sandbox')).not.toContainText('Updating environment');
 
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);
@@ -260,7 +264,7 @@ test('LOCAL Operations Usage, Runtime Details, and stale snapshots share one lif
     route.fulfill({ json: [] }),
   );
 
-  // Serve a deferred stale cached snapshot to verify stale transitions render Status stale.
+  // Serve a deferred stale cached snapshot to verify stale transitions render Last known status.
   const staleReport = {
     ...reportFixture(true, 'report-stale'),
     scope: { principal: 'local-owner', admin: true },
@@ -294,44 +298,45 @@ test('LOCAL Operations Usage, Runtime Details, and stale snapshots share one lif
 
   await page.goto('/operations?tab=sandboxes');
 
-  await expect(tableRow(page, 'Ops Healthy Sandbox')).toContainText('Live');
+  await expect(tableRow(page, 'Ops Healthy Sandbox')).toContainText('Running');
   await expect(tableRow(page, 'Ops Failed Sandbox')).toContainText('Needs attention');
   await expect(tableRow(page, 'Ops Unavailable Sandbox')).toContainText('Status unavailable');
 
   const parkedRow = tableRow(page, 'Ops Parked Sandbox');
-  await expect(parkedRow).toContainText('Runtime update needs attention');
-  await expect(parkedRow).not.toContainText('Updating runtime');
+  await expect(parkedRow).toContainText('Update needs attention');
+  await expect(parkedRow).not.toContainText('Updating environment');
 
-  // Stale cached snapshot downgrades active transition to Status stale instead of Updating runtime.
+  // Stale cached snapshot downgrades active transition to Last known status instead of Updating environment.
   const updatingRow = tableRow(page, 'Ops Updating Sandbox');
-  await expect(updatingRow).toContainText('Status stale');
-  await expect(updatingRow).not.toContainText('Updating runtime');
+  await expect(updatingRow).toContainText('Last known status');
+  await expect(updatingRow).not.toContainText('Updating environment');
 
   await page.getByRole('button', { name: 'Ops Updating Sandbox', exact: true }).click();
   const usageDetail = page.getByRole('region', { name: 'Sandbox usage details' });
-  await expect(usageDetail).toContainText('Status stale');
+  await expect(usageDetail).toContainText('Last known status');
   await expect(usageDetail).toContainText(
-    'Lifecycle status is from an earlier snapshot. Refresh to verify current state.',
+    'This is the last confirmed status. Refresh to check again.',
   );
 
-  // Operations Runtime details modal shares the exact same classification contract.
-  await page.getByRole('button', { name: 'Runtime details for Ops Parked Sandbox' }).click();
+  const runtimeDetails = parkedRow.getByRole('button', {
+    name: 'Runtime details for Ops Parked Sandbox',
+    exact: true,
+  });
+  await expect(runtimeDetails).toBeDisabled();
+  serveStaleView = false;
+  await page.getByRole('button', { name: 'Refresh usage', exact: true }).click();
+  await expect(updatingRow).toContainText('Updating environment');
+  await expect(parkedRow).toContainText('Update needs attention');
+  await expect(runtimeDetails).toBeEnabled();
+  await runtimeDetails.click();
   const runtimeModal = page.getByRole('dialog', { name: 'Sandbox details' });
-  await expect(runtimeModal).toContainText('Runtime update needs attention');
-  await expect(runtimeModal).not.toContainText('Updating runtime');
+  await expect(runtimeModal).toContainText('Update needs attention');
+  await expect(runtimeModal).not.toContainText('Updating environment');
   await expect(runtimeModal.locator('.badge[data-tone="error"]')).toHaveText(
-    'Runtime update needs attention',
+    'Update needs attention',
   );
   await page.keyboard.press('Escape');
   await expect(runtimeModal).not.toBeVisible();
-
-  // Refreshing to a fresh authoritative report restores active Updating runtime accurately.
-  serveStaleView = false;
-  await page.getByRole('button', { name: 'Refresh usage', exact: true }).click();
-  await expect(tableRow(page, 'Ops Updating Sandbox')).toContainText('Updating runtime');
-  await expect(tableRow(page, 'Ops Parked Sandbox')).toContainText(
-    'Runtime update needs attention',
-  );
 
   expect(boundary.writes).toEqual([]);
   expect(boundary.unexpected).toEqual([]);

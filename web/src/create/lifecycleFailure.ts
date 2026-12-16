@@ -1,6 +1,7 @@
 import { ApiError } from '@cma/client';
 import { limitMessage, retryDeadline } from '../vocabulary/limits';
 import { AgentLifecycleCreateError } from '../api/client';
+import { createAccountMessages } from '../auth/createAccount';
 
 const identityMessages = new Set([
   'Invalid operation identity',
@@ -74,9 +75,8 @@ export function lifecycleFailureMessage(
   action: LifecycleFailureAction,
 ): string | undefined {
   if (!failure) return undefined;
-  if (failure.kind === 'account') return 'Your CMA account may have changed.';
-  if (failure.kind === 'account-unconfirmed')
-    return 'Could not confirm your CMA account. Try again.';
+  if (failure.kind === 'account' || failure.kind === 'account-unconfirmed')
+    return createAccountMessages[failure.kind];
   if (failure.kind === 'message') return failure.message;
   if (failure.kind === 'limit') return `${failure.message} Your original request is saved.`;
   if (failure.kind === 'quota')

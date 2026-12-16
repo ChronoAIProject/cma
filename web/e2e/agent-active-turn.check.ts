@@ -141,7 +141,9 @@ test('LOCAL confirmed Stop keeps the same turn active until durable cancellation
     await expect(progress).toHaveCount(0);
     await expect(interrupted).toHaveCount(0);
     await expect(answer.getByRole('button', { name: 'Copy content' })).toBeEnabled();
-    await expect(answer.getByRole('button', { name: 'Helpful' })).toBeDisabled();
+    await expect(answer.getByRole('button', { name: /^(Helpful|Needs improvement)$/ })).toHaveCount(
+      0,
+    );
     const next = fixture.items.length + 1;
     fixture.append(
       { type: 'turn_started', turn_sequence: next },
@@ -293,6 +295,7 @@ test('LOCAL a recorded partial answer survives Stop and reload', async ({ page, 
       await expect(stop).toHaveCount(0);
       await expect(composer).toBeEditable();
       const copy = partialReply.getByRole('button', { name: 'Copy content', exact: true });
+      await answer.hover();
       await copy.click();
       await expect(copy).toHaveAttribute('title', 'Copied');
       await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(partial);

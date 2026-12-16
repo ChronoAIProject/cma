@@ -21,6 +21,7 @@ function Fields({
         errorId="task-error"
         disabled={false}
         template={template}
+        repositoryControls={false}
         onChange={vi.fn()}
       >
         {null}

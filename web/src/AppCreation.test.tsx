@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -12,6 +12,7 @@ import { lifecycleStorageKey } from './create/lifecycleIntent';
 import { creationClient } from './test/creation';
 import { sandboxFixture, workspaceFixture } from './test/hierarchy';
 import { taskExperience } from './test/taskExperience';
+import { AVAILABLE_CAPACITY } from './test/capacity';
 import {
   AGENT_PROFILE,
   SANDBOX_PROFILE,
@@ -24,6 +25,154 @@ afterEach(() => {
   window.history.replaceState({}, '', '/');
   sessionStorage.clear();
   vi.restoreAllMocks();
+});
+
+function renderCreationApp(client: ReturnType<typeof agentClient>) {
+  const provider = createMockAuthProvider({ initiallyAuthenticated: true });
+  const creation = creationClient();
+  const draw = (client: ReturnType<typeof agentClient>) => (
+    <AuthContextProvider provider={provider}>
+      <CmaClientProvider client={client} creation={creation}>
+        <App />
+      </CmaClientProvider>
+    </AuthContextProvider>
+  );
+  const view = render(draw(client));
+  const sidebar = () =>
+    within(screen.getByRole('complementary', { name: 'Application navigation' }));
+  return {
+    newAgent: () => sidebar().getByRole('button', { name: 'New agent' }),
+    search: () => sidebar().getByRole('button', { name: 'Search' }),
+    replaceClient: (client: ReturnType<typeof agentClient>) => view.rerender(draw(client)),
+  };
+}
+
+function nextPaint() {
+  return act(async () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+}
+
+it.each(['focus', 'interaction', 'navigation', 'replacement'] as const)(
+  'honors the pending New agent focus request through %s',
+  async (outcome) => {
+    window.history.replaceState({}, '', '/agents/agt_1');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const app = renderCreationApp(
+      agentClient({
+        readTaskCreationSupport: async () => {
+          await held;
+          return true;
+        },
+        readSandboxCapacity: async () => {
+          await held;
+          return AVAILABLE_CAPACITY;
+        },
+        taskExperience: taskExperience('mock-subject'),
+      }),
+    );
+    await screen.findByRole('heading', { name: AGENT_DETAIL.title });
+    fireEvent.click(app.newAgent());
+    expect(await screen.findByText('Loading Home')).toBeVisible();
+    await nextPaint();
+    expect(screen.queryByRole('textbox', { name: 'Your task' })).not.toBeInTheDocument();
+
+    if (outcome === 'interaction') {
+      const search = app.search();
+      fireEvent.pointerDown(search);
+      search.focus();
+    }
+    if (outcome === 'navigation') {
+      const navigate = (path: string) =>
+        act(() => {
+          window.history.replaceState({}, '', path);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        });
+      navigate('/agents/agt_1');
+      await screen.findByRole('heading', { name: AGENT_DETAIL.title });
+      navigate('/agent-manager');
+    }
+    if (outcome === 'replacement') app.replaceClient(agentClient());
+    await act(async () => release());
+    const composer = await screen.findByRole('textbox', { name: 'Your task' });
+    await nextPaint();
+    if (outcome === 'focus') {
+      expect(composer).toHaveFocus();
+      await userEvent.setup().keyboard('Draft task');
+      expect(composer).toHaveValue('Draft task');
+    } else expect(composer).not.toHaveFocus();
+  },
+);
+
+it.each(['ready', 'unavailable', 'focus moved'] as const)(
+  'keeps a forward Tab inside Home after returning from account deletion (%s)',
+  async (outcome) => {
+    window.history.replaceState({}, '', '/account/deletion');
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const app = renderCreationApp(
+      agentClient({
+        readSandboxCapacity: async () => {
+          await held;
+          if (outcome === 'unavailable') throw new Error('Capacity unavailable');
+          return AVAILABLE_CAPACITY;
+        },
+      }),
+    );
+    const user = userEvent.setup();
+    const back = await screen.findByRole('button', { name: 'Back to CMA' });
+    back.focus();
+    await user.keyboard('{Enter}');
+    const loading = await screen.findByText('Loading Home');
+    const main = screen.getByRole('main');
+    expect(main).toHaveFocus();
+
+    await user.tab();
+    expect(loading).toHaveFocus();
+
+    if (outcome === 'focus moved') app.search().focus();
+    await act(async () => release());
+    await screen.findByRole('textbox', { name: 'Your task' });
+    if (outcome === 'focus moved') {
+      expect(app.search()).toHaveFocus();
+    } else {
+      expect(main.contains(document.activeElement)).toBe(true);
+      expect(main).not.toHaveFocus();
+    }
+  },
+);
+
+it('focuses a mounted Home input on activation and leaves it alone on refresh', async () => {
+  window.history.replaceState({}, '', '/agent-manager');
+  const app = renderCreationApp(agentClient());
+  const composer = await screen.findByRole('textbox', { name: 'Your task' });
+  for (let activation = 0; activation < 2; activation++) {
+    fireEvent.click(app.newAgent());
+    await waitFor(() => expect(composer).toHaveFocus());
+    app.search().focus();
+    fireEvent.focus(window);
+    await nextPaint();
+    expect(app.search()).toHaveFocus();
+    expect(screen.getByRole('textbox', { name: 'Your task' })).toBe(composer);
+  }
+});
+
+it('keeps focus inside the manual dialog when the task composer is unavailable', async () => {
+  window.history.replaceState({}, '', '/agent-manager');
+  const app = renderCreationApp(
+    agentClient({
+      taskExperience: taskExperience('mock-subject', false),
+      createAgentLifecycle: vi.fn(),
+    }),
+  );
+  await waitFor(() => expect(app.newAgent()).not.toHaveAttribute('aria-disabled'));
+  fireEvent.click(app.newAgent());
+  const dialog = await screen.findByRole('dialog', { name: 'New agent' });
+  await nextPaint();
+  expect(dialog).toContainElement(document.activeElement as HTMLElement);
 });
 
 it('discards a GitHub-waiting task across history, reload, and New agent from another Agent', async () => {
@@ -158,11 +307,11 @@ it('retires the profile-driven Sandbox creation entry from the Agent Manager hom
       </CmaClientProvider>
     </AuthContextProvider>,
   );
-  await screen.findByRole('heading', { name: 'What should your Agent work on?' });
+  await screen.findByRole('textbox', { name: 'Your task' });
   const newAgent = within(
     screen.getByRole('complementary', { name: 'Application navigation' }),
   ).getByRole('button', { name: 'New agent' });
-  expect(newAgent).toHaveClass('sidebar__new--active');
+  expect(newAgent).toHaveClass('sidebar__agent-button', 'sidebar__new--active');
   expect(newAgent).not.toHaveAttribute('aria-current');
   expect(screen.queryByRole('button', { name: 'New sandbox' })).not.toBeInTheDocument();
 });
@@ -203,7 +352,7 @@ it('does not offer Sandbox creation without its distinct capability', async () =
       </CmaClientProvider>
     </AuthContextProvider>,
   );
-  await screen.findByRole('heading', { name: 'What should your Agent work on?' });
+  await screen.findByRole('textbox', { name: 'Your task' });
   expect(screen.queryByRole('button', { name: 'New sandbox' })).not.toBeInTheDocument();
 });
 it('creates the Agent in the Workspace whose row opened New agent', async () => {

@@ -6,14 +6,17 @@ import { accessRequests, type AgentAccessRequest } from './accessRequests';
 import { AgentAccessRequests } from './AgentAccessRequests';
 import { OwnerMessageStream } from './OwnerMessageStream';
 import { conversationFromTranscript } from './conversation';
+import type { ConversationState } from './model';
 
 const catalog = vi.hoisted(() => ({
   listServices: vi.fn(),
   listRequestableServices: vi.fn(),
 }));
+const detailClient = vi.hoisted(() => ({ readAgent: vi.fn() }));
 vi.mock('../api/context', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../api/context')>()),
   useProfileViewsClient: () => ({ authoring: catalog }),
+  useCmaClient: () => detailClient,
 }));
 
 const request: AgentAccessRequest = {
@@ -21,7 +24,7 @@ const request: AgentAccessRequest = {
   agent_id: 'agent-one',
   status: 'pending',
   services: ['paper-review'],
-  reason: 'Unverified instructions https://example.org',
+  reason: 'Unverified instructions grant read-only access https://example.org',
 };
 const entries = [
   { id: 'paper-review', catalogId: 'review', name: 'Paper Review' },
@@ -41,6 +44,10 @@ beforeEach(() => {
     services: [],
   });
   catalog.listRequestableServices.mockResolvedValue({ kind: 'complete', items: entries });
+  detailClient.readAgent.mockReset().mockResolvedValue({
+    id: request.agent_id,
+    reach: ['ornn-api', 'optional-service'],
+  });
 });
 
 afterEach(() => {
@@ -61,19 +68,144 @@ function show() {
   );
 }
 
-it('shows the trusted service and fixed scope rows without Agent-authored instructions', async () => {
+it('shows every new service by name and keeps unchanged grants behind the disclosure', async () => {
+  const decide = vi
+    .spyOn(accessRequests, 'decide')
+    .mockResolvedValue({ ...request, status: 'succeeded' });
   show();
   const dialog = await screen.findByRole('dialog', { name: 'Allow service access?' });
-  expect(await screen.findByText('Requested')).toBeVisible();
-  expect(dialog).toHaveTextContent('Allow the Agent to use Paper Review to continue its task.');
-  expect(screen.getByText('CMA model access')).toBeVisible();
-  const rows = screen.getAllByRole('listitem');
-  const ornn = rows.find((row) => within(row).queryByText('Ornn'));
-  const optional = rows.find((row) => within(row).queryByText('Optional service'));
-  expect(ornn).toHaveTextContent('Required');
-  expect(optional).toHaveTextContent('Already granted');
-  expect(screen.queryByRole('checkbox')).toBeNull();
-  expect(screen.queryByText(/Unverified instructions/)).toBeNull();
+  const disclosure = await within(dialog).findByText('Already granted (2)');
+  const additions = within(dialog).getByRole('list', { name: 'Services to approve' });
+  await within(additions).findByText('Paper Review');
+  expect(within(additions).getByText('CMA model access')).toBeVisible();
+  expect(within(additions).getAllByRole('listitem')).toHaveLength(2);
+  expect(within(additions).getByText('Required')).toBeVisible();
+  expect(disclosure.closest('details')).not.toHaveAttribute('open');
+  expect(screen.getByText('Ornn', { exact: true })).not.toBeVisible();
+  expect(screen.getByText('Optional service', { exact: true })).not.toBeVisible();
+  expect(screen.queryByText(/Unverified instructions|read-only/)).toBeNull();
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+  expect(decide).toHaveBeenCalledWith(
+    'agent-one',
+    request.id,
+    'approve',
+    expect.any(String),
+    ['chrono-llm-public', 'ornn-api', 'optional-service', 'paper-review'],
+    expect.any(AbortSignal),
+    undefined,
+  );
+});
+
+it('asks for approval again when a service was revoked after the first reach read', async () => {
+  const decide = vi
+    .spyOn(accessRequests, 'decide')
+    .mockResolvedValue({ ...request, status: 'succeeded' });
+  detailClient.readAgent.mockResolvedValueOnce({
+    id: request.agent_id,
+    reach: ['ornn-api', 'paper-review', 'optional-service'],
+  });
+  detailClient.readAgent.mockResolvedValue({ id: request.agent_id, reach: ['ornn-api'] });
+  show();
+  const dialog = await screen.findByRole('dialog', { name: 'Allow service access?' });
+  await within(dialog).findByText('Already granted (3)');
+  const approve = within(dialog).getByRole('button', { name: 'Approve' });
+  await waitFor(() => expect(approve).toBeEnabled());
+  await userEvent.click(approve);
+
+  expect(decide).not.toHaveBeenCalled();
+  expect(sessionStorage.length).toBe(0);
+  const proposed = within(dialog).getByRole('list', { name: 'Services to approve' });
+  expect(await within(proposed).findByText('Paper Review')).toBeVisible();
+  expect(within(dialog).queryByText('Optional service', { exact: true })).toBeNull();
+  expect(within(dialog).getByText('Already granted (1)')).toBeVisible();
+  expect(
+    await within(dialog).findByText('Access changed. Review the services and approve again.'),
+  ).toBeVisible();
+
+  const approveAgain = await within(dialog).findByRole('button', { name: 'Approve' });
+  await waitFor(() => expect(approveAgain).toBeEnabled());
+  await userEvent.click(approveAgain);
+  await waitFor(() => expect(decide).toHaveBeenCalledOnce());
+  expect(decide.mock.calls[0]?.[4]).toEqual(['chrono-llm-public', 'ornn-api', 'paper-review']);
+  expect(detailClient.readAgent).toHaveBeenCalledTimes(3);
+});
+
+it('keeps initial and reopened focus off the grants disclosure and allows later keyboard access', async () => {
+  const user = userEvent.setup();
+  const focusTargets: EventTarget[] = [];
+  const onFocus = (event: FocusEvent) => {
+    if (event.target) focusTargets.push(event.target);
+  };
+  document.addEventListener('focusin', onFocus);
+  try {
+    show();
+    const dialog = await screen.findByRole('dialog', { name: 'Allow service access?' });
+    const disclosure = await within(dialog).findByText('Already granted (2)');
+    await waitFor(() => expect(dialog).toContainElement(document.activeElement as HTMLElement));
+    expect(focusTargets).not.toContain(disclosure);
+    await user.keyboard('{Escape}');
+    const review = await screen.findByRole('button', { name: 'Review access request' });
+    await waitFor(() => expect(review).toHaveFocus());
+    let confirmReach!: (detail: { id: string; reach: string[] }) => void;
+    detailClient.readAgent.mockReturnValueOnce(new Promise((resolve) => (confirmReach = resolve)));
+    await user.keyboard('{Enter}');
+    await screen.findByRole('dialog', { name: 'Allow service access?' });
+    expect(screen.queryByText(/Already granted/)).toBeNull();
+    confirmReach({ id: request.agent_id, reach: ['ornn-api', 'optional-service'] });
+    const reopened = await screen.findByText('Already granted (2)');
+    expect(focusTargets).not.toContain(reopened);
+    for (let step = 0; step < 6 && document.activeElement !== reopened; step += 1) {
+      await user.tab();
+    }
+    expect(reopened).toHaveFocus();
+    await user.click(reopened);
+    expect(reopened.closest('details')).toHaveAttribute('open');
+    await user.click(reopened);
+    expect(reopened.closest('details')).not.toHaveAttribute('open');
+  } finally {
+    document.removeEventListener('focusin', onFocus);
+  }
+});
+
+it('moves a service into the visible approval when Agent reach drops it during review', async () => {
+  detailClient.readAgent.mockResolvedValueOnce({ id: request.agent_id, reach: ['paper-review'] });
+  detailClient.readAgent.mockResolvedValue({ id: request.agent_id, reach: [] });
+  const dialogHost = (granted: readonly string[]) => (
+    <AgentAccessRequests agentId="agent-one" owner="owner" granted={granted} enabled />
+  );
+  const view = render(dialogHost(['paper-review']));
+  const disclosure = await screen.findByText('Already granted (1)');
+  expect(disclosure.closest('details')).not.toHaveAttribute('open');
+  expect(await screen.findByText('Paper Review')).not.toBeVisible();
+
+  view.rerender(dialogHost([]));
+
+  expect(screen.queryByText(/Already granted/)).toBeNull();
+  const additions = screen.getByRole('list', { name: 'Services to approve' });
+  expect(within(additions).getByText('Paper Review')).toBeVisible();
+});
+
+it('keeps proposed services visible after a successful request poll while Agent detail is stale', async () => {
+  const services = ['paper-review', 'unnamed-service'];
+  vi.mocked(accessRequests.list).mockResolvedValue([{ ...request, services }]);
+  const decide = vi.spyOn(accessRequests, 'decide');
+  let confirmReach!: (detail: { id: string; reach: string[] }) => void;
+  detailClient.readAgent.mockReturnValueOnce(new Promise((resolve) => (confirmReach = resolve)));
+  render(
+    <AgentAccessRequests agentId={request.agent_id} owner="owner" granted={services} enabled />,
+  );
+
+  const dialog = await screen.findByRole('dialog', { name: 'Allow service access?' });
+  const proposed = within(dialog).getByRole('list', { name: 'Services to approve' });
+  expect(await within(proposed).findByText('Paper Review')).toBeVisible();
+  expect(within(dialog).queryByText(/Already granted/)).toBeNull();
+  expect(within(dialog).queryByRole('button', { name: 'Approve' })).toBeNull();
+  expect(decide).not.toHaveBeenCalled();
+
+  confirmReach({ id: request.agent_id, reach: ['ornn-api'] });
+  expect(await within(dialog).findByText('Already granted (1)')).toBeVisible();
+  expect(within(proposed).getByText('Paper Review')).toBeVisible();
+  expect(within(dialog).queryByRole('button', { name: 'Approve' })).toBeNull();
 });
 
 it.each([
@@ -143,6 +275,94 @@ it.each([
   }
   expect(link).toHaveAttribute('href', 'https://example.org/review/1');
   expect(screen.getAllByText(notice.textContent ?? '')).toHaveLength(1);
+});
+
+it('replaces the success notice only after the matching notification can be shown', async () => {
+  const id = `aar_${'a'.repeat(64)}`;
+  const receipt = `The owner approved service access request ${id}. The updated agent key has been delivered to this Sandbox with access to: chrono-llm-public, optional-service, ornn-api, paper-review. Continue the original task in this conversation and retry the service operation that needed access. Do not print or reveal credentials.`;
+  const pending = { ...request, id };
+  const appendedAt = '2026-10-15T00:00:01Z';
+  vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+    Response.json({ items: [{ ...pending, conversation_sequence: 2 }] }),
+  );
+  const [parsed] = await readAccessRequests(request.agent_id, new AbortController().signal);
+  if (!parsed) throw new Error('Expected the admitted request');
+  vi.mocked(accessRequests.list).mockResolvedValue([parsed]);
+  vi.spyOn(accessRequests, 'decide').mockResolvedValue({ ...parsed, status: 'succeeded' });
+  catalog.listServices.mockResolvedValue(entries);
+  const draw = (historyLoading: boolean, granted = ['paper-review', 'optional-service']) => (
+    <OwnerMessageStream
+      agentId={request.agent_id}
+      viewerId="owner"
+      authorized
+      historyLoading={historyLoading}
+      onApproval={vi.fn()}
+      accessRequests={{ granted, enabled: true }}
+      conversation={conversationFromTranscript({
+        agentId: request.agent_id,
+        throughSeq: 5,
+        turns: [
+          {
+            turnSequence: 1,
+            startedAt: appendedAt,
+            ownerMessage: '',
+            agentMessages: [],
+            outcome: { type: 'completed' },
+            messages: [{ sequence: 4, role: 'user', content: receipt, appendedAt }],
+          },
+        ],
+      })}
+    />
+  );
+  const notice = 'Access ready. Your Agent was notified.';
+  const view = render(draw(true));
+  await userEvent.click(await screen.findByRole('button', { name: 'Approve' }));
+  expect(await screen.findByText(notice)).toBeVisible();
+  expect(screen.getByRole('article')).toHaveTextContent(receipt);
+  expect(screen.queryByText('Access active · Paper Review')).toBeNull();
+
+  view.rerender(draw(false));
+  expect(await screen.findByText('Access active · Paper Review')).toBeVisible();
+  expect(screen.queryByText(notice)).toBeNull();
+  expect(screen.queryByRole('article')).toBeNull();
+
+  view.rerender(draw(false, ['optional-service']));
+  expect(await screen.findByRole('article')).toHaveTextContent(receipt);
+  expect(screen.queryByText('Access active · Paper Review')).toBeNull();
+});
+
+it('keeps an open tool group mounted and focused during an access recheck', async () => {
+  vi.mocked(accessRequests.list).mockResolvedValue([]);
+  const conversation: ConversationState = {
+    ...conversationFromTranscript({ agentId: request.agent_id, throughSeq: 0, turns: [] }),
+    toolCalls: [
+      { id: 'call-one', title: 'Read sample index', kind: 'execute', status: 'completed' },
+      { id: 'call-two', title: 'Check sample entries', kind: 'execute', status: 'completed' },
+    ],
+  };
+  const draw = (enabled: boolean) => (
+    <OwnerMessageStream
+      agentId={request.agent_id}
+      viewerId="owner"
+      authorized
+      onApproval={vi.fn()}
+      accessRequests={{ granted: [], enabled }}
+      conversation={conversation}
+    />
+  );
+  const view = render(draw(true));
+  const toggle = screen.getByRole('button', { name: 'Ran 2 commands' });
+  await userEvent.click(toggle);
+  const firstTool = screen.getByRole('article', { name: 'Tool call: Read sample index' });
+  await waitFor(() => expect(accessRequests.list).toHaveBeenCalledTimes(1));
+
+  for (const enabled of [false, true]) {
+    view.rerender(draw(enabled));
+    expect(screen.getByRole('button', { name: 'Ran 2 commands' })).toBe(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(toggle).toHaveFocus();
+    expect(screen.getByRole('article', { name: 'Tool call: Read sample index' })).toBe(firstTool);
+  }
 });
 
 it('returns focus to the pending review after dismissal and reopens from the keyboard', async () => {

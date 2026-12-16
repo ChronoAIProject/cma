@@ -1,4 +1,6 @@
 import { ApiError } from '@cma/client';
+import { CreateAccountError } from '../auth/createAccount';
+import { SandboxCreationStorageError } from '../state/sandboxCreateRecovery';
 import { limitMessage } from '../vocabulary/limits';
 import { profileFailure, type ProfileFailure } from '../profiles/failure';
 import {
@@ -52,11 +54,13 @@ export function creationFailure(error: unknown, unresolved = false): CreationFai
   return {
     ...failure,
     code,
-    uncertain: unresolved || failure.uncertain,
+    uncertain: unresolved || (!(error instanceof SandboxCreationStorageError) && failure.uncertain),
     credentialSetupRequired:
       needsSandboxCredentialSetup(error) || error instanceof CredentialAccountError,
     message:
-      recoveryMessage ??
+      (error instanceof CreateAccountError || error instanceof SandboxCreationStorageError
+        ? error.message
+        : recoveryMessage) ??
       (error instanceof CredentialAccountError
         ? error.message
         : needsSandboxCredentialSetup(error)

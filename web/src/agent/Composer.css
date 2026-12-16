@@ -1,4 +1,3 @@
-/* Keep the message field and toolbar steady as the draft or current turn changes. */
 .agent-composer {
   grid-row: 4;
   padding: 8px var(--agent-reading-gutter) 16px;
@@ -65,7 +64,6 @@
   box-sizing: border-box;
   width: 100%;
   min-width: 0;
-  height: 72px;
   flex: none;
   overscroll-behavior: contain;
   padding: 12px var(--space-4) 6px;
@@ -78,14 +76,6 @@
   line-height: 24px;
   background: transparent;
   border: 0;
-}
-
-@media (max-height: 440px) {
-  .agent-composer textarea {
-    height: calc(2 * var(--dsw-font-xs-13-line-height) + var(--space-1));
-    padding-block: calc(var(--space-1) / 2);
-    line-height: var(--dsw-font-xs-13-line-height);
-  }
 }
 
 .agent-composer textarea:focus-visible {
@@ -110,11 +100,6 @@
   height: 44px;
   gap: 4px;
   padding: 0 10px 8px;
-}
-
-.agent-composer__controls .composer-usage,
-.agent-composer__controls:not(:has(.composer-usage)) .agent-composer__actions {
-  margin-inline-start: auto;
 }
 
 .agent-composer__attach,
@@ -229,16 +214,6 @@
   .agent-composer__controls {
     gap: 0;
   }
-  .agent-settings__model .composer-chip__caret,
-  .agent-settings__model .model-effort__chip-effort {
-    display: none;
-  }
-}
-
-@container agent-conversation (max-width: 22rem) {
-  .agent-settings__model .composer-chip__label {
-    display: none;
-  }
 }
 
 @container agent-conversation (max-width: 19rem) {
@@ -275,8 +250,7 @@
 }
 
 @container agent-conversation (max-width: 22rem) {
-  .agent-composer__controls[data-steering] :is(.composer-chip, .agent-composer__attach button),
-  .agent-composer__controls[data-steering] .agent-settings__model {
+  .agent-composer__controls[data-steering] :is(.composer-chip, .agent-composer__attach button) {
     min-width: 36px;
     width: 36px;
     padding-inline: 0;

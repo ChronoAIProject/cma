@@ -1,12 +1,15 @@
-import type { ReactNode } from 'react';
+import type { ReactElement } from 'react';
+import { Card } from '../ui/Card';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { Presence } from '../ui/Presence';
+import { Skeleton } from '../ui/Skeleton';
 import { useCmaClient } from '../api/context';
 import { useAgentResourceReadings, useAgentSandboxCapacity } from '../data/agentDetails/resources';
 import type { SandboxResourceAvailability } from './sandboxInput';
-import './Resources.css';
+import styles from './Resources.module.css';
 
 export { cpuMillis } from '../data/agentDetails/resources';
+
+const notReported = 'Not reported';
 
 export function formatBytes(value: number): string {
   const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
@@ -15,53 +18,54 @@ export function formatBytes(value: number): string {
   return `${new Intl.NumberFormat('en', { maximumFractionDigits: 1 }).format(value / 1024 ** unit)} ${units[unit]}`;
 }
 
-export function BoundedReading({
+function BoundedReading({
   label,
   value,
   limit,
   configured = false,
   format,
-  missing = 'not reported',
+  missing,
 }: {
   readonly label: string;
   readonly value?: number | null;
   readonly limit?: number | null;
   readonly configured?: boolean;
   readonly format: (value: number) => string;
-  readonly missing?: string;
+  readonly missing: string | ReactElement;
 }) {
   const percent =
     value === undefined || value === null || limit === undefined || limit === null || limit <= 0
       ? undefined
       : Math.min(100, Math.max(0, (value / limit) * 100));
   return (
-    <div className="resources__row">
-      <span className="resources__figure">
-        {label} ·{' '}
+    <div className={styles.reading}>
+      <dt className={styles.label}>{label}</dt>
+      <dd
+        className={styles.value}
+        data-unreported={value == null && missing === notReported ? '' : undefined}
+      >
         {value === undefined || value === null ? (
           missing
         ) : (
           <>
             {format(value)}
-            {limit === undefined || limit === null
-              ? ''
-              : ` / ${format(limit)}${configured ? ' configured' : ''}`}
+            {limit != null ? ` / ${format(limit)}${configured ? ' configured' : ''}` : ''}
           </>
         )}
-      </span>
-      {percent === undefined ? null : (
-        <span
-          className="resources__track"
-          role="progressbar"
-          aria-label={label}
-          aria-valuemin={0}
-          aria-valuemax={limit ?? 0}
-          aria-valuenow={Math.min(limit ?? 0, value ?? 0)}
-          aria-valuetext={`${format(value ?? 0)} of ${format(limit ?? 0)}${configured ? ' configured' : ''}`}
-        >
-          <span className="resources__fill" style={{ width: `${String(percent)}%` }} />
-        </span>
-      )}
+        {percent === undefined ? null : (
+          <span
+            className={styles.meter}
+            role="progressbar"
+            aria-label={label}
+            aria-valuemin={0}
+            aria-valuemax={limit ?? 0}
+            aria-valuenow={Math.min(limit ?? 0, value ?? 0)}
+            aria-valuetext={`${format(value ?? 0)} of ${format(limit ?? 0)}${configured ? ' configured' : ''}`}
+          >
+            <span className={styles.meterFill} style={{ width: `${String(percent)}%` }} />
+          </span>
+        )}
+      </dd>
     </div>
   );
 }
@@ -75,30 +79,41 @@ function formatCores(millicores: number): string {
   return `${cpuNumber.format(cores)} ${cpuPlural.select(cores) === 'one' ? 'core' : 'cores'}`;
 }
 
+function formatUptime(milliseconds: number) {
+  const minutes = Math.floor(milliseconds / 60_000);
+  if (minutes < 1) return 'Under a minute';
+  const hours = Math.floor(minutes / 60);
+  return hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`;
+}
+
 export function Resources({
   agentId,
   sandboxId,
   availability,
-  extraReading,
-  layout,
+  release = notReported,
 }: {
   readonly agentId?: string;
   readonly sandboxId: string;
   readonly availability: SandboxResourceAvailability;
-  readonly extraReading?: ReactNode;
-  readonly layout?: 'tiles';
+  readonly release?: string;
 }) {
   const client = useCmaClient();
   const runtimeVersion = availability.state === 'live' ? availability.runtimeVersion : undefined;
   const current = useAgentResourceReadings(client, agentId, sandboxId, runtimeVersion);
   const reading = current?.reading;
+  const paused = availability.state === 'paused';
   const inactive = availability.state !== 'live';
-  const missing =
-    availability.state === 'paused'
-      ? 'paused'
-      : availability.state === 'checking'
-        ? 'waiting'
-        : 'unavailable';
+  const pending =
+    availability.state === 'checking' ||
+    (!inactive && reading === undefined && current?.error === undefined);
+  const missingReading = pending ? (
+    <Skeleton width="min(140px, 75%)" height={14} />
+  ) : paused ? (
+    'Paused'
+  ) : (
+    notReported
+  );
+  const runtimeReading = pending || paused ? missingReading : release;
   const notice = inactive ? availability.notice : current?.error;
   const memoryObserved = (reading?.memory_bytes_limit ?? 0) > 0;
   const cpuObserved = (reading?.cpu_millis_limit ?? 0) > 0;
@@ -111,65 +126,59 @@ export function Resources({
     needsAllocation,
   );
   return (
-    <section className="sandbox-instruments" aria-label="Sandbox resources">
-      <div
-        className={layout === 'tiles' ? 'resources resources--tiles' : 'resources'}
-        aria-label="Resources"
+    <section className={styles.instruments} aria-label="Sandbox resources">
+      <Card layout="list">
+        <dl className={styles.machine} aria-label="Resources" aria-busy={pending}>
+          <div className={styles.reading}>
+            <dt className={styles.label}>Uptime</dt>
+            <dd
+              className={styles.value}
+              data-unreported={
+                reading === undefined && missingReading === notReported ? '' : undefined
+              }
+            >
+              {inactive || reading === undefined ? missingReading : formatUptime(reading.uptime_ms)}
+            </dd>
+          </div>
+          <BoundedReading
+            label="CPU"
+            value={current?.cpu}
+            limit={cpuObserved ? reading?.cpu_millis_limit : capacity?.cpuMillis}
+            configured={!cpuObserved && capacity !== undefined}
+            format={formatCores}
+            missing={
+              !inactive && reading !== undefined && reading.cpu_usage_usec !== null
+                ? 'measuring'
+                : missingReading
+            }
+          />
+          <BoundedReading
+            label="Memory"
+            value={reading?.memory_bytes_used}
+            limit={memoryObserved ? reading?.memory_bytes_limit : capacity?.memoryBytes}
+            configured={!memoryObserved && capacity !== undefined}
+            format={formatBytes}
+            missing={missingReading}
+          />
+          <div className={styles.reading}>
+            <dt className={styles.label}>Runtime</dt>
+            <dd
+              className={styles.value}
+              data-unreported={runtimeReading === notReported ? '' : undefined}
+            >
+              {runtimeReading}
+            </dd>
+          </div>
+        </dl>
+      </Card>
+      <AsyncStatus
+        as="p"
+        className={styles.machineNotice}
+        live="polite"
+        aria-label={pending ? (notice ?? 'Loading resource readings') : undefined}
       >
-        <BoundedReading
-          label="RAM"
-          value={reading?.memory_bytes_used}
-          limit={memoryObserved ? reading?.memory_bytes_limit : capacity?.memoryBytes}
-          configured={!memoryObserved && capacity !== undefined}
-          format={formatBytes}
-          missing={
-            inactive
-              ? missing
-              : reading === undefined && current?.error === undefined
-                ? 'waiting'
-                : 'not reported'
-          }
-        />
-        <BoundedReading
-          label="CPU"
-          value={current?.cpu}
-          limit={cpuObserved ? reading?.cpu_millis_limit : capacity?.cpuMillis}
-          configured={!cpuObserved && capacity !== undefined}
-          format={formatCores}
-          missing={
-            inactive
-              ? missing
-              : reading === undefined
-                ? current?.error === undefined
-                  ? 'waiting'
-                  : 'not reported'
-                : reading.cpu_usage_usec === null
-                  ? 'not reported'
-                  : 'measuring'
-          }
-        />
-        <div className="resources__row">
-          <span className="resources__figure">
-            Network ·{' '}
-            {inactive
-              ? missing
-              : reading?.received_bytes === undefined || reading.received_bytes === null
-                ? 'not reported'
-                : `↓ ${formatBytes(reading.received_bytes)}`}
-            {reading?.sent_bytes === undefined || reading.sent_bytes === null
-              ? ''
-              : ` · ↑ ${formatBytes(reading.sent_bytes)}`}
-          </span>
-        </div>
-        {extraReading}
-      </div>
-      <Presence>
-        {notice === undefined ? null : (
-          <AsyncStatus as="p" className="resources__status" live="polite">
-            {notice}
-          </AsyncStatus>
-        )}
-      </Presence>
+        {pending ? undefined : notice}
+      </AsyncStatus>
     </section>
   );
 }

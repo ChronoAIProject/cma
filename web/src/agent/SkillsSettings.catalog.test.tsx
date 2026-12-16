@@ -7,6 +7,7 @@ import type { AgentSkillsView } from '../api/client';
 import * as serviceAuthorization from '../auth/serviceAuthorization';
 import { agentClient } from '../test/agent';
 import { referenceClient } from '../test/references';
+import { deferred } from '../data/testing/deferred.test-support';
 import { SkillsSettings } from './SkillsSettings';
 
 const privateBody = '<html>synthetic-private-body</html>';
@@ -29,15 +30,18 @@ function fixture() {
     ...profiles,
     authoring: { ...profiles.authoring!, searchSkills: search },
   };
-  const view = (agentId = 'agent-one', viewerId = 'owner-one', active = true) => (
+  const view = (agentId = 'agent-one', viewerId = 'owner-one', active = true, busy = false) => (
     <CmaClientProvider client={client} profiles={profileClient}>
-      <SkillsSettings agentId={agentId} viewerId={viewerId} active={active} busy={false} />
+      <SkillsSettings agentId={agentId} viewerId={viewerId} active={active} busy={busy} />
     </CmaClientProvider>
   );
   return { search, read, install, view };
 }
 const open = () => userEvent.click(screen.getByText('Add skills', { selector: 'summary' }));
-afterEach(() => vi.restoreAllMocks());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
 
 it.each([
   [new ApiError(401, privateBody, 'not_authenticated', 'local-request'), /Sign in again/, false],
@@ -149,9 +153,17 @@ it('requests Ornn consent for the selected Agent and loads the catalog on return
   expect(screen.queryByRole('alert')).toBeNull();
 });
 
-it.each([undefined, 401, 403, 404])(
-  'keeps installed read failures independent from a successful catalog (HTTP %s)',
-  async (status) => {
+for (const { name, status } of [
+  {
+    name: 'keeps installed read failures independent from a successful catalog',
+    status: undefined,
+  },
+  ...[401, 403, 404].map((status) => ({
+    name: `keeps installed read failures independent from a successful catalog (HTTP ${status})`,
+    status,
+  })),
+]) {
+  it(name, async () => {
     const f = fixture();
     f.read.mockRejectedValue(
       status === undefined
@@ -171,8 +183,90 @@ it.each([undefined, 401, 403, 404])(
       expect(screen.getByRole('button', { name: 'Install TypeScript' })).toBeEnabled(),
     );
     expect(f.read).toHaveBeenCalledTimes(2);
-  },
-);
+  });
+}
+
+it('discards the previously observed skills after access is refused', async () => {
+  const f = fixture();
+  const { rerender } = render(f.view());
+  expect(await screen.findByText('Saved skill')).toBeVisible();
+  f.read.mockRejectedValue(new ApiError(403, 'Synthetic access refusal'));
+  rerender(f.view('agent-one', 'owner-one', true, true));
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(screen.queryByText('Saved skill')).not.toBeInTheDocument();
+  f.read.mockRejectedValue(new TransportError(privateBody));
+  await userEvent.click(screen.getByRole('button', { name: 'Refresh skill status' }));
+  await waitFor(() => expect(f.read).toHaveBeenCalledTimes(3));
+  expect(screen.queryByText('Saved skill')).not.toBeInTheDocument();
+  expect(screen.queryByText(privateBody)).not.toBeInTheDocument();
+  expect(f.install).not.toHaveBeenCalled();
+});
+
+it('observes pending installation on the operation cadence and stops after settlement', async () => {
+  vi.useFakeTimers();
+  const f = fixture();
+  f.read.mockResolvedValueOnce({ ...empty, pending: true }).mockResolvedValue(installed);
+  render(f.view());
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(screen.getByText('Waiting for the Agent to confirm installation.')).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(1_999));
+  expect(f.read).toHaveBeenCalledTimes(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(f.read).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Saved skill')).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(15_000));
+  expect(f.read).toHaveBeenCalledTimes(2);
+});
+
+it('respects the installed-skills Retry-After floor before observing recovery', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const f = fixture();
+  f.read.mockRejectedValueOnce(new ApiError(429, privateBody, 'rate_limited', undefined, 4_000));
+  render(f.view());
+  await act(async () => {});
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  expect(f.read).toHaveBeenCalledTimes(1);
+  expect(screen.getByText('Skill installation status could not be loaded.')).toBeVisible();
+  await act(() => vi.advanceTimersByTimeAsync(3_999));
+  expect(f.read).toHaveBeenCalledTimes(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(f.read).toHaveBeenCalledTimes(2);
+  expect(screen.getByText('Saved skill')).toBeVisible();
+});
+
+it('cancels an in-flight installed-skills read when the view becomes inactive', async () => {
+  const f = fixture();
+  const pending = deferred<AgentSkillsView>();
+  f.read.mockReturnValueOnce(pending.promise);
+  const view = render(f.view());
+  await waitFor(() => expect(f.read).toHaveBeenCalledOnce());
+  const signal = f.read.mock.calls[0]?.[1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  view.rerender(f.view('agent-one', 'owner-one', false));
+  expect(signal?.aborted).toBe(true);
+  await act(async () => pending.resolve(installed));
+  expect(screen.queryByText('Saved skill')).not.toBeInTheDocument();
+});
+
+it('does not display the old client snapshot while a replacement client reads', async () => {
+  const previous = fixture();
+  const replacement = fixture();
+  let finish!: (value: AgentSkillsView) => void;
+  replacement.read.mockReturnValue(
+    new Promise<AgentSkillsView>((resolve) => {
+      finish = resolve;
+    }),
+  );
+  const view = render(previous.view());
+  expect(await screen.findByText('Saved skill')).toBeVisible();
+
+  view.rerender(replacement.view());
+  expect(screen.queryByText('Saved skill')).not.toBeInTheDocument();
+  await waitFor(() => expect(replacement.read).toHaveBeenCalledOnce());
+  await act(async () => finish(empty));
+  expect(screen.queryByText('Saved skill')).not.toBeInTheDocument();
+});
 
 it('catalog page recovery cannot resubmit or replace an uncertain installation intent', async () => {
   const f = fixture();
@@ -264,6 +358,31 @@ it('clears an uncertain install error when installed-state refresh confirms that
   expect(screen.queryByRole('button', { name: 'Retry installation' })).not.toBeInTheDocument();
   expect(f.install).toHaveBeenCalledTimes(1);
 });
+
+it.each(['success', 'failure'] as const)(
+  'ignores a late install %s after observation confirms it',
+  async (outcome) => {
+    const f = fixture();
+    const request = deferred<AgentSkillsView>();
+    f.install.mockReturnValueOnce(request.promise);
+    const { rerender } = render(f.view());
+    await open();
+    await userEvent.click(await screen.findByRole('button', { name: 'Install TypeScript' }));
+    f.read.mockResolvedValue({
+      ...empty,
+      items: [{ id: 'typescript', version: '1.2', source: 'ornn', status: 'installed' }],
+    });
+    rerender(f.view('agent-one', 'owner-one', true, true));
+    await screen.findByText('1.2 · Installed');
+    await act(async () => {
+      if (outcome === 'success') request.resolve(empty);
+      else request.reject(new Error('Late install failure'));
+    });
+    expect(screen.getByText('1.2 · Installed')).toBeVisible();
+    expect(screen.queryByText('Late install failure')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Retry installation' })).not.toBeInTheDocument();
+  },
+);
 
 it('retains search and a chosen version across catalog page failure and retry', async () => {
   const f = fixture();

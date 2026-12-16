@@ -37,13 +37,11 @@ for (const exit of ['Cancel-Back', 'owner-B-then-A'] as const) {
         await page.goBack();
         await expect(page).toHaveURL(/\/launches\//);
       } else {
-        flow.setSubject('B');
-        await flow.returnToReview();
+        await flow.returnAs('B');
         await expect(page.locator('.public-progress')).toHaveCount(0);
         await expect(flow.unavailable).toBeVisible();
         await expect.poll(() => flow.heldStatus()).toBe('failed');
-        flow.setSubject('A');
-        await flow.returnToReview();
+        await flow.returnAs('A');
       }
       await expect(page.getByRole('region', { name: 'CMA sign-in required' })).toBeVisible();
       await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled();
@@ -101,8 +99,7 @@ test('LOCAL Start preflight must not dispatch after global owner change removes 
     await expect.poll(() => flow.heldCount()).toBe(1);
     const retained = await flow.stored();
     expect(flow.starts).toHaveLength(1);
-    flow.setSubject('B');
-    await flow.returnToReview();
+    await flow.returnAs('B');
     await expect(page.locator('.public-progress')).toHaveCount(0);
     await expect(page.getByRole('dialog')).toHaveCount(0);
     await expect(flow.unavailable).toBeVisible();
@@ -130,8 +127,7 @@ test('LOCAL Start preflight must not dispatch after global owner change removes 
       recoveryUnchanged: true,
       browserStatus: flow.heldStatus(),
     });
-    flow.setSubject('A');
-    await flow.returnToReview();
+    await flow.returnAs('A');
     await expect(page.getByRole('region', { name: 'CMA sign-in required' })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Try again', exact: true })).toBeDisabled();
     expect(await flow.stored()).toBe(retained);
@@ -311,6 +307,15 @@ async function fixture(page: Page, baseURL: string) {
     await expect.poll(() => heldStatus).not.toBe('pending');
     await frame();
   };
+  const returnAs = async (next: 'A' | 'B') => {
+    const readsForSubject = () => sessions.filter((read) => !read.held && read.subject === next);
+    const earlierReads = readsForSubject().length;
+    await emulateHidden(page, true);
+    if (next === 'B') expect(heldStatus).toBe('pending');
+    subject = next;
+    await emulateHidden(page, false);
+    await expect.poll(() => readsForSubject().length).toBeGreaterThan(earlierReads);
+  };
   const finish = async (info: TestInfo, scenario: string) => {
     expect(unexpected).toEqual([]);
     expect(boundary.unexpected).toEqual([]);
@@ -370,17 +375,8 @@ async function fixture(page: Page, baseURL: string) {
     holdSession: () => {
       holdNext = true;
     },
-    setSubject: (next: 'A' | 'B') => {
-      subject = next;
-    },
+    returnAs,
     frame,
-    returnToReview: async () => {
-      const before = heldStatus;
-      await emulateHidden(page, true);
-      await frame();
-      expect(heldStatus).toBe(before);
-      await emulateHidden(page, false);
-    },
     stored,
     documentId,
     prepare,

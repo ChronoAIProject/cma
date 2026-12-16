@@ -1,9 +1,22 @@
 import { vi } from 'vitest';
+import { createElement, type ReactNode } from 'react';
+import { render } from '@testing-library/react';
 import type { ProfileKind, TriggerContent, TriggerDocument, TriggerPlacement } from '@cma/client';
+import { CmaReadScope } from '../api/context';
+import { testClient } from '../test/client';
 import descriptor from '../../../api/crates/layer1-public/tests/fixtures/trigger-embed/descriptor.json';
 import type { PublisherProfile, TriggerPublisherClient } from './client';
 
 export { descriptor };
+
+const signedInPublisher = testClient({ readCreateAccount: async () => 'fixture-owner' });
+
+export function renderPublisher(view: ReactNode) {
+  return render(view, {
+    wrapper: ({ children }) => createElement(CmaReadScope, { client: signedInPublisher, children }),
+  });
+}
+
 export const profiles: Record<ProfileKind, PublisherProfile> = {
   sandbox: {
     kind: 'sandbox',

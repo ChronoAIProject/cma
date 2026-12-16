@@ -40,7 +40,8 @@ it('sends one request in StrictMode and waits for observed stopped status after 
   expect(stopped).not.toHaveBeenCalled();
   read.mockResolvedValue({ ...AGENT_DETAIL, status: 'stopped' });
   await screen.findByRole('dialog', { name: 'Agent stopped' }, { timeout: 2500 });
-  expect(stopped).toHaveBeenCalledOnce();
+  await waitFor(() => expect(stopped).toHaveBeenCalledOnce());
+  expect(stop).toHaveBeenCalledOnce();
 });
 it('retains the stop command key after uncertainty and never treats an inaccessible Agent as stopped', async () => {
   const stop = vi

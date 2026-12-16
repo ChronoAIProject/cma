@@ -252,7 +252,6 @@
 .usage-metric-detail .usage-section-heading h2 {
   overflow-wrap: anywhere;
 }
-.usage-metric-detail .button--outline[aria-expanded='true'],
 .usage-metric-toggle[aria-pressed='true'] {
   background: var(--dsw-alias-interactive-bg-active);
   border-color: var(--dsw-alias-brand-primary);

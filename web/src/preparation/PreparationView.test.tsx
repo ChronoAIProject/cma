@@ -18,6 +18,7 @@ it('shows one original request and keeps recovery actions outside collapsed setu
   const retry = vi.fn();
   const model = derivePreparationView({
     receipt: { id: 'operation' },
+    canonicalTitle: 'New agent',
     readError: 'Last setup read failed',
   });
   render(
@@ -249,6 +250,14 @@ it.each([
     expect(time).toHaveFocus();
   },
 );
+
+it('uses Untitled task as the main heading while the task has no title', () => {
+  render(<PreparationView model={derivePreparationView({})} message="The original request" />);
+  expect(screen.getByRole('heading', { level: 1, name: 'Untitled task' })).toBeVisible();
+  expect(screen.getByRole('region', { name: 'Original request' })).toHaveTextContent(
+    'The original request',
+  );
+});
 
 it('resumes from server progress received while hidden and keeps the focused timestamp', async () => {
   vi.useFakeTimers({ toFake: ['Date', 'performance', 'setInterval', 'clearInterval'] });

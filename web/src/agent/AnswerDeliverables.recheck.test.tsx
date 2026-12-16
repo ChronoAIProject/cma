@@ -356,9 +356,18 @@ it('leaves the paused controls inert and enables confirmation only for the renew
   await act(async () => verification.resolve({ item }));
 });
 
-it.each(['download', 'verify', 'confirm'] as const)(
-  'discards late %s work when only the Agent proof is lost',
-  async (kind) => {
+const nextTask = { taskAcceptance: { ...required, task_id: 'cmd_next_task' } };
+
+const lateDeliveryCases = [
+  { kind: 'download', boundary: paused, description: 'the Agent proof is lost' },
+  { kind: 'verify', boundary: paused, description: 'the Agent proof is lost' },
+  { kind: 'confirm', boundary: paused, description: 'the Agent proof is lost' },
+  { kind: 'confirm', boundary: nextTask, description: 'the required task changes' },
+] as const;
+
+it.each(lateDeliveryCases)(
+  'discards late $kind work when $description',
+  async ({ kind, boundary }) => {
     const {
       draw,
       answerDeliverables,
@@ -385,7 +394,11 @@ it.each(['download', 'verify', 'confirm'] as const)(
       await waitFor(() => expect(action).toHaveBeenCalledOnce());
       const signal = action.mock.calls[0]?.[signalPosition]?.signal;
       expect(signal?.aborted).toBe(false);
-      view.rerender(draw({ ...callbacks, ...paused }));
+      if (kind !== 'confirm') {
+        view.rerender(draw({ ...callbacks, ...nextTask }));
+        expect(signal?.aborted).toBe(false);
+      }
+      view.rerender(draw({ ...callbacks, ...boundary }));
       expect(signal?.aborted).toBe(true);
       expect(screen.getByRole('button', button)).toBe(trigger);
       view.rerender(draw(callbacks));

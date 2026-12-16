@@ -162,6 +162,7 @@ async function openSettingsEditors(page: Page) {
   for (let remaining = count; remaining > 0; remaining--) {
     await collapsed.first().click();
   }
+  return page.getByRole('region', { name: 'Service Configuration and Spend' });
 }
 
 test('LOCAL Platform period cap validates on input and blur without a settings write', async ({
@@ -252,7 +253,7 @@ test('LOCAL conflicts require review and server validation errors retain the dra
   baseURL,
 }) => {
   const local = await fixture(page, baseURL!);
-  await openSettingsEditors(page);
+  const settings = await openSettingsEditors(page);
   await page.getByLabel('Per-turn cap (accounting units)', { exact: true }).fill('80');
   local.advance();
   local.setFailure(409);
@@ -263,7 +264,7 @@ test('LOCAL conflicts require review and server validation errors retain the dra
   await expect(page.getByLabel('Warning threshold (%)')).toHaveValue('50');
   local.setFailure(422);
   await page.getByRole('button', { name: 'Save settings' }).click();
-  await expect(page.getByRole('alert')).toContainText('Review the settings fields');
+  await expect(settings.getByRole('alert')).toContainText('Review the settings fields');
   await expect(page.getByLabel('Per-turn cap (accounting units)', { exact: true })).toHaveValue(
     '80',
   );
@@ -358,12 +359,12 @@ for (const gate of ['foundation', 'request']) {
       budget: { ...testBudget, request_models: models },
     });
     const setGate = gate === 'foundation' ? local.setAvailable : local.setRequestAvailable;
-    await openSettingsEditors(page);
+    const settings = await openSettingsEditors(page);
     const cap = page.getByLabel('Per-turn cap (accounting units)', { exact: true });
     await cap.fill('80');
     setGate(false);
     await page.getByRole('button', { name: 'Save settings' }).click();
-    await expect(page.getByRole('alert')).toContainText(
+    await expect(settings.getByRole('alert')).toContainText(
       'Saving spend controls is not available yet',
     );
     await expect(page.getByText(/The current revision is 4/)).toBeVisible();

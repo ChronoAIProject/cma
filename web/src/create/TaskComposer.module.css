@@ -1,3 +1,214 @@
+.composerLoading p {
+  margin: 0;
+  font: var(--dsw-font-base-strong-16);
+  color: var(--dsw-alias-label-primary);
+}
+
+.composerModel,
+.composerRepoRef,
+.composerRepoReason {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+
+.composerModel {
+  position: absolute;
+  inset-block-end: 100%;
+  inset-inline: 0;
+}
+
+.composer,
+.composerPanel,
+.composerFooter,
+.composerRepo,
+.composerRepoDetails {
+  min-inline-size: 0;
+}
+
+.composerFooter,
+.composerRepo,
+.composerRepoDetails,
+.composerSubmit,
+.composerRepoRef {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.composerFooter {
+  /* Reserve one line for the label above the action row. */
+  position: relative;
+  font: var(--dsw-font-xs-13);
+  margin-block-start: 1lh;
+  flex-wrap: wrap;
+  min-height: 40px;
+}
+
+.composerSubmit {
+  flex: none;
+  margin-inline-start: auto;
+  max-inline-size: 100%;
+}
+
+button.composerTool {
+  height: 36px;
+}
+
+.composerRunTarget[aria-expanded='true'] {
+  outline: 1.5px solid var(--dsw-alias-brand-primary);
+  color: var(--dsw-specific-task-primary);
+}
+
+.composerRepoRef {
+  max-inline-size: 160px;
+}
+
+button.composerRepoName {
+  height: 36px;
+  gap: var(--space-2);
+  padding: 0;
+  min-inline-size: 0;
+}
+
+.composerRepoValue {
+  flex: 1 1 auto;
+  min-inline-size: 0;
+  max-inline-size: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.composerRepoReason {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.composerRepoReason p {
+  margin: 0;
+}
+
+button.composerRemove {
+  flex: none;
+  height: 36px;
+  border-radius: 50%;
+}
+
+.composerRepoTooltip {
+  position: fixed;
+  z-index: 1100;
+  inline-size: max-content;
+  max-inline-size: min(320px, calc(100vw - 24px));
+  padding: 4px 8px;
+  border-radius: 4px;
+  background: var(--dsw-alias-bg-layer-2);
+  border: 1px solid var(--dsw-alias-border-l2);
+  color: var(--dsw-alias-label-primary);
+  font: var(--dsw-font-xs-13);
+  overflow-wrap: anywhere;
+}
+
+[data-overview] .composerPanel {
+  container: task-composer / inline-size;
+}
+
+[data-overview] .composerFooter {
+  flex-wrap: wrap;
+}
+
+@container task-composer (width >= 640px) {
+  .composerFooter {
+    margin-block-start: 0;
+  }
+  .composerModel {
+    position: static;
+    flex: none;
+    margin-inline-start: auto;
+  }
+  .composerSubmit {
+    margin-inline-start: 0;
+  }
+  .composerRunTarget {
+    white-space: nowrap;
+  }
+  .composerFooter > .composerRepo {
+    flex: 0 1 auto;
+    max-inline-size: 50%;
+  }
+  .composerRepoDetails > .composerRepoName {
+    min-inline-size: 72px;
+  }
+  .composerRepoDetails > .composerRepoRef {
+    min-inline-size: 56px;
+  }
+}
+
+@container task-composer (width < 640px) {
+  .composerModel {
+    margin-block-end: var(--composer-model-gap, var(--space-3));
+  }
+  .composerFooter {
+    --composer-model-gap: var(--space-3);
+    margin-block-start: calc(1lh + var(--composer-model-gap));
+    gap: var(--space-1);
+    min-block-size: 44px;
+  }
+  .composerFooter > * {
+    flex-shrink: 0;
+  }
+  .composerFooter .composerTool,
+  .composerFooter .composerRepoName,
+  .composerFooter .composerRemove,
+  .composerSubmit button {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+  .composerFooter .composerTool {
+    padding-inline: 8px;
+  }
+  .composerRunTarget[data-compact] > :not(:first-child) {
+    display: none;
+  }
+  .composerFooter > .composerRepo,
+  .composerRepo > .composerRepoDetails {
+    flex: 1 1 0;
+    gap: var(--space-1);
+  }
+  .composerFooter > .composerRepo {
+    padding-inline: 0;
+  }
+  .composerRepoDetails > .composerRepoName {
+    flex: 0 1 auto;
+    min-inline-size: 68px;
+    max-inline-size: 180px;
+    gap: var(--space-1);
+  }
+  .composerRepoDetails > .composerRepoRef {
+    flex: 1 0 52px;
+    min-inline-size: 52px;
+    max-inline-size: 180px;
+    gap: var(--space-1);
+  }
+}
+
+@media (max-width: 600px) {
+  [data-overview] .composerModel {
+    padding-inline: 8px;
+  }
+}
+
+@media (max-width: 340px) {
+  .composerFooter:not([data-repository-controls]) {
+    column-gap: var(--space-1);
+  }
+  [data-overview] .composerFooter:not([data-repository-controls]) .composerRunTarget {
+    padding-inline-end: 0;
+  }
+  .composerFooter:not([data-repository-controls]) .composerRunTarget > svg {
+    display: none;
+  }
+}
+
 textarea.field {
   --textarea-max-height: max(0px, calc(40vh - var(--space-4)));
   --textarea-min-height-offset: var(--space-4);
@@ -18,37 +229,6 @@ textarea.field {
   box-shadow: var(--dsw-specific-task-focus-ring);
 }
 
-.submit {
-  display: flex;
-  flex: none;
-  align-items: center;
-  max-inline-size: 100%;
-  margin-inline-start: auto;
-  gap: var(--space-2);
-}
-
-.repoButton {
-  height: 36px;
-  min-width: 0;
-  gap: 8px;
-  padding: 0;
-}
-
-.repoName,
-.refName {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.repoName {
-  max-inline-size: 120px;
-}
-
-.refName {
-  max-inline-size: 56px;
-}
-
 .tooltip {
   z-index: 100;
   max-inline-size: min(320px, calc(100vw - 24px));
@@ -58,33 +238,6 @@ textarea.field {
   color: var(--dsw-alias-label-primary-inverted);
   font: var(--dsw-font-xs-13);
   overflow-wrap: anywhere;
-}
-
-@media (max-width: 600px) {
-  .model {
-    order: -1;
-    flex-basis: 100%;
-    margin-inline-start: var(--space-2);
-  }
-
-  div.toolbar,
-  div.repo,
-  button.repoButton,
-  span.ref {
-    gap: var(--space-1);
-  }
-
-  div.repo {
-    padding-inline-start: var(--space-1);
-  }
-
-  .repoName {
-    max-inline-size: 48px;
-  }
-
-  .refName {
-    max-inline-size: 32px;
-  }
 }
 
 @media (forced-colors: active) {

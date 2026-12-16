@@ -1,6 +1,7 @@
 import type { ConversationState, RecoveryNotice } from './model';
 
-export const waitingForRecordedOutput = 'Live reply may be incomplete. Waiting for recorded output.';
+export const waitingForRecordedOutput =
+  'Live reply may be incomplete. Waiting for recorded output.';
 
 export function isIncompleteReplyNotice(notice: RecoveryNotice): boolean {
   return notice.id.startsWith('partial-output:');

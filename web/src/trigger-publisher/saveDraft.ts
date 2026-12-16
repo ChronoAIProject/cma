@@ -10,11 +10,16 @@ export function prepareTriggerDraftSave(
   client: TriggerPublisherClient,
   document: TriggerDocument | undefined,
   content: TriggerContent,
+  checkAccount: (signal?: AbortSignal) => Promise<void>,
 ) {
   const body = structuredClone(content);
-  const save = (options: CommandOptions) => {
-    if (document === undefined) return client.triggers.create({ content: body }, options);
-    if (JSON.stringify(document.draft) === JSON.stringify(body)) return Promise.resolve(document);
+  const save = async (options: CommandOptions) => {
+    if (document === undefined) {
+      await checkAccount(options.signal);
+      options.signal?.throwIfAborted();
+      return client.triggers.create({ content: body }, options);
+    }
+    if (JSON.stringify(document.draft) === JSON.stringify(body)) return document;
     return client.triggers.save(
       document.id,
       { content: body, draft_version: document.draft_version },
@@ -35,9 +40,10 @@ export function prepareWizardSave(
   client: TriggerPublisherClient,
   document: TriggerDocument | undefined,
   { content, source, action, step }: TriggerSavePlan,
+  checkAccount: (signal?: AbortSignal) => Promise<void>,
   resume?: WizardProgress,
 ): PublisherOperation<WizardResult, WizardProgress> {
-  const saveDraft = prepareTriggerDraftSave(client, document, content);
+  const saveDraft = prepareTriggerDraftSave(client, document, content, checkAccount);
   const pendingSource = hasSourceDraft(source) ? { ...source } : undefined;
   let savedSource = resume?.sourceSaved ? resume.document : undefined;
   return async (options, report) => {

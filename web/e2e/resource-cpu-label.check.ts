@@ -1,6 +1,17 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Locator } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
 import { noEffects } from './resource-lifecycle.fixture';
+
+async function expectOneCoreLimit(machine: Locator) {
+  const resources = machine.getByRole('region', { name: 'Resources & runtime', exact: true });
+  await expect(resources.getByText('0.01 cores / 1 core', { exact: true })).toBeVisible({
+    timeout: 12000,
+  });
+  await expect(resources.getByRole('progressbar', { name: 'CPU', exact: true })).toHaveAttribute(
+    'aria-valuetext',
+    '0.01 cores of 1 core',
+  );
+}
 
 for (const width of [390, 1600]) {
   for (const theme of ['light', 'dark'] as const) {
@@ -38,26 +49,13 @@ for (const width of [390, 1600]) {
       await page.goto(`/sandboxes/${boundary.sandbox.id}`);
       await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
       await page.getByRole('tab', { name: 'Machine', exact: true }).click();
-      await expect(page.getByRole('heading', { name: 'Machine resources' })).toBeVisible();
-      await expect(page.getByText('CPU · 0.01 cores / 1 core', { exact: true })).toBeVisible({
-        timeout: 12000,
-      });
-      await expect(page.getByRole('progressbar', { name: 'CPU' })).toHaveAttribute(
-        'aria-valuetext',
-        '0.01 cores of 1 core',
-      );
+      const machine = page.getByRole('tabpanel', { name: 'Machine', exact: true });
+      await expectOneCoreLimit(machine);
 
       await page.goto(`/agents/${boundary.agent.id}`);
       await page.getByRole('link', { name: /^Sandbox ·/ }).press('Enter');
       await page.getByRole('tab', { name: 'Machine', exact: true }).click();
-      const machine = page.getByRole('tabpanel', { name: 'Machine', exact: true });
-      await expect(machine.getByText('CPU · 0.01 cores / 1 core', { exact: true })).toBeVisible({
-        timeout: 12000,
-      });
-      await expect(machine.getByRole('progressbar', { name: 'CPU' })).toHaveAttribute(
-        'aria-valuetext',
-        '0.01 cores of 1 core',
-      );
+      await expectOneCoreLimit(machine);
       noEffects(boundary);
     });
   }

@@ -66,8 +66,10 @@ for (const width of [390, 1600]) {
           if (charged) {
             await route.fulfill({
               status: 429,
+              contentType: 'application/problem+json',
               json: {
                 code: 'document_capacity',
+                detail: 'Document capacity reached',
                 limit_reasons: ['document_count', 'retained_objects'],
               },
             });

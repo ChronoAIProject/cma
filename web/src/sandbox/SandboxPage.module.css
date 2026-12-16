@@ -1,3 +1,310 @@
+.sandbox-page {
+  min-width: 0;
+  padding: 24px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+}
+.environment {
+  min-width: 0;
+  min-height: 0;
+  height: 100%;
+}
+.identity {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-block-size: 24px;
+}
+.overview,
+.detailStack {
+  display: grid;
+  gap: 24px;
+}
+.overview a,
+.workspaceRows a,
+.sandbox-page > section a {
+  color: var(--dsw-alias-brand-text);
+}
+.sandbox-page > section {
+  margin-block-start: 24px;
+}
+.sandbox-page h3 {
+  margin: 0;
+  font: var(--dsw-font-base-16);
+  font-weight: 600;
+}
+.sandbox-page p {
+  color: var(--dsw-alias-label-secondary);
+}
+.sandbox-page code {
+  font-family: var(--ds-font-family-code);
+  overflow-wrap: anywhere;
+}
+.sandbox-page__header {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+/* Why a header action is unavailable, under the header it belongs to (§17). */
+.sandbox-page__reasons {
+  margin-top: 8px;
+}
+.sandbox-page__reasons p {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.25rem;
+}
+.sandbox-page dl {
+  display: grid;
+  gap: 12px;
+  margin: 0;
+}
+.sandbox-page dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  gap: 16px;
+}
+.sandbox-page dt {
+  color: var(--dsw-alias-label-secondary);
+}
+.sandbox-page dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sandbox-page__workspace {
+  padding: 16px 0;
+}
+.sandbox-page__workspace ul {
+  padding: 0;
+  list-style: none;
+}
+.sandbox-page__agents > li {
+  padding: 16px 0;
+  border-top: 1px solid var(--dsw-alias-border-l2);
+}
+.sandbox-page__agents > li > .sandbox-page__header {
+  margin-bottom: 12px;
+}
+/* A heading with its section's own action beside it. */
+.sandbox-page__toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 16px;
+}
+.workspaceHeading {
+  margin: 0;
+}
+.historyPagination {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-block-start: 12px;
+}
+.connectedToolCard {
+  min-block-size: 96px;
+}
+.toolFeedback {
+  block-size: 6rem;
+  overflow: auto;
+}
+.providerGrid {
+  display: grid;
+  block-size: 62px;
+  overflow: auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-content: start;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  scrollbar-gutter: stable;
+}
+.providerGrid > li {
+  min-width: 0;
+  min-block-size: 60px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-2);
+}
+.sandbox-page__references {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+@media (max-width: 30rem) {
+  .sandbox-page {
+    padding: 16px;
+  }
+}
+
+.sandbox-runtime-details {
+  margin: 16px 0;
+}
+.sandbox-runtime-details summary {
+  box-sizing: border-box;
+  min-height: 44px;
+  padding: 12px 0;
+  color: var(--dsw-alias-label-primary);
+  cursor: pointer;
+}
+.sandbox-runtime-facts {
+  min-width: 0;
+  margin: 16px 0;
+}
+.sandbox-runtime-facts__copy {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  margin-top: 16px;
+}
+.sandbox-runtime-facts__copy textarea {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 6px;
+  background: var(--dsw-alias-bg-layer-1);
+  color: var(--dsw-alias-label-primary);
+  font-family: var(--ds-font-family-code);
+}
+.taskPreview,
+.taskRows > *,
+.taskRows > [role='status'] > * {
+  min-block-size: 64px;
+}
+
+.taskRows > div:not([role='status']),
+.taskRows > [role='status'] > * {
+  padding-block: 8px;
+}
+
+.taskRows > [role='status'] > * + * {
+  border-block-start: 1px solid var(--dsw-alias-border-l2);
+}
+
+.workspaceRows {
+  --workspace-row-height: 64px;
+}
+.workspaceRows > *,
+.workspaceEntry > :first-child {
+  min-block-size: var(--workspace-row-height, 64px);
+}
+.workspaceRows > :not(.workspaceEntry),
+.workspaceEntry > :first-child {
+  padding-block: 8px;
+}
+.taskMetadata,
+.workspaceMetadata {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.taskMetadata {
+  flex-wrap: wrap;
+}
+.workspacePath,
+.machineSummaryMeta {
+  display: -webkit-box;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+
+@media (max-width: 860px) {
+  .connectedToolCard {
+    min-block-size: 186px;
+  }
+  .providerGrid > li {
+    min-block-size: 72px;
+  }
+  .workspaceRows {
+    --workspace-row-height: 72px;
+  }
+  .providerGrid {
+    block-size: 152px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.overview .machineSummary {
+  background: var(--dsw-alias-bg-sunken);
+  box-shadow: none;
+  margin-block-start: -6px;
+}
+.machineSummaryMeta {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+.machineSummaryMeta code {
+  font-family: var(--ds-font-family-code);
+}
+.machineSummary > * {
+  min-block-size: 48px;
+}
+.capabilityRows > * {
+  min-block-size: 70px;
+}
+.capabilityRows > :nth-child(2) > :first-child {
+  align-self: start;
+}
+.skillSummary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  justify-items: start;
+  gap: 8px;
+}
+
+@media (max-width: 860px) {
+  .taskRows span:has(> a) {
+    min-inline-size: 0;
+  }
+  .taskRows a {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .capabilityRows > * {
+    min-block-size: 80px;
+  }
+  .capabilityRows > :nth-child(2) {
+    min-block-size: 154px;
+    flex-direction: column;
+    align-items: flex-start;
+    justify-content: space-between;
+    row-gap: 8px;
+  }
+  .capabilityRows > :nth-child(2) > :first-child {
+    flex: none;
+    inline-size: 100%;
+  }
+  .capabilityRows > :nth-child(2) > :last-child {
+    max-inline-size: 100%;
+  }
+  .skillSummary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .overview .machineSummary > * {
+    min-block-size: 76px;
+    align-items: flex-start;
+    flex-direction: column;
+  }
+  .overview .machineSummary > * > :first-child,
+  .overview .machineSummary > * > :last-child {
+    max-inline-size: 100%;
+  }
+}
+
 .header {
   min-block-size: 7.5rem;
 }

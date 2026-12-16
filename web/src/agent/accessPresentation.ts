@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { CatalogRead } from '../data/profiles/pickers';
+import type { ServiceCatalogEntry } from '../profiles/client';
 import type { AgentAccessRequest } from './accessRequests';
 import { REQUIRED_AGENT_SCOPES } from './requiredScopes';
 
@@ -9,33 +10,67 @@ export interface AccessServiceRow {
   readonly state: 'Requested' | 'Required' | 'Already granted';
 }
 
-export function accessServiceRows(
-  request: AgentAccessRequest,
-  granted: readonly string[],
-  catalog: CatalogRead,
-): readonly AccessServiceRow[] {
-  const required = new Set<string>(REQUIRED_AGENT_SCOPES);
-  const names = new Map(
-    catalog.kind === 'complete' ? catalog.items.map(({ id, name }) => [id, name]) : [],
-  );
-  const fixed = new Set([...REQUIRED_AGENT_SCOPES, ...granted]);
-  return [
-    ...request.services.flatMap((id): AccessServiceRow[] => {
-      const label = names.get(id);
-      return label && !fixed.has(id) ? [{ id, label, state: 'Requested' }] : [];
+const requiredServiceLabels: ReadonlyMap<string, string> = new Map([
+  ['chrono-llm-public', 'CMA model access'],
+  ['ornn-api', 'Ornn'],
+]);
+
+export function accessServiceScope({
+  proposed,
+  confirmedGrants,
+  catalog,
+  reviewGithubConnection,
+  unavailableLabel = 'Service unavailable',
+}: {
+  readonly proposed: readonly string[];
+  readonly confirmedGrants: readonly string[];
+  readonly catalog: readonly ServiceCatalogEntry[] | undefined;
+  readonly reviewGithubConnection: boolean;
+  readonly unavailableLabel?: string;
+}) {
+  const confirmed = new Set(confirmedGrants);
+  const names = new Map(catalog?.map(({ id, name }) => [id, name.trim()]));
+  const additions: AccessServiceRow[] = [];
+  const unchanged: AccessServiceRow[] = [];
+  let unnamedAddition = false;
+
+  for (const id of new Set(proposed)) {
+    const required = requiredServiceLabels.get(id);
+    const name = required ?? names.get(id);
+    const label = name || unavailableLabel;
+    if (confirmed.has(id) && !(id === 'api-github' && reviewGithubConnection)) {
+      unchanged.push({ id, label, state: 'Already granted' });
+    } else {
+      if (!name) unnamedAddition = true;
+      additions.push({ id, label, state: required ? 'Required' : 'Requested' });
+    }
+  }
+
+  return { additions, unchanged, unnamedAddition };
+}
+
+export type AccessServiceScope = ReturnType<typeof accessServiceScope>;
+
+export interface ApprovedScope {
+  readonly services: AccessServiceScope;
+  readonly connection: { readonly label: string | undefined } | undefined;
+}
+
+export function approvedServiceScope(
+  scope: Omit<
+    Parameters<typeof accessServiceScope>[0],
+    'unavailableLabel' | 'reviewGithubConnection'
+  >,
+  connection: ApprovedScope['connection'],
+): ApprovedScope {
+  return {
+    services: accessServiceScope({
+      ...scope,
+      reviewGithubConnection: connection !== undefined,
+      unavailableLabel: 'Service name unavailable',
     }),
-    ...Array.from(fixed, (id): AccessServiceRow => ({
-      id,
-      label:
-        names.get(id) ??
-        (id === 'chrono-llm-public'
-          ? 'CMA model access'
-          : id === 'ornn-api'
-            ? 'Ornn'
-            : 'Service unavailable'),
-      state: required.has(id) ? 'Required' : 'Already granted',
-    })),
-  ];
+    connection,
+  };
 }
 
 export function catalogDecision(

@@ -79,6 +79,9 @@ test('Home and navigation', async ({ page, baseURL, viewport, capture }) => {
     const drawer = page.getByRole('dialog', { name: 'Navigation', exact: true });
     await expect(drawer).toBeVisible();
     await expect(drawer.getByRole('link', { name: 'CMA home', exact: true })).toBeFocused();
+    const entry = drawer.getByRole('button', { name: 'New agent', exact: true });
+    await expect(entry).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('button[aria-label="New agent"]:visible')).toHaveCount(1);
   } else {
     const resize = page.getByRole('separator', { name: 'Resize navigation' });
     await resize.focus();

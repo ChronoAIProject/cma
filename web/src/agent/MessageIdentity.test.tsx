@@ -95,8 +95,10 @@ it('retains copy and timestamps without votes when no owned final answer is conf
       expect(assistant.queryByRole('group', { name: 'Message actions' })).not.toBeInTheDocument();
       expect(copy).not.toBeInTheDocument();
     } else {
-      expect(assistant.getByRole('button', { name: 'Helpful' })).toBeDisabled();
-      expect(assistant.getByRole('button', { name: 'Needs improvement' })).toBeDisabled();
+      expect(assistant.queryByRole('button', { name: 'Helpful' })).not.toBeInTheDocument();
+      expect(
+        assistant.queryByRole('button', { name: 'Needs improvement' }),
+      ).not.toBeInTheDocument();
       expect(copy).toBeEnabled();
     }
   }

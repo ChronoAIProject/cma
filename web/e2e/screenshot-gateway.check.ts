@@ -22,8 +22,10 @@ test.describe('Event Gateway', () => {
 
   test('channel settings', async ({ page, capture }) => {
     await page.getByRole('button', { name: /^Channel: Team workspace/ }).press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'Channel settings', exact: true });
-    await expect(dialog.getByLabel('Channel name', { exact: true })).toHaveValue('Team workspace');
+    const inspector = page.getByRole('complementary', { name: 'Channel settings', exact: true });
+    await expect(inspector.getByLabel('Channel name', { exact: true })).toHaveValue(
+      'Team workspace',
+    );
     await capture('gateway-channel-settings');
   });
 
@@ -32,7 +34,9 @@ test.describe('Event Gateway', () => {
       .getByRole('region', { name: 'Delivery map' })
       .getByRole('button', { name: 'Activity', exact: true })
       .click();
-    const activity = page.getByRole('dialog');
+    const activity = page
+      .getByRole('complementary', { name: 'Channel settings', exact: true })
+      .getByRole('region', { name: 'Activity', exact: true });
     await expect(activity.getByText('event-fixture', { exact: true })).toBeVisible();
     const receipt = activity
       .getByRole('list', { name: 'Delivery receipts for Nyxbot reviewer' })

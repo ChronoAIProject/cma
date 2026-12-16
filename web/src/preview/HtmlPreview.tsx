@@ -172,6 +172,7 @@ export function HtmlPreview({
   editor,
   fallback,
   busy,
+  suspended = false,
   downloadDisabled,
   sourceLabel,
   onDownload,
@@ -182,6 +183,7 @@ export function HtmlPreview({
   readonly editor?: ReactNode;
   readonly fallback?: ReactNode;
   readonly busy: boolean;
+  readonly suspended?: boolean;
   readonly downloadDisabled?: boolean;
   readonly sourceLabel?: string;
   readonly onDownload: () => void;
@@ -189,6 +191,7 @@ export function HtmlPreview({
 }) {
   const [mode, setMode] = useState<'preview' | 'code'>('preview');
   const [expanded, setExpanded] = useState(false);
+  if (suspended && expanded) setExpanded(false);
   const expand = useRef<HTMLButtonElement>(null);
   const exit = useRef<HTMLButtonElement>(null);
   const expandLabel = expanded ? 'Exit expanded view' : 'Expand preview';
@@ -227,7 +230,7 @@ export function HtmlPreview({
         />
       </div>
       <TabPanel id="preview" className="html-preview__body">
-        {source === undefined ? (
+        {suspended ? null : source === undefined ? (
           fallback
         ) : withinByteLimit ? (
           <StaticFrame key={source} source={source} name={name} onEscape={onEscape} />

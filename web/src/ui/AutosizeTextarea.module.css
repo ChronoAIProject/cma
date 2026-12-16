@@ -5,10 +5,10 @@
 
   box-sizing: border-box;
   min-height: min(
-    calc(var(--textarea-min-height) - var(--textarea-min-height-offset)),
-    var(--textarea-max-height)
+    calc(var(--textarea-min-height, 96px) - var(--textarea-min-height-offset, 0px)),
+    var(--textarea-max-height, min(240px, 32vh))
   );
-  max-height: var(--textarea-max-height);
+  max-height: var(--textarea-max-height, min(240px, 32vh));
   overflow-y: auto;
   resize: none;
 }

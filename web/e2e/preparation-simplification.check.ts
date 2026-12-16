@@ -114,7 +114,7 @@ for (const theme of ['dark', 'light']) {
       await page.getByRole('button', { name: 'Start task', exact: true }).click();
       const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
       await expect(
-        preparation.getByRole('heading', { name: 'New agent', exact: true }),
+        preparation.getByRole('heading', { name: 'Untitled task', exact: true }),
       ).toBeVisible();
       const setupDetails = preparation.getByText('Setup details', { exact: true });
       await setupDetails.click();

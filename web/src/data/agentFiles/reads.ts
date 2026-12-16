@@ -3,7 +3,7 @@ import { useId, useMemo, useRef, useSyncExternalStore } from 'react';
 import type { AgentFilesClient } from '../../api/agentFiles';
 import { resourceScopeId, useResourceAuthority, useResourceQueryClient } from '../resourceQuery';
 
-type FileReadKind = 'standalone-directory' | 'directory' | 'preview' | 'download';
+type FileReadKind = 'standalone-directory' | 'directory' | 'preview' | 'save-access' | 'download';
 
 export function useAgentFileReads(
   api: AgentFilesClient,
@@ -34,8 +34,8 @@ export function useAgentFileReads(
       const authority =
         session && intent ? AbortSignal.any([intent, session]) : (session ?? intent);
       authority?.throwIfAborted();
-      // Each preview can supersede an earlier request for the same path.
-      const requestId = kind === 'preview' ? ++serial.current : resourceScopeId(intent);
+      // A listing or preview may supersede a pending read of the same path.
+      const requestId = kind === 'download' ? resourceScopeId(intent) : ++serial.current;
       const queryKey = [...scope, kind, path, requestId];
       const forget = () => client.removeQueries({ queryKey, exact: true });
       authority?.addEventListener('abort', forget, { once: true });
@@ -95,8 +95,12 @@ export function useAgentFileReads(
         read(signal ? 'directory' : 'standalone-directory', path, signal, (scoped) =>
           api.list(agentId, path, { signal: scoped }),
         ),
-      content: (path: string) =>
-        read('preview', path, undefined, (scoped) => api.read(agentId, path, { signal: scoped })),
+      content: (path: string, signal?: AbortSignal) =>
+        read('preview', path, signal, (scoped) => api.read(agentId, path, { signal: scoped })),
+      verifySaveReadAccess: (path: string) =>
+        read('save-access', path, undefined, (scoped) =>
+          api.read(agentId, path, { signal: scoped }),
+        ),
       image: (path: string) =>
         read('preview', path, undefined, (scoped) =>
           api.download(agentId, path, { signal: scoped }),

@@ -5,6 +5,7 @@ import { createCreationClient } from '../src/api/creation';
 import { createRestWebClient } from '../src/api/rest';
 import { AuthContextProvider, useAuth } from '../src/auth/context';
 import { createNyxidAuthProvider } from '../src/auth/nyxid';
+import { currentTransportUser } from '../src/auth/retryMetadata';
 import { NewSandboxCard } from '../src/create/NewSandboxCard';
 import '../src/styles/tokens.css';
 import '../src/styles/design-platform.css';
@@ -14,7 +15,11 @@ import '../src/styles/base.css';
 import '../src/styles/components.css';
 
 const sdk = createClient();
-const client = createRestWebClient(sdk);
+const identityProvider = createNyxidAuthProvider();
+const client = createRestWebClient(sdk, {
+  storage: sessionStorage,
+  currentUser: currentTransportUser(identityProvider),
+});
 const catalog = createCreationClient(sdk);
 
 // The portal no longer offers legacy Sandbox creation. Keep its retained
@@ -35,7 +40,7 @@ createRoot(document.getElementById('root')!).render(
     StrictMode,
     null,
     createElement(AuthContextProvider, {
-      provider: createNyxidAuthProvider(),
+      provider: identityProvider,
       children: createElement(RetainedSandbox),
     }),
   ),

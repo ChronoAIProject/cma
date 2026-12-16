@@ -1,11 +1,14 @@
 import { fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { Composer } from './Composer';
 
-it('keeps the same editor and lets CSS bound long drafts without measuring each keystroke', async () => {
+afterEach(() => vi.restoreAllMocks());
+
+it('measures the draft off-flow and clears the requested height when sending', async () => {
   const user = userEvent.setup();
-  const onSend = vi.fn();
+  const onSend = vi.fn((_content: string, accepted: () => void) => accepted());
+  const measure = vi.spyOn(HTMLTextAreaElement.prototype, 'scrollHeight', 'get');
   render(
     <Composer
       status="ready"
@@ -17,14 +20,20 @@ it('keeps the same editor and lets CSS bound long drafts without measuring each 
     />,
   );
   const field = screen.getByRole('textbox', { name: 'Message' });
-  const measure = vi.fn(() => 3600);
-  Object.defineProperty(field, 'scrollHeight', { configurable: true, get: measure });
+  measure.mockReturnValue(114);
+  fireEvent.change(field, { target: { value: 'One\nTwo\nThree\nFour' } });
+  expect(field.style.getPropertyValue('--composer-draft-height')).toBe('114px');
+  measure.mockReturnValue(3600);
   const content = Array.from({ length: 120 }, (_, index) => String(index)).join('\n');
   fireEvent.change(field, { target: { value: content } });
   expect(screen.getByRole('textbox', { name: 'Message' })).toBe(field);
   expect(field).toHaveValue(content);
-  expect(field.style.height).toBe('');
-  expect(measure).not.toHaveBeenCalled();
+  expect(field.style.getPropertyValue('--composer-draft-height')).toBe('3600px');
+  expect(measure.mock.contexts).not.toContain(field);
+  field.scrollTop = 200;
   await user.click(screen.getByRole('button', { name: 'Send message' }));
   expect(onSend).toHaveBeenCalledWith(content, expect.any(Function));
+  expect(field).toHaveValue('');
+  expect(field.style.getPropertyValue('--composer-draft-height')).toBe('');
+  expect(field.scrollTop).toBe(0);
 });

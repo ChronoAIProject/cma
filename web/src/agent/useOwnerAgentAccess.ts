@@ -56,6 +56,7 @@ export function useOwnerAgentAccess({
     provenance,
     originLabel,
     owner,
+    ownerMismatch,
     readOnly,
     connection,
     feedback,

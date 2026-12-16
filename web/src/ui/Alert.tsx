@@ -18,6 +18,7 @@ export function Alert({
   children,
   actions,
   live = true,
+  placement,
   ...rest
 }: {
   readonly tone: AlertTone;
@@ -25,12 +26,13 @@ export function Alert({
   readonly children?: ReactNode;
   readonly actions?: ReactNode;
   readonly live?: boolean;
+  readonly placement?: string;
 } & Omit<ComponentPropsWithRef<'div'>, 'title' | 'role' | 'className' | 'children'>) {
   // Rest carries an id and the attributes a parent such as Presence adds.
   return (
     <div
       {...rest}
-      className="alert"
+      className={placement ? `alert ${placement}` : 'alert'}
       data-tone={tone}
       role={live ? (tone === 'warning' || tone === 'error' ? 'alert' : 'status') : undefined}
     >

@@ -26,18 +26,19 @@ for (const width of [390, 1600]) {
       const title = page.getByRole('textbox', { name: 'Document title' });
       const content = page.getByRole('textbox', { name: 'Document content' });
       const save = page.getByRole('button', { name: 'Save', exact: true });
+      const alerts = page.getByRole('region', { name: 'Document', exact: true }).getByRole('alert');
       for (const spaces of ['   ', ' ']) {
         await title.fill(spaces);
         await title.press('Tab');
         await expect(title).toHaveAttribute('aria-invalid', 'true');
         await expect(title).toHaveAccessibleDescription('Enter a document title.');
-        await expect(page.getByRole('alert')).toHaveText('Enter a document title.');
+        await expect(alerts).toHaveText('Enter a document title.');
         await expect(save).toBeDisabled();
         await expect(content).toHaveText('Saved body');
         expect(fixture.writes).toEqual([]);
         await title.fill('Product brief');
         await expect(title).not.toHaveAttribute('aria-invalid');
-        await expect(page.getByRole('alert')).toHaveCount(0);
+        await expect(alerts).toHaveCount(0);
       }
 
       for (const [chord, label] of [

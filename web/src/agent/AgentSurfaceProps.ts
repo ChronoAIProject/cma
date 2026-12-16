@@ -39,5 +39,6 @@ export interface AgentSurfaceProps {
   readonly permissions?: TreePermissions;
   /** Another resource action is still being confirmed. */
   readonly actionsBusy?: boolean;
-  readonly onAgentAction?: (action: TreeAction) => void;
+  readonly busySandboxIds?: ReadonlySet<string>;
+  readonly onAgentAction?: (action: TreeAction, eligibility?: AbortSignal) => void | (() => void);
 }

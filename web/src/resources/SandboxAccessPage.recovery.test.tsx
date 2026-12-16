@@ -77,6 +77,7 @@ for (const failure of ['access', 'detail'] as const) {
 it('keeps a repeated read failure unknown without a new polling loop', async () => {
   const f = fixture();
   render(f.draw());
+  const heading = screen.getByRole('heading', { name: 'Opening Sandbox' });
   await act(async () => {});
   await act(async () =>
     fireEvent.click(screen.getByRole('button', { name: 'Retry environment check' })),
@@ -84,7 +85,8 @@ it('keeps a repeated read failure unknown without a new polling loop', async () 
   await act(async () => fireEvent(window, new Event('online')));
   await act(() => vi.advanceTimersByTimeAsync(1000));
   expect(f.fetch).toHaveBeenCalledTimes(3);
-  expect(screen.getByRole('heading', { name: 'Sandbox unavailable' })).toBeVisible();
+  expect(heading).toBeVisible();
+  expect(heading).toHaveAccessibleName('Sandbox unavailable');
   expect(screen.queryByText('Fresh owner environment')).not.toBeInTheDocument();
 });
 
@@ -98,6 +100,11 @@ it.each([401, 403, 404, 410])(
     await act(async () => fireEvent(window, new Event('online')));
     expect(f.fetch).toHaveBeenCalledTimes(1);
     expect(screen.getByRole('button', { name: 'Check Sandbox access' })).toBeVisible();
+    if (status === 404) {
+      expect(screen.getByRole('alert')).toHaveTextContent('return to Agent Manager');
+      expect(screen.getByRole('link', { name: 'Return to Agent Manager' })).toBeVisible();
+    }
+    expect(screen.queryByText('Fixture read failed')).not.toBeInTheDocument();
     expect(screen.queryByText('Fresh owner environment')).not.toBeInTheDocument();
   },
 );

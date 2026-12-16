@@ -20,6 +20,7 @@ import { ImagePreview } from './ImagePreview';
 export function FileExplorerFrame({
   panel,
   embedded = false,
+  hidden = false,
   busy,
   onClose,
   expanded,
@@ -27,6 +28,7 @@ export function FileExplorerFrame({
 }: {
   readonly panel: boolean;
   readonly embedded?: boolean;
+  readonly hidden?: boolean;
   readonly busy: boolean;
   readonly onClose: () => void;
   readonly expanded?: { title: string; source: string | Blob; onClose: () => void };
@@ -72,6 +74,8 @@ export function FileExplorerFrame({
   return (
     <>
       <aside
+        hidden={hidden}
+        inert={hidden || undefined}
         className={`agent-files-panel${embedded ? ' agent-files-panel--embedded' : ''}`}
         aria-label="Agent files"
         onKeyDown={(event) => {

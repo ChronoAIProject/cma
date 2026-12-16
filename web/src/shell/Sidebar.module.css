@@ -1,5 +1,42 @@
-.actions.actions {
-  gap: 0;
+.sidebarEntryButton {
+  justify-content: flex-start;
+  width: 100%;
+}
+
+.sidebarEntryButtonCollapsed {
+  justify-content: center;
+}
+
+.sidebarEntryReason {
+  min-height: 24px;
+  margin: 0;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+  overflow-wrap: anywhere;
+}
+
+.sidebarActionsWithLongRefusal .sidebarEntryReason {
+  min-height: 2lh;
+}
+
+button.sidebarAgentActive {
+  border-color: var(--dsw-alias-border-l2);
+  border-inline-start-color: var(--dsw-alias-button-primary-fill);
+}
+
+@media (max-width: 15rem) and (max-height: 30rem) {
+  aside > .sidebarActions {
+    margin-block: var(--space-1);
+  }
+
+  /* Give the reserved refusal line back to the navigation scrollport. */
+  aside > .sidebarActionsWithLongRefusal {
+    margin-block: 0;
+  }
+
+  aside:has(> .sidebarActionsWithLongRefusal) > .sidebarAccount {
+    margin-block-start: 0;
+  }
 }
 
 .create.create {

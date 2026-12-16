@@ -88,6 +88,37 @@ it.each([401, 403, 404, 503])('retains HTTP %i as a read failure', async (status
 describe('Agent admission transport', () => {
   const options = { idempotencyKey: 'command-819' };
 
+  it.each([
+    [202, { id: 'operation-1', status: 'running' }],
+    [202, { id: 'operation-1', status: 'waiting_for_connection' }],
+    [200, { id: 'operation-1', status: 'ready', agent_id: 'agent-1' }],
+  ] as const)('accepts an admission replay with HTTP %i and receipt %j', async (http, receipt) => {
+    const test = restTransport();
+    const client = createRestWebClient(test.sdk);
+    const body = { name: 'New task', initial_message: 'Compare tools' };
+    test.reply({ id: receipt.id, status: 'queued' }, 202);
+    test.reply(receipt, http);
+    await client.createAgentLifecycle!(body, options);
+    await expect(client.createAgentLifecycle!(body, options)).resolves.toEqual(receipt);
+    for (const [, init] of test.fetch.mock.calls) {
+      expect(init?.body).toBe(JSON.stringify(body));
+      expect(new Headers(init?.headers).get('Idempotency-Key')).toBe(options.idempotencyKey);
+    }
+  });
+
+  it.each([
+    [202, { id: 'operation-1', status: 'ready', agent_id: 'agent-1' }],
+    [200, { id: 'operation-1', status: 'ready' }],
+    [200, { id: 'operation-1', status: 'queued' }],
+  ] as const)('rejects an invalid combination of HTTP %i and receipt %j', async (http, receipt) => {
+    const test = restTransport();
+    const client = createRestWebClient(test.sdk);
+    test.reply(receipt, http);
+    await expect(
+      client.createAgentLifecycle!({ name: 'New task' }, options),
+    ).rejects.toBeInstanceOf(ProtocolError);
+  });
+
   it.each(['provisioning', 'queued'])(
     'preserves the %s receipt and observation clock',
     async (status) => {

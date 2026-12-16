@@ -9,6 +9,7 @@ import {
 } from '../data/documents/requests';
 import type { AppRoute } from '../routing/routes';
 import { DocumentNavigationGuard } from './DocumentNavigationGuard';
+import { DocumentPageActions } from './DocumentPageActions';
 import { Button } from '../ui/Button';
 import { Alert } from '../ui/Alert';
 import { DocumentCanvas } from './DocumentCanvas';
@@ -313,36 +314,14 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
               dirty={dirty}
               preview={preview}
             />
-            <div className="document-page__actions">
-              {owner ? (
-                <div className="document-workspace__mode" role="group" aria-label="Document mode">
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-pressed={!preview}
-                    onClick={() => setPreview(false)}
-                  >
-                    Edit
-                  </Button>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-pressed={preview}
-                    onClick={() => setPreview(true)}
-                  >
-                    Preview
-                  </Button>
-                </div>
-              ) : null}
-              <Button
-                variant="outline"
-                size="sm"
-                ref={commentsButton}
-                aria-expanded={commentsOpen}
-                onClick={toggleComments}
-              >
-                Comments
-              </Button>
+            <DocumentPageActions
+              owner={owner}
+              preview={preview}
+              onPreviewChange={setPreview}
+              commentsOpen={commentsOpen}
+              commentsButton={commentsButton}
+              onToggleComments={toggleComments}
+            >
               {owner ? (
                 <Button
                   variant="outline"
@@ -384,7 +363,7 @@ function DocumentPageContent({ client, id, viewer, onNavigate }: DocumentPagePro
                   onSave={save}
                 />
               ) : null}
-            </div>
+            </DocumentPageActions>
           </div>
         ) : null}
         {canExport ? (

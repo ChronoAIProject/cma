@@ -128,7 +128,8 @@ export function registerDocumentRedesignCases() {
       if (status === 401 || status === 403) {
         await expect(contentOf(page)).toHaveCount(0);
         await expect(recoveryOf(page)).toHaveCount(0);
-        await expect(page.getByRole('alert')).toContainText(`Save refused (${status})`);
+        const document = page.getByRole('region', { name: 'Document', exact: true });
+        await expect(document.getByRole('alert')).toContainText(`Save refused (${status})`);
       } else if (status === 409) {
         await expect(page.locator('.document-workspace__save-status')).toHaveText(
           'Version changed',

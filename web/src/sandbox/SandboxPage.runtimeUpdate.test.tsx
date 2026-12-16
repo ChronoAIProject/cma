@@ -141,7 +141,7 @@ it('allows retry of the retained failed target while the Sandbox remains rotatin
   expect(screen.getByRole('link', { name: 'Agent one', hidden: true })).toBe(agent);
 });
 
-it('keeps a parked conversation paused through a refused retry and shows the owner request ID', async () => {
+it('keeps a parked conversation paused through a refused retry without rendering the owner request ID', async () => {
   const parent = sandboxFixture('active');
   const parked = {
     ...parent,
@@ -212,9 +212,9 @@ it('keeps a parked conversation paused through a refused retry and shows the own
   expect(runtime.getByRole('alert')).toHaveTextContent(
     'Recovery could not start. Contact your deployment operator if retry keeps failing.',
   );
-  expect(runtime.getByText('request-recovery')).not.toBeVisible();
+  expect(runtime.queryByText('request-recovery')).not.toBeInTheDocument();
   fireEvent.click(runtime.getByText('Technical details', { selector: 'summary' }));
-  expect(runtime.getByText('request-recovery')).toBeVisible();
+  expect(runtime.queryByText('request-recovery')).not.toBeInTheDocument();
   expect(runtime.getByText('Current runtime').nextElementSibling).toHaveTextContent(
     update.currentVersion!,
   );
@@ -334,14 +334,14 @@ it.each([
         screen.queryByText('Your existing home disk, files and conversations are preserved.'),
       ).not.toBeInTheDocument();
     if (status === 'retired') expect(runtime).toHaveTextContent('no longer running');
-    expect(screen.getByText('sbx_1', { selector: 'code' })).not.toBeVisible();
+    expect(screen.queryByText('sbx_1', { selector: 'code' })).not.toBeInTheDocument();
     expect(
       screen
         .getAllByText(update.latestVersion, { selector: 'code' })
         .every((node) => !node.closest('details')?.open),
     ).toBe(true);
     fireEvent.click(screen.getByText('Technical details', { selector: 'summary' }));
-    expect(screen.getByText('sbx_1', { selector: 'code' })).toBeVisible();
+    expect(screen.queryByText('sbx_1', { selector: 'code' })).not.toBeInTheDocument();
     expect(updateSandboxRuntime).not.toHaveBeenCalled();
   },
 );
@@ -423,7 +423,9 @@ it('retains an unconfirmed update through retirement and retries only the origin
   };
   await act(() => vi.advanceTimersByTimeAsync(60_000));
   expect(screen.getByText('Environment retired')).toBeVisible();
-  expect(screen.getByRole('alert')).toHaveTextContent('The update request is not yet confirmed.');
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'We couldn’t confirm the update. Check its status again.',
+  );
   view.rerender(ownerPage(client, true));
   expect(screen.getByRole('button', { name: 'Retry update request' })).toBeDisabled();
   view.rerender(ownerPage(client));

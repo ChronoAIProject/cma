@@ -13,6 +13,7 @@ import type { MessageFeedbackControls } from './useMessageFeedback';
 import { FeedbackReasons } from './FeedbackReasons';
 import { Modal } from '../ui/Modal';
 import { relativeMessageTime, relativeMessageDelay } from './relativeTime';
+import styles from './MessageFooter.module.css';
 
 export function MessageTimestamp({ at }: { readonly at?: string }) {
   const [now, setNow] = useState(Date.now);
@@ -47,6 +48,7 @@ export function MessageFooter({
   at,
   content,
   committed,
+  userMessage = false,
   canVote,
   showVotes = canVote,
   feedback,
@@ -55,6 +57,7 @@ export function MessageFooter({
   readonly at?: string;
   readonly content: string;
   readonly committed: boolean;
+  readonly userMessage?: boolean;
   readonly canVote: boolean;
   readonly showVotes?: boolean;
   readonly feedback?: MessageFeedbackControls;
@@ -81,6 +84,13 @@ export function MessageFooter({
             : row?.error
               ? 'Retry this vote to confirm its outcome before changing it.'
               : undefined;
+  const timestamp = <MessageTimestamp key={at ?? 'pending'} at={at} />;
+  const copiedStatus =
+    copy === 'copied' ? (
+      <AsyncStatus as="span" className="message-footer__status" live="polite">
+        Copied
+      </AsyncStatus>
+    ) : null;
   return (
     <>
       <footer
@@ -92,7 +102,17 @@ export function MessageFooter({
         }
       >
         <div className="message-footer__row">
-          <div className="message-footer__actions" role="group" aria-label="Message actions">
+          {userMessage ? (
+            <>
+              {copiedStatus}
+              {timestamp}
+            </>
+          ) : null}
+          <div
+            className={`message-footer__actions ${styles.actions}`}
+            role="group"
+            aria-label="Message actions"
+          >
             <Button
               size="sm"
               icon={<IconCopyOutline16 />}
@@ -140,12 +160,12 @@ export function MessageFooter({
               </>
             ) : null}
           </div>
-          <MessageTimestamp key={at ?? 'pending'} at={at} />
-          {copy === 'copied' ? (
-            <AsyncStatus as="span" className="message-footer__status" live="polite">
-              Copied
-            </AsyncStatus>
-          ) : null}
+          {userMessage ? null : (
+            <>
+              {timestamp}
+              {copiedStatus}
+            </>
+          )}
           {row?.pending ? (
             <AsyncStatus
               as="span"

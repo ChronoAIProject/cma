@@ -1,4 +1,5 @@
 import { useRetryCooldown } from '../ui/useRetryCooldown';
+import { UNTITLED_TASK } from '../vocabulary/taskTitle';
 import type { AgentCommand, AgentResourceState } from './controllerTypes';
 import { useEffect, useMemo, useState } from 'react';
 import type { AgentDetail, AgentStatus, AgentSummary } from '../api/types';
@@ -100,30 +101,31 @@ export function agentDisplayTitle(
   agent: Pick<AgentDetail, 'title' | 'ownerTitle' | 'runtimeMetadata'> & { readonly id?: string },
 ): string {
   const metadata = agent.runtimeMetadata;
-  const setupPreview =
-    metadata?.descriptionSource === 'prompt_preview' && metadata.descriptionIsSetupPreview === true;
   const ownerTitle = agent.ownerTitle?.trim();
   if (ownerTitle) return ownerTitle;
-  const configured = boundedTitle(agent.title);
-  const title =
-    (configured !== agent.id && configured !== `Agent ${agent.id}` && configured) ||
-    (!setupPreview &&
-      boundedTitle(
-        metadata?.description,
-        metadata?.descriptionSource === 'prompt_preview' ? 48 : 64,
-      )) ||
-    'Untitled task';
-  return title === 'Untitled agent' || title === agent.id || title === `Agent ${agent.id}`
-    ? 'Untitled task'
-    : title;
+  const providerTitle =
+    metadata?.descriptionSource === 'provider_title' ? metadata.description : undefined;
+  for (const candidate of [agent.title, providerTitle]) {
+    const title = boundedTitle(candidate);
+    if (
+      title &&
+      title !== 'Untitled agent' &&
+      title !== UNTITLED_TASK &&
+      title !== agent.id &&
+      title !== `Agent ${agent.id}`
+    ) {
+      return title;
+    }
+  }
+  return UNTITLED_TASK;
 }
 
-function boundedTitle(value: string | undefined, limit = 64): string | undefined {
+function boundedTitle(value: string | undefined): string | undefined {
   return value === undefined
     ? undefined
     : Array.from(value.trim().split(/[\r\n]/, 1)[0] ?? '')
         .filter((character) => !/\p{Cc}/u.test(character))
-        .slice(0, limit)
+        .slice(0, 64)
         .join('')
         .trim();
 }

@@ -1,7 +1,7 @@
+import styles from './ProvisioningProgress.module.css';
 import { Presence } from '../ui/Presence';
 import type { Failure } from '../api/types';
 import type { ProvisioningStep } from './progress';
-import './ProvisioningProgress.css';
 import { StateDot } from '../ui/StateDot';
 
 export function ProvisioningProgress({
@@ -14,12 +14,12 @@ export function ProvisioningProgress({
   readonly failure?: Failure;
 }) {
   return (
-    <section className="provisioning-progress" aria-label={title}>
+    <section className={styles['provisioning-progress']} aria-label={title}>
       <h2>{title}</h2>
       <ol aria-live="polite">
         {steps.map((step) => (
           <li key={step.label} data-state={step.status}>
-            <span className="provisioning-progress__icon">
+            <span className={styles['provisioning-progress__icon']}>
               <StateDot
                 size={10}
                 state={
@@ -41,7 +41,7 @@ export function ProvisioningProgress({
       </ol>
       <Presence>
         {failure === undefined ? null : (
-          <div className="provisioning-progress__failure" role="alert">
+          <div className={styles['provisioning-progress__failure']} role="alert">
             <p>{failure.detail}</p>
             <p>{failure.remediation ?? 'Review the environment details for the next step.'}</p>
           </div>

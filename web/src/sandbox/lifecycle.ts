@@ -133,6 +133,27 @@ export function sandboxLifecycleAction(sandbox: SandboxSummary, stale = false) {
   };
 }
 
+export function canResumeSandbox(
+  sandbox: SandboxSummary | undefined,
+  {
+    stale,
+    permitted,
+    fundingBlocked,
+  }: {
+    readonly stale: boolean;
+    readonly permitted: boolean;
+    readonly fundingBlocked: boolean;
+  },
+) {
+  return (
+    !stale &&
+    permitted &&
+    !fundingBlocked &&
+    sandbox?.status === 'paused' &&
+    sandbox.lifecycle?.revive.allowed === true
+  );
+}
+
 export function sandboxLifecycleLabel(sandbox: SandboxSummary): string {
   return sandboxStatusPresentation(sandbox).label;
 }

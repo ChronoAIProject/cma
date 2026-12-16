@@ -82,6 +82,9 @@
 
 .button--primary:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--dsw-alias-button-primary-hover);
+}
+
+.button--primary:hover:not(:disabled, [aria-disabled='true'], :focus-visible) {
   box-shadow: var(--dsw-shadow-accent-hover);
 }
 
@@ -106,6 +109,40 @@
 .button--outline:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--dsw-alias-interactive-bg-hover);
   border-color: var(--dsw-alias-border-l4);
+}
+
+/* The entry stays readable while it is focusable and waiting for access. */
+.button--quiet {
+  background: var(--dsw-alias-bg-layer-1);
+  border: 1px solid var(--dsw-alias-border-l2);
+}
+
+.button--quiet:hover:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--dsw-alias-border-l3);
+}
+
+.button--quiet:active:not(:disabled, [aria-disabled='true']) {
+  border-color: var(--dsw-alias-border-l4);
+}
+
+.button--quiet[aria-disabled='true'] {
+  opacity: 1;
+}
+
+.button--quiet[aria-busy='true'] .button__icon > svg {
+  animation: quiet-button-spin 800ms linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button--quiet[aria-busy='true'] .button__icon > svg {
+    animation: none;
+  }
+}
+
+@keyframes quiet-button-spin {
+  to {
+    transform: rotate(360deg);
+  }
 }
 
 /* A control sitting on dark chrome, with a light label in either theme. */

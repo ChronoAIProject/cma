@@ -11,7 +11,12 @@ afterEach(() => vi.useRealTimers());
 it('adopts a title generated after the completed first turn without reloading or losing the draft', async () => {
   vi.useFakeTimers();
   let generated = false;
-  const readAgent = vi.fn(async () => ({ ...AGENT_DETAIL, title: undefined }));
+  const preview = 'Review the draft and check the figures.';
+  const runtimeMetadata = {
+    description: preview,
+    descriptionSource: 'prompt_preview',
+  } satisfies AgentRuntimeMetadata;
+  const readAgent = vi.fn(async () => ({ ...AGENT_DETAIL, title: undefined, runtimeMetadata }));
   const readAgentTranscript = vi.fn(async () => AGENT_TRANSCRIPT);
   const runAgent = vi.fn();
   const client = agentClient({
@@ -25,6 +30,7 @@ it('adopts a title generated after the completed first turn without reloading or
         agents: workspace.agents.map((agent) => ({
           ...agent,
           title: generated ? 'Repository introduction' : undefined,
+          runtimeMetadata,
           updatedAt: generated ? '2026-09-06T00:06:00Z' : agent.updatedAt,
         })),
       };
@@ -45,6 +51,10 @@ it('adopts a title generated after the completed first turn without reloading or
   await act(async () => vi.dynamicImportSettled());
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(screen.getByRole('heading', { name: 'Untitled task' })).toBeInTheDocument();
+  expect(document.title).toBe('Untitled task · CMA');
+  const treeLink = screen.getByRole('link', { name: /Untitled task/ });
+  expect(treeLink).not.toHaveAttribute('title', expect.stringContaining(preview));
+  expect(screen.queryByRole('link', { name: new RegExp(preview) })).not.toBeInTheDocument();
   const composer = screen.getByRole('textbox', { name: 'Message' });
   composer.focus();
   fireEvent.change(composer, { target: { value: 'Keep this unsent draft' } });

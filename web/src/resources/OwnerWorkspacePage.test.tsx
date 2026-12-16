@@ -70,9 +70,12 @@ it('places the Workspace in its Sandbox and states its facts', async () => {
 
 it('pairs each Agent with its Worktree', async () => {
   show();
-  const table = await screen.findByRole('table');
+  const list = await screen.findByRole('region', { name: 'Agent list' });
+  expect(list).toHaveAttribute('tabindex', '0');
+  const table = within(list).getByRole('table', { name: 'Agent list' });
   const [, row] = within(table).getAllByRole('row');
-  expect(within(row!).getByRole('link', { name: 'Agent one' })).toHaveAttribute(
+  const agent = within(row!).getByRole('rowheader', { name: 'Agent one' });
+  expect(within(agent).getByRole('link', { name: 'Agent one' })).toHaveAttribute(
     'href',
     '/agents/agt_1',
   );
@@ -312,12 +315,19 @@ it('keeps content through a transient failure and gives way only to a refusal', 
 });
 
 it('refuses a Workspace read that names another resource', async () => {
-  show(agentClient({ readWorkspace: async () => ({ ...workspaceFixture(), id: 'wsp_other' }) }));
+  const readSandbox = vi.fn(async () => sandboxFixture());
+  show(
+    agentClient({
+      readWorkspace: async () => ({ ...workspaceFixture(), id: 'wsp_other' }),
+      readSandbox,
+    }),
+  );
   expect(await screen.findByRole('heading', { name: 'Workspace unavailable' })).toBeInTheDocument();
   expect(
     screen.getByText('We couldn’t verify this workspace. Open it again from Environments.'),
   ).toBeVisible();
   expect(screen.queryByRole('heading', { name: 'chrono-bot' })).not.toBeInTheDocument();
+  expect(readSandbox).not.toHaveBeenCalled();
 });
 
 it('rechecks a refused Sandbox parent when the user retries the Workspace', async () => {

@@ -44,24 +44,30 @@ export function resolveListing(
 export function projectServicePicker({
   entries,
   fixed,
+  granted = [],
   selected,
   search,
   catalog,
+  optionalTools = false,
 }: {
   entries: readonly ServiceCatalogEntry[];
   fixed: readonly { readonly id: string; readonly reason: string }[];
+  granted?: readonly string[];
   selected: readonly string[];
   search: string;
   catalog?: CatalogRead;
+  optionalTools?: boolean;
 }) {
   const byId = new Map(entries.map((entry) => [entry.id, entry]));
   const fixedIds = new Set(fixed.map(({ id }) => id));
   const selectedIds = new Set(selected);
+  const grantedIds = new Set(optionalTools ? granted : []);
   const selectable = entries.filter(({ id }) => !fixedIds.has(id) && !isCodexConnection(id));
+  const legacy = catalog === undefined || catalog.kind === 'unsupported';
+  const showAll = optionalTools && legacy && !search;
   const projected: ServiceCatalogEntry[] = [
-    ...fixed.map(({ id, reason }): ServiceCatalogEntry => {
-      if (catalog === undefined || catalog.kind === 'unsupported')
-        return { id, name: id, description: reason };
+    ...(optionalTools ? [] : fixed).map(({ id, reason }): ServiceCatalogEntry => {
+      if (legacy) return { id, name: id, description: reason };
       const entry = byId.get(id);
       const name =
         catalog.kind === 'complete' && reason === 'Requested'
@@ -70,28 +76,29 @@ export function projectServicePicker({
       return { ...entry, id, name: entry?.name ?? name, description: reason };
     }),
     ...selectable,
-    ...selected
+    ...[...new Set([...selected, ...grantedIds])]
       .filter((id) => !byId.has(id) && !fixedIds.has(id) && !isCodexConnection(id))
       .map((id) => ({ id, name: 'Service unavailable' })),
   ];
   const visibleEntries = projected.flatMap((entry) => {
     const pinned = fixedIds.has(entry.id);
     const selected = selectedIds.has(entry.id);
+    const pendingRemoval = !selected && grantedIds.has(entry.id);
     const matches =
       search !== '' &&
       (pinned || byId.has(entry.id)) &&
       entry.name.toLocaleLowerCase().includes(search);
-    return pinned || selected || matches ? [{ entry, pinned, selected, matches }] : [];
+    return pinned || selected || matches || pendingRemoval || (showAll && byId.has(entry.id))
+      ? [{ entry, pinned, selected, matches, pendingRemoval }]
+      : [];
   });
   return {
     visibleEntries,
     catalogIds: new Set(byId.keys()),
-    matchCount: visibleEntries.filter(
-      ({ matches, pinned }) =>
-        matches && (!pinned || catalog === undefined || catalog.kind === 'unsupported'),
-    ).length,
+    matchCount: visibleEntries.filter(({ matches, pinned }) => matches && (!pinned || legacy))
+      .length,
     hasSearchableServices:
-      catalog === undefined || catalog.kind === 'unsupported'
+      legacy && !optionalTools
         ? entries.some(({ id }) => !isCodexConnection(id))
         : selectable.length > 0,
   };
