@@ -21,7 +21,7 @@ export const file = {
 } as const;
 export const digest = 'a'.repeat(64);
 export const savedDigest = 'b'.repeat(64);
-const checking: SandboxResourceAvailability = {
+export const checking: SandboxResourceAvailability = {
   state: 'checking',
   notice: 'Checking Sandbox resources.',
 };

@@ -61,6 +61,7 @@ export function FileWorkspace({
   filesVisible = active,
   retainSaveEditor = false,
   saveScope,
+  policyRevision,
   preserveListing = false,
   initialDirectory: suppliedDirectory,
   navigationMemory,
@@ -163,6 +164,7 @@ export function FileWorkspace({
   });
   const saving = useFileWorkspaceSave({
     scope: saveScope,
+    policyRevision,
     active,
     visible: filesVisible,
     retainable: retainSaveEditor && !denied,

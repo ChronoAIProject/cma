@@ -29,13 +29,13 @@ export interface FileSaveScope {
   readonly shared: boolean;
   readonly runtimeVersion?: string;
   readonly incarnation?: string;
-  readonly policyRevision?: number;
 }
 
 export interface FileSaveInput {
   readonly path: string;
   readonly originalDigest: string;
   readonly text: string;
+  readonly policyRevision?: number;
 }
 
 type Outcome =
@@ -129,7 +129,11 @@ interface FileSaves {
   readonly read: (scope: FileSaveScope, path: string) => SaveRecord | undefined;
   readonly start: (scope: FileSaveScope, input: FileSaveInput) => boolean;
   readonly clear: (scope: FileSaveScope, path: string, id: string) => void;
-  readonly withdraw: (scope: FileSaveScope, availability: FileSaveAvailability) => void;
+  readonly withdraw: (
+    scope: FileSaveScope,
+    availability: FileSaveAvailability,
+    policyRevision?: number,
+  ) => void;
   readonly clearAgent: (agentId: string) => void;
   readonly observe: (scope: FileSaveScope, path: string, readyForFeedback: boolean) => () => void;
   readonly isPending: (scope: FileSaveScope) => boolean;
@@ -139,16 +143,16 @@ export type FileSaveAvailability =
   'checking' | 'available' | 'read-only' | 'write-withdrawn' | 'withdrawn';
 
 function withdrawsWrite(
-  record: FileSaveScope,
-  current: FileSaveScope,
   availability: FileSaveAvailability,
+  acceptedRevision: number | undefined,
+  currentRevision: number | undefined,
 ) {
   return (
     availability === 'write-withdrawn' ||
     (availability === 'read-only' &&
-      record.policyRevision !== undefined &&
-      current.policyRevision !== undefined &&
-      current.policyRevision > record.policyRevision)
+      acceptedRevision !== undefined &&
+      currentRevision !== undefined &&
+      currentRevision > acceptedRevision)
   );
 }
 
@@ -250,7 +254,7 @@ export function FileSaveProvider({
   );
 
   const withdraw = useCallback<FileSaves['withdraw']>(
-    (scope, availability) => {
+    (scope, availability, policyRevision) => {
       for (const record of current.current.values()) {
         if (record.scope.agentId !== scope.agentId || record.scope.shared !== scope.shared)
           continue;
@@ -261,7 +265,10 @@ export function FileSaveProvider({
         ) {
           clear(record.scope, record.input.path, record.id);
           invalidateToasts({ resource: toastResource });
-        } else if (record.kind === 'pending' && withdrawsWrite(record.scope, scope, availability)) {
+        } else if (
+          record.kind === 'pending' &&
+          withdrawsWrite(availability, record.input.policyRevision, policyRevision)
+        ) {
           record.cancel();
           const { id, input } = record;
           saveRecord(saveKey(scope, input.path), {
@@ -354,15 +361,19 @@ export function useFileSaveAvailability(
     runtimeVersion,
     incarnation,
     policyRevision,
-  }: Omit<FileSaveScope, 'client'> & { readonly client?: AgentFilesClient },
+  }: Omit<FileSaveScope, 'client'> & {
+    readonly client?: AgentFilesClient;
+    readonly policyRevision?: number;
+  },
   availability: FileSaveAvailability,
 ) {
   const withdraw = useFileSaveOwner()?.withdraw;
   useLayoutEffect(() => {
     if (client)
       withdraw?.(
-        { client, agentId, viewerId, shared, runtimeVersion, incarnation, policyRevision },
+        { client, agentId, viewerId, shared, runtimeVersion, incarnation },
         availability,
+        policyRevision,
       );
   }, [
     client,

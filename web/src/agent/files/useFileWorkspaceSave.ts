@@ -13,6 +13,7 @@ import { textContent } from './FilePreview';
 
 export function useFileWorkspaceSave({
   scope,
+  policyRevision,
   active,
   visible,
   retainable,
@@ -30,6 +31,7 @@ export function useFileWorkspaceSave({
   listing: { directory, load, lifetime },
 }: {
   readonly scope: FileSaveScope;
+  readonly policyRevision?: number;
   readonly active: boolean;
   readonly visible: boolean;
   readonly retainable: boolean;
@@ -205,6 +207,7 @@ export function useFileWorkspaceSave({
         path,
         originalDigest: recoveredDigest.current ?? content.sha256,
         text: draft,
+        policyRevision,
       })
     ) {
       setError(undefined);

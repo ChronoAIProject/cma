@@ -30,19 +30,11 @@ export interface FileExplorerProps {
 }
 
 export function FileExplorer(props: FileExplorerProps) {
-  const {
-    client,
-    agentId,
-    viewerId,
-    shared = false,
-    runtimeVersion,
-    incarnation,
-    policyRevision,
-  } = props;
+  const { client, agentId, viewerId, shared = false, runtimeVersion, incarnation } = props;
   const reads = useAgentFileReads(client, agentId, viewerId);
   const saveScope = useMemo(
-    () => ({ client, agentId, viewerId, shared, runtimeVersion, incarnation, policyRevision }),
-    [client, agentId, viewerId, shared, runtimeVersion, incarnation, policyRevision],
+    () => ({ client, agentId, viewerId, shared, runtimeVersion, incarnation }),
+    [client, agentId, viewerId, shared, runtimeVersion, incarnation],
   );
   return (
     <FileWorkspace
