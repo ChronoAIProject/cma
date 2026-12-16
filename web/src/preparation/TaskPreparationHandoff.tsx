@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useMemo, useState, type RefObject } from 'react';
 import type { AgentLifecycleOperationView, CmaWebClient } from '../api/client';
 import type { AgentController } from '../agent/controllerTypes';
 import type { AgentAccessValue } from '../resources/agentAccess';
 import type { AuthorizedRead } from '../data/authorizedTypes';
+import { usePreparationDisclosure } from './usePreparationDisclosure';
 
 interface PreparationRoute {
   readonly client: CmaWebClient;
@@ -23,8 +24,13 @@ export function useTaskPreparationHandoff(
     readonly access: AuthorizedRead<AgentAccessValue>;
     readonly agent: AgentController;
   },
+  rootRef: RefObject<HTMLElement | null>,
 ) {
   const { client, viewerId, authEpoch, agentId } = route;
+  const scope = useMemo(
+    () => ({ client, viewerId, authEpoch, agentId }),
+    [client, viewerId, authEpoch, agentId],
+  );
   const [handoff, setHandoff] = useState<{
     client: CmaWebClient;
     viewerId: string;
@@ -37,6 +43,17 @@ export function useTaskPreparationHandoff(
     (access.status !== 'ready' || access.value.detail.access !== 'shared') &&
     !agent.retained &&
     (agent.state.status === 'idle' || agent.state.status === 'loading');
+  const firstMessage = agent.state.status === 'ready' ? agent.state.detail.firstMessage : undefined;
+  const observingSetup =
+    opening ||
+    (agent.state.status === 'ready' &&
+      (agent.state.detail.status === 'starting' ||
+        (firstMessage?.purpose === 'task' && firstMessage.state === 'queued')));
+  const disclosure = usePreparationDisclosure(
+    scope,
+    rootRef,
+    agentId !== undefined && observingSetup,
+  );
   const current =
     opening &&
     handoff?.client === client &&
@@ -52,5 +69,6 @@ export function useTaskPreparationHandoff(
       setHandoff({ client, viewerId, authEpoch, operation });
     },
     operation: current,
+    disclosure,
   };
 }

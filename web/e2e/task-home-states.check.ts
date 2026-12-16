@@ -161,13 +161,11 @@ for (const theme of ['light', 'dark']) {
         const repo = await composer.getByRole('button', { name: 'Add git repo' }).boundingBox();
         const model = await composer.getByText('Default model', { exact: true }).boundingBox();
         const start = await composer.getByRole('button', { name: 'Start task' }).boundingBox();
-        expect((await composer.boundingBox())!.height).toBe(136);
         expect(repo!.y).toBe(cloud!.y);
         expect(start!.y).toBe(cloud!.y);
         expect(start!.width).toBe(44);
         expect(start!.height).toBe(44);
-        expect(model!.y).toBeGreaterThanOrEqual(start!.y);
-        expect(model!.y + model!.height).toBeLessThanOrEqual(start!.y + start!.height);
+        expect(start!.y - (model!.y + model!.height)).toBe(8);
         await expect(composer.getByRole('textbox', { name: 'Your task' })).toHaveAttribute(
           'aria-keyshortcuts',
           /^(Meta|Control)\+Enter$/,
@@ -221,14 +219,10 @@ for (const theme of ['light', 'dark']) {
       ).toBeVisible();
       const details = page.locator('.preparation__details');
       const summary = details.locator('summary');
-      const progress = page.getByRole('region', {
-        name: 'Agent provisioning progress',
-        includeHidden: true,
-      });
+      const progress = details.getByRole('region', { name: 'Agent provisioning progress' });
       await expect(summary).toHaveText('Setup details');
       await expect(details).toHaveJSProperty('open', false);
-      await expect(progress).toHaveCount(1);
-      await expect(progress).toBeVisible();
+      await expect(progress).toHaveCount(0);
       await showFeedback();
       await capture('submitted-preparing');
       await summary.focus();
@@ -239,7 +233,8 @@ for (const theme of ['light', 'dark']) {
       await capture('submitted-preparing-details');
       await summary.press('Enter');
       await expect(details).toHaveJSProperty('open', false);
-      await expect(progress).toBeVisible();
+      await expect(progress).toBeHidden();
+      await expect(summary).toBeFocused();
       expect(writes).toBe(1);
       outcome = 'uncertain';
       await reset();
@@ -247,7 +242,8 @@ for (const theme of ['light', 'dark']) {
       await page.getByRole('button', { name: 'Start task' }).click();
       await expect(page.getByRole('button', { name: 'Recover original task' })).toBeEnabled();
       await showFeedback();
-      await expect(page.getByRole('alert')).toHaveText(
+      const preparation = page.getByRole('region', { name: 'Task preparation' });
+      await expect(preparation.getByRole('alert')).toHaveText(
         "We couldn't confirm your task was received. Use Recover original task to resend the same request.",
       );
       await capture('uncertain');
@@ -267,7 +263,9 @@ for (const theme of ['light', 'dark']) {
       await page
         .getByLabel('Your task')
         .evaluate((node: HTMLTextAreaElement) => node.form!.requestSubmit());
-      await expect(page.getByRole('alert')).toHaveText('Describe a task before starting.');
+      await expect(page.locator('.task-home').getByRole('alert')).toHaveText(
+        'Describe a task before starting.',
+      );
       await showFeedback();
       await capture('validation');
       await page.evaluate(() => sessionStorage.clear());
@@ -364,8 +362,13 @@ for (const theme of ['light', 'dark'] as const) {
       await page.keyboard.press('Shift+Tab');
       await expect(task).toBeFocused();
       await page.keyboard.press('Tab');
+      await start.hover();
+      const shortcut = page.getByRole('tooltip').filter({ hasText: 'Start task' });
+      await expect(shortcut).toBeVisible();
       await cloud.press('Enter');
-      await expect(page.getByRole('menu', { name: 'Run this task on' })).toBeVisible();
+      const menu = page.getByRole('menu', { name: 'Run this task on' });
+      await expect(menu.getByRole('menuitemradio', { name: 'Cloud computer' })).toBeFocused();
+      await expect(shortcut).toBeHidden();
       await page.keyboard.press('Escape');
       await expect(cloud).toBeFocused();
       await page.keyboard.press('Tab');

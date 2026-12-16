@@ -34,6 +34,7 @@ interface TooltipProps {
   readonly isDisabled?: boolean;
   readonly disabledTrigger?: boolean;
   readonly pressToToggle?: boolean;
+  readonly dismissOnMenuFocus?: boolean;
 }
 
 export function Tooltip({
@@ -48,6 +49,7 @@ export function Tooltip({
   isDisabled = false,
   disabledTrigger,
   pressToToggle = false,
+  dismissOnMenuFocus = false,
 }: TooltipProps) {
   const ownerExiting = usePresenceExiting();
   return (
@@ -62,6 +64,7 @@ export function Tooltip({
         disabled={disabledTrigger}
         tooltipDisabled={isDisabled}
         pressToToggle={pressToToggle}
+        dismissOnMenuFocus={dismissOnMenuFocus}
       >
         {trigger}
       </TooltipTriggerArea>
@@ -86,11 +89,13 @@ function TooltipTriggerArea({
   disabled,
   tooltipDisabled,
   pressToToggle,
+  dismissOnMenuFocus,
 }: {
   readonly children: TooltipTriggerElement;
   readonly disabled?: boolean;
   readonly tooltipDisabled: boolean;
   readonly pressToToggle: boolean;
+  readonly dismissOnMenuFocus: boolean;
 }) {
   const state = useContext(TooltipTriggerStateContext);
   const ownerExiting = usePresenceExiting();
@@ -101,13 +106,25 @@ function TooltipTriggerArea({
   const { hoverProps } = useHover({
     isDisabled: ownerExiting || tooltipDisabled,
     onHoverStart: () => {
-      if (!ownerExiting) state?.open(true);
+      const focused = triggerRef.current?.ownerDocument.activeElement;
+      if (!ownerExiting && !(dismissOnMenuFocus && focused?.closest('[role="menu"]')))
+        state?.open(true);
     },
     onHoverEnd: () => state?.close(),
   });
   useLayoutEffect(() => {
     if ((ownerExiting || tooltipDisabled) && state?.isOpen) state.close(true);
   }, [ownerExiting, state, tooltipDisabled]);
+  useEffect(() => {
+    const owner = triggerRef.current?.ownerDocument;
+    if (!dismissOnMenuFocus || !state?.isOpen || !owner) return;
+    const dismiss = (event: FocusEvent) => {
+      if (event.target instanceof Element && event.target.closest('[role="menu"]'))
+        state.close(true);
+    };
+    owner.addEventListener('focusin', dismiss);
+    return () => owner.removeEventListener('focusin', dismiss);
+  }, [dismissOnMenuFocus, state, triggerRef]);
   const bindTrigger = useCallback(
     (element: HTMLElement | null) => {
       triggerRef.current = element;

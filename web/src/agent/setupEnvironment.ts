@@ -1,8 +1,5 @@
 import type { AgentStatus, SandboxDetail } from '../api/types';
 
-export const SETUP_ENVIRONMENT_NOTICE =
-  'Review the environment before confirming deletion. This removes the environment and all Agents inside it.';
-
 export function setupEnvironmentRoute(
   status: AgentStatus,
   sandboxId: string,

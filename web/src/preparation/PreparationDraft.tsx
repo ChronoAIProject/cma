@@ -1,6 +1,8 @@
-import { useId } from 'react';
+import { useId, useRef } from 'react';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import { useAutosizeTextarea } from '../ui/useAutosizeTextarea';
+import sizing from '../ui/AutosizeTextarea.module.css';
 
 export interface PreparationDraftValue {
   readonly text: string;
@@ -19,12 +21,16 @@ export function PreparationDraft({
   readonly unavailableReason?: string;
 }) {
   const reasonId = useId();
+  const input = useRef<HTMLTextAreaElement>(null);
+  useAutosizeTextarea(input, draft.text);
   const reason = stopped
     ? 'Setup stopped. Sending is unavailable. Keep this draft here or copy it to use after resolving the setup issue.'
     : (unavailableReason ?? 'Sending opens when the cloud computer is ready.');
   return (
     <div className="preparation-draft">
       <textarea
+        className={sizing.field}
+        ref={input}
         aria-label="Follow-up message"
         aria-describedby={reasonId}
         value={draft.text}

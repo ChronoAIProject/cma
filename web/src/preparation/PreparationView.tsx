@@ -1,14 +1,15 @@
-import { useMemo, type ReactNode } from 'react';
+import { useMemo, useState, type ReactNode } from 'react';
 import type { CmaWebClient } from '../api/client';
 import { AgentMascot } from '../brand/AgentMascot';
 import { AgentProvisioningProgress } from '../create/AgentProvisioningProgress';
 import { formatProvisioningDuration, provisioningDurationMs } from '../create/agentProvisioning';
-import { Badge } from '../ui/Badge';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { focusWhenUnclaimed } from '../ui/focusWhenUnclaimed';
 import type { PreparationPresentation } from './preparationPresentation';
 import { PreparationMessage } from './PreparationMessage';
 import { PreparationDraft, type PreparationDraftValue } from './PreparationDraft';
 import { usePreparationClock } from './usePreparationClock';
+import type { PreparationDisclosure } from './usePreparationDisclosure';
 import './PreparationView.css';
 
 export interface PreparationMotionContext {
@@ -40,6 +41,7 @@ export function PreparationView({
   message,
   recordedProgress,
   details,
+  disclosure,
   actions,
   notices,
   draft,
@@ -51,6 +53,7 @@ export function PreparationView({
   readonly message?: string;
   readonly recordedProgress?: ReactNode;
   readonly details?: ReactNode;
+  readonly disclosure?: PreparationDisclosure;
   readonly actions?: ReactNode;
   readonly notices?: ReactNode;
   readonly draft?: PreparationDraftValue;
@@ -63,7 +66,11 @@ export function PreparationView({
     [client, viewerId, authEpoch, requestKey, agentId, incarnation],
   );
   const { now, frozen } = usePreparationClock(model, visible !== false);
+  const [localOpen, setLocalOpen] = useState(false);
   if (model.started) return null;
+  const open = disclosure?.open ?? localOpen;
+  const hasProgress = Boolean(model.operation || recordedProgress);
+  const showReceipt = model.accepted && (model.operation !== undefined || !recordedProgress);
   return (
     <section className="preparation" aria-label="Task preparation">
       <header className="preparation__header">
@@ -74,9 +81,6 @@ export function PreparationView({
         >
           {model.title}
         </h1>
-        <Badge tone={model.stage === 'failed' ? 'warning' : 'neutral'} wrap>
-          {model.label}
-        </Badge>
       </header>
       {message !== undefined ? <PreparationMessage text={message} /> : null}
       <div className="preparation__hero">
@@ -88,71 +92,16 @@ export function PreparationView({
             playback={{ scope, enabled: model.animate && Boolean(viewerId) }}
           />
         </span>
-        <div>
-          <h2>{model.headline}</h2>
-          {model.notStarted ? (
-            <p>It hasn’t started yet. Your message will be its first job.</p>
-          ) : null}
-          {model.stage === 'ready' ? (
-            <p>Checking whether your original message has started.</p>
-          ) : null}
-          {model.stage === 'checking' ? (
-            <p>Keep the original request while its acceptance is checked.</p>
-          ) : null}
-        </div>
+        {open && hasProgress ? (
+          <div>
+            <h2>{model.headline}</h2>
+          </div>
+        ) : (
+          <AsyncStatus live="polite">
+            <h2>{model.headline}</h2>
+          </AsyncStatus>
+        )}
       </div>
-      <ol className="preparation__steps" aria-label="Task preparation steps">
-        <li data-state={model.accepted ? 'confirmed' : 'unknown'}>
-          <strong>{model.accepted ? 'Request accepted' : 'Checking request acceptance'}</strong>
-          {model.accepted ? (
-            model.acceptedAt ? (
-              <EvidenceTime value={model.acceptedAt} now={now} />
-            ) : (
-              <span>Acceptance time unavailable</span>
-            )
-          ) : null}
-        </li>
-        <li
-          data-state={model.cloudComputerReady ? 'confirmed' : 'pending'}
-          aria-current={
-            model.accepted && !model.cloudComputerReady && model.stage !== 'failed'
-              ? 'step'
-              : undefined
-          }
-        >
-          <strong>
-            {model.cloudComputerReady
-              ? 'Cloud computer ready'
-              : model.stage === 'failed'
-                ? 'Setup stopped'
-                : 'Preparing cloud computer'}
-          </strong>
-          {model.progressAt ? (
-            <span>
-              Last progress <EvidenceTime value={model.progressAt} now={now} />
-            </span>
-          ) : null}
-        </li>
-        <li data-state="pending">
-          <strong>
-            {model.stage === 'failed' ? 'Task hasn’t started' : 'Starts on your message'}
-          </strong>
-        </li>
-      </ol>
-      {recordedProgress}
-      <AgentProvisioningProgress
-        receipt={model.receipt}
-        operation={model.operation}
-        task={{
-          now,
-          frozen,
-          atLastUpdate: model.timing.atLastUpdate,
-          recordedFinish: model.timing.recordedFinish,
-          stage: model.stage,
-          label: model.label,
-          phaseHistoryUnavailable: Boolean(recordedProgress && !model.operation),
-        }}
-      />
       {model.error ? (
         <p className="preparation__error" role="alert">
           {model.error}
@@ -160,10 +109,53 @@ export function PreparationView({
       ) : null}
       {notices}
       {actions ? <div className="preparation__actions">{actions}</div> : null}
-      {details ? (
-        <details className="preparation__details">
+      {details || hasProgress || showReceipt ? (
+        <details
+          ref={disclosure?.detailsRef}
+          className="preparation__details"
+          open={open}
+          onToggle={(event) => (disclosure?.setOpen ?? setLocalOpen)(event.currentTarget.open)}
+        >
           <summary>Setup details</summary>
-          {details}
+          <div hidden={!open}>
+            {showReceipt ? (
+              <p>
+                Request accepted
+                {model.acceptedAt ? (
+                  <>
+                    {' '}
+                    <EvidenceTime value={model.acceptedAt} now={now} />
+                  </>
+                ) : null}
+              </p>
+            ) : null}
+            {model.stage === 'preparing' && model.cloudComputerReady ? (
+              <p>Cloud computer ready</p>
+            ) : null}
+            {model.progressAt ? (
+              <p>
+                Last progress <EvidenceTime value={model.progressAt} now={now} />
+              </p>
+            ) : null}
+            {model.operation ? (
+              <AgentProvisioningProgress
+                receipt={model.receipt}
+                operation={model.operation}
+                task={{
+                  now,
+                  frozen,
+                  atLastUpdate: model.timing.atLastUpdate,
+                  recordedFinish: model.timing.recordedFinish,
+                  stage: model.stage,
+                  label: model.label,
+                  phaseHistoryUnavailable: false,
+                }}
+              />
+            ) : (
+              recordedProgress
+            )}
+            {details}
+          </div>
         </details>
       ) : null}
       {draft ? <PreparationDraft draft={draft} stopped={model.stage === 'failed'} /> : null}

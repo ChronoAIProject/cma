@@ -58,12 +58,12 @@ for (const width of [390, 1600]) {
         const field = setup.getByRole('textbox', { name: 'Follow-up message' });
         const expectStopped = async () => {
           await expect(setup.getByRole('heading', { name: 'Setup needs attention' })).toBeVisible();
-          await expect(setup.getByText('Task hasn’t started', { exact: true })).toBeVisible();
           await expect(field).toHaveAccessibleDescription(/Setup stopped\. Sending is unavailable/);
           await expect(field).toHaveAttribute('placeholder', 'Keep or copy your draft');
           await expect(setup.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
         };
         await expectStopped();
+        await setup.getByText('Setup details', { exact: true }).click();
         const progress = setup.getByRole('region', { name: 'Recorded setup progress' });
         await expect(
           progress.getByRole('listitem').filter({ hasText: 'Creating worktree' }),

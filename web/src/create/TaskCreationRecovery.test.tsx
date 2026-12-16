@@ -81,6 +81,9 @@ it('keeps unconfirmed setup, last confirmed facts and read-only recovery in one 
   );
   await screen.findByRole('heading', { name: 'Setup updates interrupted' });
   const region = screen.getByRole('region', { name: 'Task preparation' });
+  const details = within(region).getByText('Setup details').closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
   expect(within(region).getByText('Request accepted')).toBeVisible();
   expect(within(region).getAllByRole('alert')).toHaveLength(1);
   const retained = sessionStorage.getItem(lifecycleStorageKey('owner'));

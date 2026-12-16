@@ -3,13 +3,109 @@ import { acceptedAt, preparationFixture, progressAt } from './preparation-simpli
 
 const original = '  Original request 中文\n' + 'Keep this exact line and its spacing.\n'.repeat(8);
 const followup = '  Separate follow-up 草稿\nNever send automatically  ';
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [390, 'dark'],
+] as const) {
+  test(`LOCAL task and preparation textareas grow and shrink at ${width}px in ${theme}`, async ({
+    page,
+    baseURL,
+  }) => {
+    const viewportHeight = width === 390 ? 844 : 900;
+    await page.setViewportSize({ width, height: viewportHeight });
+    await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+    const local = await preparationFixture(page, baseURL!);
+    await page.goto('/agent-manager');
+    const task = page.getByRole('textbox', { name: 'Your task' });
+    const composer = page.locator('.task-home__composer');
+    const draft = page.getByRole('textbox', { name: 'Follow-up message' });
+    const height = (field: typeof task) =>
+      field.evaluate((node) => node.getBoundingClientRect().height);
+    const taskHeight = () =>
+      task.evaluate((node) => {
+        const panel = node.closest('.task-home__composer');
+        if (!panel) throw new Error('Expected a task composer');
+        return (
+          node.getBoundingClientRect().bottom - panel.getBoundingClientRect().top - panel.clientTop
+        );
+      });
+    const minHeight = width === 390 ? 84 : 96;
+    const longText = 'One line of a synthetic draft.\n'.repeat(30);
+
+    await expect.poll(taskHeight).toBe(minHeight);
+    const resting = await composer.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return { border: style.borderColor, shadow: style.boxShadow };
+    });
+    await task.fill(
+      'Review the sample.\nWrite a draft.\nCheck the wording.\nFinish by proofreading',
+    );
+    const fourLines = await task.evaluate((node) => {
+      const style = getComputedStyle(node);
+      const textEnd = Number.parseFloat(style.paddingTop) + 4 * Number.parseFloat(style.lineHeight);
+      return { inset: node.clientHeight - textEnd, fits: node.scrollHeight === node.clientHeight };
+    });
+    expect(fourLines.inset).toBeGreaterThanOrEqual(12);
+    expect(fourLines.fits).toBe(true);
+    await expect.poll(taskHeight).toBe(132);
+    await task.fill(Array.from({ length: 30 }, (_, i) => `Draft line ${i + 1}`).join('\n'));
+    await expect
+      .poll(async () => Math.round(await taskHeight()))
+      .toBe(Math.round(viewportHeight * 0.4));
+    const scrolled = await task.evaluate((node) => {
+      node.scrollTop = node.scrollHeight;
+      const panel = node.closest('.task-home__composer');
+      if (!panel) throw new Error('Expected a task composer');
+      return {
+        scroll: node.scrollTop,
+        inset:
+          node.getBoundingClientRect().top - panel.getBoundingClientRect().top - panel.clientTop,
+      };
+    });
+    expect(scrolled.scroll).toBeGreaterThan(0);
+    expect(scrolled.inset).toBe(16);
+    await expect(task).toHaveCSS('padding-bottom', '12px');
+    await expect(composer).toHaveCSS('border-color', resting.border);
+    await expect(composer).toHaveCSS('outline-style', 'none');
+    await expect(composer).not.toHaveCSS('box-shadow', resting.shadow);
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect(composer).toHaveCSS('outline-style', 'solid');
+    await expect(composer).toHaveCSS('outline-width', '2px');
+    await expect(composer).toHaveCSS('outline-offset', '2px');
+    await page.emulateMedia({ forcedColors: 'none' });
+    await task.fill('Start a sample task.');
+    await expect.poll(taskHeight).toBe(minHeight);
+    await page.getByRole('button', { name: 'Start task', exact: true }).click();
+    await expect.poll(() => height(draft)).toBe(minHeight);
+    await draft.fill(longText);
+    await expect.poll(() => height(draft)).toBe(240);
+    await expect
+      .poll(() => draft.evaluate((node) => node.scrollHeight - node.clientHeight))
+      .toBeGreaterThan(0);
+    await page.clock.runFor(250);
+    await page.reload();
+    await expect(draft).toHaveValue(longText);
+    await expect.poll(() => height(draft)).toBe(240);
+    await page.setViewportSize({ width, height: 250 });
+    await expect.poll(() => height(draft)).toBe(80);
+    await draft.fill('');
+    await expect.poll(() => height(draft)).toBe(80);
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => height(draft)).toBe(minHeight);
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+    expect(local.creates).toHaveLength(1);
+    expect(local.boundary.writes).toEqual([]);
+  });
+}
+
 for (const theme of ['dark', 'light']) {
   for (const width of [1440, 390, 320]) {
     test(`LOCAL preparation ${theme} ${width} keeps original bytes and reloadable unsent follow-up across binding`, async ({
       page,
       baseURL,
     }, info) => {
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       const local = await preparationFixture(page, baseURL!);
@@ -20,6 +116,8 @@ for (const theme of ['dark', 'light']) {
       await expect(
         preparation.getByRole('heading', { name: 'New agent', exact: true }),
       ).toBeVisible();
+      const setupDetails = preparation.getByText('Setup details', { exact: true });
+      await setupDetails.click();
       await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
       await expect(preparation.locator(`time[datetime="${progressAt}"]`)).toBeVisible();
       await expect(preparation.locator('.agent-mascot__poster')).toHaveCount(1);
@@ -37,12 +135,14 @@ for (const theme of ['dark', 'light']) {
       expect(request).toHaveLength(1);
       expect(JSON.parse(request[0]!.body).initial_message).toBe(original);
       await page.clock.runFor(250);
+      await setupDetails.click();
       await page.screenshot({
         path: info.outputPath(`preparation-before-id-${theme}-${width}.png`),
         animations: 'disabled',
       });
       await page.reload();
       await expect(input).toHaveValue(followup);
+      await setupDetails.click();
       await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
       expect(local.creates).toEqual(request);
       local.bind();
@@ -53,7 +153,9 @@ for (const theme of ['dark', 'light']) {
       );
       await expect(input).toHaveValue(followup);
       await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveCount(0);
+      await setupDetails.click();
       await expect(page.getByRole('region', { name: 'Agent provisioning progress' })).toBeVisible();
+      await setupDetails.click();
       await page.screenshot({
         path: info.outputPath(`preparation-bound-${theme}-${width}.png`),
         animations: 'disabled',
@@ -81,6 +183,7 @@ for (const theme of ['dark', 'light']) {
       await page.getByLabel('Your task', { exact: true }).fill(original);
       await page.getByRole('button', { name: 'Start task', exact: true }).click();
       const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+      await preparation.getByText('Setup details', { exact: true }).click();
       await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
       await page.getByRole('textbox', { name: 'Follow-up message', exact: true }).fill(followup);
       const request = structuredClone(local.creates);
@@ -122,6 +225,54 @@ for (const theme of ['dark', 'light']) {
   }
 }
 
+test('LOCAL saved follow-up stays resizable beside an independent message', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const local = await preparationFixture(page, baseURL!);
+  const independent = 'Independent message draft';
+  const savedText = 'Keep the first line.\nKeep the second line.\nReview this later.';
+  const agentId = local.boundary.agent.id;
+  await page.addInitScript(
+    ({ agentId, independent }) => {
+      const owner = 'local-owner';
+      const key = 'cma:agent-draft:' + JSON.stringify([location.origin, owner, agentId]);
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({
+          version: 1,
+          owner,
+          agentId,
+          revision: 'existing-draft',
+          text: independent,
+          attachments: [],
+        }),
+      );
+    },
+    { agentId, independent },
+  );
+  await page.goto('/agent-manager');
+  await page.getByRole('textbox', { name: 'Your task' }).fill('Review a sample project.');
+  await page.getByRole('button', { name: 'Start task', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Follow-up message' }).fill(savedText);
+  await page.clock.runFor(250);
+  local.bind();
+  await expect(page).toHaveURL(new RegExp(`/agents/${agentId}$`));
+  local.complete();
+  await page.clock.runFor(3_000);
+  const saved = page.getByRole('textbox', { name: 'Saved follow-up draft' });
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(
+    independent,
+  );
+  await expect(saved).toHaveValue(savedText);
+  await expect(saved).toHaveAttribute('readonly', '');
+  await expect(saved).toHaveCSS('min-height', '96px');
+  await expect(saved).toHaveCSS('resize', 'vertical');
+  await expect(page.getByRole('button', { name: 'Move draft to message' })).toBeDisabled();
+  expect(local.boundary.writes).toEqual([]);
+});
+
 test('LOCAL preparation keeps one visible mascot animating and falls back to its poster on reduced motion', async ({
   page,
   baseURL,
@@ -132,6 +283,7 @@ test('LOCAL preparation keeps one visible mascot animating and falls back to its
   await page.getByLabel('Your task', { exact: true }).fill(original);
   await page.getByRole('button', { name: 'Start task', exact: true }).click();
   const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+  await preparation.getByText('Setup details', { exact: true }).click();
   const current = preparation
     .getByRole('list', { name: 'Agent setup steps' })
     .locator('[aria-current="step"]');
@@ -180,6 +332,8 @@ test('LOCAL shared desktop setup advances with reduced motion through the first 
   await page.getByRole('button', { name: 'Start task', exact: true }).click();
 
   const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+  const setupDetails = preparation.getByText('Setup details', { exact: true });
+  await setupDetails.click();
   const steps = preparation.getByRole('list', { name: 'Agent setup steps' });
   const current = steps.locator('[aria-current="step"]');
   const marker = current.locator('.statedot__ping');
@@ -215,6 +369,11 @@ test('LOCAL shared desktop setup advances with reduced motion through the first 
     local.report(phase, 'running', occurredAt);
     if (phase === 'desktop_preparation') local.bind();
     await page.clock.runFor(1_500);
+    if (phase === 'desktop_preparation') {
+      await expect(page).toHaveURL(new RegExp(`/agents/${local.boundary.agent.id}$`));
+      await expect(preparation.getByRole('textbox', { name: 'Follow-up message' })).toBeVisible();
+      await setupDetails.click();
+    }
     await expect(current).toContainText(label);
     await expect(current).toContainText('In progress');
     await expect(marker).toHaveCSS('animation-name', 'none');

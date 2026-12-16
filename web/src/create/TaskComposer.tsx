@@ -1,6 +1,10 @@
 import { useId, type ReactNode, type RefObject } from 'react';
 import { Button } from '../ui/Button';
 import { IconArrowUpOutline16 } from '../ui/icons';
+import { Tooltip } from '../ui/Tooltip';
+import { useAutosizeTextarea } from '../ui/useAutosizeTextarea';
+import sizing from '../ui/AutosizeTextarea.module.css';
+import styles from './TaskComposer.module.css';
 
 export function TaskComposer({
   text,
@@ -31,8 +35,9 @@ export function TaskComposer({
   const shortcut = modifier === '⌘' ? 'Meta+Enter' : 'Control+Enter';
   const previewId = useId();
   const canSubmit = !disabled && !invalid && Boolean(text.trim());
+  useAutosizeTextarea(input, template ? undefined : text);
   return (
-    <div className="task-home__composer">
+    <div className={`task-home__composer ${styles.composer}`}>
       <div className="task-home__panel">
         {template ? (
           <div className="task-home__preview">
@@ -50,7 +55,7 @@ export function TaskComposer({
           </div>
         ) : (
           <textarea
-            className="task-home__input"
+            className={`task-home__input ${sizing.field} ${styles.field}`}
             aria-label="Your task"
             aria-keyshortcuts={shortcut}
             placeholder="Describe the job. It gets its own cloud computer to do it."
@@ -62,28 +67,38 @@ export function TaskComposer({
           />
         )}
         <div className="task-home__footer">
-          <div className="task-home__toolbar">{children}</div>
-          <span className="task-home__model">Default model</span>
+          <div className={`task-home__toolbar ${styles.toolbar}`}>{children}</div>
+          <span className={`task-home__model ${styles.model}`}>Default model</span>
           {template && onClearTemplate ? (
             <Button variant="ghost" placement="task-home__write" onClick={onClearTemplate}>
               Write a task without a template
             </Button>
           ) : null}
-          {!template || canSubmit ? (
-            <span className="task-home__shortcut">{modifier} ↵ to run</span>
-          ) : null}
-          {capacity}
-          <Button
-            type="submit"
-            variant="primary"
-            placement="task-home__send"
-            aria-label="Start task"
-            aria-keyshortcuts={template && canSubmit ? shortcut : undefined}
-            icon={<IconArrowUpOutline16 />}
-            disabled={!canSubmit}
-          >
-            {template ? 'Start task' : undefined}
-          </Button>
+          <div className={styles.submit}>
+            {capacity}
+            <Tooltip
+              className={styles.tooltip!}
+              placement="top end"
+              disabledTrigger={!canSubmit}
+              isDisabled={!canSubmit}
+              dismissOnMenuFocus
+              trigger={
+                <Button
+                  type="submit"
+                  variant="primary"
+                  placement="task-home__send"
+                  aria-label="Start task"
+                  aria-keyshortcuts={canSubmit ? shortcut : undefined}
+                  icon={<IconArrowUpOutline16 />}
+                  disabled={!canSubmit}
+                >
+                  {template ? 'Start task' : undefined}
+                </Button>
+              }
+            >
+              Start task ({modifier} ↵)
+            </Tooltip>
+          </div>
         </div>
       </div>
     </div>

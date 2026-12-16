@@ -46,10 +46,9 @@ it('keeps the submitted task, repository and original key across connection chec
   const task = screen.getByRole('region', { name: 'Original request' });
   expect(task).toHaveTextContent(repositoryTask.initial_message);
   fireEvent.click(screen.getByText('Setup details'));
-  expect(screen.getByRole('region', { name: 'Requested repository' })).toHaveTextContent(
-    'example/project',
-  );
-  expect(screen.getByRole('region', { name: 'Requested repository' })).toHaveTextContent('main');
+  const repository = await screen.findByRole('region', { name: 'Requested repository' });
+  expect(repository).toHaveTextContent('example/project');
+  expect(repository).toHaveTextContent('main');
   expect(check).not.toHaveBeenCalled();
   fireEvent.click(action);
   expect(await screen.findByText(/Connections confirmed. The original repository/)).toBeVisible();
