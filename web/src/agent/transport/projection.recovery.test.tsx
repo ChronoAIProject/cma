@@ -231,3 +231,56 @@ it('deduplicates idle connection gaps without claiming a reply is being restored
   state = event(state, 2, { type: 'turn_started', turn_sequence: 2 });
   expect(state.recovery).toEqual([]);
 });
+
+it('isolates reused live message ids across an interrupted turn and its replacement', () => {
+  const first = partial(start());
+  const ended = event(first, 2, terminal('turn_cancelled'));
+  const replacement = event(ended, 3, { type: 'turn_started', turn_sequence: 3 });
+  const live = (state: ConversationState, turn: number, delta: string) =>
+    foldV2Frame(
+      state,
+      {
+        type: 'cma.agent.live',
+        data: {
+          agent_id: agent,
+          incarnation,
+          turn_sequence: turn,
+          after_sequence: state.cursor,
+          message_id: 'partial',
+          kind: 'text_delta',
+          delta,
+        },
+      },
+      agent,
+    );
+  expect(live(replacement, 1, 'Late old text')).toBe(replacement);
+  const next = live(replacement, 3, 'New reply');
+  expect(next.messages).toMatchObject([
+    { runId: '1', content: 'Visible partial reply', status: 'error' },
+    { runId: '3', content: 'New reply', status: 'streaming' },
+  ]);
+  expect(new Set(next.messages.map(({ id }) => id)).size).toBe(2);
+});
+
+it('attributes a late recorded opener to its command while the next turn is active', () => {
+  let state = start();
+  state = event(state, 2, { type: 'turn_completed', turn_sequence: 1 });
+  state = event(state, 3, { type: 'turn_started', turn_sequence: 3 });
+  state = foldV2Item(state, {
+    sequence: 4,
+    cursor: `ag1.${incarnation}.4` as V2AgentCursor,
+    appended_at: at,
+    kind: { type: 'message', role: 'user', content: 'Repeat the same request' },
+    message_command_id: 'cmd_1',
+    response_binding: null,
+  });
+  state = event(state, 5, {
+    type: 'message',
+    role: 'user',
+    content: 'Repeat the same request',
+  });
+  expect(state.messages).toMatchObject([
+    { runId: '1', commandId: 'cmd_1', responseId: 'resp_1' },
+    { runId: '3', commandId: 'cmd_3', responseId: 'resp_3' },
+  ]);
+});

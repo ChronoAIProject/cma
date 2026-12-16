@@ -57,7 +57,7 @@ async fn snapshot_mode(
         let turn = binding.turn_sequence;
         let origin = state.agent_page_origin.clone();
         let indexed_reading = reading.clone();
-        let key = indexed_read_key(&reading, None, authorization.is_personal_owner())?;
+        let key = indexed_read_key(&reading, None, authorization)?;
         let observation = if indexed_allowed {
             state
                 .reads
