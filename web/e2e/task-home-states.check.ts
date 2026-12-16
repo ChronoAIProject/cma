@@ -37,6 +37,47 @@ async function admitTasks(page: Page, desktop: boolean) {
   );
 }
 
+test('LOCAL the New Task composer keeps its 16px top inset at 390px', async ({ page, baseURL }) => {
+  await setAppearance(page, 390, 844, 'light');
+  await new LocalStartup().route(page, baseURL!);
+  await admitTasks(page, false);
+  await page.goto('/');
+
+  const composer = page
+    .locator('.task-home__composer')
+    .filter({ has: page.getByLabel('Your task') });
+  await expect(composer).toHaveCSS('padding-top', '16px');
+});
+
+test('LOCAL repository tooltip stays closed while the task menu has focus', async ({
+  page,
+  baseURL,
+}) => {
+  await setAppearance(page, 1440, 900, 'light');
+  await new LocalStartup().route(page, baseURL!);
+  await admitTasks(page, false);
+  await page.goto('/');
+
+  await page.getByRole('button', { name: 'Add git repo' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Add git repo' });
+  await dialog.getByLabel('GitHub repository').fill('owner/example');
+  await dialog.getByLabel('Repository ref').fill('feature/example');
+  await dialog.getByLabel('Repository ref').press('Enter');
+  await expect(dialog).toBeHidden();
+  const repository = page.getByRole('button', { name: 'owner/example', exact: true });
+  const tooltip = page.getByRole('tooltip').filter({ hasText: 'feature/example' });
+  await repository.hover();
+  await expect(tooltip).toBeVisible();
+
+  await page.getByRole('button', { name: /^Cloud computer/ }).press('Enter');
+  await expect(page.getByRole('menuitemradio', { name: 'Cloud computer' })).toBeFocused();
+  await expect(tooltip).toBeHidden();
+
+  await page.mouse.move(0, 0);
+  await repository.hover();
+  await expect(tooltip).toBeHidden();
+});
+
 for (const theme of ['light', 'dark'] as const) {
   for (const width of [1440, 390]) {
     test(`LOCAL task home states ${theme} ${width}`, async ({ page, baseURL }, info) => {
