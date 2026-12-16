@@ -70,6 +70,8 @@ export function useUsageCharts(
   );
 }
 
+export const USAGE_SANDBOX_PAGE_SIZE = 50;
+
 export function useUsageSandboxPage(
   api: MetricsClient,
   reportId: string,
@@ -78,7 +80,7 @@ export function useUsageSandboxPage(
 ) {
   return useUsageRead(
     ['sandbox-page', reportId, options],
-    (signal) => api.sandboxes(reportId, { ...options, signal, limit: 50 }),
+    (signal) => api.sandboxes(reportId, { ...options, signal, limit: USAGE_SANDBOX_PAGE_SIZE }),
     active,
     api,
     'refresh',

@@ -325,7 +325,7 @@ it('keeps contextual task entry compact and describes the existing Sandbox truth
     screen.queryByRole('heading', { name: 'What should your Agent work on?' }),
   ).not.toBeInTheDocument();
   expect(screen.queryByText('New agent', { exact: true })).not.toBeInTheDocument();
-  expect(screen.getByText('Creating in Workspace workspace-owned')).toBeVisible();
+  expect(screen.getByText('In this Workspace')).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: /^Cloud computer/ }));
   expect(screen.getByRole('menuitemradio', { name: 'Cloud computer' })).toHaveAccessibleDescription(
     "This Sandbox's existing Linux machine",

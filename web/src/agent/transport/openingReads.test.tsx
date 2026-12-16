@@ -43,6 +43,37 @@ async function opening() {
   return { h, eligible, selection, detail, transcript, usage, view };
 }
 
+it.each([true, false])(
+  'only consumes navigation reads with their transport handoff (transferred=%s)',
+  async (transferred) => {
+    const h = harness();
+    const transport = h.client.agentTransport!;
+    const navigation = transport.prepareNavigation('agt_1', 'alice');
+    const lease = prepareOpeningReads(h.client, 'agt_1', navigation, lineage);
+    const route = transferred ? transport.prepareOpening('agt_1', 'alice') : undefined;
+    route?.handoff();
+    const taken = takeOpeningReads(h.client, 'agt_1', new AbortController().signal, lineage);
+    lease.release();
+    navigation.release();
+    try {
+      if (transferred) {
+        expect(taken).toBeDefined();
+        const reads = await taken!.read();
+        expect(() => reads.assertCurrent()).not.toThrow();
+      } else {
+        expect(taken).toBeUndefined();
+        await expect(
+          loadAgent(h.client, 'agt_1', new AbortController().signal, false, undefined, lineage),
+        ).resolves.toMatchObject({ detail: { id: 'agt_1' } });
+      }
+      expect(h.post).not.toHaveBeenCalled();
+    } finally {
+      taken?.dispose();
+      route?.release();
+    }
+  },
+);
+
 it.each(['workspaceId', 'sandboxId'] as const)(
   'skips opening reads after unchanged access revalidation and restarts on a changed %s',
   async (key) => {

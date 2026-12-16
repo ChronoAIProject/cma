@@ -1,6 +1,11 @@
 import { focusTarget } from '../../ui/focus';
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { UsageMetricPage, UsageMetricRow, UsageMetricSort } from '@cma/client';
+import type {
+  UsageMetricPage,
+  UsageMetricQuantity,
+  UsageMetricRow,
+  UsageMetricSort,
+} from '@cma/client';
 import { Button } from '../../ui/Button';
 import { Picker } from '../../ui/Picker';
 import { AllocationChart } from './AllocationChart';
@@ -9,7 +14,7 @@ import { Table, type TableColumn } from '../../ui/Table';
 import { Tab, TabList, TabPanel, Tabs } from '../../ui/Tabs';
 import { OpsSandboxTable } from './OpsSandboxTable';
 import styles from './OpsSandboxTable.module.css';
-import { useUsageSandboxPage } from '../../data/usageMembers';
+import { USAGE_SANDBOX_PAGE_SIZE, useUsageSandboxPage } from '../../data/usageMembers';
 import {
   useUsageSandboxPagination,
   type UsageInventoryScope,
@@ -25,6 +30,7 @@ import { sandboxRowDisambiguators, sandboxRowIdentity } from './sandboxRowIdenti
 export function MetricTable({
   api,
   reportId,
+  personalSandboxCount,
   reportCoverage,
   sort,
   order,
@@ -50,6 +56,7 @@ export function MetricTable({
   };
   readonly api: MetricsClient;
   readonly reportId: string;
+  readonly personalSandboxCount?: UsageMetricQuantity | null;
   readonly reportCoverage?: AllocationCoverageEvidence;
   readonly sort: UsageMetricSort;
   readonly order: 'asc' | 'desc';
@@ -133,6 +140,11 @@ export function MetricTable({
   const records = pagination.resolvePage(query);
   const page = records.displayPage;
   const loading = records.loading;
+  const total = Number(personalSandboxCount ?? NaN);
+  const firstPageRows =
+    loading && !page && records.page === 1 && Number.isInteger(total) && total >= 0
+      ? Math.min(total, USAGE_SANDBOX_PAGE_SIZE)
+      : undefined;
   useLayoutEffect(() => {
     const picker = restoredSortPicker.current;
     if (!picker) return;
@@ -232,6 +244,7 @@ export function MetricTable({
           <TabPanel id="sandboxes" className={styles.panel}>
             <OpsSandboxTable
               items={page?.items}
+              firstPageRows={firstPageRows}
               headerClipped={headerClipped}
               sort={sort}
               order={order}
@@ -290,7 +303,8 @@ export function MetricTable({
       )}
       <div className="usage-metric-actions">
         <span>
-          {page ? `${sandboxCount(page.total_count)} · ` : ''}50 per page · page {records.page}
+          {page ? `${sandboxCount(page.total_count)} · ` : ''}
+          {USAGE_SANDBOX_PAGE_SIZE} per page · page {records.page}
         </span>
         <Button
           size="sm"

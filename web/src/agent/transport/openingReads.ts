@@ -14,6 +14,7 @@ export interface AuthorizedOpeningReads {
 
 interface Opening {
   readonly agent: string;
+  readonly canAdoptNavigation?: () => boolean;
   readonly lineage?: AgentLoadLineage;
   readonly request: AbortController;
   readonly result: Promise<AuthorizedOpeningReads>;
@@ -102,6 +103,7 @@ export function prepareOpeningReads(
   const lease = {};
   const value: Opening = {
     agent,
+    canAdoptNavigation: preparation.canAdoptNavigation,
     lineage,
     request,
     result,
@@ -129,7 +131,10 @@ export function takeOpeningReads(
   openings.delete(client);
   clearTimeout(value.expiry);
   value.leases.clear();
+  // A retained route may open its own transport. Its load must not depend on
+  // speculative reads that pointer cleanup can still abort.
   if (
+    value.canAdoptNavigation?.() === false ||
     value.agent !== agent ||
     value.lineage?.agentId !== lineage?.agentId ||
     value.lineage?.workspaceId !== lineage?.workspaceId ||

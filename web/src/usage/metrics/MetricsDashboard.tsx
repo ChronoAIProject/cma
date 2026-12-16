@@ -481,6 +481,9 @@ function MetricsDashboardContent({
             key={detailScope}
             api={api}
             reportId={report.report_id}
+            personalSandboxCount={
+              !admin && inventoryScope && !reportStale ? report.summary?.sandbox_count : undefined
+            }
             initialPage={initialPage}
             inventoryScope={inventoryScope}
             reportCoverage={admin && Overview ? undefined : report.summary?.allocated_period}

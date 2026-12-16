@@ -16,6 +16,7 @@ export interface TaskHomeProps {
   readonly workspaceId?: string;
   readonly workspaceLabel?: string;
   readonly sandboxId?: string;
+  readonly sandboxLabel?: string;
   readonly canCreateSandbox: boolean;
   readonly onCreated: (route: AppRoute) => void;
   readonly home?: TaskHomeOverview;

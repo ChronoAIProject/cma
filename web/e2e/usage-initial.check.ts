@@ -41,6 +41,63 @@ for (const width of [390, 1440]) {
   });
 }
 
+for (const width of [880, 1440]) {
+  for (const count of [0, 1, 2, 3, 7, 51]) {
+    test(`LOCAL personal inventory keeps its height at ${width}px with count=${count}`, async ({
+      page,
+      baseURL,
+    }) => {
+      await page.setViewportSize({ width, height: 900 });
+      const { boundary, metrics } = await setupUsageRedesign(page, baseURL!);
+      const sample = metrics.presentationRows![0]!;
+      metrics.presentationRows = Array.from({ length: count }, (_, index) => ({
+        ...sample,
+        sandbox_id: `sbx-inventory-${index}`,
+        name: `Environment ${index}`,
+      }));
+      const firstPageCount = Math.min(count, 50);
+      let releasePage!: () => void;
+      const pending = new Promise<void>((resolve) => {
+        releasePage = resolve;
+      });
+      await page.route(/\/usage\/metrics\/reports\/[^/]+\/sandboxes(?:\?|$)/, async (route) => {
+        expect(new URL(route.request().url()).searchParams.get('limit')).toBe('50');
+        await pending;
+        metrics.presentationRows = metrics.presentationRows!.slice(0, firstPageCount);
+        await route.fallback();
+      });
+      const table = page.getByRole('table', { name: 'Sandbox inventory' });
+      let loadingHeight: number;
+      try {
+        await page.goto('/usage');
+        await expect(table).toHaveAttribute('aria-busy', 'true');
+        await expect(
+          page.getByRole('status').filter({ hasText: 'Loading usage page' }),
+        ).toBeAttached();
+        await expect(table.locator('tbody tr[aria-hidden="true"]')).toHaveCount(
+          Math.max(1, firstPageCount),
+        );
+        loadingHeight = (await table.boundingBox())!.height;
+      } finally {
+        releasePage();
+      }
+      await expect(table).not.toHaveAttribute('aria-busy', 'true');
+      if (count === 0) {
+        await expect(table.getByText('No Sandboxes match this selection.')).toBeVisible();
+      } else {
+        await expect(table.getByRole('button', { name: /Details for / })).toHaveCount(
+          firstPageCount,
+        );
+      }
+      expect(Math.abs((await table.boundingBox())!.height - loadingHeight)).toBeLessThanOrEqual(1);
+      expect(metrics.creates).toHaveLength(1);
+      expect(boundary.writes).toEqual([]);
+      expect(boundary.unexpected).toEqual([]);
+      expect(boundary.errors).toEqual([]);
+    });
+  }
+}
+
 for (const admin of [false, true]) {
   for (const refused of [false, true]) {
     test(`LOCAL initial usage retains admission across replicas admin=${admin} refused=${refused}`, async ({

@@ -329,7 +329,11 @@ export function Tree({
                           onToggle={childrenAvailable ? () => toggleRow(sandboxNode) : undefined}
                           onAction={(kind) =>
                             kind === 'new_agent'
-                              ? onAction({ kind, sandboxId: sandbox.id })
+                              ? onAction({
+                                  kind,
+                                  sandboxId: sandbox.id,
+                                  sandboxLabel: sandbox.name,
+                                })
                               : onAction({
                                   kind: kind as
                                     | 'new_workspace'
@@ -425,7 +429,7 @@ export function Tree({
                                         ? onAction({
                                             kind,
                                             workspaceId: workspace.id,
-                                            workspaceLabel: workspace.name || workspace.path,
+                                            workspaceLabel: workspace.name,
                                           })
                                         : onAction({
                                             kind: 'remove_workspace',
