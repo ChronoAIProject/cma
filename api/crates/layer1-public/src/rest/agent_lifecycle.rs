@@ -329,6 +329,8 @@ pub enum AgentLifecycleProvisioningError {
     DesktopUnsupported(String),
     #[error("the Agent Manager lifecycle implementation is unavailable")]
     Unavailable,
+    #[error("Setup timed out while waiting for the Sandbox and workspace. Check your existing Sandbox and Agent before starting another task. If setup is still incomplete, contact support with setup operation ID {operation_id}.")]
+    ParentReadinessTimedOut { operation_id: String },
     #[error("the authenticated caller cannot create an Agent")]
     Forbidden,
     #[error("sign in again to authorize the selected Image Manager image")]
