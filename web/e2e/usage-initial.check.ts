@@ -1,7 +1,45 @@
 import { test, expect } from '@playwright/test';
 import { LocalStartup } from './agent-startup-fixtures';
+import { setupUsageRedesign } from './redesign-usage.fixture';
 import { LocalUsageMetrics } from './usage-metrics.fixture';
 import { asOf, reportFixture } from '../src/usage/metrics/fixtures.test-support';
+
+for (const width of [390, 1440]) {
+  test(`LOCAL personal usage keeps its background stationary at ${width}px`, async ({
+    page,
+    baseURL,
+  }) => {
+    const height = width === 390 ? 844 : 900;
+    await page.setViewportSize({ width, height });
+    const { boundary, metrics } = await setupUsageRedesign(page, baseURL!);
+    let releaseDialog!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      releaseDialog = resolve;
+    });
+    await page.route(/\/assets\/UsageDialog-[^/]+\.js$/, async (route) => {
+      await pending;
+      await route.fallback();
+    });
+    const background = page.locator('.service-shell__body');
+    const loading = page.getByRole('status').filter({ hasText: 'Loading Your usage' });
+    try {
+      await page.goto('/usage', { waitUntil: 'domcontentloaded' });
+      await expect(loading).toBeVisible();
+      await expect(loading).toHaveAttribute('aria-live', 'polite');
+      expect(await background.boundingBox()).toMatchObject({ y: 0, height });
+      expect(metrics.creates).toEqual([]);
+    } finally {
+      releaseDialog();
+    }
+    await expect(page.getByText('Research environment', { exact: true }).first()).toBeVisible();
+    await expect(loading).toHaveCount(0);
+    expect(await background.boundingBox()).toMatchObject({ y: 0, height });
+    expect(metrics.creates).toHaveLength(1);
+    expect(boundary.writes).toEqual([]);
+    expect(boundary.unexpected).toEqual([]);
+    expect(boundary.errors).toEqual([]);
+  });
+}
 
 for (const admin of [false, true]) {
   for (const refused of [false, true]) {

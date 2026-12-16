@@ -15,6 +15,9 @@ import { ConsentDocuments } from './auth/ConsentDocuments';
 import { lazyRoute } from './routing/lazyRoute';
 import { RouteBoundary, RouteLoading } from './routing/RouteBoundary';
 import { RouteNavigation } from './routing/RouteNavigation';
+import { routeLoadingLabel } from './routing/routePresentation';
+import { AsyncStatus } from './ui/AsyncStatus';
+import usageLoading from './usage/UsageLoading.module.css';
 import { isBotRoute, routePath, useAppRouter } from './routing/routes';
 import type { AppRouter, AppRoute } from './routing/routes';
 import {
@@ -57,6 +60,7 @@ import { QueryIdentityProvider } from './data/QueryIdentityProvider';
 import { FileSaveProvider } from './data/agentFiles/save';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
+const USAGE_ROUTE: AppRoute = { kind: 'usage' };
 const QueryDevtools =
   import.meta.env.DEV && import.meta.env.MODE !== 'fixtures'
     ? lazy(() => import('./data/QueryDevtools'))
@@ -160,13 +164,23 @@ function AppContent({
     );
   };
   const consumeBillingReturn = useCallback(() => {
-    navigate({ kind: 'usage' }, { replace: true });
+    navigate(USAGE_ROUTE, { replace: true });
   }, [navigate]);
   const [visitedUsage, setVisitedUsage] = useState(usageOpen);
   if (usageOpen && !visitedUsage) setVisitedUsage(true);
   const usageDialog =
     identity.status === 'authenticated' && (usageOpen || visitedUsage) ? (
-      <RouteBoundary route={{ kind: 'usage' }} focus={false}>
+      <RouteBoundary
+        route={USAGE_ROUTE}
+        focus={false}
+        fallback={
+          usageOpen && (
+            <AsyncStatus as="section" live="polite" className={usageLoading.status}>
+              {routeLoadingLabel(USAGE_ROUTE)}
+            </AsyncStatus>
+          )
+        }
+      >
         <UsageDialog
           key={identity.user.id}
           client={client.usageViews}
