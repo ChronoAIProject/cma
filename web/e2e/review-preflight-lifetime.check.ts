@@ -39,9 +39,7 @@ for (const exit of ['Cancel-Back', 'owner-B-then-A'] as const) {
       } else {
         await flow.returnAs('B');
         await expect(page.locator('.public-progress')).toHaveCount(0);
-        await expect(page.getByRole('main').getByRole('alert')).toContainText(
-          'This request is not available to your account.',
-        );
+        await expect(flow.unavailable).toBeVisible();
         await expect.poll(() => flow.heldStatus()).toBe('failed');
         await flow.returnAs('A');
       }
@@ -104,8 +102,7 @@ test('LOCAL Start preflight must not dispatch after global owner change removes 
     await flow.returnAs('B');
     await expect(page.locator('.public-progress')).toHaveCount(0);
     await expect(page.getByRole('dialog')).toHaveCount(0);
-    const denial = page.getByRole('main').getByRole('alert');
-    await expect(denial).toContainText('This request is not available to your account.');
+    await expect(flow.unavailable).toBeVisible();
     expect(flow.deniedReads()).toBe(1);
     await expect.poll(() => flow.heldStatus()).toBe('failed');
     expect(flow.starts).toHaveLength(1);
@@ -122,7 +119,7 @@ test('LOCAL Start preflight must not dispatch after global owner change removes 
     expect(flow.deniedStarts()).toBe(0);
     expect(await flow.stored()).toBe(retained);
     await expect(page.locator('.public-progress')).toHaveCount(0);
-    await expect(denial).toContainText('This request is not available to your account.');
+    await expect(flow.unavailable).toBeVisible();
     expect(await flow.documentId()).toBe(documentId);
     flow.observe('late_preflight_cannot_dispatch_after_review_removed', {
       starts: 1,
@@ -336,7 +333,7 @@ async function fixture(page: Page, baseURL: string) {
       actualAppRouter: true,
       directHookCalls: false,
       directRecoveryWrites: false,
-      syntheticVisibilityFocusOnlineEvents: true,
+      emulatedVisibilityChanges: true,
       sessions,
       starts: starts.length,
       startSubjects,
@@ -372,6 +369,9 @@ async function fixture(page: Page, baseURL: string) {
     startSubjects,
     deniedStarts: () => deniedStarts,
     heldCount: () => heldCount,
+    unavailable: page.getByRole('alert').filter({
+      hasText: 'This request is not available to your account.',
+    }),
     holdSession: () => {
       holdNext = true;
     },

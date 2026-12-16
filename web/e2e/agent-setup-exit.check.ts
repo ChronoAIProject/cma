@@ -256,6 +256,15 @@ for (const scenario of [
       ready_at: undefined,
       title: 'Preparing Agent',
       sandbox: { ...boundary.agent.sandbox, status: scenario.status },
+      ...(scenario.entry === 'panel'
+        ? {
+            first_message: {
+              state: 'queued',
+              purpose: 'task',
+              queued_at: boundary.agent.created_at,
+            },
+          }
+        : {}),
     };
     boundary.workspace = {
       ...boundary.workspace,
@@ -350,10 +359,17 @@ for (const scenario of [
       return route.fulfill({ status: 202, json: boundary.sandbox });
     });
     await page.goto(`/agents/${boundary.agent.id}`);
-    const panel = page.getByRole('region', { name: 'Cancel Agent setup' });
-    await expect(panel).toContainText('This removes the environment and all Agents inside it.');
+    const preparation = page.getByRole('region', { name: 'Task preparation' });
+    await expect(page.getByText(/removes the environment and all Agents/)).toHaveCount(0);
     if (scenario.entry === 'panel') {
-      await panel.getByRole('button', { name: 'Cancel setup…', exact: true }).click();
+      const cancellation = preparation.getByRole('button', {
+        name: 'View cancellation options',
+        exact: true,
+      });
+      await expect(preparation.getByText('Setup details', { exact: true })).toBeVisible();
+      await expect(cancellation).toHaveCount(0);
+      await preparation.getByText('Setup details', { exact: true }).click();
+      await cancellation.click();
     } else {
       if (scenario.entry === 'header') {
         await page.getByRole('button', { name: 'More Agent actions', exact: true }).click();
@@ -370,7 +386,7 @@ for (const scenario of [
         await page.getByRole('button', { name: 'Options for Preparing Agent' }).click();
       }
       const review = page.getByRole('menuitem', { name: /^Review environment/ });
-      await expect(review).toContainText('all Agents inside it');
+      await expect(review).toHaveAccessibleName('Review environment');
       await review.click();
     }
     await expect(page).toHaveURL(`/sandboxes/${boundary.sandbox.id}`);

@@ -3,13 +3,61 @@ import { acceptedAt, preparationFixture, progressAt } from './preparation-simpli
 
 const original = '  Original request 中文\n' + 'Keep this exact line and its spacing.\n'.repeat(8);
 const followup = '  Separate follow-up 草稿\nNever send automatically  ';
+
+for (const [width, theme] of [
+  [1440, 'light'],
+  [390, 'dark'],
+] as const) {
+  test(`LOCAL task and preparation textareas grow and shrink at ${width}px in ${theme}`, async ({
+    page,
+    baseURL,
+  }) => {
+    await page.setViewportSize({ width, height: 900 });
+    await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+    const local = await preparationFixture(page, baseURL!);
+    await page.goto('/agent-manager');
+    const task = page.getByRole('textbox', { name: 'Your task' });
+    const draft = page.getByRole('textbox', { name: 'Follow-up message' });
+    const height = (field: typeof task) =>
+      field.evaluate((node) => node.getBoundingClientRect().height);
+    const minHeight = width === 390 ? 84 : 96;
+    const longText = 'One line of a synthetic draft.\n'.repeat(30);
+
+    await expect.poll(() => height(task)).toBe(minHeight);
+    await task.fill(longText);
+    await expect.poll(() => height(task)).toBe(240);
+    await task.fill('Start a sample task.');
+    await expect.poll(() => height(task)).toBe(minHeight);
+    await page.getByRole('button', { name: 'Start task', exact: true }).click();
+    await expect.poll(() => height(draft)).toBe(minHeight);
+    await draft.fill(longText);
+    await expect.poll(() => height(draft)).toBe(240);
+    await expect
+      .poll(() => draft.evaluate((node) => node.scrollHeight - node.clientHeight))
+      .toBeGreaterThan(0);
+    await page.clock.runFor(250);
+    await page.reload();
+    await expect(draft).toHaveValue(longText);
+    await expect.poll(() => height(draft)).toBe(240);
+    await page.setViewportSize({ width, height: 250 });
+    await expect.poll(() => height(draft)).toBe(80);
+    await draft.fill('');
+    await expect.poll(() => height(draft)).toBe(80);
+    await page.setViewportSize({ width, height: 900 });
+    await expect.poll(() => height(draft)).toBe(minHeight);
+    await expect(page.getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+    expect(local.creates).toHaveLength(1);
+    expect(local.boundary.writes).toEqual([]);
+  });
+}
+
 for (const theme of ['dark', 'light']) {
   for (const width of [1440, 390, 320]) {
     test(`LOCAL preparation ${theme} ${width} keeps original bytes and reloadable unsent follow-up across binding`, async ({
       page,
       baseURL,
     }, info) => {
-      await page.setViewportSize({ width, height: 900 });
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
       const local = await preparationFixture(page, baseURL!);
@@ -20,6 +68,8 @@ for (const theme of ['dark', 'light']) {
       await expect(
         preparation.getByRole('heading', { name: 'Untitled task', exact: true }),
       ).toBeVisible();
+      const setupDetails = preparation.getByText('Setup details', { exact: true });
+      await setupDetails.click();
       await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
       await expect(preparation.locator(`time[datetime="${progressAt}"]`)).toBeVisible();
       await expect(preparation.locator('.agent-mascot__poster')).toHaveCount(1);
@@ -37,12 +87,14 @@ for (const theme of ['dark', 'light']) {
       expect(request).toHaveLength(1);
       expect(JSON.parse(request[0]!.body).initial_message).toBe(original);
       await page.clock.runFor(250);
+      await setupDetails.click();
       await page.screenshot({
         path: info.outputPath(`preparation-before-id-${theme}-${width}.png`),
         animations: 'disabled',
       });
       await page.reload();
       await expect(input).toHaveValue(followup);
+      await setupDetails.click();
       await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
       expect(local.creates).toEqual(request);
       local.bind();
@@ -53,7 +105,9 @@ for (const theme of ['dark', 'light']) {
       );
       await expect(input).toHaveValue(followup);
       await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveCount(0);
+      await setupDetails.click();
       await expect(page.getByRole('region', { name: 'Agent provisioning progress' })).toBeVisible();
+      await setupDetails.click();
       await page.screenshot({
         path: info.outputPath(`preparation-bound-${theme}-${width}.png`),
         animations: 'disabled',
@@ -81,6 +135,7 @@ for (const theme of ['dark', 'light']) {
       await page.getByLabel('Your task', { exact: true }).fill(original);
       await page.getByRole('button', { name: 'Start task', exact: true }).click();
       const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+      await preparation.getByText('Setup details', { exact: true }).click();
       await expect(preparation.locator(`time[datetime="${acceptedAt}"]`)).toBeVisible();
       await page.getByRole('textbox', { name: 'Follow-up message', exact: true }).fill(followup);
       const request = structuredClone(local.creates);
@@ -122,6 +177,54 @@ for (const theme of ['dark', 'light']) {
   }
 }
 
+test('LOCAL saved follow-up stays resizable beside an independent message', async ({
+  page,
+  baseURL,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  const local = await preparationFixture(page, baseURL!);
+  const independent = 'Independent message draft';
+  const savedText = 'Keep the first line.\nKeep the second line.\nReview this later.';
+  const agentId = local.boundary.agent.id;
+  await page.addInitScript(
+    ({ agentId, independent }) => {
+      const owner = 'local-owner';
+      const key = 'cma:agent-draft:' + JSON.stringify([location.origin, owner, agentId]);
+      sessionStorage.setItem(
+        key,
+        JSON.stringify({
+          version: 1,
+          owner,
+          agentId,
+          revision: 'existing-draft',
+          text: independent,
+          attachments: [],
+        }),
+      );
+    },
+    { agentId, independent },
+  );
+  await page.goto('/agent-manager');
+  await page.getByRole('textbox', { name: 'Your task' }).fill('Review a sample project.');
+  await page.getByRole('button', { name: 'Start task', exact: true }).click();
+  await page.getByRole('textbox', { name: 'Follow-up message' }).fill(savedText);
+  await page.clock.runFor(250);
+  local.bind();
+  await expect(page).toHaveURL(new RegExp(`/agents/${agentId}$`));
+  local.complete();
+  await page.clock.runFor(3_000);
+  const saved = page.getByRole('textbox', { name: 'Saved follow-up draft' });
+  await expect(page.getByRole('textbox', { name: 'Message', exact: true })).toHaveValue(
+    independent,
+  );
+  await expect(saved).toHaveValue(savedText);
+  await expect(saved).toHaveAttribute('readonly', '');
+  await expect(saved).toHaveCSS('min-height', '96px');
+  await expect(saved).toHaveCSS('resize', 'vertical');
+  await expect(page.getByRole('button', { name: 'Move draft to message' })).toBeDisabled();
+  expect(local.boundary.writes).toEqual([]);
+});
+
 test('LOCAL preparation keeps one visible mascot animating and falls back to its poster on reduced motion', async ({
   page,
   baseURL,
@@ -132,6 +235,7 @@ test('LOCAL preparation keeps one visible mascot animating and falls back to its
   await page.getByLabel('Your task', { exact: true }).fill(original);
   await page.getByRole('button', { name: 'Start task', exact: true }).click();
   const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+  await preparation.getByText('Setup details', { exact: true }).click();
   const current = preparation
     .getByRole('list', { name: 'Agent setup steps' })
     .locator('[aria-current="step"]');
@@ -180,6 +284,8 @@ test('LOCAL shared desktop setup advances with reduced motion through the first 
   await page.getByRole('button', { name: 'Start task', exact: true }).click();
 
   const preparation = page.getByRole('region', { name: 'Task preparation', exact: true });
+  const setupDetails = preparation.getByText('Setup details', { exact: true });
+  await setupDetails.click();
   const steps = preparation.getByRole('list', { name: 'Agent setup steps' });
   const current = steps.locator('[aria-current="step"]');
   const marker = current.locator('.statedot__ping');
@@ -215,6 +321,11 @@ test('LOCAL shared desktop setup advances with reduced motion through the first 
     local.report(phase, 'running', occurredAt);
     if (phase === 'desktop_preparation') local.bind();
     await page.clock.runFor(1_500);
+    if (phase === 'desktop_preparation') {
+      await expect(page).toHaveURL(new RegExp(`/agents/${local.boundary.agent.id}$`));
+      await expect(preparation.getByRole('textbox', { name: 'Follow-up message' })).toBeVisible();
+      await setupDetails.click();
+    }
     await expect(current).toContainText(label);
     await expect(current).toContainText('In progress');
     await expect(marker).toHaveCSS('animation-name', 'none');

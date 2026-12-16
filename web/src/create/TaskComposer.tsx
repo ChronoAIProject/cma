@@ -1,6 +1,8 @@
 import { useEffect, useId, type ReactNode, type RefCallback, type RefObject } from 'react';
 import { Button } from '../ui/Button';
 import { IconArrowUpOutline16 } from '../ui/icons';
+import { useAutosizeTextarea } from '../ui/useAutosizeTextarea';
+import sizing from '../ui/AutosizeTextarea.module.css';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { Skeleton } from '../ui/Skeleton';
 import styles from './TaskComposer.module.css';
@@ -66,6 +68,7 @@ export function TaskComposer({
     onComposerReady(input.current);
     return () => onComposerReady(null);
   }, [input, onComposerReady, template]);
+  useAutosizeTextarea(input, template ? undefined : text);
   return (
     <div className={`task-home__composer ${styles.composer}`}>
       <div className={`task-home__panel ${styles.composerPanel}`}>
@@ -85,7 +88,7 @@ export function TaskComposer({
           </div>
         ) : (
           <textarea
-            className="task-home__input"
+            className={`task-home__input ${sizing.field}`}
             aria-label="Your task"
             aria-keyshortcuts={shortcut}
             placeholder="Describe the job. It gets its own cloud computer to do it."

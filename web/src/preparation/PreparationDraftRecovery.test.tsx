@@ -21,7 +21,7 @@ const binding = {
   workspaceId: 'wsp_1',
   worktreeId: 'wkt_1',
 };
-const text = 'Saved follow-up\nnot an original task';
+const text = 'Saved follow-up\nKeep these notes\nReview them later';
 beforeEach(() => {
   sessionStorage.clear();
   retainPreparationDraftOwner('owner');
@@ -97,7 +97,9 @@ it('preserves the exact command-bound destination and source', () => {
   saveAgentDraft('owner', 'agt_1', target);
   render(<h.Host />);
   expect(screen.getByLabelText('Destination')).toHaveValue(target.content);
-  expect(screen.getByLabelText('Saved follow-up draft')).toHaveValue(text);
+  const saved = screen.getByLabelText('Saved follow-up draft');
+  expect(saved).toHaveValue(text);
+  expect(saved).toHaveAttribute('readonly');
   expect(screen.getByRole('button', { name: 'Move draft to message' })).toBeDisabled();
   expect(readAgentDraft('owner', 'agt_1')).toEqual(target);
   expect(readPreparationDraft(scope)).toEqual(h.source);

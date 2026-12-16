@@ -160,13 +160,21 @@ it.each(['queued', 'running', 'failed', 'waiting_for_connection', 'succeeded'])(
         ? 'Setup needs attention'
         : status === 'waiting_for_connection'
           ? 'Waiting for connection'
-          : 'Preparing';
+          : status === 'succeeded'
+            ? 'Preparing your Agent'
+            : 'Getting its cloud computer ready';
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(expected));
-    expect(screen.getByText('Request accepted')).toBeVisible();
     expect(screen.getAllByRole('status')).toHaveLength(1);
     expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled();
-    expect(screen.getByRole('region', { name: 'Agent provisioning progress' })).toBeVisible();
-    expect(screen.getByText('Setup details').closest('details')).not.toHaveAttribute('open');
+    const details = screen.getByText('Setup details').closest('details')!;
+    expect(details).not.toHaveAttribute('open');
+    expect(screen.queryByRole('region', { name: 'Agent provisioning progress' })).toBeNull();
+    details.open = true;
+    fireEvent(details, new Event('toggle'));
+    expect(screen.getByText('Request accepted')).toBeVisible();
+    expect(
+      await screen.findByRole('region', { name: 'Agent provisioning progress' }),
+    ).toBeVisible();
   },
 );
 
@@ -325,11 +333,17 @@ it('keeps contextual task entry compact and describes the existing Sandbox truth
   fireEvent.keyDown(document, { key: 'Escape' });
   fireEvent.change(screen.getByLabelText('Your task'), { target: { value: 'Use this workspace' } });
   fireEvent.click(screen.getByRole('button', { name: 'Start task' }));
-  await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Preparing'));
+  await waitFor(() =>
+    expect(screen.getByRole('status')).toHaveTextContent('Getting its cloud computer ready'),
+  );
   expect(screen.getByRole('region', { name: 'Original request' })).toHaveTextContent(
     'Use this workspace',
   );
-  expect(screen.getByText('Acceptance time unavailable')).toBeVisible();
+  const details = screen.getByText('Setup details').closest('details')!;
+  details.open = true;
+  fireEvent(details, new Event('toggle'));
+  expect(screen.getByText('Request accepted')).toBeVisible();
+  expect(details.querySelector('time')).toBeNull();
 });
 
 it.each([
