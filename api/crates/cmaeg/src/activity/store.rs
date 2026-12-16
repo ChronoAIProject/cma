@@ -1,4 +1,5 @@
 use super::{model::*, ChannelActivity};
+use crate::record_locks::RecordLocks;
 use crate::{
     ingress::launch::LaunchRequest,
     records::{RecordClient, RecordError},
@@ -15,7 +16,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
 };
-use tokio::sync::{broadcast, Mutex};
+use tokio::sync::broadcast;
 
 #[path = "batch.rs"]
 mod batch;
@@ -42,7 +43,7 @@ pub struct ActivityStore {
     execution_attribution_enabled: bool,
     records: RecordClient,
     keys: Arc<MasterKeyRing>,
-    writes: Arc<[Mutex<()>; 64]>,
+    writes: Arc<RecordLocks>,
     updates: broadcast::Sender<String>,
     contexts: Arc<std::sync::Mutex<Contexts>>,
 }
@@ -80,7 +81,7 @@ impl ActivityStore {
             execution_attribution_enabled: false,
             records,
             keys,
-            writes: Arc::new(std::array::from_fn(|_| Mutex::new(()))),
+            writes: Arc::default(),
             updates,
             contexts: Arc::default(),
         }
@@ -340,7 +341,7 @@ impl ActivityStore {
         day: i64,
         edit: impl Fn(&mut Bucket),
     ) -> Result<(), RecordError> {
-        let _guard = self.writes[stripe(record)].lock().await;
+        let _guard = self.writes.lock(record).await;
         self.modify_inner(owner, record, day, BucketWrite::Normal, edit)
             .await
     }
@@ -439,9 +440,6 @@ fn today() -> i64 {
     time::OffsetDateTime::now_utc()
         .unix_timestamp()
         .div_euclid(86400)
-}
-fn stripe(record: &str) -> usize {
-    Sha256::digest(record.as_bytes())[0] as usize % 64
 }
 fn malformed() -> RecordError {
     RecordError::Malformed("invalid channel activity snapshot".into())

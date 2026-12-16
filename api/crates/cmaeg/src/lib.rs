@@ -30,6 +30,7 @@ pub mod openapi;
 pub mod outbound;
 pub mod providers;
 mod readback;
+mod record_locks;
 pub mod records;
 pub mod replicas;
 mod request_audit;
