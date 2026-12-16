@@ -1,0 +1,4 @@
+.draftStatus {
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}

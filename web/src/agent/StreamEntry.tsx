@@ -26,6 +26,7 @@ import { failureMessage, turnFailureCategory } from './failureMessage';
 import { safeHttpUrl } from './mediaSources';
 import { isIncompleteReplyNotice } from './liveRecovery';
 import styles from './TurnLayout.module.css';
+import footerStyles from './MessageFooter.module.css';
 
 export type ReplyFooterMode = 'hidden' | 'copy' | 'final';
 
@@ -82,12 +83,18 @@ function StreamEntryView({
             message.retainedPartial ? message.content : visibleUserMessage(message.content),
           )
         : undefined;
-    const canDeliver =
-      footerMode === 'final' &&
-      message.finalAnswer === true &&
-      !message.liveOnly &&
-      message.status !== 'streaming' &&
-      /^event:[1-9]\d*$/.test(message.id);
+    const committed =
+      !message.liveOnly && message.status !== 'streaming' && /^event:[1-9]\d*$/.test(message.id);
+    const canDeliver = footerMode === 'final' && message.finalAnswer === true && committed;
+    const assistant = message.role === 'assistant';
+    const canVote =
+      assistant &&
+      canDeliver &&
+      feedback !== undefined &&
+      !retained &&
+      !message.retainedPartial &&
+      !message.livePrefixUnverified;
+    const intermediate = assistant && footerMode === 'copy';
     const delivery =
       unverifiedReply
         ? undefined
@@ -98,7 +105,7 @@ function StreamEntryView({
     const verdict = canDeliver && verdictOnAnswer ? taskAcceptanceLabel(taskAcceptance) : undefined;
     return (
       <article
-        className={`message message--${message.role}`}
+        className={`message message--${message.role}${intermediate ? ` ${footerStyles.intermediate}` : ''}`}
         aria-label={author}
         data-streaming={!retained && message.status === 'streaming' ? '' : undefined}
         data-message-key={`message:${message.id}`}
@@ -152,15 +159,10 @@ function StreamEntryView({
           {delivery === undefined || footerMode === 'hidden' ? null : (
             <MessageFooter
               id={message.id}
-              showVotes={!retained && message.role === 'assistant' && !message.retainedPartial}
-              canVote={footerMode === 'final'}
+              canVote={canVote}
               at={message.at}
               content={userMessage?.copyText ?? delivery.content}
-              committed={
-                !message.liveOnly &&
-                message.status !== 'streaming' &&
-                /^event:[1-9]\d*$/.test(message.id)
-              }
+              committed={committed}
               feedback={feedback}
             />
           )}

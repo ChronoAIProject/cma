@@ -8,8 +8,7 @@ import { IconSendOutline16 } from '../ui/icons';
 import { QuickMessages } from './QuickMessages';
 import { ComposerDraftNotice } from './ComposerDraftNotice';
 import {
-  canMessage,
-  placeholder,
+  messageCapability,
   FirstTextSendNotice,
   ComposerStatusNotice,
 } from './composerPresentation';
@@ -24,41 +23,37 @@ import timeline from './TurnLayout.module.css';
 import { ResponseStop, useResponseStop } from './ResponseStop';
 import { ComposerSuggestionEditor } from './ComposerSuggestionEditor';
 import type { ComposerProps } from './ComposerProps';
-export function Composer({
-  editorRef,
-  fundingBlocked = false,
-  suggestionScope,
-  draft,
-  availableCommands,
-  settings,
-  beforeSend,
-  steeringMode = 'queue',
-  onSteeringModeChange,
-  status,
-  onRestart,
-  pausedNotice,
-  running,
-  queueWhileRunning = false,
-  queueWhileStarting = false,
-  starting = false,
-  controlsUnavailable = false,
-  responseControls,
-  responseStopState,
-  requestPending = false,
-  inputCoolingDown = false,
-  acceptedMessage,
-  acceptedSteeringMessage,
-  acceptedInterruptionMessage,
-  inputAvailability,
-  busy,
-  quickMessages = [],
-  uploadAttachment,
-  attachmentMedia,
-  firstTextSend,
-  onSend,
-  onStop,
-  stopping = false,
-}: ComposerProps) {
+import styles from './Composer.module.css';
+export function Composer(props: ComposerProps) {
+  const {
+    editorRef,
+    suggestionScope,
+    draft,
+    availableCommands,
+    settings,
+    beforeSend,
+    onSteeringModeChange,
+    status,
+    onRestart,
+    pausedNotice,
+    running,
+    controlsUnavailable = false,
+    responseControls,
+    responseStopState,
+    requestPending = false,
+    acceptedMessage,
+    acceptedSteeringMessage,
+    acceptedInterruptionMessage,
+    inputAvailability,
+    busy,
+    quickMessages = [],
+    uploadAttachment,
+    attachmentMedia,
+    firstTextSend,
+    onSend,
+    onStop,
+    stopping = false,
+  } = props;
   const [statusSlot, setStatusSlot] = useState<HTMLDivElement | null>(null);
   const [localContent, setLocalContent] = useState('');
   const content = draft?.content ?? localContent;
@@ -96,15 +91,10 @@ export function Composer({
     },
   });
   const noticeId = useId();
-  const sendBlocked = fundingBlocked || busy || requestPending || inputCoolingDown;
-  const inputBlocked = !inputAvailability.allowed || draft?.recoveryBlocked === true;
-  const preparing = status === 'starting' && queueWhileStarting;
+  const draftStatusId = useId();
+  const capability = messageCapability(props, submitting);
   const notice = inputAvailability.notice ?? pausedNotice;
-  const hasNotice = notice !== undefined;
-  const usable = canMessage(status) || preparing;
-  const attachmentEnabled =
-    (status === 'ready' || status === 'working') && !inputBlocked && !starting && !busy;
-  const attachments = useComposerAttachments(draft, uploadAttachment, attachmentEnabled);
+  const attachments = useComposerAttachments(draft, uploadAttachment, capability.attachmentEnabled);
   // Hide the draft during handoff and retain it if sending fails.
   const visibleContent = handoff === undefined ? content : '';
   const visibleAttachments =
@@ -114,27 +104,22 @@ export function Composer({
           (item) => !handoff.attachments.some(({ key }) => key === item.key),
         );
   const messageContent = attachmentMessage(visibleContent, visibleAttachments);
-  const canPrepareFirstSend =
-    firstTextSend?.available === true &&
-    attachments.items.length === 0 &&
-    !messageContent.startsWith('/') &&
-    draft?.recoveryBlocked !== true;
-  const steering =
-    running && queueWhileRunning && steeringMode !== 'send' ? steeringMode : undefined;
+  const action = capability.forMessage({
+    message: messageContent,
+    hasAttachments: attachments.items.length > 0,
+    attachmentsBlocked: attachments.blocked,
+  });
+  const messageDescription =
+    [notice === undefined ? undefined : noticeId, action.draftOnly ? draftStatusId : undefined]
+      .filter(Boolean)
+      .join(' ') || undefined;
+  const { steering, usable } = capability;
   const showPicker = steering && onSteeringModeChange !== undefined;
-  const sendLabel = steering
-    ? steering === 'queue'
-      ? 'Queue message'
-      : 'Interrupt with message'
-    : 'Send message';
-  const canEdit = usable && !inputBlocked && !busy && !submitting && !requestPending;
-  const controlsBlocked =
-    (running && !queueWhileRunning) || (steering === 'interrupt' && controlsUnavailable);
-  useConversationFocus(inputRef, canEdit && !controlsBlocked && !starting);
+  useConversationFocus(inputRef, capability.canFocus);
   const commands = useComposerCommands(
     visibleContent,
     availableCommands,
-    canEdit,
+    capability.canEditCommands,
     inputRef,
     (value) => {
       editorRef?.current?.discardUndo();
@@ -184,25 +169,13 @@ export function Composer({
     if (usable) focusInput('ready');
   }, [usable]);
 
-  const queue = !preparing && steering ? !inputBlocked : undefined;
-  const inputPlaceholder =
-    queue && steeringMode === 'interrupt'
-      ? 'Interrupt with a new message'
-      : placeholder(status, onRestart !== undefined, queue);
   const submit = (quickMessage?: string) => {
     const message = quickMessage ?? messageContent;
-    const prepare = quickMessage === undefined && canPrepareFirstSend;
-    if (
-      message === '' ||
-      composing.current ||
-      !usable ||
-      sendBlocked ||
-      controlsBlocked ||
-      starting ||
-      (inputBlocked && !prepare) ||
-      (quickMessage === undefined && attachments.blocked) ||
-      sending.current
-    )
+    const dispatch =
+      quickMessage === undefined
+        ? action.dispatch
+        : ({ kind: capability.canQuickSend ? 'direct' : 'blocked' } as const);
+    if (message === '' || composing.current || sending.current || dispatch.kind === 'blocked')
       return;
     const refusal = commandRefusal(message, availableCommands, visibleAttachments.length > 0);
     setCommandError(refusal);
@@ -253,8 +226,8 @@ export function Composer({
         finish();
       }
     };
-    if (prepare)
-      firstTextSend.start(
+    if (dispatch.kind === 'verify-first-text')
+      dispatch.start(
         () => editVersion.current === version && inputRef.current?.value === originalContent,
         send,
       );
@@ -268,18 +241,19 @@ export function Composer({
         const files = transferredFiles(event.clipboardData);
         if (files.length === 0) return;
         event.preventDefault();
-        if (!submitting && !requestPending) attachments.add(files);
+        if (!capability.attachmentsLocked) attachments.add(files);
       }}
       onDragOver={(event) => {
         if (!Array.from(event.dataTransfer.types).includes('Files')) return;
         event.preventDefault();
-        event.dataTransfer.dropEffect = attachmentEnabled ? 'copy' : 'none';
+        event.dataTransfer.dropEffect =
+          capability.attachmentEnabled && !capability.attachmentsLocked ? 'copy' : 'none';
       }}
       onDrop={(event) => {
         const files = transferredFiles(event.dataTransfer);
         if (files.length === 0) return;
         event.preventDefault();
-        if (!submitting && !requestPending) attachments.add(files);
+        if (!capability.attachmentsLocked) attachments.add(files);
       }}
     >
       <ComposerSuggestionEditor
@@ -288,7 +262,7 @@ export function Composer({
         inputRef={inputRef}
         content={content}
         hasAttachments={attachments.items.length > 0}
-        restoreDisabled={!usable || inputBlocked || submitting || requestPending}
+        restoreDisabled={capability.restoreDisabled}
         onChange={(text) => {
           firstTextSend?.cancel();
           editVersion.current += 1;
@@ -297,18 +271,7 @@ export function Composer({
           setContent(text);
         }}
       />
-      <QuickMessages
-        messages={quickMessages}
-        disabled={
-          !usable ||
-          sendBlocked ||
-          (running && !queueWhileRunning) ||
-          starting ||
-          inputBlocked ||
-          submitting
-        }
-        onSend={submit}
-      />
+      <QuickMessages messages={quickMessages} disabled={!capability.canQuickSend} onSend={submit} />
       {commands.panel}
       {status === 'stopped' && onRestart ? (
         <Button size="sm" disabled={busy || requestPending} onClick={() => void onRestart()}>
@@ -341,8 +304,8 @@ export function Composer({
           {...attachments}
           attachmentMedia={attachmentMedia}
           items={visibleAttachments}
-          enabled={attachmentEnabled && uploadAttachment !== undefined}
-          locked={submitting || requestPending}
+          enabled={capability.attachmentEnabled && uploadAttachment !== undefined}
+          locked={capability.attachmentsLocked}
         />
         <div className="agent-composer__box">
           <textarea
@@ -351,12 +314,12 @@ export function Composer({
             rows={2}
             value={visibleContent}
             disabled={!usable}
-            aria-describedby={hasNotice ? noticeId : undefined}
+            aria-describedby={messageDescription}
             aria-autocomplete="list"
             aria-haspopup="listbox"
             aria-controls={commands.listId}
             aria-activedescendant={commands.activeId}
-            placeholder={inputPlaceholder}
+            placeholder={action.inputPlaceholder}
             onChange={(event) => {
               firstTextSend?.cancel();
               editorRef?.current?.discardUndo();
@@ -409,8 +372,8 @@ export function Composer({
               <span className="agent-composer__attach">
                 <ComposerAttachmentPicker
                   add={attachments.add}
-                  enabled={attachmentEnabled && uploadAttachment !== undefined}
-                  locked={submitting || requestPending}
+                  enabled={capability.attachmentEnabled && uploadAttachment !== undefined}
+                  locked={capability.attachmentsLocked}
                 />
               </span>
             )}
@@ -418,35 +381,33 @@ export function Composer({
             {showPicker ? (
               <SteeringModePicker value={steering} onChange={onSteeringModeChange} />
             ) : null}
-            {!running || (messageContent !== '' && queueWhileRunning) ? (
-              <div className="agent-composer__actions">
+            <div className="agent-composer__actions">
+              {action.draftOnly ? (
+                <span className={styles.draftStatus} id={draftStatusId}>
+                  Draft only
+                </span>
+              ) : null}
+              {action.showSubmit ? (
                 <Button
                   placement="agent-composer__submit"
                   variant="primary"
                   type="submit"
                   icon={<IconSendOutline16 />}
-                  aria-label={sendLabel}
-                  title={sendLabel}
-                  disabled={
-                    !usable ||
-                    controlsBlocked ||
-                    sendBlocked ||
-                    submitting ||
-                    starting ||
-                    (inputBlocked && !canPrepareFirstSend) ||
-                    messageContent === '' ||
-                    attachments.blocked
-                  }
-                  aria-describedby={hasNotice ? noticeId : undefined}
+                  aria-label={action.sendLabel}
+                  title={action.sendLabel}
+                  disabled={action.dispatch.kind === 'blocked'}
+                  aria-describedby={messageDescription}
                 />
-              </div>
-            ) : (
-              <ResponseStop
-                statusSlot={statusSlot}
-                control={stopControl}
-                shortcut={stopControl.enabled && inputFocused && !inputComposing && !commands.open}
-              />
-            )}
+              ) : (
+                <ResponseStop
+                  statusSlot={statusSlot}
+                  control={stopControl}
+                  shortcut={
+                    stopControl.enabled && inputFocused && !inputComposing && !commands.open
+                  }
+                />
+              )}
+            </div>
           </div>
         </div>
       </form>

@@ -1,17 +1,52 @@
-import { useRef, useState, type ReactNode } from 'react';
-import { useProfileViewsClient } from '../api/context';
+import { createContext, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
+import type { CmaWebClient } from '../api/client';
+import { useCmaClient, useProfileViewsClient } from '../api/context';
 import type { SandboxStatus } from '../api/types';
-import { usePickerScopeKey } from '../data/profiles/pickers';
+import { useReadLease } from '../data/authorizedObservation';
+import { usePickerScopeKey, usePickerServices } from '../data/profiles/pickers';
+import { readStaleTime } from '../data/readPolicy';
+import { useScheduledRead } from '../data/readScheduler';
+import { resourceScopeId, useResourceAuthority } from '../data/resourceQuery';
+import { useTransientRead } from '../data/transientRead';
 import { Alert } from '../ui/Alert';
 import { AccessRequestDialog } from './AccessRequestDialog';
 import { AccessOutcome, AccessReviewEntry } from './AccessRequestPresentation';
 import { useObservedAccessRequest } from './accessPresentation';
 import type { AccessConversationSequence } from './accessRequests';
+import type { AccessNotice, ObservedAccessNotification } from './externalEventMessage';
 import { useAccessRequests } from './useAccessRequests';
 
 interface AccessResult {
   readonly sequence: AccessConversationSequence | undefined;
   readonly content: ReactNode;
+}
+
+async function readAgentReach(
+  client: CmaWebClient,
+  agentId: string,
+  signal: AbortSignal,
+  cache?: RequestCache,
+) {
+  const detail = await client.readAgent(agentId, cache ? { signal, cache } : { signal });
+  if (detail.id !== agentId) throw new Error('Agent identity changed during access review.');
+  return { value: detail.reach, validUntil: Date.now() + readStaleTime('detail') };
+}
+
+type ReachSample = Awaited<ReturnType<typeof readAgentReach>>;
+
+export const AccessNotifications = createContext<
+  ReadonlyMap<string, ObservedAccessNotification> | undefined
+>(undefined);
+export const DisplayedAccessNotices = createContext<ReadonlyMap<string, AccessNotice> | undefined>(
+  undefined,
+);
+
+function AccessSuccess({ requestId }: { readonly requestId: string }) {
+  const displayed = useContext(DisplayedAccessNotices);
+  for (const notice of displayed?.values() ?? []) {
+    if (notice.requestId === requestId) return null;
+  }
+  return <AccessOutcome status="succeeded" />;
 }
 
 export function AgentAccessRequests({
@@ -51,18 +86,116 @@ export function AgentAccessRequests({
   const source = useProfileViewsClient()?.authoring;
   const scope = JSON.stringify([owner, agentId, usePickerScopeKey(source)]);
   const observed = useObservedAccessRequest(scope, active?.id);
-  if (!enabled) return render?.({ outcome: undefined, controls: null }) ?? null;
+  const succeeded = useMemo(
+    () =>
+      requests.filter(
+        (item) =>
+          item.agent_id === agentId &&
+          item.status === 'succeeded' &&
+          item.conversation_sequence !== undefined &&
+          item.services.every((id) => granted.includes(id)),
+      ),
+    [agentId, granted, requests],
+  );
+  const { data: catalogue } = usePickerServices(
+    enabled && render && succeeded.length > 0 ? source : undefined,
+  );
+  const notifications = useMemo(() => {
+    const result = new Map<string, ObservedAccessNotification>();
+    if (!catalogue) return result;
+    const names = new Map(catalogue.map(({ id, name }) => [id, name.trim()]));
+    for (const item of succeeded) {
+      const labels = item.services.map((id) => names.get(id));
+      if (item.conversation_sequence !== undefined && labels.every(Boolean)) {
+        result.set(item.id, {
+          afterSequence: item.conversation_sequence,
+          proposedServices: item.services,
+          label: labels.join(', '),
+        });
+      }
+    }
+    return result;
+  }, [catalogue, succeeded]);
   const outcome = requests.find((item) => item.id === observed);
   const request =
     active ??
     (outcome?.status === 'failed' && !dismissed.includes(outcome.id) ? outcome : undefined) ??
     requests.find((item) => item.status === 'failed' && !dismissed.includes(item.id));
   const open = request !== undefined && !dismissed.includes(request.id);
+  const client = useCmaClient();
+  const authority = useResourceAuthority();
+  const requestId = open && request.status === 'pending' ? request.id : undefined;
+  const canReadReach =
+    enabled &&
+    requestId !== undefined &&
+    error === undefined &&
+    owner !== undefined &&
+    authority.enabled &&
+    (authority.subject === undefined || authority.subject === owner);
+  const reviewRequestId = canReadReach ? requestId : undefined;
+  const [reachReview, setReachReview] = useState({ requestId: reviewRequestId });
+  if (reachReview.requestId !== reviewRequestId) setReachReview({ requestId: reviewRequestId });
+  const reachIdentity = [
+    authority.subject ?? owner ?? null,
+    authority.epoch,
+    'manager',
+    'agent',
+    agentId,
+    'access-review-reach',
+    resourceScopeId(client),
+    resourceScopeId(reachReview),
+    request?.github_approval?.scope_revision ?? null,
+    JSON.stringify([...granted].sort()),
+  ] as const;
+  const reachScope = JSON.stringify(reachIdentity);
+  const [checkedReach, setCheckedReach] = useState<{ scope: string; sample: ReachSample }>();
+  const initial = checkedReach?.scope === reachScope ? checkedReach.sample : undefined;
+  const { observation: reach } = useScheduledRead({
+    identity: [...reachIdentity, resourceScopeId(initial)],
+    resourceClass: 'detail',
+    activity: 'idle',
+    enabled: canReadReach,
+    forgetOnDispose: true,
+    initial,
+    read: (signal) => readAgentReach(client, agentId, signal),
+  });
+  const reachSample = reach.kind === 'ready' && !reach.refreshing ? reach.result : undefined;
+  const proofLive = useReadLease(reachSample?.validUntil);
+  const confirmedGrants = proofLive ? reachSample?.value : undefined;
+  const startRead = useTransientRead();
+  const verifyReach = () => {
+    const check = startRead(owner, (signal) => {
+      if (!canReadReach) throw new Error('Agent reach cannot be verified.');
+      return readAgentReach(client, agentId, signal, 'no-store');
+    });
+    return {
+      cancel: check.cancel,
+      get cancelled() {
+        return check.cancelled;
+      },
+      result: check.result.then((sample) => {
+        const previous = new Set(confirmedGrants);
+        const current = new Set(sample.value);
+        const unchanged =
+          confirmedGrants !== undefined &&
+          previous.size === current.size &&
+          [...current].every((service) => previous.has(service));
+        if (!unchanged && !check.cancelled) setCheckedReach({ scope: reachScope, sample });
+        return unchanged;
+      }),
+    };
+  };
+
   const result =
     !active && (outcome?.status === 'succeeded' || outcome?.status === 'denied')
       ? {
           sequence: outcome.conversation_sequence,
-          content: <AccessOutcome key={outcome.id} status={outcome.status} />,
+          content:
+            outcome.status === 'succeeded' ? (
+              <AccessSuccess key={outcome.id} requestId={outcome.id} />
+            ) : (
+              <AccessOutcome key={outcome.id} status="denied" />
+            ),
         }
       : undefined;
   const controls = (
@@ -80,7 +213,9 @@ export function AgentAccessRequests({
           open={open}
           request={request}
           owner={owner}
-          granted={granted}
+          granted={confirmedGrants ?? granted}
+          confirmedGrants={confirmedGrants}
+          verifyReach={verifyReach}
           sandboxStatus={sandboxStatus}
           onUpdate={update}
           onRefresh={refresh}
@@ -93,11 +228,13 @@ export function AgentAccessRequests({
     </>
   );
   return render ? (
-    render({ outcome: result, controls })
-  ) : (
+    <AccessNotifications value={enabled ? notifications : undefined}>
+      {render(enabled ? { outcome: result, controls } : { outcome: undefined, controls: null })}
+    </AccessNotifications>
+  ) : enabled ? (
     <>
       {result?.content}
       {controls}
     </>
-  );
+  ) : null;
 }

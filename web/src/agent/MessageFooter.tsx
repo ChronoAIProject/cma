@@ -13,6 +13,7 @@ import type { MessageFeedbackControls } from './useMessageFeedback';
 import { FeedbackReasons } from './FeedbackReasons';
 import { Modal } from '../ui/Modal';
 import { relativeMessageTime, relativeMessageDelay } from './relativeTime';
+import styles from './MessageFooter.module.css';
 
 export function MessageTimestamp({ at }: { readonly at?: string }) {
   const [now, setNow] = useState(Date.now);
@@ -92,7 +93,11 @@ export function MessageFooter({
         }
       >
         <div className="message-footer__row">
-          <div className="message-footer__actions" role="group" aria-label="Message actions">
+          <div
+            className={`message-footer__actions ${styles.actions}`}
+            role="group"
+            aria-label="Message actions"
+          >
             <Button
               size="sm"
               icon={<IconCopyOutline16 />}
