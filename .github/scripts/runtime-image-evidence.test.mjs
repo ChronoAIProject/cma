@@ -391,13 +391,15 @@ test('campaign pins the execution ID and refuses either probe, incomplete restar
         return 'a'.repeat(64);
       }
       if (args[0] === 'start') return name;
+      if (args[0] === 'run') {
+        assert.ok(args.includes('none') && !args.includes('--pid'));
+        assert.deepEqual(args.slice(-4), ['--entrypoint', 'node', image.Id, '/opt/runtime-image-probe.mjs']);
+        if (failure === 'probe') throw Error('probe failed');
+        return JSON.stringify({ checks: imageChecks, artifacts: proof.artifacts, slot });
+      }
       if (args[0] === 'exec') {
         assert.equal(args[1], name);
         assert.equal(args[2], 'node');
-        if (args[3] === '/opt/runtime-image-probe.mjs') {
-          if (failure === 'probe') throw Error('probe failed');
-          return JSON.stringify({ checks: imageChecks, artifacts: proof.artifacts, slot });
-        }
         assert.equal(args[3], '/opt/runtime-bootstrap-probe.mjs');
         if (failure === 'bootstrap') throw Error('bootstrap failed');
         return JSON.stringify({ checks: failure === 'missing-restart' ? bootstrapChecks.slice(0, -1) : bootstrapChecks,
@@ -419,7 +421,7 @@ test('campaign pins the execution ID and refuses either probe, incomplete restar
       assert.ok(calls.find((args) => args[0] === 'ps'));
       if (['probe', 'bootstrap', 'missing-restart', 'runtime-mismatch'].includes(failure)) assert.deepEqual(evidence.cleanup, { containers: 0, volumes: 0 });
       if (failure === 'cleanup' || failure === 'inventory') assert.equal(evidence.cleanup, null);
-      if (!failure) assert.equal(calls.filter((args) => args[0] === 'exec').length, 2);
+      if (!failure) assert.ok(calls.some((args) => args[0] === 'run'));
     } finally { rmSync(directory, { recursive: true }); }
   }
 });
@@ -445,20 +447,17 @@ test('Omarchy profile uses the same native producer and its distinct image probe
       calls.push(args);
       if (args[0] === 'image') return JSON.stringify([image]);
       if (args[0] === 'volume' && args[1] === 'create') { name = args.at(-1); return name; }
-      if (args[0] === 'create') {
+      if (args[0] === 'run') {
         created = args;
         assert.ok(args.includes('--read-only'));
         for (const name of probeModules) assert.ok(args.some(value => value.endsWith(`/.github/scripts/${name},target=/opt/${name},readonly`)));
         assert.ok(args.some(value => /^CHRONO_RUNTIME_CONTROL_TOKEN=[a-f0-9]{64}$/.test(value)));
         assert.ok(args.some(value => /^CHRONO_RUNTIME_HOME_IDENTITY=[A-Za-z0-9_-]{43}$/.test(value)));
-        return 'a'.repeat(64);
-      }
-      if (args[0] === 'start') return name;
-      if (args[0] === 'exec' && args.includes('/opt/runtime-image-probe.mjs')) {
         return JSON.stringify(profile === 'omarchy-wrong-pins'
           ? { ...desktopProof, artifacts: { ...desktopProof.artifacts, native: '0'.repeat(64) } }
           : omarchy ? desktopProof : { checks: imageChecks, artifacts: proof.artifacts, slot });
       }
+      if (args[0] === 'create' || args[0] === 'start') return name;
       if (args[0] === 'exec' && args.includes('/opt/runtime-bootstrap-probe.mjs')) return JSON.stringify({ checks: bootstrapChecks, runtime: proof.artifacts.runtime, contract });
       if (args[0] === 'exec' && args.includes('/usr/local/bin/pacman-conf')) {
         assert.deepEqual(args.slice(1, 4), ['--user', '0', name]);
@@ -481,13 +480,13 @@ test('Omarchy profile uses the same native producer and its distinct image probe
       assert.ok(created.some((value) => value.endsWith('target=/opt/omarchy-codex-aliases.mjs,readonly')));
       const extras = ['omarchy-keyring-probe.py', 'omarchy-chromium-config-probe.py'];
       for (const file of extras) assert.equal(created.some((value) => value.endsWith(`target=/opt/${file},readonly`)), omarchy);
-      const execs = calls.filter((args) => args[0] === 'exec').map((args) => args.at(-1));
+      const execs = calls.filter((args) => ['run', 'exec'].includes(args[0])).map((args) => args.at(-1));
       assert.deepEqual(execs, profile === 'default'
         ? ['/opt/runtime-image-probe.mjs', '/opt/runtime-bootstrap-probe.mjs']
         : profile === 'omarchy-gpgdir'
           ? ['/opt/runtime-image-probe.mjs', '/opt/omarchy-keyring-probe.py', 'GPGDir']
           : profile === 'omarchy-wrong-pins'
-            ? ['/opt/runtime-image-probe.mjs', '/opt/omarchy-keyring-probe.py', 'GPGDir']
+            ? ['/opt/runtime-image-probe.mjs']
             : ['/opt/runtime-image-probe.mjs', '/opt/omarchy-keyring-probe.py', 'GPGDir', '/opt/runtime-bootstrap-probe.mjs', '/opt/omarchy-chromium-config-probe.py']);
     } finally { rmSync(directory, { recursive: true }); }
   }

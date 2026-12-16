@@ -10,7 +10,7 @@ import { pathToFileURL } from 'node:url';
 // back would leave this entry module's top-level await unsettled, and Node
 // would end the probe before its handler ran.
 import { assertInstallReceipt, assertReadiness, bootstrapPath, bootstrapRequest, negotiatedStatus,
-  requestHttp, responseJson } from './runtime-bootstrap-probe.mjs';
+  requestHttp, responseJson, startRuntime, stopRuntime } from './runtime-bootstrap-probe.mjs';
 import { githubProxyProbe } from './runtime-github-probe.mjs';
 import { assertPublicHomeSeed, homeSnapshot, sha256 } from './runtime-home-probe.mjs';
 
@@ -384,18 +384,8 @@ export async function probe(onStage = () => {}) {
     sandbox_id: process.env.CHRONO_SANDBOX_ID, generation: 1, home_identity: homeIdentity },
     token, ready.boot_id);
   const credential = { value: secret, custody_generation: 1 };
-  // The detached writer remains an adopted supervisor child after installation.
-  const writer = [
-    'import os,time', 'pid=os.fork()', 'if pid: os._exit(0)', 'os.setsid()',
-    'pid=os.fork()', 'if pid: os._exit(0)', 'n=0',
-    'while True:', ' n+=1',
-    ' with open("/home/cma/ci-writer-next", "w") as f: f.write(str(n))',
-    ' os.replace("/home/cma/ci-writer-next", "/home/cma/ci-writer")',
-    ' time.sleep(0.02)',
-  ].join('\n');
   const request = bootstrapRequest(runtime, secret, [
     'test "$(id -u)" = 10001 && test -z "${CHRONO_SANDBOX_ID+x}"',
-    "python3 -c '" + writer + "' </dev/null >/dev/null 2>&1",
   ]);
   request.request.rt_op_id = operation.bootstrap;
   const bootstrap = async () => {
@@ -426,6 +416,15 @@ export async function probe(onStage = () => {}) {
     return { t: 'credential', operation_id: fixture.operation_id, installed: true };
   });
   complete('github-api-proxy');
+  const writer = [
+    'import os,time', 'pid=os.fork()', 'if pid: os._exit(0)', 'os.setsid()',
+    'pid=os.fork()', 'if pid: os._exit(0)', 'n=0',
+    'while True:', ' n+=1',
+    ' with open("/home/cma/ci-writer-next", "w") as f: f.write(str(n))',
+    ' os.replace("/home/cma/ci-writer-next", "/home/cma/ci-writer")',
+    ' time.sleep(0.02)',
+  ].join('\n');
+  execFileSync('/usr/bin/python3', ['-c', writer], { timeout: 5000, stdio: 'ignore' });
   const counter = () => readFileSync('/home/cma/ci-writer', 'utf8');
   await waitForWriterProgress(counter);
   complete('daemon-writer-active');
@@ -477,6 +476,16 @@ export async function probe(onStage = () => {}) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   let stage = 'runtime-ready';
-  try { process.stdout.write(`${JSON.stringify(await probe((value) => { stage = value; }))}\n`); }
-  catch { process.stderr.write(`runtime image probe failed at ${stage}; raw runtime data withheld\n`); process.exitCode = 1; }
+  // The runtime can establish writer finality when its probe is an ancestor.
+  const running = startRuntime(process.env, []);
+  try {
+    const proof = await probe((value) => { stage = value; });
+    await stopRuntime(running, true);
+    process.stdout.write(`${JSON.stringify(proof)}\n`);
+  } catch {
+    process.stderr.write(`runtime image probe failed at ${stage}; raw runtime data withheld\n`);
+    process.exitCode = 1;
+  } finally {
+    await stopRuntime(running);
+  }
 }

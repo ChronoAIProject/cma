@@ -202,8 +202,8 @@ async function connects(options) {
   });
 }
 
-function startRuntime(environment) {
-  const child = spawn(executable, ['--wait-for-assignment'], { env: environment, stdio: 'ignore' });
+export function startRuntime(environment, args = ['--wait-for-assignment']) {
+  const child = spawn(executable, args, { env: environment, stdio: 'ignore' });
   const running = { child, result: null };
   running.exited = new Promise((resolve) => {
     child.once('error', () => { running.result = { error: true }; resolve(running.result); });
@@ -236,7 +236,7 @@ async function waitForAssignment(running, socket, port) {
   assert.equal(await connects({ host: '127.0.0.1', port }), false, 'waiting runtime exposed a TCP listener');
 }
 
-async function stopRuntime(running, graceful = false) {
+export async function stopRuntime(running, graceful = false) {
   if (!running) return;
   if (!running.result) {
     running.child.kill('SIGTERM');
