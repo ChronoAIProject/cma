@@ -62,7 +62,7 @@ it('retries both Shared Agent queries from the inventory error and leaves other 
       <AgentInventory client={client} shared onNavigate={onNavigate} />
     </AgentInventoryRefreshProvider>,
   );
-  const inventory = within(screen.getByRole('region', { name: 'Shared tasks', exact: true }));
+  const inventory = within(screen.getByRole('region', { name: /^Shared tasks$/ }));
   const sidebar = within(screen.getByRole('region', { name: 'Shared navigation' }));
   const organization = within(screen.getByRole('region', { name: 'Organization navigation' }));
   await inventory.findByRole('alert');
