@@ -330,8 +330,16 @@ it('replaces the success notice only after the matching notification can be show
   expect(screen.queryByRole('article')).toBeNull();
 
   view.rerender(draw(false, ['optional-service']));
-  expect(await screen.findByText('Service access update')).toBeVisible();
-  expect(screen.queryByText(receipt)).toBeNull();
+  const disclosure = await screen.findByRole('button', { name: 'Service access update' });
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Copy content' })).toBeNull();
+  await userEvent.click(disclosure);
+  expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+  expect(screen.getByText(receipt)).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Copy content' })).toBeEnabled();
+  await userEvent.click(disclosure);
+  expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('button', { name: 'Copy content' })).toBeNull();
   expect(screen.queryByText('Access active · Paper Review')).toBeNull();
 });
 

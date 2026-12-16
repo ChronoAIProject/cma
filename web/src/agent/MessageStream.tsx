@@ -8,7 +8,7 @@ import type { ConversationState } from './conversation';
 import { StreamEntry, type ReplyFooterMode } from './StreamEntry';
 import { createStreamTimeline } from './streamTimeline';
 import { ToolCallDialog, ToolCallGroup } from './ToolCallRows';
-import type { ToolCall } from './model';
+import type { ConversationMessage, ToolCall } from './model';
 import { toolOutcome } from './toolStatus';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { AgentViewPosition } from './viewPosition';
@@ -22,7 +22,9 @@ import timeline from './TurnLayout.module.css';
 import styles from './AgentSurfaceStates.module.css';
 import { MessageFooter } from './MessageFooter';
 import type { MessageFeedbackControls } from './useMessageFeedback';
-import { Button } from '../ui/Button';
+import { Button, PressButton } from '../ui/Button';
+import { Disclosure, DisclosurePanel } from '../ui/Disclosure';
+import { IconChevronRightOutline14 } from '../ui/icons';
 import { MessageMediaContext, type MessageMediaAccess } from './mediaSources';
 import { AnswerDeliveryContext, type AnswerDeliveryScope } from './answerDeliveries';
 import { ConversationEmpty } from './ConversationEmpty';
@@ -200,17 +202,11 @@ export function MessageStream({
         ) : null}
         {items.map((entry) =>
           entry.kind === 'message' && isAccessNotificationMessage(entry.item) ? (
-            <AsyncStatus
+            <AccessReceipt
               key={messageStreamKey(entry)}
-              as="p"
-              live="polite"
-              className="message__delivery"
-              style={{ textAlign: 'center', overflowWrap: 'anywhere' }}
-            >
-              {accessRows.has(entry.item.id)
-                ? `Access active · ${accessRows.get(entry.item.id)?.label}`
-                : 'Service access update'}
-            </AsyncStatus>
+              message={entry.item}
+              notice={accessRows.get(entry.item.id)}
+            />
           ) : entry.kind === 'tools' || entry.kind === 'tool' ? (
             <ToolCallGroup
               key={entry.kind === 'tools' ? entry.id : `tools:${entry.item.id}`}
@@ -376,6 +372,56 @@ export function MessageStream({
         <AsyncStatus as="span" className="sr-only" kind="complete" message="Turn completed." />
       ) : null}
     </MessageResources>
+  );
+}
+
+function AccessReceipt({
+  message,
+  notice,
+}: {
+  readonly message: ConversationMessage;
+  readonly notice?: AccessNotice;
+}) {
+  if (notice) {
+    return (
+      <AsyncStatus
+        as="p"
+        live="polite"
+        className="message__delivery"
+        style={{ textAlign: 'center', overflowWrap: 'anywhere' }}
+      >
+        Access active · {notice.label}
+      </AsyncStatus>
+    );
+  }
+
+  return (
+    <Disclosure className={timeline.accessReceipt}>
+      {({ isExpanded }) => (
+        <>
+          <PressButton slot="trigger" size="responsive">
+            <span className={timeline.accessReceiptChevron} aria-hidden="true">
+              <IconChevronRightOutline14 size={14} />
+            </span>
+            Service access update
+          </PressButton>
+          <DisclosurePanel>
+            {isExpanded && (
+              <div className={timeline.accessReceiptContent}>
+                <p>{message.content}</p>
+                <MessageFooter
+                  id={message.id}
+                  content={message.content}
+                  committed
+                  userMessage
+                  canVote={false}
+                />
+              </div>
+            )}
+          </DisclosurePanel>
+        </>
+      )}
+    </Disclosure>
   );
 }
 
