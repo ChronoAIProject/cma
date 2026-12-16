@@ -113,13 +113,13 @@ export function useWizardForm(
   const draft = useFormDraft(form, scope, {
     store,
     select: ({ content, source }) => ({ content, source }),
-    leaves: (target) => {
-      const next = new URL(target.url, window.location.href);
+    leaves: (target, from) => {
+      const next = new URL(target.url, from);
       return (
         target.state === newTriggerIntent ||
-        next.origin !== window.location.origin ||
-        next.pathname !== window.location.pathname ||
-        next.search !== window.location.search
+        next.origin !== from.origin ||
+        next.pathname !== from.pathname ||
+        next.search !== from.search
       );
     },
   });

@@ -10,6 +10,7 @@ import { BotCreate, type CreationIntent } from './BotCreate';
 import { useCreationIntent } from './creationIntent';
 import { bot, botClient } from './fixtures.test-support';
 import type { BotClient } from './model';
+import { ServiceBody } from '../services/ServiceBody';
 import { requestNavigation } from '../routing/navigationGuard';
 import { routePath } from '../routing/routes';
 import { createQueryClient } from '../data/queryClient';
@@ -68,6 +69,39 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('releases the Consumer draft guard when its portal is hidden', async () => {
+  const user = userEvent.setup({ delay: null });
+  const client = botClient();
+  const navigate = vi.fn();
+  const view = (visible: boolean) => (
+    <ServiceBody visible={visible}>
+      <Form client={client} navigate={navigate} />
+    </ServiceBody>
+  );
+  const { rerender } = render(view(true));
+  const name = screen.getByLabelText('Consumer name');
+  await user.type(name, 'Research bot');
+  expect(reloadWarns()).toBe(true);
+
+  const channels = { url: '/event-gateway', state: null };
+  await act(() => requestNavigation(channels, () => rerender(view(false))));
+  await user.click(screen.getByRole('button', { name: 'Leave without saving' }));
+  expect(name).not.toBeVisible();
+
+  const proceed = vi.fn();
+  await act(() => requestNavigation({ url: '/agents', state: null }, proceed));
+  expect(proceed).toHaveBeenCalledOnce();
+  expect(reloadWarns()).toBe(false);
+
+  rerender(view(true));
+  expect(name).toBeVisible();
+  expect(name).toHaveValue('Research bot');
+  expect(reloadWarns()).toBe(true);
+  await act(() => requestNavigation(channels, proceed));
+  await user.click(screen.getByRole('button', { name: 'Stay' }));
+  expect(proceed).toHaveBeenCalledOnce();
 });
 
 it('announces a manual connection refresh and settles on the first result', async () => {
