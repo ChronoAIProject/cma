@@ -306,6 +306,11 @@ for (const scenario of [
         },
       });
     });
+    await page.route('**/api/v1/agents/agt_sibling/skills', (route) =>
+      route.request().method() === 'GET'
+        ? route.fulfill({ json: { items: [], pending: false, can_install: true } })
+        : route.fallback(),
+    );
     await page.route('**/api/v1/agents/agt_sibling/channel-usage', (route) =>
       route.fulfill({
         json: {
