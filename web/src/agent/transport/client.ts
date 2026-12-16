@@ -15,7 +15,7 @@ import {
 } from './journal';
 import { IdentityChangedError } from './identity';
 import { inputRetryAt, recoverAgentInput, submitAgentInput } from './submit';
-import { createTransportPreparation } from './preparation';
+import { createTransportPreparation, type PrepareOpeningPublication } from './preparation';
 import { withRequestRecovery, type RecoveryPolicy, type RequestRecovery } from './requestRecovery';
 import { StopRetryObservation } from './stopRetryObservation';
 import {
@@ -357,6 +357,7 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
     read: ReadOptions = {},
     expectedOwner?: string,
     onIdentity?: (session: AgentV2Session) => void,
+    preparePublication?: PrepareOpeningPublication,
   ): Promise<AgentV2Session | undefined> => {
     read.signal?.throwIfAborted();
     const checkIdentity =
@@ -390,13 +391,17 @@ export function createAgentTransport(sdk: Cma, options: AgentTransportOptions) {
         // Older or unavailable servers cannot select a new v2 tab.
       }
     }
+    // Capture the active route's completed preview before the fresh proof starts.
+    const publishOpening =
+      selected === undefined && enabled ? preparePublication?.(session) : undefined;
     // Eligibility crosses an IO boundary, so only an existing v2 selection can
     // reuse the immediately preceding account check. Legacy semantics stay intact.
     if (!IDENTITY_HANDOFF_ENABLED || selected !== 'responses_v2')
       await session.authorize(read.signal);
     selected ??= journal.select(enabled);
-    if (selected === 'responses_v2') session.retainEntryHandoff();
+    if (selected === 'responses_v2' && !publishOpening) session.retainEntryHandoff();
     sessions.set(agent, session);
+    if (selected === 'responses_v2') publishOpening?.();
     return selected === 'responses_v2' ? session : undefined;
   };
   const open = (agent: string, read: ReadOptions = {}) => select(agent, read);

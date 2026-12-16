@@ -1,5 +1,5 @@
 import type { CmaWebClient } from '../../api/client';
-import type { AgentLoadLineage } from '../loadAgent';
+import type { AgentLoadLineage, ReadyAgent } from '../loadAgent';
 import type { AgentTranscript } from '../../api/types';
 
 /** Call only after fresh access/identity admission; publication needs its own proof. */
@@ -10,6 +10,7 @@ export function readAgentProjections(
   lineage?: AgentLoadLineage,
 ) {
   signal.throwIfAborted();
+  let completedHierarchy: Pick<ReadyAgent, 'detail' | 'workspace'> | undefined;
   let completedTranscript: AgentTranscript | undefined;
   const hierarchy = (async () => {
     const detailRead = (async () => client.readAgent(agentId, { signal }))();
@@ -33,7 +34,8 @@ export function readAgentProjections(
     signal.throwIfAborted();
     if (workspace.id !== detail.workspace.id || workspace.sandboxId !== detail.sandbox.id)
       throw new Error('Agent projections changed identity.');
-    return { detail, workspace };
+    completedHierarchy = { detail, workspace };
+    return completedHierarchy;
   })();
   const transcript = (async () => {
     const value = await client.readAgentTranscript(agentId, { signal });
@@ -51,7 +53,13 @@ export function readAgentProjections(
   // A route can be cancelled before its loader attaches. Observe every failure
   // now; the original promises still reject when their consumer awaits them.
   void Promise.allSettled([hierarchy, transcript, usage]);
-  return { hierarchy, transcript, usage, completedTranscript: () => completedTranscript };
+  return {
+    hierarchy,
+    transcript,
+    usage,
+    completedHierarchy: () => completedHierarchy,
+    completedTranscript: () => completedTranscript,
+  };
 }
 
 export type AgentProjectionReads = ReturnType<typeof readAgentProjections>;

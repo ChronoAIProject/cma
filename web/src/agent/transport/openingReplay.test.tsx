@@ -17,9 +17,119 @@ const deferred = <T,>() => {
   const promise = new Promise<T>((done) => (resolve = done));
   return { promise, resolve };
 };
+const completeSnapshot = () =>
+  json(
+    page(
+      [
+        item(1, { type: 'turn_started', turn_sequence: 1 }),
+        item(2, { type: 'message', role: 'user', content: 'Inspect this repository.' }),
+        item(3, { type: 'message', role: 'assistant', content: 'The repository is ready.' }),
+        item(4, { type: 'turn_completed', turn_sequence: 1 }),
+      ],
+      4,
+    ),
+  );
 
 beforeEach(() => sessionStorage.clear());
 afterEach(() => vi.restoreAllMocks());
+
+it.each(['ready', 'late transcript', 'foreign account', 'new sign-in'] as const)(
+  'admits the active cold opening on the post-eligibility check with %s',
+  async (scenario) => {
+    const h = harness();
+    const eligible = await h.eligibility();
+    const eligibility = deferred<Response>();
+    const snapshot = deferred<Response>();
+    const transcript = deferred<typeof AGENT_TRANSCRIPT>();
+    const selection = deferred<string>();
+    const entry = deferred<string>();
+    const final = deferred<string>();
+    h.eligibility.mockClear().mockReturnValue(eligibility.promise);
+    h.snapshot.mockReturnValue(snapshot.promise);
+    vi.mocked(h.client.readAgentTranscript).mockReturnValue(transcript.promise);
+    h.currentUser.mockResolvedValueOnce('alice').mockReturnValueOnce(selection.promise);
+    if (scenario === 'late transcript') h.currentUser.mockReturnValueOnce(entry.promise);
+    h.currentUser.mockReturnValueOnce(final.promise);
+
+    const preparation = h.client.agentTransport!.prepareOpening('agt_1', 'alice');
+    const opening = prepareOpeningReads(h.client, 'agt_1', preparation, lineage);
+    preparation.handoff();
+    const request = new AbortController();
+    const counts: number[] = [];
+    const publish = vi.fn(() => counts.push(h.currentUser.mock.calls.length));
+    const settled = vi.fn();
+    const loading = loadAgent(
+      h.client,
+      'agt_1',
+      request.signal,
+      true,
+      undefined,
+      lineage,
+      publish,
+    ).then(
+      (value) => {
+        settled();
+        return { value };
+      },
+      (error: unknown) => ({ error }),
+    );
+    try {
+      await waitFor(() => expect(h.client.readAgentTranscript).toHaveBeenCalledOnce());
+      if (scenario !== 'late transcript') transcript.resolve(AGENT_TRANSCRIPT);
+      eligibility.resolve(eligible);
+      await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(2));
+      expect(publish).not.toHaveBeenCalled();
+      if (scenario === 'late transcript') {
+        transcript.resolve(AGENT_TRANSCRIPT);
+        await transcript.promise;
+      }
+      if (scenario === 'new sign-in') {
+        clearAgentTransport(sessionStorage);
+        agentTransportJournal(sessionStorage, 'alice', 'agt_1').select(true);
+      }
+      selection.resolve(scenario === 'foreign account' ? 'bob' : 'alice');
+      if (scenario === 'foreign account' || scenario === 'new sign-in') {
+        expect(await loading).toMatchObject({ error: { name: 'IdentityChangedError' } });
+        expect(publish).not.toHaveBeenCalled();
+        expect(h.snapshot).not.toHaveBeenCalled();
+        return;
+      }
+      if (scenario === 'late transcript') {
+        await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(3));
+        expect(publish).not.toHaveBeenCalled();
+        entry.resolve('alice');
+      } else {
+        await waitFor(() => expect(h.snapshot).toHaveBeenCalledOnce());
+        expect(h.currentUser).toHaveBeenCalledTimes(2);
+      }
+      await waitFor(() => expect(publish).toHaveBeenCalledOnce());
+      expect(counts).toEqual([scenario === 'ready' ? 2 : 3]);
+      expect(publish).toHaveBeenCalledWith(
+        expect.objectContaining({
+          historyLoading: true,
+          conversation: expect.objectContaining({ cursor: AGENT_TRANSCRIPT.throughSeq }),
+        }),
+      );
+      snapshot.resolve(completeSnapshot());
+      await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(counts[0]! + 1));
+      expect(settled).not.toHaveBeenCalled();
+      final.resolve('alice');
+      expect(await loading).toMatchObject({ value: { historyLoading: false } });
+      expect(h.post).not.toHaveBeenCalled();
+    } finally {
+      request.abort();
+      eligibility.resolve(eligible);
+      transcript.resolve(AGENT_TRANSCRIPT);
+      selection.resolve('alice');
+      entry.resolve('alice');
+      final.resolve('alice');
+      snapshot.resolve(completeSnapshot());
+      await loading;
+      opening.release();
+      preparation.release();
+    }
+  },
+);
 
 async function opening(configure: (h: ReturnType<typeof harness>) => void = () => undefined) {
   const h = harness();
@@ -86,6 +196,156 @@ it('overlaps prepared replay with load admission and consumes each read only onc
   expect(h.post).not.toHaveBeenCalled();
   view.unmount();
 });
+
+it.each([
+  { scenario: 'the same owner', entryOwner: 'alice', finalOwner: 'alice', rotateEpoch: false },
+  {
+    scenario: 'an owner change after the preview',
+    entryOwner: 'alice',
+    finalOwner: 'bob',
+    rotateEpoch: false,
+  },
+  {
+    scenario: 'an owner change before the preview',
+    entryOwner: 'bob',
+    finalOwner: 'bob',
+    rotateEpoch: false,
+  },
+  {
+    scenario: 'a new sign-in during the entry check',
+    entryOwner: 'alice',
+    finalOwner: 'alice',
+    rotateEpoch: true,
+  },
+])(
+  'publishes the cold transcript and final history only for the current opening with $scenario',
+  async ({ entryOwner, finalOwner, rotateEpoch }) => {
+    const h = harness();
+    const eligible = await h.eligibility();
+    const eligibility = deferred<Response>();
+    const snapshot = deferred<Response>();
+    const entry = deferred<string>();
+    const live = deferred<string>();
+    const final = deferred<string>();
+    h.eligibility.mockClear().mockReturnValue(eligibility.promise);
+    h.snapshot.mockReturnValue(snapshot.promise);
+    h.head.mockResolvedValue(
+      json({
+        object: 'cma.agent.event_head',
+        schema_version: 1,
+        agent_id: 'agt_1',
+        incarnation,
+        through_cursor: cursor(4),
+        active_turn: null,
+      }),
+    );
+    vi.mocked(h.client.readAgentTranscript).mockResolvedValue(AGENT_TRANSCRIPT);
+    const preparation = h.client.agentTransport!.prepareOpening('agt_1', 'alice');
+    await waitFor(() => expect(h.eligibility).toHaveBeenCalledOnce());
+    preparation.handoff();
+    const opening = prepareOpeningReads(h.client, 'agt_1', preparation, lineage);
+    await waitFor(() => expect(h.client.readAgentTranscript).toHaveBeenCalledOnce());
+    eligibility.resolve(eligible);
+    await waitFor(() => expect(h.snapshot).toHaveBeenCalledOnce());
+    expect(h.currentUser).toHaveBeenCalledTimes(3);
+
+    h.currentUser
+      .mockReturnValueOnce(entry.promise)
+      .mockReturnValueOnce(live.promise)
+      .mockReturnValueOnce(final.promise);
+    const proofCounts: number[] = [];
+    const preview = vi.fn(() => proofCounts.push(h.currentUser.mock.calls.length));
+    const completed = vi.fn();
+    const request = new AbortController();
+    const loading = loadAgent(
+      h.client,
+      'agt_1',
+      request.signal,
+      false,
+      undefined,
+      lineage,
+      preview,
+    ).then(
+      (value) => {
+        completed(value);
+        return { value };
+      },
+      (error: unknown) => ({ error }),
+    );
+    try {
+      await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(4));
+      expect(preview).not.toHaveBeenCalled();
+      if (rotateEpoch) clearAgentTransport(sessionStorage);
+      const newJournal = rotateEpoch
+        ? agentTransportJournal(sessionStorage, 'alice', 'agt_1')
+        : undefined;
+      newJournal?.select(true);
+      const retained = newJournal?.retain('New sign-in request');
+      entry.resolve(entryOwner);
+      if (entryOwner === 'bob' || rotateEpoch) {
+        expect(await loading).toMatchObject({ error: { name: 'IdentityChangedError' } });
+        expect(preview).not.toHaveBeenCalled();
+        expect(completed).not.toHaveBeenCalled();
+        expect(h.currentUser).toHaveBeenCalledTimes(4);
+        expect(h.post).not.toHaveBeenCalled();
+        if (newJournal) expect(newJournal.read()).toEqual(retained);
+        return;
+      }
+      await waitFor(() => expect(preview).toHaveBeenCalledOnce());
+      expect(preview).toHaveBeenCalledWith(
+        expect.objectContaining({
+          historyLoading: true,
+          conversation: expect.objectContaining({
+            cursor: 4,
+            messages: expect.arrayContaining([
+              expect.objectContaining({ role: 'assistant', content: 'The repository is ready.' }),
+            ]),
+          }),
+        }),
+      );
+      // The browser's bootstrap account read precedes these four transport reads.
+      expect(proofCounts).toEqual([4]);
+      expect(completed).not.toHaveBeenCalled();
+
+      await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(5));
+      expect(preview).toHaveBeenCalledOnce();
+      live.resolve('alice');
+      await waitFor(() =>
+        expect(preview).toHaveBeenLastCalledWith(
+          expect.objectContaining({
+            historyLoading: true,
+            conversation: expect.objectContaining({ agentCursor: cursor(4) }),
+          }),
+        ),
+      );
+      expect(proofCounts).toEqual([4, 5]);
+
+      snapshot.resolve(completeSnapshot());
+      await waitFor(() => expect(h.currentUser).toHaveBeenCalledTimes(6));
+      expect(completed).not.toHaveBeenCalled();
+      final.resolve(finalOwner);
+      if (finalOwner === 'bob') {
+        expect(await loading).toMatchObject({ error: { name: 'IdentityChangedError' } });
+        expect(completed).not.toHaveBeenCalled();
+      } else {
+        expect(await loading).toMatchObject({ value: { historyLoading: false } });
+        expect(completed).toHaveBeenCalledOnce();
+      }
+      expect(preview).toHaveBeenCalledTimes(2);
+      expect(h.snapshot).toHaveBeenCalledOnce();
+      expect(h.post).not.toHaveBeenCalled();
+    } finally {
+      request.abort();
+      entry.resolve('alice');
+      live.resolve('alice');
+      final.resolve(finalOwner);
+      snapshot.resolve(completeSnapshot());
+      await loading;
+      opening.release();
+      preparation.release();
+    }
+  },
+);
 
 it.each(['history', 'usage', 'transcript', 'head'] as const)(
   'keeps early input publication while %s is pending',

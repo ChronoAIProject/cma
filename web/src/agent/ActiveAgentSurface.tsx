@@ -241,7 +241,12 @@ export function ActiveAgentSurface(
   const canReviewRetry = turnRetryAvailable(controller, canUseConnection, draft, actionsBusy);
   return (
     <ComputerContext value={computerObservation}>
-      <section className="agent-surface" data-active-conversation="" ref={surfaceRef}>
+      <section
+        className="agent-surface"
+        data-active-conversation=""
+        data-history-ready={currentHistory}
+        ref={surfaceRef}
+      >
         {connections.dialog}
         <OwnerAgentHeader
           onViewDeletionStatus={onViewDeletionStatus}

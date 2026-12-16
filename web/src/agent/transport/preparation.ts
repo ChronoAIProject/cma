@@ -19,6 +19,8 @@ export interface AgentOpeningPreparation extends AgentTransportPreparation {
   }>;
 }
 
+export type PrepareOpeningPublication = (session: AgentV2Session) => (() => void) | undefined;
+
 interface PreparedTransport {
   readonly agent: string;
   readonly owner: string;
@@ -27,6 +29,7 @@ interface PreparedTransport {
   readonly identity: Promise<AgentV2Session>;
   readonly leases: Set<object>;
   admission?: 'selecting' | 'joined';
+  preparePublication?: PrepareOpeningPublication;
   transferred: boolean;
 }
 
@@ -39,6 +42,7 @@ export function createTransportPreparation(
     read: ReadOptions,
     owner: string,
     onIdentity: (session: AgentV2Session) => void,
+    preparePublication: PrepareOpeningPublication,
   ) => Promise<AgentV2Session | undefined>,
   open: (agent: string, read: ReadOptions) => Promise<AgentV2Session | undefined>,
   check: CurrentUser,
@@ -116,12 +120,12 @@ export function createTransportPreparation(
       agent,
       owner,
       request,
-      result: select(agent, { signal: request.signal }, owner, identified).catch(
-        (error: unknown) => {
-          failed(error);
-          throw error;
-        },
-      ),
+      result: select(agent, { signal: request.signal }, owner, identified, (session) =>
+        value.preparePublication?.(session),
+      ).catch((error: unknown) => {
+        failed(error);
+        throw error;
+      }),
       identity,
       leases: new Set(),
       admission: 'selecting',
@@ -156,7 +160,11 @@ export function createTransportPreparation(
           : create(agent, owner);
       return retain(value, 'opening');
     },
-    async openForLoad(agent: string, read: ReadOptions = {}): Promise<AgentV2Session | undefined> {
+    async openForLoad(
+      agent: string,
+      read: ReadOptions = {},
+      preparePublication?: PrepareOpeningPublication,
+    ): Promise<AgentV2Session | undefined> {
       read.signal?.throwIfAborted();
       const value = prepared;
       if (value === undefined || !value.transferred) return open(agent, read);
@@ -166,6 +174,7 @@ export function createTransportPreparation(
         return open(agent, read);
       }
       const simultaneousRead = value.admission === 'joined';
+      value.preparePublication = preparePublication;
       const abort = () => value.request.abort();
       read.signal?.addEventListener('abort', abort, { once: true });
       try {
@@ -177,6 +186,7 @@ export function createTransportPreparation(
         if (!simultaneousRead) session?.discardEntryHandoff();
         return session ?? (await open(agent, read));
       } finally {
+        value.preparePublication = undefined;
         read.signal?.removeEventListener('abort', abort);
       }
     },
