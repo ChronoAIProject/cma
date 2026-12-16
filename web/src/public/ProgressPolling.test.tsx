@@ -186,18 +186,44 @@ describe('blocked preparation state', () => {
       const { unmount } = render(
         <Progress client={client} id={PUBLIC_RECORD.id} onNavigate={vi.fn()} />,
       );
-      const row = (await screen.findByRole('heading', { name: 'Sandbox ready' })).closest('li');
+      const row = (await screen.findByRole('heading', { name: 'Sandbox' })).closest('li');
       expect(row).not.toBeNull();
       expect(within(row!).getByText(label)).toBeInTheDocument();
       // Rows draw the in-app state dot, never the brand character.
       expect(row?.querySelector('.landing__character')).toBeNull();
       expect(row?.querySelector('.statedot')).toHaveAttribute('data-state', dotState);
+      if (dotState === 'ongoing') {
+        expect(row).toHaveAttribute('aria-current', 'step');
+        expect(screen.getByRole('heading', { name: 'Waking up your sandbox' })).toBeVisible();
+        expect(screen.getByText('Your conversation will open automatically.')).toBeVisible();
+      } else {
+        expect(row).not.toHaveAttribute('aria-current');
+        expect(screen.queryByText(/open automatically/)).not.toBeInTheDocument();
+      }
       unmount();
     },
   );
 });
 
 describe('overall state and failure', () => {
+  it('identifies a returning conversation from the recorded agent without another preview', async () => {
+    const client = publicClient();
+    vi.mocked(client.requests.read).mockResolvedValue({
+      ...PUBLIC_RECORD,
+      state: 'agent_pending',
+      resolution: { ...PUBLIC_RECORD.resolution, agent: { state: 'reused', id: 'agt_restored' } },
+    });
+    const navigate = vi.fn();
+    render(<Progress client={client} id={PUBLIC_RECORD.id} onNavigate={navigate} />);
+    expect(
+      await screen.findByRole('heading', { name: 'Resuming your conversation' }),
+    ).toBeVisible();
+    expect(screen.getByText('Your conversation will open automatically.')).toBeVisible();
+    expect(navigate).not.toHaveBeenCalled();
+    expect(client.requests.preview).not.toHaveBeenCalled();
+    expect(client.requests.start).not.toHaveBeenCalled();
+  });
+
   it.each([
     [{ state: 'sandbox_pending' }, 'In progress', 'active'],
     [{ state: 'draft' }, 'Needs you', 'warning'],
@@ -219,10 +245,10 @@ describe('overall state and failure', () => {
       if (change.state === 'draft') {
         // The review dialog hides the background from assistive technology.
         await screen.findByRole('dialog', { name: 'Review and continue' });
-        expect(screen.queryByRole('heading', { name: 'Sandbox ready' })).not.toBeInTheDocument();
-        expect(screen.getByText('Sandbox ready')).toBeVisible();
+        expect(screen.queryByRole('heading', { name: 'Sandbox' })).not.toBeInTheDocument();
+        expect(screen.getByText('Sandbox')).toBeVisible();
       } else {
-        await screen.findByRole('heading', { name: 'Sandbox ready' });
+        await screen.findByRole('heading', { name: 'Sandbox' });
       }
       const badge = screen
         .getAllByRole('status', { hidden: change.state === 'draft' })
@@ -247,6 +273,11 @@ describe('overall state and failure', () => {
     });
     render(<Progress client={client} id={PUBLIC_RECORD.id} onNavigate={vi.fn()} />);
     const alert = await screen.findByRole('alert');
+    expect(screen.getByRole('heading', { name: 'Setup interrupted' })).toBeVisible();
+    expect(screen.queryByText(/open automatically/)).not.toBeInTheDocument();
+    expect(alert.compareDocumentPosition(screen.getByRole('list'))).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
     expect(alert).toHaveAttribute('data-tone', 'error');
     for (const name of ['Check again', 'Start over', 'Copy support code'])
       expect(within(alert).getByRole('button', { name })).toBeInTheDocument();

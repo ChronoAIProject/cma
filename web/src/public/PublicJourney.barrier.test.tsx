@@ -43,6 +43,32 @@ function setup(state: AuthState = { status: 'authenticated', user: PUBLIC_USER }
   };
 }
 
+it.each(['launch_triggers', 'create_sandbox'] as const)(
+  'accepts an explicit launch with the %s capability',
+  async (capability) => {
+    const test = setup({
+      status: 'authenticated',
+      user: { ...PUBLIC_USER, visitor: false, capabilities: [capability] },
+    });
+    const start = await screen.findByRole('button', { name: 'Open in CMA' });
+    expect(test.client.requests.createOrResumeBound).not.toHaveBeenCalled();
+    await test.user.click(start);
+    await waitFor(() => expect(test.navigate).toHaveBeenCalledOnce());
+    expect(test.client.requests.createOrResumeBound).toHaveBeenCalledOnce();
+  },
+);
+
+it('does not admit a launch from a read-only account', async () => {
+  const test = setup({
+    status: 'authenticated',
+    user: { ...PUBLIC_USER, visitor: false, capabilities: ['use_own_sandboxes'] },
+  });
+  await test.user.click(await screen.findByRole('button', { name: 'Open in CMA' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('Your account cannot start');
+  expect(test.client.requests.createOrResumeBound).not.toHaveBeenCalled();
+  expect(test.navigate).not.toHaveBeenCalled();
+});
+
 it.each([false, true])(
   'preserves unresolved A across same-document B and return, expired=%s',
   async (expired) => {

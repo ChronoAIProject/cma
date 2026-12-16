@@ -1,6 +1,8 @@
+import styles from './Preparation.module.css';
 import type { Launch, LaunchStep, LaunchStepStatus } from '@cma/client';
 import { LaunchSandboxProgress } from '../sandbox/LaunchSandboxProgress';
 import { StateDot, type StateDotState } from '../ui/StateDot';
+import { IconCheckOutline16 } from '../ui/icons';
 import { blockedStates, stepStates } from '../vocabulary/states';
 import { progressDetail, provisioningNames, stepNames } from '../vocabulary/steps';
 
@@ -35,8 +37,7 @@ export function LaunchProgress({ record }: { readonly record: Launch }) {
     status === 'blocked' && record.blocked_reason?.type === 'orchestration_paused';
   const labelFor = (status: LaunchStepStatus) =>
     paused(status) ? blockedStates.orchestration_paused : stepStates[stateFor(status)];
-  // The same dot the in-app setup rows draw; CMA's own pause asks nothing of
-  // the visitor, so it stays quiet rather than taking the Needs you warning.
+  // CMA's own pause asks nothing of the visitor.
   const dotFor = (status: LaunchStepStatus): StateDotState => {
     const state = stateFor(status);
     return state === 'completed'
@@ -52,13 +53,13 @@ export function LaunchProgress({ record }: { readonly record: Launch }) {
   const line = (name: string, status: LaunchStepStatus) => {
     const dot = dotFor(status);
     return (
-      <div className="public-step__line">
-        <span className="public-step__icon" aria-hidden="true">
-          <StateDot state={dot} size={10} />
+      <div className={styles.line} data-state={dot}>
+        <span className={`public-step__icon ${styles.icon}`} aria-hidden="true">
+          {dot === 'done' ? <IconCheckOutline16 /> : <StateDot state={dot} size={14} />}
         </span>
         <h2>{name}</h2>
         <span
-          className="public-step__state"
+          className={`public-step__state ${styles.stepState}`}
           data-tone={dot === 'warning' || dot === 'error' ? dot : undefined}
         >
           {labelFor(status)}
@@ -75,9 +76,13 @@ export function LaunchProgress({ record }: { readonly record: Launch }) {
       return null;
     const detail = progressDetail(observation.safe_detail);
     return (
-      <section className="public-step" aria-label={stepNames[key]}>
+      <section
+        className={styles.step}
+        aria-label={stepNames[key]}
+        aria-current={stateFor(observation.status) === 'running' ? 'step' : undefined}
+      >
         {line(stepNames[key], observation.status)}
-        {detail === undefined ? null : <p className="public-step__detail">{detail}</p>}
+        {detail === undefined ? null : <p className={styles.detail}>{detail}</p>}
       </section>
     );
   };
@@ -87,20 +92,24 @@ export function LaunchProgress({ record }: { readonly record: Launch }) {
   const requirementsNotice = notice('checking_requirements');
   const firstMessageNotice = notice('first_message');
   return (
-    <>
+    <div className={styles.steps}>
       {signInNotice}
       {requirementsNotice}
-      <ol className="public-timeline" aria-label="Agent provisioning progress">
+      <ol className={`public-timeline ${styles.timeline}`} aria-label="Agent provisioning progress">
         {phases.map((phase) => {
           const details = [
             ...new Set(phase.steps.map((item) => progressDetail(item?.safe_detail))),
           ];
           return (
-            <li key={phase.key} className="public-step">
+            <li
+              key={phase.key}
+              className={styles.step}
+              aria-current={stateFor(phase.status) === 'running' ? 'step' : undefined}
+            >
               {line(provisioningNames[phase.key], phase.status)}
               {details.map((detail) =>
                 detail === undefined ? null : (
-                  <p key={detail} className="public-step__detail">
+                  <p key={detail} className={styles.detail}>
                     {detail}
                   </p>
                 ),
@@ -108,7 +117,7 @@ export function LaunchProgress({ record }: { readonly record: Launch }) {
               {phase.key === 'sandbox' &&
               record.state === 'sandbox_pending' &&
               sandboxId !== undefined ? (
-                <div className="public-step__detail">
+                <div className={styles.detail}>
                   <LaunchSandboxProgress key={sandboxId} sandboxId={sandboxId} />
                 </div>
               ) : null}
@@ -117,6 +126,6 @@ export function LaunchProgress({ record }: { readonly record: Launch }) {
         })}
       </ol>
       {firstMessageNotice}
-    </>
+    </div>
   );
 }

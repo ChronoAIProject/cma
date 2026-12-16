@@ -208,7 +208,7 @@ for (const choice of ['refuse', 'accept', 'accept without starting'] as const) {
           expect(flow.starts).toEqual([]);
         } else {
           await expect(page).toHaveURL(new URL(`/launches/${flow.launch.id}`, baseURL).href);
-          await expect(page.getByRole('alert')).toBeVisible();
+          await expect(page.getByRole('main').getByRole('alert')).toBeVisible();
           await page.getByRole('button', { name: 'Try again', exact: true }).press('Enter');
           await expect(page.getByText(answer, { exact: true })).toBeVisible();
           await page.reload();

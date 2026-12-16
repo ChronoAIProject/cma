@@ -62,6 +62,11 @@ export function LaunchSandboxProgress({ sandboxId }: { readonly sandboxId: strin
   const current = observation?.sandbox.id === sandboxId ? observation : undefined;
   if (current === undefined) return <p role="status">{error ? copy.unavailable : copy.checking}</p>;
   return (
-    <LifecycleProgress sandbox={current.sandbox} observedAt={current.observedAt} stale={error} />
+    <LifecycleProgress
+      compact
+      sandbox={current.sandbox}
+      observedAt={current.observedAt}
+      stale={error}
+    />
   );
 }
