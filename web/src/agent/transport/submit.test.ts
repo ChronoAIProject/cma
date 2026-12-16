@@ -25,7 +25,10 @@ it('retains acceptance and returns before the Agent turn finishes', async () => 
   const sdk = createClient({ fetch });
   const journal = agentTransportJournal(sessionStorage, 'alice', 'agent-one');
   journal.select(true);
-  const onAccepted = vi.fn(() => expect(journal.read()?.receipt).toEqual(receipt));
+  const onAccepted = vi.fn(() => {
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(journal.read()?.receipt).toEqual(receipt);
+  });
   await submitAgentInput(sdk, journal, 'start work', { onAccepted });
   expect(onAccepted).toHaveBeenCalledOnce();
   expect(fetch).toHaveBeenCalledOnce();

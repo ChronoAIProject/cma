@@ -234,32 +234,34 @@ export class ResponsesV2 {
     const { body: snapshot, headers } = responseInput(body, id, options.idempotencyKey);
     if (!headers) throw new ValidationError('Supply the original idempotency key');
     const path = `/api/v2/agents/${segment(id)}/responses`;
-    return withDeadline(this.config, options, async (deadline, requestId) => {
-      const reader = new AbortController();
-      const signal = AbortSignal.any([deadline, reader.signal]);
-      let response: Response | undefined;
-      try {
-        const opened = await send(
-          this.config,
-          path,
-          {
-            method: 'POST',
-            body: snapshot,
-            headers: { ...headers, Prefer: 'return=minimal', Accept: 'text/event-stream' },
-            redirect: 'error',
-          },
-          signal,
-          requestId,
-        );
-        response = opened.response;
-        await requireSuccess(response, undefined, signal, opened.metadata.requestId);
-        return inputReceipt(response);
-      } finally {
-        // An older server returns a live SSE body. Release it before Web identity confirmation.
-        reader.abort();
-        void response?.body?.cancel().catch(() => undefined);
-      }
-    });
+    return withDeadline(
+      this.config,
+      options,
+      async (signal, requestId) => {
+        let response: Response | undefined;
+        try {
+          const opened = await send(
+            this.config,
+            path,
+            {
+              method: 'POST',
+              body: snapshot,
+              headers: { ...headers, Prefer: 'return=minimal', Accept: 'text/event-stream' },
+              redirect: 'error',
+            },
+            signal,
+            requestId,
+          );
+          response = opened.response;
+          await requireSuccess(response, undefined, signal, opened.metadata.requestId);
+          return inputReceipt(response);
+        } finally {
+          // An older server returns a live SSE body. Release it before Web identity confirmation.
+          void response?.body?.cancel().catch(() => undefined);
+        }
+      },
+      'close-body',
+    );
   }
   /** Look up the exact admitted input without submitting it. A miss is indeterminate. */
   findAgentInputReceipt(
