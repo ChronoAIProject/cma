@@ -9,7 +9,7 @@ export function registerAgentComposerLayoutCases() {
     { theme: 'dark', textSize: 'large' },
   ]) {
     const larger = textSize === 'large';
-    test(`LOCAL ${theme}${larger ? ' Larger text' : ''}: long draft scrolls inside the fixed box without moving its controls or covering history`, async ({
+    test(`LOCAL ${theme}${larger ? ' Larger text' : ''}: long draft grows to its cap without moving its controls or covering history`, async ({
       page,
       baseURL,
     }, info) => {
@@ -60,8 +60,11 @@ export function registerAgentComposerLayoutCases() {
             (_, index) => `Line ${index + 1}: keep my draft.`,
           ).join('\n');
           await field.fill(text);
-          expect(await field.boundingBox()).toEqual(initial);
-          expect(await box.boundingBox()).toEqual(seat);
+          await expect(field).toHaveCSS('height', '240px');
+          const expandedField = await field.boundingBox();
+          const expandedBox = await box.boundingBox();
+          expect(expandedField).toMatchObject({ x: initial!.x, width: initial!.width });
+          expect(expandedBox!.y + expandedBox!.height).toBeCloseTo(seat!.y + seat!.height);
           expect(await send.boundingBox()).toEqual(control);
           expect(
             await field.evaluate((element: HTMLTextAreaElement) => {
@@ -76,8 +79,7 @@ export function registerAgentComposerLayoutCases() {
             element.blur();
           });
           await page.mouse.move(0, 0);
-          // A multi-line draft keeps its height when the box loses focus.
-          expect(await field.boundingBox()).toEqual(initial);
+          expect(await field.boundingBox()).toEqual(expandedField);
           expect(
             await field.evaluate((element: HTMLTextAreaElement) => [
               element.selectionStart,
