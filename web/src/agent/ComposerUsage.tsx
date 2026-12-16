@@ -9,7 +9,8 @@ import {
   usageDefinitions,
   usageSummary,
 } from './usageDescription';
-import './ComposerUsage.css';
+import styles from './ComposerUsage.module.css';
+import composerStyles from './Composer.module.css';
 
 const compact = new Intl.NumberFormat('en', {
   notation: 'compact',
@@ -37,17 +38,13 @@ function Indicator({
         {details}
       </span>
       <Tooltip
-        className="composer-usage__tooltip"
+        className={styles.tooltip}
         placement="top end"
         offset={6}
         hoverable
         pressToToggle
         trigger={
-          <Button
-            placement="composer-usage__button"
-            aria-label={label}
-            aria-describedby={description}
-          >
+          <Button placement={styles.button} aria-label={label} aria-describedby={description}>
             {children}
           </Button>
         }
@@ -100,13 +97,13 @@ export function ComposerUsage({ usage }: { readonly usage?: AgentUsage }) {
   );
 
   return (
-    <span className="composer-usage">
+    <span className={`${styles.usage} ${composerStyles.usagePlacement}`}>
       <Indicator label="Context usage" details={context}>
         <svg width="44" height="44" viewBox="0 0 44 44" aria-hidden="true" focusable="false">
-          <circle className="composer-usage__track" cx="22" cy="22" r="20" />
+          <circle className={styles.track} cx="22" cy="22" r="20" />
           {fraction !== undefined && fraction > 0 && (
             <circle
-              className="composer-usage__arc"
+              className={styles.arc}
               cx="22"
               cy="22"
               r="20"
@@ -121,7 +118,7 @@ export function ComposerUsage({ usage }: { readonly usage?: AgentUsage }) {
         </span>
       </Indicator>
       <Indicator label="Turn token usage" details={tokens}>
-        <span className="composer-usage__tokens" aria-hidden="true">
+        <span className={styles.tokens} aria-hidden="true">
           <span>
             <IconArrowUpOutline16 size={8} />
             {count(turn?.inputTokens)}

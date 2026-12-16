@@ -8,6 +8,7 @@ import type { ConnectionTarget } from '../connections/client';
 import { ScopeSettings } from '../agent/ScopeSettings';
 import { loadScopeUpdate } from '../agent/scopeUpdateStorage';
 import { Alert } from '../ui/Alert';
+import styles from './SandboxBand.module.css';
 import { Button } from '../ui/Button';
 import { IconChevronDownOutline14, IconChevronRightOutline14 } from '../ui/icons';
 import { ReferenceLink } from '../profiles/ReferenceLink';
@@ -178,6 +179,7 @@ export function SandboxAccess({
           </details>
         ) : owner && contents?.failed ? (
           <Alert
+            placement={styles.alertPlacement}
             tone="warning"
             live={false}
             actions={

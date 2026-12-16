@@ -6,6 +6,7 @@ import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
 import { Popover } from '../ui/Popover';
 import { IconChevronUpOutline14, IconRefreshOutline14, IconSparkle16 } from '../ui/icons';
 import { EffortSlider } from './EffortSlider';
+import styles from './ModelEffortPicker.module.css';
 import { EFFORT_STOPS, effortLabel, modelEntries, modelLabel } from './settingsChoices';
 
 /** What the catalog says about choosing a model, under the model row. */
@@ -85,7 +86,7 @@ export function ModelEffortPicker({
     <Popover
       open={open}
       label="Model and reasoning effort"
-      placement="agent-settings__model"
+      placement={styles.placement}
       cardClassName="model-effort"
       side="top"
       align="start"
@@ -100,10 +101,10 @@ export function ModelEffortPicker({
           onClick={() => onOpenChange(!open)}
         >
           <IconSparkle16 className="model-effort__icon" />
-          <span className="composer-chip__label">
-            {model} <span className="model-effort__chip-effort">{effort}</span>
+          <span className={`composer-chip__label ${styles.label}`}>
+            {model} <span className={styles.effort}>{effort}</span>
           </span>
-          <IconChevronUpOutline14 className="composer-chip__caret" />
+          <IconChevronUpOutline14 className={`composer-chip__caret ${styles.caret}`} />
         </button>
       )}
     >

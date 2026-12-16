@@ -2,12 +2,6 @@
   flex: none;
 }
 
-.agent-settings__model {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 240px;
-}
-
 .agent-settings__loading {
   flex: 1;
   min-width: 0;
@@ -16,10 +10,6 @@
   color: var(--dsw-alias-label-caption);
   font-size: 12px;
   line-height: 18px;
-}
-
-.model-effort__chip-effort {
-  color: var(--dsw-alias-label-tertiary);
 }
 
 .agent-settings__status {
@@ -207,13 +197,6 @@
   box-shadow: var(--dsw-shadow-lv1);
   transform: translate(-50%, -50%);
   transition: left var(--ds-transition-duration-fast) var(--ds-ease-in-out);
-}
-
-@container agent-conversation (max-width: 30rem) {
-  .agent-settings__model {
-    min-width: 44px;
-    max-width: 160px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {

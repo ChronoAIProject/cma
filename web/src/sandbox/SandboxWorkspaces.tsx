@@ -5,6 +5,7 @@ import type { TreeAction, TreePermissions } from '../shell/Tree';
 import { ResourceLink } from '../resources/ResourceLink';
 import type { SandboxContents } from '../resources/retainedOwnerViews';
 import { Alert } from '../ui/Alert';
+import styles from './SandboxBand.module.css';
 import { SandboxChildBadge } from './SandboxChildBadge';
 import { Button } from '../ui/Button';
 import { IconPlusOutline16 } from '../ui/icons';
@@ -62,6 +63,7 @@ export function SandboxWorkspaces({
         <>
           {contents.failed ? (
             <Alert
+              placement={styles.alertPlacement}
               tone="warning"
               actions={
                 <Button variant="outline" size="sm" onClick={onRetry}>

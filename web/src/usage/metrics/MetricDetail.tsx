@@ -3,6 +3,7 @@ import { AsyncStatus } from '../../ui/AsyncStatus';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { Cma, UsageMetricRow } from '@cma/client';
 import { Button } from '../../ui/Button';
+import styles from './MetricDetail.module.css';
 import { useEscapeDismiss } from '../../ui/plate';
 import { UsageIdentity } from './UsageIdentity';
 import { Badge } from '../../ui/Badge';
@@ -74,7 +75,11 @@ export function MetricDetail({
       })
     : undefined;
   return (
-    <section ref={sectionRef} className="usage-metric-detail" aria-label="Sandbox usage details">
+    <section
+      ref={sectionRef}
+      className={`usage-metric-detail ${styles.detail}`}
+      aria-label="Sandbox usage details"
+    >
       <div className="usage-section-heading">
         <h2>{detail.data?.row.name ?? sandboxId}</h2>
         <Button variant="outline" size="sm" data-usage-detail-close="true" onClick={onClose}>
@@ -164,6 +169,7 @@ export function MetricDetail({
           <div className="usage-metric-actions">
             <Button
               ref={historyToggle}
+              placement={styles.historyToggle}
               variant="outline"
               size="sm"
               aria-expanded={historyExpanded}

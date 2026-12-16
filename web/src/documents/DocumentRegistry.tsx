@@ -23,6 +23,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { DocumentError, type DocumentsClient, type DocumentView } from '../api/documents';
 import type { AppRoute } from '../routing/routes';
 import { Alert } from '../ui/Alert';
+import styles from './DocumentRegistry.module.css';
 import { Button } from '../ui/Button';
 import { Input } from '../ui/Input';
 import { Modal } from '../ui/Modal';
@@ -220,12 +221,21 @@ export function DocumentRegistry({
       />
       <DocumentQuota
         {...quota}
+        placement={styles.alertPlacement}
         waitingForDeletion={deletedDocumentId !== undefined}
         onRefresh={refreshQuota}
       />
-      {recoveryError && !create ? <Alert tone="error">{recoveryError}</Alert> : null}
+      {recoveryError && !create ? (
+        <Alert placement={styles.alertPlacement} tone="error">
+          {recoveryError}
+        </Alert>
+      ) : null}
       {intent && !create ? (
-        <Alert tone="warning" title={`Creation request: ${intent.title}`}>
+        <Alert
+          placement={styles.alertPlacement}
+          tone="warning"
+          title={`Creation request: ${intent.title}`}
+        >
           {refused ? 'The last attempt was refused.' : 'Creation has not been confirmed.'} Choose
           Resume creation to return to this request.
         </Alert>
@@ -281,6 +291,7 @@ export function DocumentRegistry({
       </AsyncStatus>
       {error ? (
         <Alert
+          placement={styles.alertPlacement}
           tone="error"
           actions={
             <Button

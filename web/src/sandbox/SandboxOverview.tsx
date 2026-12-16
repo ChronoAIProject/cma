@@ -6,6 +6,7 @@ import { ResourceLink } from '../resources/ResourceLink';
 import type { SandboxContents } from '../resources/retainedOwnerViews';
 import { ReferenceLink } from '../profiles/ReferenceLink';
 import { Alert } from '../ui/Alert';
+import styles from './SandboxBand.module.css';
 import { Button } from '../ui/Button';
 import {
   IconChevronDownOutline14,
@@ -78,6 +79,7 @@ export function SandboxOverview({
           <>
             {contents?.failed ? (
               <Alert
+                placement={styles.alertPlacement}
                 tone="warning"
                 live={false}
                 actions={
