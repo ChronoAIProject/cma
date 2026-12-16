@@ -12,7 +12,7 @@ import { SandboxFundingContext } from '../data/sandboxStanding';
 import type { ConversationState } from './model';
 import { useActionFailureReporter, type InputErrorOwner } from './actionError';
 import type { AgentCommand, ApprovalDecision, MessageAcceptance } from './controllerTypes';
-import { ApiError, type AnswerContext } from '@cma/client';
+import { ApiError, TransportError, type AnswerContext } from '@cma/client';
 import { DraftBindingError } from './draftDelivery';
 import {
   isLegacySuggestionRefusal,
@@ -287,6 +287,9 @@ export function useAgentActions({
           },
         );
       } catch (error: unknown) {
+        // Once AG-UI accepted the run, the read-only replay resumed below owns
+        // its outcome. Losing the POST stream is no reason to resend a message.
+        if (session === undefined && accepted && error instanceof TransportError) return;
         if (pausedSendRefused(error)) paused?.settle();
         if (error instanceof FundingDispatchDenied) {
           if (currentContext.current === context && !controller.signal.aborted) onRefused?.();
