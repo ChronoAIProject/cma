@@ -7,6 +7,9 @@ use super::{
 use layer2_core::{sandbox::SandboxStatus, sandbox_usage_evidence::MinuteFact};
 use serde_json::Value;
 
+// Agree the allocated correction wire format with NyxID before adding a
+// writer. NyxID currently expects usage facts with evidence revision 2 or later.
+
 fn version_header(
     event: &mut Value,
     capture: &Captured,

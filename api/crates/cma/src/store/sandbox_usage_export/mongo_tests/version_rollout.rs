@@ -14,6 +14,11 @@ use serde_json::Value;
 
 #[path = "source_continuity.rs"]
 mod continuity;
+#[path = "retirement_continuity.rs"]
+mod retirement;
+
+const FIXTURE_OWNER: &str = "c4769f04-e513-4ad6-b7d1-fac36c595697";
+const THREE_MINUTES: &str = "2026-09-05T00:03:00Z";
 
 async fn allocated_fixture() -> Fixture {
     let mut fixture = Fixture::new(true).await;
@@ -103,6 +108,7 @@ async fn retain_source(
 
 async fn provisioning_parent(fixture: &Fixture) -> Sandbox {
     let mut parent = sandbox(&layer2_core::SandboxId::generate().to_string());
+    parent.owner = layer2_core::SubjectId::new(FIXTURE_OWNER);
     parent.status = SandboxStatus::Provisioning;
     parent.created_at = NOW.into();
     parent.updated_at = NOW.into();
@@ -158,9 +164,10 @@ async fn allocated_source_continuity_after_create_timeout() {
     source = record_source(&fixture, &parent, Some(&source), 3, MINUTE).await;
     source = record_source(&fixture, &parent, Some(&source), 3, TWO_MINUTES).await;
     parent
-        .transition(SandboxStatus::Retired, "2026-09-05T00:03:00Z".into(), None)
+        .transition(SandboxStatus::Retired, THREE_MINUTES.into(), None)
         .unwrap();
-    let terminal = record_source(&fixture, &parent, Some(&source), 4, "2026-09-05T00:03:00Z").await;
+    let terminal = record_source(&fixture, &parent, Some(&source), 4, THREE_MINUTES).await;
+    let frozen = events(&fixture, parent.id.as_str()).await;
     let events = allocated_events(&fixture, &parent).await;
     let revisions: Vec<_> = events.iter().map(source_revisions).collect();
     let fact_counts: Vec<_> = events
@@ -173,6 +180,7 @@ async fn allocated_source_continuity_after_create_timeout() {
     assert_eq!(terminal.totals, Default::default());
     assert_eq!(fact_counts, [1, 1, 1]);
     assert_eq!(revisions, [vec![1], vec![2], vec![3, 4, 5, 6], vec![7]]);
+    continuity::write_allocated_fixture("several-empty-revisions", &frozen, &[]);
 }
 
 #[tokio::test]
@@ -190,6 +198,7 @@ async fn allocated_source_continuity_after_pool_open_pause_and_resume() {
         provision_generation: Some(1),
     });
     parent.lifecycle.runtime_generation_high_water = 1;
+    parent.lifecycle.home = Some(continuity::retained_home(&parent.id));
     parent
         .transition(SandboxStatus::Active, NOW.into(), None)
         .unwrap();
@@ -219,62 +228,49 @@ async fn allocated_source_continuity_after_pool_open_pause_and_resume() {
         .unwrap();
     source = record_source(&fixture, &parent, Some(&source), 4, MINUTE).await;
     parent
-        .transition(SandboxStatus::Reviving, MINUTE.into(), None)
+        .transition(SandboxStatus::Reviving, TWO_MINUTES.into(), None)
         .unwrap();
-    source = record_source(&fixture, &parent, Some(&source), 5, MINUTE).await;
+    source = record_source(&fixture, &parent, Some(&source), 5, TWO_MINUTES).await;
 
     parent.runtime = Some(RuntimeBinding {
         runtime_id: "resumed-runtime-fixture".into(),
         runtime_version: "image-fixture".into(),
-        bound_at: MINUTE.into(),
+        bound_at: TWO_MINUTES.into(),
         boot_id: None,
         provision_generation: Some(2),
     });
     parent.lifecycle.runtime_generation_high_water = 2;
     parent
-        .transition(SandboxStatus::Active, MINUTE.into(), None)
+        .transition(SandboxStatus::Active, TWO_MINUTES.into(), None)
         .unwrap();
-    source = record_source(&fixture, &parent, Some(&source), 6, MINUTE).await;
-    assert_eq!(allocated_events(&fixture, &parent).await.len(), 2);
-    let running = record_source(&fixture, &parent, Some(&source), 6, TWO_MINUTES).await;
+    source = record_source(&fixture, &parent, Some(&source), 6, TWO_MINUTES).await;
+    assert_eq!(allocated_events(&fixture, &parent).await.len(), 3);
+    let running = record_source(&fixture, &parent, Some(&source), 6, THREE_MINUTES).await;
     parent
-        .transition(SandboxStatus::Retiring, TWO_MINUTES.into(), None)
+        .transition(SandboxStatus::Retiring, THREE_MINUTES.into(), None)
         .unwrap();
-    source = record_source(&fixture, &parent, Some(&running), 7, TWO_MINUTES).await;
+    source = record_source(&fixture, &parent, Some(&running), 7, THREE_MINUTES).await;
     parent.runtime = None;
+    parent.lifecycle.home.as_mut().unwrap().released = true;
     parent
-        .transition(SandboxStatus::Retired, TWO_MINUTES.into(), None)
+        .transition(SandboxStatus::Retired, THREE_MINUTES.into(), None)
         .unwrap();
-    let terminal = record_source(&fixture, &parent, Some(&source), 8, TWO_MINUTES).await;
+    let terminal = record_source(&fixture, &parent, Some(&source), 8, THREE_MINUTES).await;
 
     let frozen = events(&fixture, parent.id.as_str()).await;
     let wire = allocated_events(&fixture, &parent).await;
     assert_eq!(
         wire.iter().map(source_revisions).collect::<Vec<_>>(),
-        [vec![1], vec![2, 3], vec![4, 5, 6, 7]]
+        [vec![1], vec![2, 3], vec![4, 5], vec![6, 7]]
     );
     assert_eq!(terminal.revision, 9);
     assert_eq!(terminal.totals.uptime_seconds, 120);
     let capture = fixture.capture();
-    while capture
-        .backfill_completeness(&frozen[0].stream_id)
-        .await
-        .unwrap()
-    {}
-    let mut statements = Vec::new();
-    for id in capture.completeness_delivery_page("").await.unwrap() {
-        let attempt = capture
-            .claim_completeness(&id, &"a".repeat(64))
-            .await
-            .unwrap()
-            .unwrap();
-        let statement =
-            Statement::from_value(serde_json::from_slice(&attempt.payload).unwrap()).unwrap();
-        statements.push((statement, attempt.payload));
-    }
-    statements.sort_by_key(|(statement, _)| statement.minute_start_ms.0);
-    assert_eq!(statements.len(), 2);
-    for ((statement, _), (usage, revision)) in statements.iter().zip(wire[1..].iter().zip([3, 7])) {
+    let statements = continuity::allocated_statements(&capture, &frozen[0].stream_id).await;
+    assert_eq!(statements.len(), 3);
+    for ((statement, _), (usage, revision)) in
+        statements.iter().zip(wire[1..].iter().zip([3, 5, 7]))
+    {
         assert_eq!(statement.timeline.len(), 1);
         assert_eq!(statement.timeline[0].source_revision.0, revision);
         assert_eq!(statement.capture_revision.0, 9);
@@ -288,12 +284,18 @@ async fn allocated_source_continuity_after_pool_open_pause_and_resume() {
             statement.timeline[0].source_digest,
             usage["source_digest"].as_str().unwrap()
         );
-        assert_eq!(
-            usage["facts"][0]["audit_time"]["compute_uptime_ms"],
-            "60000"
-        );
     }
-    continuity::write_allocated_fixture(&frozen, &statements);
+    let paused = &wire[2]["facts"][0];
+    assert_eq!(paused["lifecycle_state"], "paused");
+    assert_eq!(paused["audit_time"]["paused_ms"], "60000");
+    assert_eq!(paused["audit_time"]["compute_uptime_ms"], "0");
+    assert_eq!(paused["audit_time"]["retained_home_ms"], "60000");
+    assert_eq!(
+        wire[3]["facts"][0]["audit_time"]["compute_uptime_ms"],
+        "60000"
+    );
+    continuity::write_allocated_fixture("warm-pool-opening", &frozen[..2], &[]);
+    continuity::write_allocated_fixture("pause-resume", &frozen, &statements);
     fixture.db.drop().await.unwrap();
 }
 

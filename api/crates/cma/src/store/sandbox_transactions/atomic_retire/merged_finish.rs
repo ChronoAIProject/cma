@@ -51,6 +51,7 @@ pub(super) struct MergedFinishInput<'a> {
     pub prefetched_command_settlement: Option<PrefetchedCommandSettlement>,
     pub prefetched_usage: Option<Option<Document>>,
     pub folded_claim: Option<FoldedClaim<'a>>,
+    pub previous_revision: u64,
 }
 
 pub(super) struct UnmergedFinishInput<'a> {
@@ -69,6 +70,7 @@ pub(super) struct UnmergedFinishInput<'a> {
     pub prefetched_command_settlement: Option<PrefetchedCommandSettlement>,
     pub prefetched_usage: Option<Option<Document>>,
     pub folded_claim: Option<FoldedClaim<'a>>,
+    pub previous_revision: u64,
 }
 
 /// Merge the parent preemption and retirement seal into ONE `sandboxes.update_one`
@@ -96,6 +98,7 @@ pub(super) async fn finish_merged_seal(
         prefetched_command_settlement,
         prefetched_usage,
         folded_claim,
+        previous_revision,
     } = input;
 
     if deferred.previous_seq < 0 || deferred.previous_seq > i64::MAX - event_count {
@@ -150,7 +153,7 @@ pub(super) async fn finish_merged_seal(
         tx,
         &deferred.retiring_sandbox,
         &events,
-        None,
+        previous_revision,
         prefetched_usage,
     )
     .await?;
@@ -275,6 +278,7 @@ pub(super) async fn finish_unmerged_seal(
         prefetched_command_settlement,
         prefetched_usage,
         folded_claim,
+        previous_revision,
     } = input;
 
     let mut child_batch = RetirementWriteBatch::default();
@@ -330,6 +334,7 @@ pub(super) async fn finish_unmerged_seal(
         first_seq,
         &now,
         kinds,
+        previous_revision,
         prefetched_usage,
     )
     .await?;

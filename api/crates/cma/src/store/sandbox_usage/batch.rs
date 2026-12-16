@@ -34,7 +34,7 @@ pub(in crate::store) async fn plan_lifecycle_events_for_sandbox(
     session: &mut ClientSession,
     sandbox: &Sandbox,
     events: &[SandboxEvent],
-    expected_revision: Option<u64>,
+    previous_revision: u64,
     prefetched_usage: Option<Option<Document>>,
 ) -> Result<Option<PlannedUsageWrites>, TransactionEventError> {
     if events.is_empty() {
@@ -45,11 +45,9 @@ pub(in crate::store) async fn plan_lifecycle_events_for_sandbox(
     let initial_revision = initial.as_ref().map(|state| state.revision);
     let mut state = initial;
     let mut emitted = Vec::with_capacity(events.len());
+    let mut expected_revision = previous_revision;
     for event in events {
-        let expected_source = (
-            event.seq.saturating_sub(1),
-            expected_revision.unwrap_or(sandbox.revision),
-        );
+        let expected_source = (event.seq.saturating_sub(1), expected_revision);
         let observation = match &state {
             Some(previous)
                 if (previous.source_seq, previous.source_revision) != expected_source =>
@@ -71,6 +69,7 @@ pub(in crate::store) async fn plan_lifecycle_events_for_sandbox(
             let prior = super::prior_lifecycle(state.as_ref(), &usage_event);
             state = Some(next_state.clone());
             emitted.push((next_state, usage_event, prior));
+            expected_revision = sandbox.revision;
         }
     }
     let Some((final_state, _, _)) = emitted.last() else {
@@ -108,7 +107,7 @@ pub(in crate::store) async fn lifecycle_events_for_document_with_usage(
     session: &mut ClientSession,
     document: &Document,
     events: &[SandboxEvent],
-    expected_revision: Option<u64>,
+    previous_revision: u64,
     prefetched_usage: Option<Option<Document>>,
 ) -> Result<Sandbox, TransactionEventError> {
     let sandbox =
@@ -118,7 +117,7 @@ pub(in crate::store) async fn lifecycle_events_for_document_with_usage(
         session,
         &sandbox,
         events,
-        expected_revision,
+        previous_revision,
         prefetched_usage,
     )
     .await?

@@ -66,6 +66,7 @@ pub(in crate::store) async fn append_after_sandbox_update(
     first_seq: u64,
     appended_at: &str,
     kinds: Vec<SandboxEventKind>,
+    previous_revision: u64,
     prefetched_usage: Option<Option<Document>>,
 ) -> Result<Sandbox, TransactionEventError> {
     if kinds.is_empty() {
@@ -121,7 +122,7 @@ pub(in crate::store) async fn append_after_sandbox_update(
         session,
         aggregate,
         &events,
-        None,
+        previous_revision,
         prefetched_usage,
     )
     .await

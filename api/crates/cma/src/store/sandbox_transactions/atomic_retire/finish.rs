@@ -34,6 +34,7 @@ pub(in crate::store) async fn finish_seal_with_claim(
         retiring_parent,
         deferred_parent,
         previous_status,
+        previous_revision,
         preceding_pause,
         preceding_replacement,
         receipt,
@@ -130,6 +131,7 @@ pub(in crate::store) async fn finish_seal_with_claim(
                 prefetched_command_settlement: prefetch.command_settlement,
                 prefetched_usage: prefetch.sandbox_usage,
                 folded_claim,
+                previous_revision,
             },
         )
         .await;
@@ -154,6 +156,7 @@ pub(in crate::store) async fn finish_seal_with_claim(
             prefetched_command_settlement: prefetch.command_settlement,
             prefetched_usage: prefetch.sandbox_usage,
             folded_claim,
+            previous_revision,
         },
     )
     .await
