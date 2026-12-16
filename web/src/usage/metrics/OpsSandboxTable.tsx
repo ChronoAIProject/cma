@@ -15,6 +15,7 @@ import styles from './OpsSandboxTable.module.css';
 interface OpsTableProps {
   headerClipped: boolean;
   items?: readonly UsageMetricRow[];
+  firstPageRows?: number;
   loading: boolean;
   stale: boolean;
   disabled: boolean;
@@ -126,6 +127,7 @@ const personalColumns = columns.filter(
 
 export function OpsSandboxTable({
   items,
+  firstPageRows,
   headerClipped,
   loading,
   stale,
@@ -182,7 +184,12 @@ export function OpsSandboxTable({
   return (
     <Table
       label="Sandbox inventory"
-      placement={selectOwner ? styles.inventory : `${styles.inventory} ${styles.personal}`}
+      placement={
+        selectOwner
+          ? styles.inventory
+          : `${styles.inventory} ${styles.personal} ${firstPageRows ? styles.compactPlaceholders : ''}`
+      }
+      placeholderRows={firstPageRows === 0 ? 1 : firstPageRows}
       columns={headers}
       loading={loading}
       loadingLabel={items ? 'Refreshing records' : 'Loading usage page'}
