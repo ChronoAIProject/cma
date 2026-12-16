@@ -185,7 +185,6 @@ export function PreparationView({
           <PreparationDraft
             draft={draft}
             stopped={model.stage === 'failed'}
-            framed={framed}
             boxRef={composerRef}
           />
         ) : framed ? (
