@@ -2,6 +2,41 @@ use super::*;
 use reqwest::StatusCode;
 
 #[tokio::test(start_paused = true)]
+async fn provider_readiness_times_out_without_a_verified_transport() {
+    let dependency = Dependency::default();
+    let started = Clock::now();
+    let result = verify_provider(&dependency, std::future::pending()).await;
+    assert_eq!(started.elapsed(), PREREQUISITE_LIMIT);
+    assert_eq!(
+        result.unwrap_err(),
+        "Agent Manager readiness prerequisites expired before publication"
+    );
+    assert!(!dependency.has_failed());
+}
+
+#[tokio::test(start_paused = true)]
+async fn provider_readiness_preserves_rejection_and_rechecks_store_health() {
+    let dependency = Dependency::default();
+    let rejected = verify_provider(&dependency, async { Err("provider rejected".into()) }).await;
+    assert_eq!(rejected.unwrap_err(), "provider rejected");
+    assert!(dependency.has_failed());
+
+    let dependency = Dependency::default();
+    let service = gate::Generation::new(Router::new(), None, None, Some(dependency.clone()));
+    let started = Clock::now();
+    let remaining = verify_provider(&dependency, async {
+        tokio::time::sleep(PREREQUISITE_LIMIT / 2).await;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(remaining, PREREQUISITE_LIMIT / 2);
+    let result = wait_for_readiness(&service, &dependency, remaining).await;
+    assert!(result.is_err());
+    assert_eq!(started.elapsed(), PREREQUISITE_LIMIT);
+}
+
+#[tokio::test(start_paused = true)]
 async fn drain_latched_during_expiry_teardown_shortens_its_deadline() {
     let gate = Gate::new();
     let starting = Clock::now();
@@ -82,11 +117,16 @@ async fn assert_legacy_ack(worker_delay: Option<Duration>) {
     let starting = Clock::now();
     let ((), result) = tokio::join!(owner, gate.drain());
     handle.abort();
-    assert_eq!(result.is_ok(), worker_delay.is_some());
-    assert_eq!(
-        starting.elapsed(),
-        worker_delay.unwrap_or(Duration::from_secs(5))
-    );
+    if let Some(delay) = worker_delay {
+        result.unwrap();
+        assert_eq!(starting.elapsed(), delay);
+    } else {
+        assert_eq!(
+            result.unwrap_err(),
+            "Agent Manager shutdown did not confirm drain"
+        );
+        assert_eq!(starting.elapsed(), Duration::from_secs(5));
+    }
 }
 
 #[tokio::test(start_paused = true)]
@@ -500,7 +540,7 @@ async fn assert_contained_sigterm(release: bool) {
         result.unwrap();
         assert!((Duration::from_secs(3)..=Duration::from_secs(25)).contains(&elapsed));
     } else {
-        assert!(result.is_err());
+        assert_eq!(result.unwrap_err(), "Generation requests did not quiesce");
         assert_eq!(elapsed, Duration::from_secs(8));
     }
 }

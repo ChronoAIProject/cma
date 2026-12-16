@@ -25,6 +25,7 @@ const FILE_HANDOFF_NONCE: &str = "file-handoff:";
 // independently. Older senders never issue the versioned nonce.
 const FILE_PREVIEW_IDENTITY_NONCE: &str = "file-handoff:preview-identity-v1:";
 const FILE_WRITE_HANDOFF_NONCE: &str = "file-write-handoff:";
+const SETTINGS_HANDOFF_NONCE: &str = "settings-handoff:";
 const WRITE_NOT_ENTERED: &[u8] = b"cma-file-write-not-entered-v1\0";
 
 pub(super) struct WriteNotEntered {
@@ -58,12 +59,20 @@ impl Proof {
         self.nonce.starts_with(FILE_PREVIEW_IDENTITY_NONCE)
     }
 
+    pub(super) fn is_current(&self) -> bool {
+        now().is_ok_and(|now| now < self.until && self.until <= now + 10)
+    }
+
     pub(super) fn reports_file_handoff(&self) -> bool {
         self.nonce.starts_with(FILE_HANDOFF_NONCE)
     }
 
     pub(super) fn reports_file_write_handoff(&self) -> bool {
         self.nonce.starts_with(FILE_WRITE_HANDOFF_NONCE)
+    }
+
+    pub(super) fn reports_settings_handoff(&self) -> bool {
+        self.nonce.starts_with(SETTINGS_HANDOFF_NONCE)
     }
 }
 
@@ -181,6 +190,8 @@ impl Authentication {
         let nonce = uuid::Uuid::new_v4();
         if file_read::eligible(uri.path(), method) {
             format!("{FILE_HANDOFF_NONCE}{nonce}")
+        } else if http::settings_patch(uri.path(), method) {
+            format!("{SETTINGS_HANDOFF_NONCE}{nonce}")
         } else if self.file_write_handoff_enabled()
             && file_write::eligible(uri.path(), method, body)
         {
@@ -248,8 +259,7 @@ impl Authentication {
         let proof: Proof =
             serde_json::from_slice(&URL_SAFE_NO_PAD.decode(encoded).map_err(|_| ())?)
                 .map_err(|_| ())?;
-        let now = now()?;
-        if proof.until <= now || proof.until > now + 10 {
+        if !proof.is_current() {
             return Err(());
         }
         Ok(proof)

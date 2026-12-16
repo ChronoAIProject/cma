@@ -151,6 +151,7 @@ mod cancellation;
 mod cases;
 
 async fn seed_runtime_attachment(f: &Fixture) {
+    use crate::store::sandbox_mongo_integration_tests::native_home_fixture::native_home;
     use layer2_core::sandbox::store::{SandboxStore, WorkspaceStore, WorktreeStore};
     use layer2_core::sandbox::{Worktree, WorktreeStatus};
 
@@ -160,8 +161,10 @@ async fn seed_runtime_attachment(f: &Fixture) {
         .await
         .unwrap()
         .unwrap();
+    sandbox.lifecycle.home = Some(Box::new(native_home(&sandbox.id)));
     let boot = "a".repeat(32);
     let runtime = sandbox.runtime.as_mut().unwrap();
+    runtime.runtime_id = "agent-sandbox:member:sandbox-uid".into();
     runtime.boot_id = Some(boot.clone());
     let runtime_id = runtime.runtime_id.clone();
     let provision_generation = i64::try_from(runtime.provision_generation.unwrap()).unwrap();
@@ -206,6 +209,7 @@ async fn seed_runtime_attachment(f: &Fixture) {
         .await
         .unwrap();
     assert_eq!(inserted.modified_count, 1);
+    f.begin_command_observation();
 }
 
 #[tokio::test]
@@ -213,9 +217,10 @@ async fn seed_runtime_attachment(f: &Fixture) {
 async fn connection_recovery_survives_same_member_renewal_contention() {
     let f = Fixture::new().await;
     seed_runtime_attachment(&f).await;
+    let other = seed_fixture_agent(&f.independent, &AgentId("another-renewing-agent".into())).await;
     let renewing = f
         .independent
-        .acquire(&AgentId("another-renewing-agent".into()), "original")
+        .acquire(&other.agent_id, "original")
         .await
         .unwrap()
         .unwrap();
@@ -471,7 +476,7 @@ pub(super) async fn revive_owner_fixture(
         });
         parked.push(previous);
     }
-    let mutation = SandboxLifecycleMutation {
+    let mut mutation = SandboxLifecycleMutation {
         guard: SandboxMutationGuard::capture(&reviving),
         sandbox: next,
         agents: changes,
@@ -479,5 +484,35 @@ pub(super) async fn revive_owner_fixture(
         appended_at: at,
         events,
     };
+    // Numbered pause children belong to the retained publisher. The generic
+    // lifecycle writer must reject them even before owner fencing is enabled.
+    assert_eq!(
+        store.commit_sandbox_lifecycle(mutation.clone()).await,
+        Err(SandboxStoreError::Conflict)
+    );
+    // Settled children keep the last allocated fence but no executing lease.
+    let legacy = store
+        .agents
+        .update_many(
+            doc! {
+                "sandbox_id": reviving.id.as_str(), "status": "paused",
+                "op_lease.op_kind": "pause_sandbox", "op_lease.op_id": &pause.op_id,
+                "op_lease.owner_member": &pause.owner_member,
+            },
+            doc! {"$unset": {
+                "op_lease.op_id": "", "op_lease.op_kind": "", "op_lease.owner_member": "",
+                "op_lease.lease_until_ms": "", "op_lease.deadline_at_ms": "",
+                "op_lease.phase": "", "op_lease.admitted_fence": "",
+            }},
+        )
+        .await
+        .unwrap();
+    assert_eq!(legacy.modified_count, parked.len() as u64);
+    for (previous, change) in parked.iter_mut().zip(&mut mutation.agents) {
+        previous.hydrate_operation_lease(None);
+        change.agent.hydrate_operation_lease(None);
+        assert!(previous.work.is_settled());
+        assert!(previous.operation_fence() > 0);
+    }
     (reviving, parked, mutation)
 }

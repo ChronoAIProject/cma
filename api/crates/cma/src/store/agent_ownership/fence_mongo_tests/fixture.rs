@@ -120,8 +120,12 @@ impl Fixture {
         &self.app
     }
 
-    pub async fn fault(&self, command: &str, count: i32, unknown: bool, delay: bool) -> i64 {
+    pub(super) fn begin_command_observation(&self) {
         self.commands.lock().unwrap().clear();
+    }
+
+    pub async fn fault(&self, command: &str, count: i32, unknown: bool, delay: bool) -> i64 {
+        self.begin_command_observation();
         let mut data = doc! {
             "appName": &self.app, "failCommands": [command],
             "errorCode": if unknown {1_i32} else {112_i32},

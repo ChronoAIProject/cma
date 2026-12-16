@@ -212,7 +212,36 @@ impl ShardRouter {
     }
 
     pub(crate) fn snapshot(&self, requested_at: Instant) -> Option<Arc<ShardView>> {
-        let published = self.published.lock().expect("shard publication lock");
+        self.snapshot_for(requested_at, None)
+    }
+
+    fn snapshot_for(
+        &self,
+        requested_at: Instant,
+        latest: Option<&ConfirmedMembership>,
+    ) -> Option<Arc<ShardView>> {
+        let mut published = self.published.lock().expect("shard publication lock");
+        if let Some(sample) = latest {
+            let view = published.view.as_ref()?;
+            if view.routing_generation != sample.routing_generation
+                || view.sample_sequence > sample.sequence
+                || view.assigned_buckets.is_empty()
+            {
+                return None;
+            }
+            // A heartbeat can reach the coordinator before the router task runs.
+            // Only the current topology may reuse the published assignments.
+            if view.sample_sequence < sample.sequence {
+                self.confirm(
+                    &mut published,
+                    sample,
+                    sample.routing_generation,
+                    Instant::now(),
+                )
+                .ok()?;
+                published.sequence = Some(sample.sequence);
+            }
+        }
         let now = Instant::now();
         let view = published.view.as_ref()?;
         if now >= view.valid_until {
@@ -272,14 +301,12 @@ impl DispatchRouting {
         else {
             return self.router.snapshot(now);
         };
-        let select = |generation, now| {
-            self.router.snapshot(now).filter(|view| {
-                view.routing_generation == generation
-                    && !view.assigned_buckets.is_empty()
-                    && Instant::now() < view.valid_until
-            })
-        };
-        dispatch_current(updates, now, || coordinator.is_ready(), select)
+        dispatch_current(
+            updates,
+            now,
+            || coordinator.is_ready(),
+            |sample, now| self.router.snapshot_for(now, Some(sample)),
+        )
     }
 
     pub(crate) async fn refresh_placement_view(&self, min_remaining: std::time::Duration) -> bool {
@@ -299,12 +326,8 @@ fn dispatch_current<T>(
     updates: &watch::Receiver<MembershipUpdate>,
     now: Instant,
     is_ready: impl FnOnce() -> bool,
-    select: impl FnOnce(u64, Instant) -> Option<T>,
+    select: impl FnOnce(&ConfirmedMembership, Instant) -> Option<T>,
 ) -> Option<T> {
-    let generation = match &*updates.borrow() {
-        MembershipUpdate::Confirmed(sample) => sample.routing_generation,
-        MembershipUpdate::Unavailable { .. } => return None,
-    };
     // Heartbeat holds the member deadline while publishing. Check readiness without the watch guard.
     if !is_ready() || updates.has_changed().is_err() {
         return None;
@@ -315,10 +338,10 @@ fn dispatch_current<T>(
     let MembershipUpdate::Confirmed(sample) = &*latest else {
         return None;
     };
-    if sample.routing_generation != generation || now >= sample.valid_until {
+    if now >= sample.valid_until {
         return None;
     }
-    select(generation, now).filter(|_| Instant::now() < sample.valid_until)
+    select(sample, now).filter(|_| Instant::now() < sample.valid_until)
 }
 
 impl Published {
@@ -351,6 +374,14 @@ impl ShardView {
     pub(crate) fn owner_of(&self, bucket: u16) -> Option<&Member> {
         let slot = *self.assignments.as_ref()?.get(usize::from(bucket))?;
         self.members.get(slot)
+    }
+
+    /// Only live, compatible, non-draining members enter a view. Its deadline
+    /// is capped at the earliest of their expirations.
+    pub(crate) fn contains_member(&self, instance: &str) -> bool {
+        self.members
+            .binary_search_by(|member| member.instance_id.as_str().cmp(instance))
+            .is_ok()
     }
 
     pub(crate) fn my_assigned_buckets(&self) -> &[u16] {

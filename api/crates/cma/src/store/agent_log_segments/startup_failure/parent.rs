@@ -31,6 +31,7 @@ pub(crate) fn bootstrap_failure(
         || agent.workspace_id != workspace.id
         || agent.status != AgentStatus::Starting
         || agent.requested_stop_reason.is_some()
+        || agent.work.lease.is_some()
         || !agent.has_no_runtime_effects()
         || !agent.operation_lease().is_some_and(|lease| {
             lease.op_kind == MajorOpKind::StartAgent
@@ -68,28 +69,42 @@ pub(in crate::store) async fn fail_bootstrap(
     store: &MongoSandboxStore,
     scope: &mut TransactionScope<'_>,
     parent: &Sandbox,
-    workspace: &Workspace,
+    workspace: Option<&Workspace>,
     operation_id: &str,
     at: &str,
 ) -> Result<(), CreateError> {
-    let filter = doc! {
-        "sandbox_id": parent.id.as_str(), "workspace_id": workspace.id.as_str(),
-        "status": "starting", "record.origin.type": "lifecycle",
-        "record.origin.operation_id": operation_id,
+    // A lifecycle can reserve its Agent before the parent's Agent ID is visible.
+    // Match the same unique admission key, even when the Workspace row is absent.
+    let conflict = || CreateError::Domain(SandboxStoreError::Conflict);
+    let origin = AgentOrigin::Lifecycle {
+        operation_id: operation_id.to_owned(),
     };
-    while let Some(row) = scope
-        .find_one(&store.agents, filter.clone())
+    let digest = layer2_core::profiles::content_digest(&origin).map_err(|_| conflict())?;
+    let filter = doc! {
+        "owner": parent.owner.as_str(), "creation_key": format!("lifecycle:{digest}"),
+    };
+    let Some(row) = scope
+        .find_one(&store.agents, filter)
         .await
         .map_err(CreateError::Driver)?
+    else {
+        return Ok(());
+    };
+    let workspace = workspace.ok_or_else(conflict)?;
+    let current = read_agent(&row).map_err(CreateError::Domain)?;
+    if current.sandbox_id != parent.id
+        || current.workspace_id != workspace.id
+        || current.owner != parent.owner
+        || current.origin != origin
     {
-        publish(store, scope, parent, workspace, &row, at)
-            .await
-            .map_err(|error| match error {
-                ApplyError::Driver(error) => CreateError::Driver(error),
-                error => CreateError::Domain(error.into_store()),
-            })?;
+        return Err(conflict());
     }
-    Ok(())
+    publish(store, scope, parent, workspace, &row, &current, at)
+        .await
+        .map_err(|error| match error {
+            ApplyError::Driver(error) => CreateError::Driver(error),
+            error => CreateError::Domain(error.into_store()),
+        })
 }
 
 async fn publish(
@@ -98,29 +113,55 @@ async fn publish(
     parent: &Sandbox,
     workspace: &Workspace,
     row: &Document,
+    current: &Agent,
     at: &str,
 ) -> Result<(), ApplyError> {
-    let current = read_agent(row)?;
-    if !no_open_record(row, &current)
+    if !no_open_record(row, current)
+        || current.requested_stop_reason.is_some()
+        || current.work.lease.is_some()
         || ["startup_receiver_epoch", "runtime_attachment"]
             .iter()
             .any(|key| row.get(*key).is_some_and(|value| *value != Bson::Null))
     {
         return Err(SandboxStoreError::Conflict.into());
     }
+    if current.status != AgentStatus::Starting {
+        let settled = matches!(
+            current.status,
+            AgentStatus::Stopped | AgentStatus::Deleted | AgentStatus::Failed
+        ) && current.operation_lease().is_none()
+            && current
+                .conversation
+                .first_message
+                .as_ref()
+                .is_none_or(|first| first.is_terminal());
+        return if settled {
+            Ok(())
+        } else {
+            Err(SandboxStoreError::Conflict.into())
+        };
+    }
     let lease = current
         .operation_lease()
         .ok_or(SandboxStoreError::Conflict)?;
     let tree = scope
-        .find_one(&store.worktrees, doc! {"_id": current.worktree_id.as_str()})
+        .find_one(
+            &store.worktrees,
+            doc! {"_id": current.worktree_id.as_str(), "op_lease": {"$exists": false}},
+        )
         .await?
         .as_ref()
         .map(read_worktree)
         .transpose()?
         .ok_or(SandboxStoreError::Conflict)?;
-    let failed = bootstrap_failure(parent, workspace, &current, &tree, at)?;
-    let command = command_witness(store, row, &current, scope.session()).await?;
-    if command.receipt.is_some() && !command.pending {
+    if !tree.base_commit.is_empty() {
+        return Err(SandboxStoreError::Conflict.into());
+    }
+    let failed = bootstrap_failure(parent, workspace, current, &tree, at)?;
+    let command = command_witness(store, row, current, scope.session()).await?;
+    if command.receipt.is_some() != command.pending
+        || command.pending != current.conversation.first_message.is_some()
+    {
         return Err(SandboxStoreError::Conflict.into());
     }
     let filter = lifecycle_admission_filter(
@@ -148,7 +189,7 @@ async fn publish(
         appended_at: at.into(),
     };
     failed
-        .publish_guarded(store, scope, row, &current, operation, filter)
+        .publish_guarded(store, scope, row, current, operation, filter)
         .await?;
     failed.publish_worktree(store, scope, &tree).await?;
     failed.append_event(store, scope).await?;

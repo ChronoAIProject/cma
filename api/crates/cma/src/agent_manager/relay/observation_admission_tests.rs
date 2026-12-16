@@ -31,6 +31,52 @@ async fn assert_public(response: Response) {
     );
 }
 
+#[tokio::test(start_paused = true)]
+async fn peer_stream_stops_on_drain_without_cancelling_admission_or_a_refusal() {
+    use tokio::sync::{watch, Semaphore};
+
+    for streaming in [true, false] {
+        let (drain, receiver) = watch::channel(false);
+        let permit = Arc::new(Semaphore::new(1)).acquire_owned().await.unwrap();
+        let envelope = layer1_public::request_custody::scope_with_drain(
+            Arc::new(permit),
+            receiver,
+            async move {
+                acknowledge(async move {
+                    if !streaming {
+                        return public_response();
+                    }
+                    Response::builder()
+                        .header("content-type", "text/event-stream; charset=utf-8")
+                        .body(Body::from_stream(stream::pending::<io::Result<Bytes>>()))
+                        .unwrap()
+                })
+            },
+        )
+        .await;
+        if !streaming {
+            drain.send_replace(true);
+        }
+        let response = decode(envelope.into_body().into_data_stream())
+            .await
+            .unwrap();
+        if streaming {
+            assert!(is_event_stream(&response));
+            let body = to_bytes(response.into_body(), 1024);
+            tokio::pin!(body);
+            assert!(futures_util::poll!(&mut body).is_pending());
+            drain.send_replace(true);
+            assert!(tokio::time::timeout(Duration::from_millis(1), body)
+                .await
+                .unwrap()
+                .unwrap()
+                .is_empty());
+        } else {
+            assert_public(response).await;
+        }
+    }
+}
+
 #[tokio::test]
 async fn admission_headers_arrive_before_handler_and_preserve_its_refusal() {
     let ready = Arc::new(Notify::new());

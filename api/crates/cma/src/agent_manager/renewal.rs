@@ -248,7 +248,8 @@ async fn maintain_membership_view(
 /// and `claim_operation` enters execution with as little as 2s remaining without
 /// forcing an extra round-trip. Tick at 1s (matching the 1/5 lease ratio used for
 /// 15s member heartbeats); idle ticks exit immediately without touching MongoDB.
-const LIFECYCLE_RENEWAL_INTERVAL: Duration = Duration::from_secs(1);
+const LIFECYCLE_RENEWAL_INTERVAL: Duration =
+    layer2_core::sandbox::lifecycle::ActiveOpLease::RENEWAL_INTERVAL;
 
 async fn maintain_lifecycle_leases(
     coordinator: &OwnershipCoordinator,

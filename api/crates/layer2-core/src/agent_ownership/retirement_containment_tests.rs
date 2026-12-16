@@ -8,6 +8,39 @@ use std::{
 };
 
 #[tokio::test(start_paused = true)]
+async fn released_cancelled_owner_wakes_recovery_once_after_settlement() {
+    let store = Arc::new(Store::default());
+    let manager = manager(store.clone(), false, 2).await;
+    let id = AgentId("interrupted".into());
+    let old = manager.acquire(&id).await.unwrap().unwrap();
+    let idle = manager
+        .acquire(&AgentId("idle".into()))
+        .await
+        .unwrap()
+        .unwrap();
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    manager.install_acquired_wake(Arc::new(move |id| tx.send(id.clone()).unwrap()));
+    old.cancel_receiver();
+    store.release_mode.store(1, Ordering::SeqCst);
+    assert_eq!(manager.retirement_background(&old).await.unwrap(), None);
+    assert!(rx.try_recv().is_err());
+    store.release_mode.store(0, Ordering::SeqCst);
+    assert_eq!(
+        manager.retirement_background(&old).await.unwrap(),
+        Some(Settlement::Released)
+    );
+    assert_eq!(rx.try_recv().expect("wake without a periodic sweep"), id);
+    let next = manager.acquire(&id).await.unwrap().unwrap();
+    assert!(next.token.epoch > old.token.epoch);
+    assert_eq!(rx.try_recv().unwrap(), id);
+    manager.retirement_background(&old).await.unwrap();
+    idle.begin_retirement(RetirementIntent::Inactive).unwrap();
+    manager.retirement_background(&idle).await.unwrap();
+    assert!(rx.try_recv().is_err());
+    assert!(next.is_current());
+}
+
+#[tokio::test(start_paused = true)]
 async fn partial_ack_and_release_uncertainty_preserve_custody_and_recover() {
     for (intent, release_mode) in [RetirementIntent::Cooperative, RetirementIntent::Inactive]
         .into_iter()

@@ -1,5 +1,6 @@
 //! Authenticated peer relay. Public credentials and durable command IDs survive a hop.
 mod authentication;
+mod body_intake;
 mod control;
 #[cfg(test)]
 pub(crate) use control::signed_drain_headers;
@@ -31,7 +32,7 @@ pub(crate) use queued_cancellation::{
 };
 
 use layer2_core::agent_ownership::{
-    bounded, Authority, Member, OwnershipCoordinator, OwnershipToken,
+    bounded, Authority, Member, Membership, OwnershipCoordinator, OwnershipLease, OwnershipToken,
 };
 use layer2_core::sandbox::DurableAgentUpdateRecorder;
 use layer2_core::AgentId;
@@ -82,6 +83,8 @@ pub(crate) struct Relay {
     generation_tasks: crate::agent_lifecycle::LifecycleDrain,
 }
 
+type MembershipSample = (tokio::time::Instant, Membership);
+
 #[derive(Clone)]
 pub(super) struct Destination {
     member: Member,
@@ -96,13 +99,16 @@ impl Relay {
         updates: &Arc<DurableAgentUpdateRecorder>,
         key: ring::hmac::Key,
     ) -> Result<Arc<Self>, String> {
-        Self::with_capacity(coordinator, updates, key, Default::default())
+        Self::with_capacity(coordinator, updates, key, Default::default(), None)
     }
     pub(crate) fn with_capacity(
         coordinator: Arc<OwnershipCoordinator>,
         updates: &Arc<DurableAgentUpdateRecorder>,
         key: ring::hmac::Key,
         capacity: crate::config::RelayCapacityConfig,
+        concurrency: Option<
+            tokio::sync::watch::Receiver<(u64, layer2_core::platform::ConcurrencySettings)>,
+        >,
     ) -> Result<Arc<Self>, String> {
         Ok(Arc::new(Self {
             coordinator,
@@ -114,11 +120,12 @@ impl Relay {
             public_access: std::sync::OnceLock::new(),
             settings_owner_routing: std::sync::OnceLock::new(),
             file_preview_peer_identity: std::sync::OnceLock::new(),
+            // Forwarding, control and live streams each bound their own reads.
+            // An earlier transport timeout can abandon a committed owner write.
             client: peer_client()
-                .read_timeout(Duration::from_secs(10))
                 .build()
                 .map_err(|_| "peer relay client is unavailable")?,
-            pools: capacity::Pools::new(capacity),
+            pools: capacity::Pools::new(capacity, concurrency),
             poke_wake: std::sync::OnceLock::new(),
             generation_tasks: crate::agent_lifecycle::LifecycleDrain::new(capacity.observer_limit),
             body_budget: Arc::new(Semaphore::new(MAX_BUFFERED_BODY_BYTES)),
@@ -197,21 +204,39 @@ impl Relay {
     }
 
     async fn destination(&self, id: &AgentId) -> Result<Destination, Refusal> {
-        self.destination_for_request(id, None).await
+        self.destination_for_request(id, None, None).await
     }
 
     async fn destination_for_request(
         &self,
         id: &AgentId,
         peer_live_id: Option<uuid::Uuid>,
+        verified: Option<MembershipSample>,
     ) -> Result<Destination, Refusal> {
+        let (started, membership, owner) = self.read_owner(id, verified).await?;
+        self.destination_for_owner(id, owner, membership, started, peer_live_id)
+            .await
+    }
+
+    async fn read_owner(
+        &self,
+        id: &AgentId,
+        verified: Option<MembershipSample>,
+    ) -> Result<(tokio::time::Instant, Membership, OwnershipLease), Refusal> {
         if !self.coordinator.is_ready() {
             return Err(Refusal::CoordinatorNotReady);
         }
-        let started = tokio::time::Instant::now();
-        let membership = bounded(self.coordinator.store.membership())
-            .await
-            .map_err(|_| Refusal::MembershipUnavailable)?;
+        // Sender and receiver must belong to the same fresh membership view.
+        // Keep the original sample time and always read the actual owner.
+        let (started, membership) = match verified {
+            Some(sample) => sample,
+            None => (
+                tokio::time::Instant::now(),
+                bounded(self.coordinator.store.membership())
+                    .await
+                    .map_err(|_| Refusal::MembershipUnavailable)?,
+            ),
+        };
         membership
             .require_compatible()
             .map_err(|_| Refusal::MembershipUnavailable)?;
@@ -219,6 +244,17 @@ impl Relay {
             .await
             .map_err(|_| Refusal::OwnerLookupUnavailable)?
             .ok_or(Refusal::OwnerMissing)?;
+        Ok((started, membership, owner))
+    }
+
+    async fn destination_for_owner(
+        &self,
+        id: &AgentId,
+        owner: OwnershipLease,
+        membership: Membership,
+        started: tokio::time::Instant,
+        peer_live_id: Option<uuid::Uuid>,
+    ) -> Result<Destination, Refusal> {
         let member = membership
             .members
             .into_iter()
@@ -233,16 +269,13 @@ impl Relay {
             return Err(Refusal::AuthorityChanged(AuthorityCheck::LeaseDeadline));
         }
         let authority = if member.instance_id == self.coordinator.instance_id {
-            let result = match peer_live_id {
-                Some(request_id) if self.coordinator.store.receiver_diagnostics_enabled() => {
-                    let request_sha256 = relay_diagnostics::peer_live_request_hash(request_id);
-                    self.coordinator
-                        .acquire_observed_owner(id, &owner.token, &request_sha256)
-                        .await
-                }
-                _ => self.coordinator.acquire(id).await,
-            };
-            result
+            let request_sha256 = peer_live_id
+                .filter(|_| self.coordinator.store.receiver_diagnostics_enabled())
+                .map(relay_diagnostics::peer_live_request_hash)
+                .unwrap_or_default();
+            self.coordinator
+                .acquire_observed_owner(id, &owner.token, &request_sha256)
+                .await
                 .map_err(|_| Refusal::AuthorityChanged(AuthorityCheck::LocalAcquireError))?
                 .ok_or(Refusal::AuthorityChanged(
                     AuthorityCheck::LocalAuthorityUnavailable,
@@ -344,7 +377,11 @@ impl Relay {
                     )
                     .route(
                         "/internal/agent-manager/v1/control/{agent}",
-                        axum::routing::post(maintenance::serve),
+                        axum::routing::post(maintenance::serve).head(
+                            |_: axum::Extension<http::VerifiedPeer>| async {
+                                axum::http::StatusCode::NO_CONTENT
+                            },
+                        ),
                     )
                     .with_state(self.clone()),
             )

@@ -2,7 +2,8 @@ use super::super::{HeartbeatError, Membership};
 use super::*;
 use std::sync::OnceLock;
 
-type BoundedHeartbeat = Result<Result<Membership, HeartbeatError>, tokio::time::error::Elapsed>;
+type BoundedHeartbeat =
+    Result<Result<(Instant, Membership), HeartbeatError>, tokio::time::error::Elapsed>;
 
 pub(super) enum HeartbeatOutcome {
     Confirmed(Instant),
@@ -100,6 +101,12 @@ pub(super) struct RenewalHeartbeat {
     pub(super) membership: Membership,
 }
 
+impl RenewalHeartbeat {
+    pub(super) fn lease_deadline(&self, lease: &OwnershipLease) -> Result<Instant, OwnershipError> {
+        deadline(self.started, self.membership.now_ms, lease.expires_at_ms)
+    }
+}
+
 impl OwnershipCoordinator {
     /// Run one legacy maintenance tick, distinguishing a confirmed renewal
     /// (`Ok(Some(hints))`) from a skipped heartbeat tick (`Ok(None)`).
@@ -133,7 +140,7 @@ impl OwnershipCoordinator {
         let heartbeat = tokio::time::timeout_at(
             store_until,
             self.store
-                .heartbeat_until(&self.instance_id, store_until.min(established_deadline)),
+                .heartbeat_sample_until(&self.instance_id, store_until.min(established_deadline)),
         );
         let heartbeat = tokio::time::timeout_at(established_deadline, heartbeat).await;
         let store_rejection = match &heartbeat {
@@ -142,7 +149,6 @@ impl OwnershipCoordinator {
             _ => None,
         };
         let result = self.accept_legacy_heartbeat(
-            started,
             established_deadline,
             store_until,
             heartbeat,
@@ -164,7 +170,6 @@ impl OwnershipCoordinator {
 
     fn accept_legacy_heartbeat(
         &self,
-        started: Instant,
         established_deadline: Instant,
         store_until: Instant,
         heartbeat: Result<BoundedHeartbeat, tokio::time::error::Elapsed>,
@@ -185,7 +190,7 @@ impl OwnershipCoordinator {
             ));
         }
         // Neither membership nor any authority is extended by a skipped tick.
-        let Some(membership) = self.heartbeat_membership(heartbeat)? else {
+        let Some((sample_started, membership)) = self.heartbeat_membership(heartbeat)? else {
             return Ok(None);
         };
         membership
@@ -208,7 +213,7 @@ impl OwnershipCoordinator {
         if member.draining {
             return Err(self.maintenance_error("member_drain", None, OwnershipError::Stale));
         }
-        let member_deadline = deadline(started, membership.now_ms, member.expires_at_ms)
+        let member_deadline = deadline(sample_started, membership.now_ms, member.expires_at_ms)
             .map_err(|error| self.maintenance_error("member_store_deadline", None, error))?;
         let stopped = {
             let mut current = self.member_deadline.lock().unwrap();
@@ -223,7 +228,7 @@ impl OwnershipCoordinator {
                     OwnershipError::Stale,
                 ));
             }
-            self.publish_membership(started, &membership, member_deadline)?;
+            self.publish_membership(sample_started, &membership, member_deadline)?;
             if !stopped {
                 *current = member_deadline;
             }
@@ -234,7 +239,7 @@ impl OwnershipCoordinator {
             return Ok(None);
         }
         Ok(Some(RenewalHeartbeat {
-            started,
+            started: sample_started,
             member_deadline,
             membership,
         }))
@@ -248,11 +253,11 @@ impl OwnershipCoordinator {
     pub(super) fn heartbeat_membership(
         &self,
         heartbeat: BoundedHeartbeat,
-    ) -> Result<Option<Membership>, OwnershipError> {
+    ) -> Result<Option<(Instant, Membership)>, OwnershipError> {
         let (reason, error) = match heartbeat {
-            Ok(Ok(membership)) => {
+            Ok(Ok(sample)) => {
                 self.skipped_heartbeats.store(0, Ordering::Release);
-                return Ok(Some(membership));
+                return Ok(Some(sample));
             }
             Err(_) | Ok(Err(HeartbeatError::Deadline)) => {
                 ("heartbeat_call_timeout", deadline_exceeded())
@@ -381,8 +386,10 @@ impl OwnershipCoordinator {
         if started < *self.membership_sample_started.lock().unwrap() {
             return Ok(());
         }
-        let store_deadline = self.validate_heartbeat(started, &membership)?;
-        self.publish_membership(started, &membership, store_deadline.min(*current))
+        self.live_member_expiry(&membership)?;
+        // A read cannot renew membership. Publication already bounds the view
+        // by every live member, withdrawing it if this read arrived too late.
+        self.publish_membership(started, &membership, *current)
     }
 
     // Call with the member deadline locked so a delayed success cannot undo drain.

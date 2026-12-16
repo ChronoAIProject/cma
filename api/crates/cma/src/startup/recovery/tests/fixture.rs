@@ -404,6 +404,9 @@ impl Fixture {
             .env("CHRONO_MONGODB_DATABASE", self.db.name())
             .env("CHRONO_MONGODB_AUTHORITY_MODE", authority)
             .env("CHRONO_SANDBOX_PROVIDER", "agent-sandbox")
+            .env("CHRONO_AGENT_SANDBOX_HOME_MODE", "native_vct_full_home_v2")
+            .env("CHRONO_AGENT_SANDBOX_HOME_STORAGE_CLASS", "fixture-disk")
+            .env("CHRONO_AGENT_SANDBOX_HOME_CAPACITY_GIB", "32")
             .env("CHRONO_RETAIN_OPENSANDBOX", "false")
             .env(
                 "CHRONO_AGENT_SANDBOX_CONTROL_KEY_FILE",

@@ -176,6 +176,110 @@ async fn standalone_scheduler_handles_see_reconfirmation_and_synchronous_drain()
     assert_eq!(bucket_count(), Some(0));
 }
 
+#[tokio::test(start_paused = true)]
+async fn same_generation_heartbeat_keeps_dispatch_live_before_the_router_task_runs() {
+    use layer2_core::agent_ownership::test_support::MemoryOwnershipStore;
+
+    let store = Arc::new(MemoryOwnershipStore::default());
+    let owner = OwnershipCoordinator::register(store, member("a"))
+        .await
+        .unwrap();
+    let router = Arc::new(ShardRouter::new("a".into()));
+    let dispatch = DispatchRouting::new(owner.clone(), router.clone());
+    let membership = owner.subscribe_membership();
+    router
+        .replace_membership(&membership.borrow(), Instant::now())
+        .unwrap();
+    let original = dispatch.snapshot(Instant::now()).unwrap();
+    tokio::time::advance(Duration::from_secs(1)).await;
+    owner.maintain().await.unwrap();
+    let MembershipUpdate::Confirmed(fresh) = membership.borrow().clone() else {
+        panic!("heartbeat did not confirm membership");
+    };
+    assert_eq!(fresh.routing_generation, original.routing_generation);
+    assert!(fresh.valid_until > original.valid_until());
+
+    // The coordinator has confirmed the same topology. The asynchronous
+    // membership consumer has not polled its watch yet.
+    tokio::time::advance(original.valid_until() - Instant::now()).await;
+    assert!(owner.is_ready());
+    let current = dispatch
+        .snapshot(Instant::now())
+        .expect("confirmed renewal");
+    assert_eq!(current.placement_revision(), original.placement_revision());
+    assert_eq!(current.valid_until(), fresh.valid_until);
+    assert_eq!(current.sample_sequence(), fresh.sequence);
+    assert_eq!(
+        router
+            .replace_membership(&membership.borrow(), Instant::now())
+            .unwrap(),
+        PlacementChange::default()
+    );
+    tokio::time::advance(fresh.valid_until - Instant::now()).await;
+    assert!(dispatch.snapshot(Instant::now()).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn heartbeat_cannot_skip_reassignment_or_restore_a_drained_router() {
+    use layer2_core::agent_ownership::test_support::MemoryOwnershipStore;
+    let store = Arc::new(MemoryOwnershipStore::default());
+    let owner = OwnershipCoordinator::register(store.clone(), member("a"))
+        .await
+        .unwrap();
+    let router = Arc::new(ShardRouter::new("a".into()));
+    let dispatch = DispatchRouting::new(owner.clone(), router.clone());
+    let membership = owner.subscribe_membership();
+    router
+        .replace_membership(&membership.borrow(), Instant::now())
+        .unwrap();
+    let original = dispatch.snapshot(Instant::now()).unwrap();
+    let _peer = OwnershipCoordinator::register(store, member("b"))
+        .await
+        .unwrap();
+    owner.maintain().await.unwrap();
+    assert!(dispatch.snapshot(Instant::now()).is_none());
+    assert!(
+        router
+            .replace_membership(&membership.borrow(), Instant::now())
+            .unwrap()
+            .revised
+    );
+    let revised = dispatch.snapshot(Instant::now()).unwrap();
+    assert!(revised.my_assigned_buckets().len() < original.my_assigned_buckets().len());
+    router.drain();
+    owner.maintain().await.unwrap();
+    assert!(dispatch.snapshot(Instant::now()).is_none());
+}
+
+#[test]
+fn confirmed_rebalance_during_readiness_uses_only_the_published_shards() {
+    let now = Instant::now();
+    let router = ShardRouter::new("a".into());
+    let (publisher, subscriber) = watch::channel(sample(now, 1, 1, vec![member("a")]));
+    router
+        .replace_membership(&subscriber.borrow(), now)
+        .unwrap();
+    let current = dispatch_current(
+        &subscriber,
+        now,
+        || {
+            publisher.send_replace(sample(now, 2, 2, vec![member("a"), member("b")]));
+            router
+                .replace_membership(&subscriber.borrow(), now)
+                .unwrap();
+            true
+        },
+        |sample, at| router.snapshot_for(at, Some(sample)),
+    )
+    .expect("the updated assignments were already confirmed");
+    assert_eq!(current.routing_generation, 2);
+    assert_eq!(current.owner_of(0).unwrap().instance_id, "a");
+    let moved = (0..SHARD_BUCKET_COUNT)
+        .find(|bucket| current.owner_of(*bucket).unwrap().instance_id == "b")
+        .unwrap();
+    assert!(current.my_assigned_buckets().binary_search(&moved).is_err());
+}
+
 #[test]
 fn heartbeat_publication_progresses_while_dispatch_checks_readiness() {
     use std::sync::mpsc::sync_channel;
@@ -214,7 +318,7 @@ fn heartbeat_publication_progresses_while_dispatch_checks_readiness() {
                     let _deadline = member_deadline.lock().unwrap();
                     true
                 },
-                |generation, _| Some(generation),
+                |sample, _| Some(sample.routing_generation),
             );
             assert_eq!(result, expected);
             heartbeat.join().unwrap();
@@ -247,7 +351,7 @@ fn last_membership_read_orders_view_selection_before_replacement() {
             &subscriber,
             now,
             || true,
-            |generation, _| {
+            |sample, _| {
                 selecting.send(()).unwrap();
                 wait_for_publication
                     .recv_timeout(Duration::from_secs(2))
@@ -256,16 +360,20 @@ fn last_membership_read_orders_view_selection_before_replacement() {
                     wait_for_replacement.recv_timeout(Duration::from_millis(50)),
                     Err(RecvTimeoutError::Timeout),
                 );
-                Some(generation)
+                Some(sample.routing_generation)
             },
         );
         assert_eq!(selected, Some(1));
         wait_for_replacement
             .recv_timeout(Duration::from_secs(2))
             .unwrap();
-        assert!(
-            dispatch_current(&subscriber, now, || true, |generation, _| Some(generation)).is_none()
-        );
+        assert!(dispatch_current(
+            &subscriber,
+            now,
+            || true,
+            |sample, _| Some(sample.routing_generation)
+        )
+        .is_none());
     });
 }
 

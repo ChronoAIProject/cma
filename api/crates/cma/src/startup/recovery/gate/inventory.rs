@@ -1,4 +1,4 @@
-use super::{unavailable, Gate, Generation, Service};
+use super::{unavailable, Gate, Generation, OwnedSemaphorePermit, Service};
 use axum::{extract::Request, http::Method, response::Response};
 use std::{sync::Arc, time::Duration};
 use tokio::{
@@ -10,7 +10,7 @@ const AGENTS: &str = "/api/v1/agents";
 const PROVENANCE: &str = "/api/v1/agents/provenance";
 const SANDBOXES: &str = "/api/v1/sandboxes";
 pub(super) const REQUEST_LIMIT: usize = 64;
-const HEADER_BUDGET: Duration = Duration::from_secs(8);
+pub(super) const HEADER_BUDGET: Duration = Duration::from_secs(8);
 // Poll only local state. The dependency monitor owns the probe notification.
 const HEALTH_INTERVAL: Duration = Duration::from_millis(100);
 
@@ -38,12 +38,41 @@ pub(super) fn refuse(route: &'static str, reason: &'static str) -> Response {
 
 fn unavailability(gate: &Gate, admitted: &Arc<Generation>) -> Option<&'static str> {
     match &*gate.state.lock().unwrap() {
-        Service::Serving(current) if Arc::ptr_eq(current, admitted) => {
+        Service::Serving(current, _) if Arc::ptr_eq(current, admitted) => {
             (!admitted.available()).then_some("store")
         }
         Service::Draining(_) => Some("draining"),
         _ => Some("startup"),
     }
+}
+
+pub(super) async fn reserve(
+    gate: &Gate,
+    generation: &Arc<Generation>,
+    until: Instant,
+    list: bool,
+) -> Result<(OwnedSemaphorePermit, Option<OwnedSemaphorePermit>), &'static str> {
+    // Lists queue before competing with detail reads and creates. Both waits
+    // share a single deadline and remain cancellable until dispatch.
+    let mut drain = generation.draining.subscribe();
+    let acquire = async {
+        let inventory = if list {
+            Some(gate.inventory.clone().acquire_owned().await.ok()?)
+        } else {
+            None
+        };
+        Some((gate.bounded.clone().acquire_owned().await.ok()?, inventory))
+    };
+    let slot = tokio::select! {
+        biased;
+        _ = drain.wait_for(|draining| *draining) => None,
+        _ = time::sleep_until(until) => None,
+        permits = acquire => permits,
+    };
+    if let Some(reason) = unavailability(gate, generation) {
+        return Err(reason);
+    }
+    slot.filter(|_| Instant::now() < until).ok_or("capacity")
 }
 
 pub(super) async fn wait_for_headers(

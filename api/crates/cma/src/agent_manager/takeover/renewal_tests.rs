@@ -38,6 +38,7 @@ struct Grants {
     parent: Sandbox,
     row: Mutex<Row>,
     admitted: Mutex<Option<OperationContext>>,
+    admission_reads: AtomicUsize,
     fail_epoch_read: bool,
     fail_renewal: bool,
     renewals: AtomicUsize,
@@ -60,6 +61,7 @@ impl Grants {
                 expires_at: Instant::now(),
             }),
             admitted: Mutex::new(None),
+            admission_reads: AtomicUsize::new(0),
             fail_epoch_read: false,
             fail_renewal: false,
             renewals: AtomicUsize::new(0),
@@ -98,7 +100,9 @@ impl Grants {
     }
 
     fn operation_grant(&self, ctx: &OperationContext) -> Option<ReceiverGrant> {
-        (self.admitted.lock().unwrap().as_ref() == Some(ctx)).then(|| ReceiverGrant {
+        let admitted = self.admitted.lock().unwrap();
+        let current = admitted.as_ref()?;
+        super::super::mongo::renews_operation(current, ctx).then(|| ReceiverGrant {
             target: ReceiverTarget::allocated_operation(ctx, &self.parent).unwrap(),
             write_fence: ctx.lease.op_fence,
             until: Instant::now() + Duration::from_secs(4),
@@ -165,6 +169,7 @@ impl ReceiverGrantStore for Grants {
         &self,
         _: &Sandbox,
     ) -> Result<Option<OperationContext>, SandboxStoreError> {
+        self.admission_reads.fetch_add(1, Ordering::SeqCst);
         Ok(self.admitted.lock().unwrap().clone())
     }
 
@@ -1057,6 +1062,16 @@ async fn provisioning_renewal_proves_the_same_create_operation_and_epoch() {
         .await
         .unwrap()
         .is_some());
+    assert_eq!(harness.grants.admission_reads.load(Ordering::SeqCst), 1);
+    let mut replacement = extended.clone();
+    replacement.lease.op_id.push_str("-new");
+    *harness.grants.admitted.lock().unwrap() = Some(replacement);
+    assert!(harness
+        .custody
+        .renew(&scope, &receiver, renewed)
+        .await
+        .unwrap()
+        .is_none());
     // A changed owner epoch is not the pinned operation's receiver.
     let mut successor = extended;
     successor.owner_epoch = 3;

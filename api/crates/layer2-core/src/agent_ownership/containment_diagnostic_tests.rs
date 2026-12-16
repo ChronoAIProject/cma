@@ -51,6 +51,9 @@ async fn typed_cleanup_failure_keeps_its_class_and_hashed_receiver_lineage() {
         }
     }
 
+    // Keep tracing from caching a concurrent unobserved thread's first event
+    // as disabled for this thread-local subscriber.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     for (failure, reason) in [
         (Failure::Unavailable, "transport_unavailable"),
         (Failure::Invalid, "authority_lost"),
@@ -110,6 +113,7 @@ async fn typed_cleanup_failure_keeps_its_class_and_hashed_receiver_lineage() {
 
 #[tokio::test(start_paused = true)]
 async fn containment_events_distinguish_proofs_and_exclude_raw_identity_error_and_parent_fields() {
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let store = Arc::new(Store::default());
     let manager = manager(store.clone(), false, 2).await;
     let old = manager

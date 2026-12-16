@@ -36,14 +36,12 @@ struct OwnerFixture {
     wire: Arc<Mutex<Option<HeaderMap>>>,
 }
 
-async fn replica(
-    store: Arc<MemoryOwnershipStore>,
+async fn browser_relay(
+    store: Arc<dyn layer2_core::agent_ownership::OwnershipStore>,
     resources: &Fixture,
-    browser: &Browser,
     instance: &str,
     address: String,
-    peer_identity: bool,
-) -> (Router, Arc<OwnershipCoordinator>) {
+) -> Arc<Relay> {
     let coordinator = OwnershipCoordinator::register(
         store,
         Member {
@@ -60,7 +58,7 @@ async fn replica(
     .unwrap();
     let updates = DurableAgentUpdateRecorder::new(resources.store.clone());
     let relay = Relay::new(
-        coordinator.clone(),
+        coordinator,
         &updates,
         ring::hmac::Key::new(ring::hmac::HMAC_SHA256, TEST_SIGNING_KEY),
     )
@@ -68,6 +66,18 @@ async fn replica(
     relay
         .install_public_access(resources.policy.clone())
         .unwrap();
+    relay
+}
+
+async fn replica(
+    store: Arc<MemoryOwnershipStore>,
+    resources: &Fixture,
+    browser: &Browser,
+    instance: &str,
+    address: String,
+    peer_identity: bool,
+) -> (Router, Arc<OwnershipCoordinator>) {
+    let relay = browser_relay(store, resources, instance, address).await;
     if peer_identity {
         relay.enable_file_preview_peer_identity();
     }
@@ -78,7 +88,10 @@ async fn replica(
         ),
         browser.auth.clone(),
     );
-    (Relay::file_preview_identity_route(router), coordinator)
+    (
+        Relay::file_preview_identity_route(router),
+        relay.coordinator.clone(),
+    )
 }
 
 async fn preview(router: &Router, browser: &Browser, verifications: usize, status: StatusCode) {
@@ -276,3 +289,6 @@ async fn exercise_peer_refusals(
     );
     assert_eq!(browser.provider_calls(), (before.0 + 2, before.1 + 2));
 }
+
+mod catalogue;
+mod settings;

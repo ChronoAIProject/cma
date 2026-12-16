@@ -204,15 +204,79 @@ async fn owned_discovery_claims_a_real_segmented_agent_after_restart() {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn owned_discovery_at_capacity_can_reclaim_only_its_expired_slot() {
+    let (client, name) = database("owned_discovery_reclaim").await;
+    let off = MongoSandboxStore::open(&client, &name).await.unwrap();
+    crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
+    off.create_sandbox(sandbox("sbx_agent_worker"))
+        .await
+        .unwrap();
+    let fresh = seed_agent_with_due_skill(&off, "agt_a_fresh", NOW).await;
+    let local = seed_agent_with_due_skill(&off, "agt_z_local", NOW).await;
+    assert_eq!(
+        off.due_agent_work(NOW, 2).await.unwrap(),
+        vec![fresh.id.clone(), local.id.clone()]
+    );
+    let on = off.enable_agent_ownership("owner".into()).await.unwrap();
+    let ownership = on.agent_ownership.as_ref().unwrap();
+    let mut instance = member("owner");
+    instance.max_owned_agents = 1;
+    ownership.register(instance).await.unwrap();
+    let first = ownership
+        .acquire(&local.id, "owner")
+        .await
+        .unwrap()
+        .unwrap();
+    let db = client.database(&name);
+    db.collection::<mongodb::bson::Document>(crate::store::agent_ownership::OWNERS)
+        .update_one(
+            doc! {"_id": local.id.as_str()},
+            doc! {"$set": {"expires_at": mongodb::bson::DateTime::from_millis(0)}},
+        )
+        .await
+        .unwrap();
+    let due = on.due_agent_work(NOW, 2).await.unwrap();
+    let next = ownership
+        .acquire(&local.id, "owner")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.token.epoch, first.token.epoch + 1);
+    ownership.release(&first.token).await.unwrap();
+    ownership.check(&next.token).await.unwrap();
+    assert_eq!(
+        ownership.membership().await.unwrap().members[0].owned_agents,
+        1
+    );
+    assert!(ownership
+        .acquire(&fresh.id, "owner")
+        .await
+        .unwrap()
+        .is_none());
+    ownership.release(&next.token).await.unwrap();
+    assert!(ownership
+        .acquire(&fresh.id, "owner")
+        .await
+        .unwrap()
+        .is_some());
+    db.drop().await.unwrap();
+    assert_eq!(due, vec![local.id]);
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn owned_discovery_pages_past_a_full_peer_page_without_starving_local_work() {
     let (client, name) = database("owned_discovery_pages").await;
     let off = MongoSandboxStore::open(&client, &name).await.unwrap();
     crate::store::schema::floor_indexes::prepare_test_database(&client.database(&name)).await;
+    off.create_sandbox(sandbox("sbx_agent_worker"))
+        .await
+        .unwrap();
     let mut peers = Vec::new();
     for index in 0..101 {
-        peers.push(ready_conversation_fixture(&off, &format!("a_peer_{index:03}")).await);
+        peers.push(seed_agent_with_due_skill(&off, &format!("agt_a_peer_{index:03}"), NOW).await);
     }
-    let local = ready_conversation_fixture(&off, "z_local").await;
+    let local = seed_agent_with_due_skill(&off, "agt_z_local", NOW).await;
     let (peer_store, _) = independent_owner(&name, "peer").await;
     let ownership = peer_store.agent_ownership.as_ref().unwrap();
     for agent in &peers {

@@ -80,6 +80,186 @@ fn sample(members: Vec<Member>) -> Membership {
 }
 
 #[tokio::test(start_paused = true)]
+async fn concurrent_short_grants_share_the_newly_confirmed_placement() {
+    let local = member("local", 3600);
+    let store = SampleStore::new(sample(vec![local.clone()]));
+    let coordinator = OwnershipCoordinator::register_with_policy(
+        store.clone(),
+        local.clone(),
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+    tokio::time::advance(Duration::from_millis(1700)).await;
+    let heartbeat = store.enqueue();
+    let mut requests = Vec::new();
+    for _ in 0..100 {
+        let mut grant = Box::pin(coordinator.refresh_placement_for_grant(Duration::from_secs(2)));
+        assert!(futures_util::poll!(&mut grant).is_pending());
+        requests.push(grant);
+    }
+    // One redundant read would outlive every waiting receiver's lease.
+    *store.next_view.lock().unwrap() =
+        Some((Duration::from_millis(1500), sample(vec![local.clone()])));
+    heartbeat.send(sample(vec![local])).unwrap();
+    let leases = tokio::time::timeout(
+        Duration::from_millis(layer3_adapter::owner_protocol::SANDBOX_RECEIVER_LEASE_MS),
+        futures_util::future::try_join_all(requests),
+    )
+    .await
+    .expect("all receivers should observe the completed heartbeat")
+    .unwrap();
+    assert_eq!(leases.len(), 100);
+    assert!(leases
+        .iter()
+        .all(|view| view.sequence == leases[0].sequence));
+    assert_eq!(store.started.available_permits(), 1);
+    assert!(store.next_view.lock().unwrap().is_some());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_queued_grant_must_still_refresh_a_short_peer_view() {
+    let local = member("local", 3600);
+    let store = SampleStore::new(sample(vec![local.clone()]));
+    let coordinator = OwnershipCoordinator::register_with_policy(
+        store.clone(),
+        local.clone(),
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+    tokio::time::advance(Duration::from_millis(1700)).await;
+    let heartbeat = store.enqueue();
+    let mut first = Box::pin(coordinator.refresh_placement_for_grant(Duration::from_secs(2)));
+    let mut next = Box::pin(coordinator.refresh_placement_for_grant(Duration::from_secs(2)));
+    assert!(futures_util::poll!(&mut first).is_pending());
+    assert!(futures_util::poll!(&mut next).is_pending());
+    heartbeat
+        .send(sample(vec![local.clone(), member("peer", 1000)]))
+        .unwrap();
+    let original = first.await.unwrap();
+    let refreshed = next.await.unwrap();
+    assert!(refreshed.valid_until > original.valid_until);
+    assert!(refreshed.sequence > original.sequence);
+    assert_eq!(store.started.available_permits(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn grant_refresh_cannot_invalidate_a_contained_heartbeat() {
+    let local = member("local", 3600);
+    let store = SampleStore::new(sample(vec![local.clone()]));
+    let coordinator = OwnershipCoordinator::register_with_policy(
+        store.clone(),
+        local.clone(),
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+    let original = *coordinator.member_deadline.lock().unwrap();
+    let renewal = store.enqueue();
+    let grant = store.enqueue();
+    tokio::time::advance(Duration::from_millis(1700)).await;
+    let mut step = Box::pin(coordinator.maintain_step());
+    assert!(futures_util::poll!(&mut step).is_pending());
+    store.started.acquire().await.unwrap().forget();
+
+    // A placement request arrives between heartbeat dispatch and confirmation.
+    tokio::time::advance(Duration::from_millis(20)).await;
+    grant.send(sample(vec![local.clone()])).unwrap();
+    let view = coordinator
+        .refresh_placement_for_grant(Duration::from_secs(2))
+        .await
+        .unwrap();
+    renewal.send(sample(vec![local.clone()])).unwrap();
+    step.await.unwrap();
+    assert!(coordinator.is_ready());
+    assert_eq!(view.valid_until, original);
+    assert_eq!(store.started.available_permits(), 0);
+
+    // After the step settles, an otherwise idle writer can renew a short grant.
+    tokio::time::advance(Duration::from_millis(1700)).await;
+    let renewed = coordinator
+        .refresh_placement_for_grant(Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert!(renewed.valid_until > original + Duration::from_millis(1700));
+    assert_eq!(store.started.available_permits(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn grant_refresh_cannot_bypass_a_cancelled_heartbeat_episode() {
+    let local = member("local", 3600);
+    let store = SampleStore::new(sample(vec![local.clone()]));
+    let coordinator = OwnershipCoordinator::register_with_policy(
+        store.clone(),
+        local.clone(),
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+    let original = *coordinator.member_deadline.lock().unwrap();
+    let _held = store.enqueue();
+    tokio::time::advance(Duration::from_millis(1700)).await;
+    let mut step = Box::pin(coordinator.maintain_step());
+    assert!(futures_util::poll!(&mut step).is_pending());
+    drop(step);
+    store.enqueue().send(sample(vec![local])).unwrap();
+    let view = coordinator
+        .refresh_placement_for_grant(Duration::from_secs(2))
+        .await
+        .unwrap();
+    assert_eq!(view.valid_until, original);
+    assert_eq!(store.started.available_permits(), 1);
+    assert_eq!(coordinator.skipped_heartbeats.load(Ordering::Acquire), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_placement_sample_withdraws_the_view_without_renewing_the_member() {
+    let local = member("local", 3600);
+    let store = SampleStore::new(sample(vec![local.clone()]));
+    let coordinator = OwnershipCoordinator::register(store.clone(), local.clone())
+        .await
+        .unwrap();
+    let updates = coordinator.subscribe_membership();
+    let deadline = *coordinator.member_deadline.lock().unwrap();
+    tokio::time::advance(Duration::from_millis(1800)).await;
+    *store.next_view.lock().unwrap() = Some((
+        Duration::from_millis(1100),
+        Membership {
+            now_ms: 2900,
+            members: vec![local.clone()],
+        },
+    ));
+    coordinator.refresh_membership_view().await.unwrap();
+    assert!(matches!(
+        *updates.borrow(),
+        MembershipUpdate::Unavailable { .. }
+    ));
+    assert_eq!(*coordinator.member_deadline.lock().unwrap(), deadline);
+    assert!(coordinator.is_ready());
+    for members in [
+        vec![],
+        vec![member("local", 0)],
+        vec![Member {
+            draining: true,
+            ..local.clone()
+        }],
+    ] {
+        *store.next_view.lock().unwrap() = Some((Duration::ZERO, sample(members)));
+        assert_eq!(
+            coordinator.refresh_membership_view().await,
+            Err(OwnershipError::Stale)
+        );
+    }
+    tokio::time::sleep_until(deadline).await;
+    assert!(!coordinator.is_ready());
+}
+
+#[tokio::test(start_paused = true)]
 async fn contradictory_live_membership_refuses_activation_and_withdraws_heartbeat() {
     let local = member("local", 10_000);
     let peer = member("peer", 10_000);
@@ -235,4 +415,53 @@ async fn planned_stop_still_requires_a_valid_member_reply() {
             None => assert!(matches!(result, Ok(None))),
         }
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn independent_read_across_primary_clocks_cannot_extend_confirmed_authority() {
+    let local = member("local", 13_600);
+    let store = SampleStore::new(Membership {
+        now_ms: 10_000,
+        members: vec![local.clone()],
+    });
+    let coordinator = OwnershipCoordinator::register_with_policy(
+        store.clone(),
+        local.clone(),
+        false,
+        MaintenancePolicy::ContainFailures,
+    )
+    .await
+    .unwrap();
+    let updates = coordinator.subscribe_membership();
+    let MembershipUpdate::Confirmed(original) = updates.borrow().clone() else {
+        panic!("registration must confirm the original member");
+    };
+    let cutoff = original.valid_until;
+    tokio::time::advance(Duration::from_millis(1_000)).await;
+    // Both independent reads see the same durable expiry. A lagging primary
+    // projects too much lifetime, and a leading primary shortens placement.
+    for server_now_ms in [9_000, 12_000] {
+        *store.next_view.lock().unwrap() = Some((
+            Duration::ZERO,
+            Membership {
+                now_ms: server_now_ms,
+                members: vec![local.clone()],
+            },
+        ));
+        coordinator.refresh_membership_view().await.unwrap();
+        let MembershipUpdate::Confirmed(view) = updates.borrow().clone() else {
+            panic!("the sample still contains a live member");
+        };
+        let projected = view.sample_started_at
+            + Duration::from_millis((local.expires_at_ms - server_now_ms) as u64);
+        assert_eq!(view.valid_until, cutoff.min(projected));
+        assert_eq!(view.valid_until == cutoff, server_now_ms == 9_000);
+        assert!(coordinator.is_ready());
+    }
+    tokio::time::sleep_until(cutoff).await;
+    assert!(!coordinator.is_ready());
+    assert_eq!(
+        coordinator.refresh_membership_view().await,
+        Err(OwnershipError::Stale)
+    );
 }

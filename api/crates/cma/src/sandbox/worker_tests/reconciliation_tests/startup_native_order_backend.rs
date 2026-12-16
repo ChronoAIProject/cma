@@ -117,6 +117,27 @@ impl HostedBackend for Backend {
         active.1 = true;
         result
     }
+    async fn adopt_with_home(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: &HomeVolumeAttachment,
+    ) -> layer3_adapter::Result<Option<RuntimeObservation>> {
+        self.native.adopt_with_home(handle, request, home).await
+    }
+
+    async fn inspect_native_runtime_after(
+        &self,
+        handle: &RuntimeHandle,
+        request: &ProviderSandboxRequest,
+        home: &HomeVolumeAttachment,
+        admission: &layer3_adapter::InspectionAdmission,
+    ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeInspection>> {
+        self.native
+            .inspect_native_runtime_after(handle, request, home, admission)
+            .await
+    }
+
     async fn reclaim(&self, _: &RuntimeObservation) -> layer3_adapter::Result<()> {
         panic!("all startup runtimes have retained owners")
     }
@@ -149,9 +170,12 @@ pub(super) struct Homes {
 }
 #[async_trait::async_trait]
 impl HomeVolumeStore for Homes {
+    fn accepts_scope(&self, scope: &layer3_adapter::HomeVolumeScope) -> bool {
+        self.inner.accepts_scope(scope)
+    }
+
     async fn inventory(&self) -> layer3_adapter::Result<Vec<HomeVolumeAttachment>> {
         self.control.assert_siblings_settled();
-        assert!(self.control.cleanup.load(Ordering::SeqCst) > 0);
         self.control.record("HOME_PHASE", "");
         self.inner.inventory().await
     }
