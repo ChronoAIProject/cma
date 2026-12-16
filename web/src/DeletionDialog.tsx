@@ -27,6 +27,7 @@ import {
   persistDeletion,
   acceptedDeletion,
   acknowledgeRetainedDeletion,
+  acknowledgeRetainedStop,
   sameDeletionRequest,
 } from './deletionRecovery';
 import { Modal } from './ui/Modal';
@@ -282,7 +283,20 @@ export function DeletionDialog({
               await client.stopAgent(submitted.action.agentId, {
                 idempotencyKey: submitted.stop.key,
               });
-              if (!current() || blocked()) return;
+              if (!current() || blocked()) {
+                const receipt = acknowledgeRetainedStop(identity.viewerId, submitted);
+                const active = activeScope.current?.token;
+                if (
+                  receipt &&
+                  active?.viewerId === identity.viewerId &&
+                  active.client === identity.client &&
+                  active.key === submitted.key &&
+                  !active.exiting
+                ) {
+                  persist(receipt);
+                }
+                return;
+              }
               const stoppedRequest = {
                 ...submitted,
                 stop: { ...submitted.stop, phase: 'accepted' as const },
@@ -441,6 +455,15 @@ export function DeletionDialog({
           complete={complete}
           sending={sending}
           enabled={enabled && (!sessionSignal || observationScope === scope)}
+          readyToDelete={
+            sessionSignal !== undefined &&
+            observationScope === scope &&
+            request.stop !== undefined &&
+            request.deleteSent === false &&
+            observation?.agent?.status === 'stopped' &&
+            !observation.blocked &&
+            readError === undefined
+          }
           canRefresh={
             enabled &&
             (readError !== undefined ||

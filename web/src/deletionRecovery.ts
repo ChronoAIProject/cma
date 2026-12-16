@@ -154,3 +154,10 @@ export function acknowledgeRetainedDeletion(viewerId: string, sent: DeletionRequ
   if (!retained || retained.deleteSent === false) return;
   return persistDeletion(viewerId, acceptedDeletion(retained));
 }
+
+export function acknowledgeRetainedStop(viewerId: string, sent: DeletionRequest) {
+  const retained = matchingDeletion(viewerId, sent);
+  if (retained?.stop?.phase !== 'requested' || retained.deleteSent !== false || retained.accepted)
+    return;
+  return persistDeletion(viewerId, { ...retained, stop: { ...retained.stop, phase: 'accepted' } });
+}

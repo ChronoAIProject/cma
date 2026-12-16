@@ -1,5 +1,6 @@
 import { Presence } from './Presence';
 import { useState, type ReactNode } from 'react';
+import { usePress } from 'react-aria/usePress';
 import { AsyncStatus } from './AsyncStatus';
 import { Button } from './Button';
 import { Modal } from './Modal';
@@ -70,6 +71,14 @@ export function RiskConfirmation({
   const [acknowledged, setAcknowledged] = useState(false);
   const unavailable = busy || confirmDisabled || !acknowledged;
   const focusableRefusal = preserveConfirmFocus && acknowledged && confirmDisabled && !busy;
+  const { pressProps } = usePress({
+    isDisabled: unavailable,
+    shouldCancelOnPointerExit: true,
+    onPress: () => {
+      setAcknowledged(false);
+      onConfirm();
+    },
+  });
 
   const close = () => {
     if (!dismissible) return;
@@ -95,15 +104,17 @@ export function RiskConfirmation({
             {cancelLabel}
           </Button>
           <Button
+            {...pressProps}
             variant={actionEmphasis === 'cancel' ? 'outline' : 'primary'}
             placement="risk__confirm"
             disabled={unavailable && !focusableRefusal}
             aria-disabled={focusableRefusal || undefined}
             tabIndex={focusableRefusal ? -1 : undefined}
-            onClick={() => {
-              if (unavailable) return;
-              setAcknowledged(false);
-              onConfirm();
+            onKeyDownCapture={(event) => {
+              if ((event.key === ' ' || event.key === 'Enter') && (unavailable || event.repeat)) {
+                event.preventDefault();
+                event.stopPropagation();
+              }
             }}
           >
             {confirmLabel}

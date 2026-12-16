@@ -4,7 +4,7 @@ import { routePath } from './routing/routes';
 import { ProvisioningProgress } from './sandbox/ProvisioningProgress';
 import { LiveActivity } from './sandbox/LiveActivity';
 import { activityEntries } from './sandbox/activity';
-import { Button } from './ui/Button';
+import { Button, PressButton } from './ui/Button';
 import { IconCheckOutline16, IconCopyOutline16, IconWarningOutline16 } from './ui/icons';
 import './DeletionPresentation.css';
 import {
@@ -59,6 +59,7 @@ export function DeletionStatusActions({
   sending,
   enabled,
   canRefresh,
+  readyToDelete = false,
   onClose,
   onRetry,
   onAbandon,
@@ -69,6 +70,7 @@ export function DeletionStatusActions({
   readonly sending: boolean;
   readonly enabled: boolean;
   readonly canRefresh: boolean;
+  readonly readyToDelete?: boolean;
   readonly onClose: () => void;
   readonly onRetry: () => void;
   readonly onAbandon: () => void;
@@ -80,15 +82,17 @@ export function DeletionStatusActions({
         {complete ? 'Done' : 'Close'}
       </Button>
       {!request.accepted && !complete ? (
-        <Button
+        <PressButton
           variant="primary"
-          disabled={sending || blockedBeforeDelete(request) || !enabled}
-          onClick={onRetry}
+          isDisabled={sending || blockedBeforeDelete(request) || !enabled}
+          onPress={onRetry}
         >
-          {request.stop?.phase === 'requested' && !deleteMayHaveBeenSent(request)
-            ? 'Retry stop request'
-            : 'Check request'}
-        </Button>
+          {readyToDelete
+            ? 'Delete Agent'
+            : request.stop?.phase === 'requested' && !deleteMayHaveBeenSent(request)
+              ? 'Retry stop request'
+              : 'Check request'}
+        </PressButton>
       ) : null}
       {request.stop?.phase === 'blocked' && !request.accepted && !complete ? (
         <Button variant="danger" onClick={onAbandon}>
