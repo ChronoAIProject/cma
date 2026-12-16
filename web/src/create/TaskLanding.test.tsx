@@ -62,7 +62,9 @@ it('validates, normalizes, edits and removes a repository while preserving the t
   await actor.type(within(dialog).getByLabelText('Repository ref'), 'feature/demo{Enter}');
   await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
   expect(create).not.toHaveBeenCalled();
-  expect(screen.getByText('feature/demo')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'owner/repo' })).toHaveAccessibleDescription(
+    'feature/demo',
+  );
   const key = taskDraftStorageKey('owner');
   expect(JSON.parse(sessionStorage.getItem(key)!)).toMatchObject({
     repositoryUrl: 'https://github.com/owner/repo',
