@@ -290,8 +290,8 @@ export const ToolCallGroup = memo(function ToolCallGroup({
               {timingCoverage}
             </span>
           ) : null}
-          {failures ? <span className={styles.failure}> · {failures} failed</span> : null}
         </span>
+        {failures ? <span className={styles.failure}> · {failures} failed</span> : null}
       </PressButton>
       {open ? (
         <div className={styles.rows} id={rowsId}>
