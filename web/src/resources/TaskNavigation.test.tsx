@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { createClient } from '@cma/client';
 import { expect, it, vi } from 'vitest';
+import { deferred } from '../data/testing/deferred.test-support';
 import { SharedAgentNavigation } from './SharedAgentNavigation';
 
 const task = {
@@ -44,6 +45,34 @@ it.each([
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Refresh tasks');
   },
 );
+
+it.each([false, true])('ignores Refresh while a page is loading (paging=%s)', async (paging) => {
+  const holdPage = deferred<void>();
+  const cursors: (string | null)[] = [];
+  const client = createClient({
+    baseUrl: 'https://fixture.invalid',
+    fetch: async (input) => {
+      const cursor = new URL(String(input)).searchParams.get('cursor');
+      cursors.push(cursor);
+      if (paging && cursor === null) return Response.json({ items: [], next: 'next-page' });
+      await holdPage.promise;
+      return Response.json({ items: [] });
+    },
+  });
+  const actor = userEvent.setup();
+  render(<SharedAgentNavigation client={client} onNavigate={vi.fn()} />);
+  if (paging) await actor.click(await screen.findByRole('button', { name: 'Next Agents' }));
+  const expected = paging ? [null, 'next-page'] : [null];
+  await waitFor(() => expect(cursors).toEqual(expected));
+  const refresh = screen.getByRole('button', { name: 'Refresh Agents' });
+  const disabledWhileLoading = refresh.getAttribute('aria-disabled');
+  await actor.click(refresh);
+  await act(async () => holdPage.resolve());
+  expect(await screen.findByText('No shared tasks')).toBeVisible();
+  await waitFor(() => expect(refresh).not.toHaveAttribute('aria-disabled', 'true'));
+  expect(cursors).toEqual(expected);
+  expect(disabledWhileLoading).toBe('true');
+});
 
 it('returns pager focus to Refresh when the only cursor disappears', async () => {
   let next = 'next-page';

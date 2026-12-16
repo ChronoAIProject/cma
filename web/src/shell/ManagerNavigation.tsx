@@ -137,12 +137,12 @@ function ViewerNavigation({
   const taskPanel = useRef<HTMLDivElement>(null);
   const taskFocus = useRef<HTMLElement | null>(null);
   const activeScope = view === 'sandbox' ? environmentScope : scope;
-  const personalAction = useFocusRecovery({
+  const personalFocus = useFocusRecovery({
     rootRef: root,
     keys: scope ? ['personal'] : [],
     fallbackRef: tasksButtonRef,
     active: view === 'agent' && !sidebar?.collapsed,
-  }).itemRef('personal');
+  });
   const localChoices = useNavigationScope(choices === undefined ? client : undefined, activeScope);
   const scopeChoices = choices ?? localChoices;
   const filters = useNavigationFilterState(viewerId, activeScope);
@@ -311,8 +311,9 @@ function ViewerNavigation({
         filters.select('agent', statuses.agent, '');
         setFiltersOpen(false);
         selectScope('');
+        personalFocus.focusFallback();
       }}
-      returnToPersonalRef={panelView === 'agent' ? personalAction : undefined}
+      returnToPersonalRef={panelView === 'agent' ? personalFocus.itemRef('personal') : undefined}
       statusFilter={
         panelView === 'agent' && view === 'sandbox' ? taskReturn.status : statuses[panelView]
       }

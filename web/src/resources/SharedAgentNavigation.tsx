@@ -62,7 +62,8 @@ export function SharedAgentNavigation({
     keys: showPages ? ['pages'] : [],
     fallbackRef: refreshButton,
   });
-  const refreshing = current.refreshing || current.retrying;
+  const refreshBlocked =
+    current.state.status === 'loading' || current.refreshing || current.retrying;
   const accessSummaries = useAccessSummaries(
     client,
     'agent',
@@ -102,9 +103,9 @@ export function SharedAgentNavigation({
               placement={`${styles.control} ${styles.refresh}`}
               icon={<IconRefreshOutline16 />}
               aria-label="Refresh Agents"
-              aria-disabled={refreshing || undefined}
+              aria-disabled={refreshBlocked || undefined}
               onClick={() => {
-                if (!refreshing) refresh();
+                if (!refreshBlocked) refresh();
               }}
             />
           }

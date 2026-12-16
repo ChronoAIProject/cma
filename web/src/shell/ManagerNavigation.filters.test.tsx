@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { createClient } from '@cma/client';
@@ -49,34 +49,43 @@ async function environments(user: ReturnType<typeof userEvent.setup>) {
 }
 afterEach(() => vi.restoreAllMocks());
 
-it('returns from Shared to Tasks with the selected status filter', async () => {
-  const client = createClient({
-    baseUrl: 'https://fixture.invalid',
-    fetch: async () => Response.json({ items: [] }),
-  });
-  function Host() {
-    const [scope, setScope] = useState('shared');
-    return (
-      <ManagerNavigation
-        {...props}
-        viewerId="shared-return"
-        client={client}
-        scope={scope}
-        onScope={setScope}
-      />
-    );
-  }
-  const user = userEvent.setup();
-  render(<Host />);
-  await expandNavigationFilters(user);
-  await chooseOption(user, 'Agent status filter', /^Failed$/);
-  expect(await screen.findByText('No matching tasks')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'Back to Personal' }));
-  expect(screen.getByRole('button', { name: 'Tasks' })).toHaveFocus();
-  expect(screen.queryByRole('button', { name: 'Back to Personal' })).not.toBeInTheDocument();
-  await expandNavigationFilters(user);
-  expect(screen.getByRole('button', { name: 'Agent status filter' })).toHaveTextContent('Failed');
-});
+it.each([true, false])(
+  'returns from Shared to Tasks with the selected status filter (pointer focus=%s)',
+  async (pointerFocus) => {
+    const client = createClient({
+      baseUrl: 'https://fixture.invalid',
+      fetch: async () => Response.json({ items: [] }),
+    });
+    function Host() {
+      const [scope, setScope] = useState('shared');
+      return (
+        <ManagerNavigation
+          {...props}
+          viewerId="shared-return"
+          client={client}
+          scope={scope}
+          onScope={setScope}
+        />
+      );
+    }
+    const user = userEvent.setup();
+    render(<Host />);
+    await expandNavigationFilters(user);
+    await chooseOption(user, 'Agent status filter', /^Failed$/);
+    expect(await screen.findByText('No matching tasks')).toBeVisible();
+    const personal = screen.getByRole('button', { name: 'Back to Personal' });
+    if (pointerFocus) {
+      await user.click(personal);
+    } else {
+      expect(personal).not.toHaveFocus();
+      await act(async () => fireEvent.click(personal));
+    }
+    expect(screen.getByRole('button', { name: 'Tasks' })).toHaveFocus();
+    expect(screen.queryByRole('button', { name: 'Back to Personal' })).not.toBeInTheDocument();
+    await expandNavigationFilters(user);
+    expect(screen.getByRole('button', { name: 'Agent status filter' })).toHaveTextContent('Failed');
+  },
+);
 
 it.each([
   ['shared', 'Shared', 'true', null],
