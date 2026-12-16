@@ -1,3 +1,4 @@
+import type { EffectiveAccess } from '@cma/client';
 import { expect, test, type Locator } from '@playwright/test';
 import { LocalAgentV2 } from './agent-v2.fixture';
 
@@ -140,8 +141,12 @@ test('shows the shared Agent working status once in a compact conversation', asy
           owner: { kind: 'person', is_current_person: false },
           revalidate_at: null,
           policy_revision: 1,
-          shared_by: { subject: 'another-owner', display_name: 'Research collaborator' },
-        },
+          shared_by: {
+            subject: 'another-owner',
+            display_name: 'Research collaborator',
+            avatar_url: null,
+          },
+        } satisfies EffectiveAccess,
       }),
     );
 
