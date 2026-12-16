@@ -25,7 +25,7 @@ async fn exercise_concurrent_starts(client: Client, inject_for: Option<&str>) {
     const STARTS: usize = 6;
     const INJECTED_CONFLICTS: i32 = 6;
     let admin = client.database("admin");
-    let fixture = Arc::new(ScopedDeleteFixture::with_member_write_admission(client).await);
+    let fixture = Arc::new(ScopedDeleteFixture::with_member_write_admission(client.clone()).await);
     let mut agents = Vec::new();
     for index in 0..STARTS {
         agents.push(
@@ -112,4 +112,6 @@ async fn exercise_concurrent_starts(client: Client, inject_for: Option<&str>) {
     }
     assert_eq!(fixture.attachments.0.load(Ordering::SeqCst), STARTS);
     fixture.database.drop().await.unwrap();
+    drop(fixture);
+    client.shutdown().await;
 }

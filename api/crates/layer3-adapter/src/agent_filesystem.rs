@@ -82,7 +82,7 @@ pub struct AgentFileReadReceipt {
 impl AgentFileReadReceipt {
     pub fn content(&self) -> Result<Vec<u8>> {
         if self.size_bytes > MAX_AGENT_FILE_BYTES
-            || self.content_base64.len() as u64 > MAX_AGENT_FILE_BYTES.div_ceil(3) * 4
+            || self.content_base64.len() as u64 > self.size_bytes.div_ceil(3) * 4
         {
             return Err(AdapterError::Rejected(
                 "file response exceeds its size limit".into(),
@@ -275,6 +275,19 @@ mod tests {
         ] {
             assert!(!valid_path(path), "{path}");
         }
+    }
+    #[test]
+    fn a_small_read_rejects_oversized_encoded_content_before_decoding() {
+        let receipt = AgentFileReadReceipt {
+            path: "small".into(),
+            size_bytes: 1,
+            sha256: format!("{:x}", Sha256::digest(b"a")),
+            content_base64: "!".repeat(1368),
+        };
+        assert!(
+            matches!(receipt.content(), Err(AdapterError::Rejected(detail))
+            if detail == "file response exceeds its size limit")
+        );
     }
     #[test]
     fn file_content_is_bounded_verified_and_never_formatted_in_debug_output() {

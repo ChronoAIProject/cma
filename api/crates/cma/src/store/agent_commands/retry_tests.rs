@@ -5,6 +5,31 @@ use super::ApplyError;
 use crate::store::transaction_terminal::GuardedTerminal as _;
 use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservationResult};
 
+#[test]
+fn response_lookup_failure_records_only_driver_class_and_code() {
+    use crate::runtime_request_audit::tests::LogCapture;
+    use mongodb::{bson::doc, error::ErrorKind};
+    let capture = LogCapture::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_ansi(false)
+        .with_writer(capture.clone())
+        .finish();
+    let error = mongodb::bson::deserialize_from_document(doc! {
+        "code": 50, "codeName": "MaxTimeMSExpired", "errmsg": "private-fixture-query",
+    })
+    .unwrap();
+    tracing::subscriber::with_default(subscriber, || {
+        assert_eq!(
+            super::response_lookup_failure(ErrorKind::Command(error).into()),
+            CommandLedgerError::Unavailable
+        );
+    });
+    let log = capture.text();
+    assert!(log.contains("reason=\"command\""));
+    assert!(log.contains("driver_code=50"));
+    assert!(!log.contains("private-fixture-query"));
+}
+
 pub(super) async fn exercise_replay_race() {
     use crate::store::sandbox_maintenance::mongo_integration_tests::{
         active_sandbox, database, insert_agent, ready_agent,

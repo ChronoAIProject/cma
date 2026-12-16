@@ -1,0 +1,12 @@
+.owner {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding-block: 4px 20px;
+  border-bottom: 1px solid var(--dsw-alias-border-l2);
+}
+.owner .name {
+  margin: 0;
+  font: var(--dsw-font-l-20);
+  overflow-wrap: anywhere;
+}

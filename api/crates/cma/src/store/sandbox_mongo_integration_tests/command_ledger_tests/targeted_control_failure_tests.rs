@@ -1,5 +1,114 @@
 use super::*;
 
+async fn slow_interrupt_write(paired: bool) {
+    use layer2_core::sandbox::lifecycle::MajorOpKind;
+    use layer2_core::{now_rfc3339, seconds_from_rfc3339};
+
+    let (client, name) = database("slow_interrupt_write").await;
+    let (store, _, control, _) = composed(&name, &client).await;
+    let mut request = super::interrupting_message::pair(control);
+    let last_id = if paired {
+        request.message.envelope.command_id.clone()
+    } else {
+        request.control.command.envelope.command_id.clone()
+    };
+    let delayed_at = Arc::new(std::sync::OnceLock::new());
+    let observed = delayed_at.clone();
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        // Delay the last command insert, including the sequential fallback on older servers.
+        let targets_last = |command: &mongodb::bson::Document| {
+            command
+                .get_array("ops")
+                .or_else(|_| command.get_array("documents"))
+                .is_ok_and(|ops| {
+                    ops.iter().filter_map(|op| op.as_document()).any(|op| {
+                        op.get_document("document")
+                            .unwrap_or(op)
+                            .get_str("_id")
+                            .ok()
+                            == Some(last_id.as_str())
+                    })
+                })
+        };
+        if matches!(event, CommandEvent::Started(event) if targets_last(&event.command)) {
+            observed.get_or_init(|| {
+                let started = seconds_from_rfc3339(&now_rfc3339()).unwrap();
+                // The driver detaches async callbacks. Hold this test client inline.
+                std::thread::sleep(MajorOpKind::Turn.hard_deadline());
+                started
+            });
+        }
+    }));
+    let slow = MongoSandboxStore::open(&Client::with_options(options).unwrap(), &name)
+        .await
+        .unwrap();
+    let reserve = async |s: &MongoSandboxStore, r: InterruptingMessageReservation| {
+        if paired {
+            s.reserve_interrupting_message(r)
+                .await
+                .map(|pair| (pair.control, Some(pair.message)))
+        } else {
+            s.reserve_targeted_control(r.control)
+                .await
+                .map(|control| (control, None))
+        }
+    };
+    let before = snapshot(&store).await;
+    request.control.command.admitted_at = now_rfc3339();
+    assert_eq!(
+        reserve(&slow, request.clone()).await,
+        Err(CommandLedgerError::Conflict)
+    );
+    let start = seconds_from_rfc3339(&request.control.command.admitted_at).unwrap();
+    let limit = start + MajorOpKind::Turn.hard_deadline().as_secs();
+    assert!((start..limit).contains(delayed_at.get().expect("last write was delayed")));
+    assert_eq!(snapshot(&store).await, before);
+
+    // Preparation and policy checks can consume a full turn budget before
+    // reaching the store. Only the successful reservation starts execution.
+    let ready = seconds_from_rfc3339(&now_rfc3339()).unwrap();
+    request.control.command.admitted_at =
+        layer2_core::rfc3339_at(std::time::SystemTime::now() - MajorOpKind::Turn.hard_deadline());
+    let accepted = reserve(&store, request.clone()).await.unwrap();
+    let admitted = seconds_from_rfc3339(&accepted.0.record.receipt.admitted_at).unwrap();
+    assert!(admitted >= ready);
+    assert_eq!(
+        seconds_from_rfc3339(&accepted.0.record.queue_deadline),
+        Some(admitted + MajorOpKind::Turn.hard_deadline().as_secs())
+    );
+    assert_eq!(accepted.0.record.receipt.agent_order, 2);
+    if paired {
+        assert_eq!(accepted.1.as_ref().unwrap().receipt.agent_order, 3);
+        assert_eq!(
+            accepted.1.as_ref().unwrap().receipt.admitted_at,
+            accepted.0.record.receipt.admitted_at
+        );
+    }
+    tokio::time::sleep(MajorOpKind::Turn.hard_deadline()).await;
+    assert!(accepted.0.record.queue_expired(&now_rfc3339()));
+    assert_eq!(reserve(&store, request).await.unwrap(), accepted);
+    assert_eq!(
+        store.agent_commands.count_documents(doc! {}).await.unwrap(),
+        if paired { 3 } else { 2 }
+    );
+    client.database(&name).drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn delayed_stop_rolls_back_expired_cancel_and_preserves_committed_replay() {
+    slow_interrupt_write(false).await;
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn delayed_replacement_rolls_back_both_commands_and_preserves_committed_replay() {
+    slow_interrupt_write(true).await;
+}
+
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn late_targeted_sidecar_audit_and_response_fence_failures_roll_back_every_write() {

@@ -73,20 +73,32 @@ impl AgentReadService {
             .as_ref()
             .filter(|_| !super::super::agent_observation::durable_read_fallback())
         {
+            let mut projected = Ok(());
             let page = service
                 .source_page(agent, (after, through, limit, tail), || async {
                     let mut page = Some(Vec::new());
                     let mut bytes = 0;
+                    // A later source failure takes precedence over a private projection error.
+                    let mut project = |entry| {
+                        if projected.is_ok() {
+                            projected = visit(entry);
+                        }
+                    };
                     self.visit_source_page(agent, after, through, limit, tail, &mut |entry| {
-                        bytes += serde_json::to_vec(&entry)
-                            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-                            .len();
-                        if bytes > super::super::agent_observation::MAX_PAGE_BYTES {
+                        if let Some(entries) = &mut page {
+                            bytes += serde_json::to_vec(&entry)
+                                .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
+                                .len();
+                            if bytes <= super::super::agent_observation::MAX_PAGE_BYTES {
+                                entries.push(entry);
+                                return Ok(());
+                            }
+                            for buffered in entries.drain(..) {
+                                project(buffered);
+                            }
                             page = None;
                         }
-                        if let Some(page) = &mut page {
-                            page.push(entry);
-                        }
+                        project(entry);
                         Ok(())
                     })
                     .await?;
@@ -97,15 +109,9 @@ impl AgentReadService {
                 for entry in entries.iter() {
                     visit(entry.clone())?;
                 }
-                return Ok(());
             }
-            // Keep the per-Agent load guard through an oversized reread.
-            return self
-                .visit_source_page(agent, after, through, limit, tail, visit)
-                .await;
+            return projected;
         }
-        // Oversized original payloads stay on the existing separately bounded
-        // visitor path. Never turn them into a cache or subscriber queue exception.
         self.visit_source_page(agent, after, through, limit, tail, visit)
             .await
     }

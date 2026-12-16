@@ -277,7 +277,9 @@ export function Inspector({
           </h2>
           <p>Saved version {channel.version}</p>
         </div>
-        <Button onClick={close}>Close</Button>
+        <Button variant="outline" size="sm" onClick={close}>
+          Close
+        </Button>
       </header>
       {selection.kind === 'toolsets' && <ChannelToolsets channel={channel} />}
       {initialSection === 'activity' && (
@@ -329,16 +331,26 @@ export function Inspector({
                   ]}
                 />
                 {onSelect && (
-                  <Button onClick={() => onSelect({ kind: 'channel' })}>
-                    Open channel grouping and replies
-                  </Button>
-                )}
-                {onSelect &&
-                  recipients.map((node) => (
-                    <Button key={node.key} onClick={() => onSelect(node.selection)}>
-                      Open {node.title}
+                  <div className="studio-map-stack__actions">
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      onClick={() => onSelect({ kind: 'channel' })}
+                    >
+                      Open channel grouping and replies
                     </Button>
-                  ))}
+                    {recipients.map((node) => (
+                      <Button
+                        key={node.key}
+                        variant="outline"
+                        size="sm"
+                        onClick={() => onSelect(node.selection)}
+                      >
+                        Open {node.title}
+                      </Button>
+                    ))}
+                  </div>
+                )}
               </>
             )}
           </TabPanel>
@@ -359,13 +371,20 @@ export function Inspector({
               ) : (
                 <>
                   <p>Choose a saved relay source to send a message.</p>
-                  {renderSend &&
-                    onSelect &&
-                    outboundSources.map((node) => (
-                      <Button key={node.key} onClick={() => onSelect(node.selection, 'send')}>
-                        Send through {node.title}
-                      </Button>
-                    ))}
+                  {renderSend && onSelect && outboundSources.length > 0 && (
+                    <div className="studio-map-stack__actions">
+                      {outboundSources.map((node) => (
+                        <Button
+                          key={node.key}
+                          variant="outline"
+                          size="sm"
+                          onClick={() => onSelect(node.selection, 'send')}
+                        >
+                          Send through {node.title}
+                        </Button>
+                      ))}
+                    </div>
+                  )}
                 </>
               ))}
           </TabPanel>

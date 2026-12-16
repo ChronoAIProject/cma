@@ -7,6 +7,7 @@ pub(super) struct Provider {
     pub reply: Arc<RwLock<Option<Fault>>>,
     pub gate: Arc<Gate>,
     pub calls: Arc<AtomicUsize>,
+    pub arrivals: Arc<std::sync::Mutex<Vec<(String, tokio::time::Instant)>>>,
     pub token_calls: Arc<AtomicUsize>,
     pub jwks_calls: Arc<AtomicUsize>,
     pub token_delay: Arc<RwLock<Duration>>,
@@ -26,6 +27,11 @@ async fn answer(fault: &RwLock<Option<Fault>>, gate: &Gate, body: Value) -> Resp
         Some(Fault::RateLimited) => (
             StatusCode::TOO_MANY_REQUESTS,
             [(header::RETRY_AFTER, RETRY_AFTER.as_secs().to_string())],
+        )
+            .into_response(),
+        Some(Fault::LongBackoff) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            [(header::RETRY_AFTER, LONG_BACKOFF.as_secs().to_string())],
         )
             .into_response(),
         Some(Fault::Hung) => {
@@ -58,6 +64,8 @@ impl Provider {
         let reply = Arc::new(RwLock::new(None));
         let gate = Arc::new(Gate::default());
         let calls = Arc::new(AtomicUsize::new(0));
+        let arrivals = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let observed = arrivals.clone();
         let token_calls = Arc::new(AtomicUsize::new(0));
         let jwks_calls = Arc::new(AtomicUsize::new(0));
         let token_delay = Arc::new(RwLock::new(Duration::ZERO));
@@ -115,7 +123,16 @@ impl Provider {
                     answer(&reply, &gate, json!({"keys":[Signer::primary().key("fixture-key")]})).await
                 }}
             }))
-            .layer(Extension(gate.clone()));
+            .layer(Extension(gate.clone()))
+            .layer(axum::middleware::from_fn(
+                move |request: axum::extract::Request, next: axum::middleware::Next| {
+                    observed.lock().unwrap().push((
+                        request.uri().path().to_owned(),
+                        tokio::time::Instant::now(),
+                    ));
+                    next.run(request)
+                },
+            ));
         let server = tokio::spawn(async move {
             axum::serve(listener, app).await.unwrap();
         });
@@ -124,6 +141,7 @@ impl Provider {
             reply,
             gate,
             calls,
+            arrivals,
             token_calls,
             jwks_calls,
             token_delay,

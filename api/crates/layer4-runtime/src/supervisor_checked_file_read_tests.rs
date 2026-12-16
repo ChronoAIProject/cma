@@ -74,3 +74,79 @@ async fn a_checked_file_read_proves_the_live_home_and_preserves_byte_bounds() {
         "filesystem_identity"
     );
 }
+
+#[tokio::test]
+async fn published_files_obey_writer_custody_and_lifecycle_exclusion() {
+    let fixture = Fixture::new();
+    let supervisor = fixture.start().await;
+    let listing = || {
+        RequestFrame::ListAgentFiles(layer3_adapter::AgentFileListRequest {
+            owner_access: true,
+            protected_paths: Vec::new(),
+            sandbox_id: fixture.config.sandbox_id.clone(),
+            runtime_generation: fixture.config.generation,
+            boot_id: supervisor.boot_id().into(),
+            path: String::new(),
+        })
+    };
+    assert_eq!(
+        failure(supervisor.dispatch(listing()).await),
+        "credential_not_installed"
+    );
+    bootstrap_home(&supervisor, Vec::new()).await;
+    let marker = "published.txt";
+    std::fs::write(fixture.config.home.join(marker), b"published").unwrap();
+    let read = || {
+        RequestFrame::ReadAgentFile(layer3_adapter::AgentFileReadRequest {
+            owner_access: true,
+            protected_paths: Vec::new(),
+            sandbox_id: fixture.config.sandbox_id.clone(),
+            runtime_generation: fixture.config.generation,
+            boot_id: supervisor.boot_id().into(),
+            home_identity: fixture.config.home_identity.clone(),
+            path: marker.into(),
+            max_bytes: 9,
+        })
+    };
+    let exclusive = supervisor.operation_gate.write().await;
+    let both =
+        || async { tokio::join!(supervisor.dispatch(listing()), supervisor.dispatch(read())) };
+    {
+        let waiting = both();
+        tokio::pin!(waiting);
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+    }
+    drop(exclusive);
+    let shared = supervisor.operation_gate.read().await;
+    let (list, read_back) = tokio::time::timeout(Duration::from_secs(2), both())
+        .await
+        .expect("published Files reads can complete alongside a shared slot operation");
+    assert!(
+        matches!(list, ResponseFrame::ListAgentFiles(r) if r.entries.iter().any(|e| e.name == marker))
+    );
+    assert!(
+        matches!(read_back, ResponseFrame::ReadAgentFile(r) if r.content().unwrap() == b"published")
+    );
+    let mut custody_read = read();
+    if let RequestFrame::ReadAgentFile(r) = &mut custody_read {
+        r.path = ".cma/private".into();
+    }
+    {
+        let private_read = supervisor.dispatch(custody_read);
+        tokio::pin!(private_read);
+        assert!(futures_util::poll!(&mut private_read).is_pending());
+    }
+    drop(shared);
+    let replacement =
+        crate::workspace_removal_writer::claim(&fixture.config, "replacement").unwrap();
+    assert_eq!(
+        failure(supervisor.dispatch(listing()).await),
+        "workspace_removal_writer_busy"
+    );
+    crate::workspace_removal_writer::publish_claim(&fixture.config, "replacement").unwrap();
+    drop(replacement);
+    assert_eq!(
+        failure(supervisor.dispatch(read()).await),
+        "workspace_removal_writer_stale"
+    );
+}

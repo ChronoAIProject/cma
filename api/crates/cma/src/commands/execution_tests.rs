@@ -269,3 +269,35 @@ fn inspect_target_short_circuits_paused_message_directly_to_preparation() {
         ))
     );
 }
+
+#[test]
+fn paired_successor_waits_for_the_turn_while_its_interrupt_can_claim() {
+    let sandbox = active_sandbox();
+    let mut agent = ready_agent(&sandbox);
+    agent.status = AgentStatus::Working;
+    agent.conversation.active_turn = Some(2);
+    let mut message = AgentCommand::message("follow-up");
+    if let AgentCommand::Message { order, .. } = &mut message {
+        *order = AgentInputOrder::InterruptAfterTurn { turn_sequence: 2 };
+    }
+    let cancel = admitted(&agent, AgentCommand::Interrupt, Some(2));
+    let mut successor = admitted(&agent, message, None);
+    for source in [AgentSourceKind::Api, AgentSourceKind::UserInterface] {
+        successor.receipt.envelope.source.kind = source;
+        assert_eq!(
+            inspect_lineage_target(&agent, &sandbox, &successor),
+            Err(CommandReadiness::WaitingForActiveTurn),
+            "the replacement cannot claim or revive a working Agent"
+        );
+        assert_eq!(inspect_lineage_target(&agent, &sandbox, &cancel), Ok(()));
+    }
+    agent.status = AgentStatus::Ready;
+    agent.conversation.active_turn = None;
+    assert_eq!(inspect_lineage_target(&agent, &sandbox, &successor), Ok(()));
+    assert_eq!(
+        inspect_lineage_target(&agent, &sandbox, &cancel),
+        Err(CommandReadiness::Reject(
+            CommandFailureCode::TargetTurnChanged
+        ))
+    );
+}

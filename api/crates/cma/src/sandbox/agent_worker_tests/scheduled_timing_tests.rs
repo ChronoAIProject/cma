@@ -31,6 +31,8 @@ async fn scheduled_timing_covers_continuation_reads_and_pacing_holds() {
     }
 
     let logs = DiagnosticOutput::default();
+    // Include the capture subscriber when another test first registers a shared callsite.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let _subscriber =
         tracing::subscriber::set_default(logs.subscriber(true, "agent_scheduler_failure=debug"));
     let h = Harness::with_upgrade_support(Arc::new(EmptyAgentSkillResolver)).await;

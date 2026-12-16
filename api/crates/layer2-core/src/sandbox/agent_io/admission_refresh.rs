@@ -6,6 +6,10 @@ use crate::sandbox::{
 };
 use crate::RuntimeCapability;
 
+#[path = "same_turn_progress.rs"]
+mod progress;
+use progress::normalize_retained_progress;
+
 macro_rules! changed_fields {
     ($fields:expr, $previous:expr, $next:expr, $prefix:literal; $($field:ident),+ $(,)?) => {
         $(if $previous.$field != $next.$field {
@@ -63,7 +67,7 @@ impl RevisionRefresh {
         match &request.envelope.command {
             AgentCommand::Message {
                 input,
-                order: AgentInputOrder::Append,
+                order: AgentInputOrder::Append | AgentInputOrder::AfterLatestTurn { .. },
                 ..
             } if input.external_event().is_none()
                 && matches!(
@@ -102,6 +106,18 @@ impl RevisionRefresh {
 
     pub(super) fn enabled(self) -> bool {
         !matches!(self, Self::Disabled)
+    }
+
+    pub(super) fn retained_append<'a>(
+        self,
+        authorized: &'a AuthorizedResource,
+        request: &CommandReservation,
+    ) -> Option<&'a Agent> {
+        let observed = authorized.snapshot.lineage.agent.as_ref()?;
+        (matches!(self, Self::Retained)
+            && observed.conversation.active_turn.is_some()
+            && request.is_ordinary_append())
+        .then_some(observed)
     }
 
     pub(super) fn code(self) -> &'static str {
@@ -185,117 +201,7 @@ fn retained_target_mismatches(
     if !fields.is_empty() {
         return fields;
     }
-    let mut comparable_agent = updated_agent.clone();
-    comparable_agent.revision = agent.revision;
-    comparable_agent.updated_at.clone_from(&agent.updated_at);
-    comparable_agent.title.clone_from(&agent.title);
-    let (conversation, updated) = (&agent.conversation, &updated_agent.conversation);
-    let metadata_changed = updated.observations.metadata != conversation.observations.metadata;
-    if conversation.last_seq <= updated.last_seq && metadata_changed {
-        comparable_agent
-            .conversation
-            .observations
-            .metadata
-            .clone_from(&conversation.observations.metadata);
-    }
-    if conversation.active_turn == updated.active_turn && conversation.last_seq <= updated.last_seq
-    {
-        let usage_advanced =
-            conversation.last_seq < updated.last_seq && monotonic_usage(conversation, updated);
-        let operation_advanced = conversation.last_seq < updated.last_seq
-            && operation_progress(conversation, updated, false);
-        let first_message_advanced = conversation.first_message != updated.first_message
-            && first_message_progress(conversation, updated, false);
-        if conversation.active_turn.is_some()
-            || usage_advanced
-            || metadata_changed
-            || operation_advanced
-            || first_message_advanced
-        {
-            comparable_agent.conversation.last_seq = conversation.last_seq;
-        }
-        if conversation.active_turn.is_some() {
-            comparable_agent
-                .conversation
-                .turn_timeout
-                .clone_from(&conversation.turn_timeout);
-        }
-        if usage_advanced {
-            comparable_agent
-                .conversation
-                .observations
-                .usage
-                .clone_from(&conversation.observations.usage);
-        }
-        if operation_advanced {
-            comparable_agent
-                .conversation
-                .operation
-                .clone_from(&conversation.operation);
-            if updated.managed_guidance_revision >= conversation.managed_guidance_revision {
-                comparable_agent.conversation.managed_guidance_revision =
-                    conversation.managed_guidance_revision;
-            }
-        }
-        if first_message_advanced {
-            comparable_agent
-                .conversation
-                .first_message
-                .clone_from(&conversation.first_message);
-        }
-        if control == Some(AgentOperationKind::Interrupt)
-            && matches!(
-                agent.status,
-                AgentStatus::Working | AgentStatus::WaitingApproval
-            )
-            && matches!(
-                updated_agent.status,
-                AgentStatus::Working | AgentStatus::WaitingApproval
-            )
-        {
-            comparable_agent.status = agent.status;
-        }
-    } else if control.is_none()
-        && matches!(
-            updated_agent.status,
-            AgentStatus::Ready | AgentStatus::Working | AgentStatus::WaitingApproval
-        )
-        && updated.last_seq > conversation.last_seq
-        && updated
-            .active_turn
-            .is_none_or(|turn| turn <= updated.last_seq)
-        && updated.managed_guidance_revision >= conversation.managed_guidance_revision
-        && operation_progress(conversation, updated, true)
-        && first_message_progress(conversation, updated, true)
-        && (updated.active_turn.is_none()
-            || updated.operation.is_some()
-            || updated.first_message.is_some())
-    {
-        comparable_agent.status = agent.status;
-        comparable_agent.conversation.active_turn = conversation.active_turn;
-        comparable_agent
-            .conversation
-            .turn_timeout
-            .clone_from(&conversation.turn_timeout);
-        comparable_agent.conversation.last_seq = conversation.last_seq;
-        comparable_agent
-            .conversation
-            .operation
-            .clone_from(&conversation.operation);
-        comparable_agent
-            .conversation
-            .first_message
-            .clone_from(&conversation.first_message);
-        comparable_agent.conversation.managed_guidance_revision =
-            conversation.managed_guidance_revision;
-        if monotonic_usage_totals(conversation, updated) {
-            comparable_agent
-                .conversation
-                .observations
-                .usage
-                .clone_from(&conversation.observations.usage);
-        }
-    }
+    let comparable_agent = normalize_retained_progress(agent, updated_agent, control);
     let mut comparable_sandbox = next.sandbox.clone();
     comparable_sandbox.revision = previous.sandbox.revision;
     comparable_sandbox
@@ -320,6 +226,38 @@ fn retained_target_mismatches(
         }
     }
     fields
+}
+
+impl CommandReservation {
+    fn is_ordinary_append(&self) -> bool {
+        self.binding.is_none()
+            && self.envelope.continuation.is_none()
+            && matches!(
+                &self.envelope.command,
+                AgentCommand::Message { order: AgentInputOrder::Append, input, .. }
+                    if input.external_event().is_none()
+            )
+    }
+
+    /// Only an unpinned append can follow output on the same live turn.
+    /// All other observations, including the parent guard, remain exact.
+    pub fn validate_retained_append(
+        &self,
+        observed: &Agent,
+        current: &Agent,
+        parent: &Sandbox,
+    ) -> Result<(), CommandLedgerError> {
+        if self.expected_agent_revision == observed.revision
+            && self.is_ordinary_append()
+            && parent.status == SandboxStatus::Active
+            && observed.same_turn_progress(current)
+        {
+            let mut advanced = self.clone();
+            advanced.expected_agent_revision = current.revision;
+            return validate_command_reservation(&advanced, current, parent);
+        }
+        validate_command_reservation(self, current, parent)
+    }
 }
 
 fn monotonic_usage_totals(previous: &ConversationState, updated: &ConversationState) -> bool {

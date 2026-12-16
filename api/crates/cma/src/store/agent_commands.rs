@@ -14,9 +14,11 @@ pub(super) mod audit;
 pub(in crate::store) mod batch_settle;
 pub(super) mod binding;
 pub(super) mod command_review;
+mod control_resources;
 mod indexes;
 mod interrupting_message;
 pub(in crate::store) mod lane_records;
+mod pickup;
 pub(in crate::store) mod queued_cancellation;
 mod queued_input;
 pub(in crate::store) mod reconcile;
@@ -38,6 +40,7 @@ pub(in crate::store) mod worker_apply;
 
 pub(super) use indexes::ensure_indexes;
 pub(super) use lane_records::read as read_command_lane;
+pub(in crate::store) use pickup::pending_interrupt_index;
 #[cfg(test)]
 pub(super) use records::document as command_document;
 pub(super) use records::read as read_command;
@@ -100,10 +103,10 @@ impl MongoSandboxStore {
             .is_none())
     }
 
-    async fn reserve_command_with_sandbox_fence(
+    async fn reserve_guarded_command(
         &self,
         request: CommandReservation,
-        sandbox_fence: Option<u64>,
+        guard: reserve::ReservationGuard<'_>,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
         let mut observation = crate::telemetry::work::Admission::new("reserve_command");
         let result = async {
@@ -119,7 +122,7 @@ impl MongoSandboxStore {
                 }
                 _ => None,
             };
-            retry::reserve_command(self, &request, sandbox_fence).await
+            retry::reserve_command(self, &request, guard).await
         }
         .await;
         observation.reservation(&result);
@@ -165,6 +168,25 @@ pub(super) fn command_requires_review(
     !command.status.is_terminal()
         && command.work.dispatch.is_some()
         && reconcile_park::requires_review(row)
+}
+
+fn response_lookup_failure(error: mongodb::error::Error) -> CommandLedgerError {
+    use mongodb::error::ErrorKind;
+    let reason = match error.kind.as_ref() {
+        ErrorKind::Command(_) => "command",
+        ErrorKind::Io(io) if io.kind() == std::io::ErrorKind::TimedOut => "io_timeout",
+        ErrorKind::Io(_) => "io",
+        ErrorKind::ServerSelection { .. } => "server_selection",
+        ErrorKind::ConnectionPoolCleared { .. } => "connection_pool_cleared",
+        ErrorKind::InvalidResponse { .. } => "invalid_response",
+        _ => "driver",
+    };
+    tracing::warn!(
+        reason,
+        driver_code = crate::store::driver_code(&error),
+        "Response command lookup failed"
+    );
+    CommandLedgerError::Unavailable
 }
 
 #[async_trait::async_trait]
@@ -347,7 +369,7 @@ impl AgentCommandStore for MongoSandboxStore {
             .agent_commands
             .find_one(doc! { "response_id": id.as_str() })
             .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
+            .map_err(response_lookup_failure)?;
         targeted_control::read_optional_command(self, row).await
     }
 
@@ -355,7 +377,17 @@ impl AgentCommandStore for MongoSandboxStore {
         &self,
         request: CommandReservation,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
-        self.reserve_command_with_sandbox_fence(request, None).await
+        self.reserve_guarded_command(request, reserve::ReservationGuard::Exact)
+            .await
+    }
+
+    async fn reserve_retained_append(
+        &self,
+        request: CommandReservation,
+        observed: &layer2_core::sandbox::Agent,
+    ) -> Result<CommandReservationResult, CommandLedgerError> {
+        self.reserve_guarded_command(request, reserve::ReservationGuard::RetainedAppend(observed))
+            .await
     }
 
     async fn reserve_command_at_sandbox_fence(
@@ -363,7 +395,7 @@ impl AgentCommandStore for MongoSandboxStore {
         request: CommandReservation,
         expected_fence: u64,
     ) -> Result<CommandReservationResult, CommandLedgerError> {
-        self.reserve_command_with_sandbox_fence(request, Some(expected_fence))
+        self.reserve_guarded_command(request, reserve::ReservationGuard::Sandbox(expected_fence))
             .await
     }
 
@@ -392,6 +424,26 @@ impl AgentCommandStore for MongoSandboxStore {
         let command = targeted_control::read_checked_command(self, &row).await?;
         let needs_review = command_requires_review(&command, &row);
         Ok(Some((command, needs_review)))
+    }
+
+    fn receipt_snapshot<'a>(
+        &'a self,
+        agent: &'a layer2_core::AgentId,
+        id: &'a AgentCommandId,
+    ) -> Option<layer2_core::sandbox::agent_io::ReceiptSnapshotRead<'a>> {
+        Some(Box::pin(async move {
+            let (snapshot, row) = super::resource_access::read_for_receipt(self, agent, id).await?;
+            let command = async {
+                let row = row.ok_or(CommandLedgerError::NotFound)?;
+                let record = targeted_control::read_checked_command(self, &row).await?;
+                Ok(layer2_core::sandbox::agent_observation::ObservedCommand {
+                    review_required: command_requires_review(&record, &row),
+                    record,
+                })
+            }
+            .await;
+            Ok((snapshot, command))
+        }))
     }
 
     async fn command_review_page(

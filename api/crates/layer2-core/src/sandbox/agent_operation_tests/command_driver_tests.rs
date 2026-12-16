@@ -470,3 +470,64 @@ async fn another_replica_claiming_during_check_prevents_preparation_from_stale_d
     assert_eq!(execution.attempts.load(Ordering::SeqCst), 0);
     assert!(inputs.lock().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn briefly_occupied_lane_leaves_time_to_interrupt_the_original_turn() {
+    use super::ledger_tests::{record, reservation};
+    let (store, ready, parent) = fixture(AgentStatus::Ready).await;
+    let (sender, inputs) = recording_sender(Ok(()));
+    let operations = AgentOperationService::new(
+        store.clone(),
+        TestRuntimeRegistry::new(full_capabilities(), sender),
+    );
+    operations
+        .send_message(&owner(), &ready.id, "original".into())
+        .await
+        .unwrap();
+    let agent = store.get_agent(&ready.id).await.unwrap().unwrap();
+    let turn = agent.conversation.active_turn.unwrap();
+    admit(&store, &agent, &parent, "earlier", AgentCommand::Interrupt).await;
+    let earlier = store
+        .claim_next_command(request(&agent, "other", &crate::now_rfc3339()))
+        .await
+        .unwrap()
+        .unwrap();
+
+    let mut stop = reservation(&agent, &parent, "stop");
+    stop.envelope.command = AgentCommand::Interrupt;
+    stop.envelope.request_fingerprint = stop.envelope.command.fingerprint().unwrap();
+    stop.response_id = None;
+    let now = std::time::SystemTime::now();
+    stop.admitted_at = crate::rfc3339_at(now);
+    stop.queue_deadline = crate::rfc3339_at(now + Duration::from_secs(5));
+    let command = record(store.reserve_command(stop).await.unwrap());
+    let id = &command.receipt.envelope.command_id;
+    let execution = Execution::new(store.clone(), operations, Behavior::Execute);
+    let worker = execution.worker("worker");
+    let delay = worker.run_scheduled(id).await.unwrap();
+    assert_eq!(
+        delay,
+        Duration::from_millis(500),
+        "leave time to claim before expiry"
+    );
+    assert_eq!(execution.preparations.load(Ordering::SeqCst), 0);
+    assert_eq!(store.get_command(id).await.unwrap().unwrap(), command);
+    store
+        .reject_command(
+            &earlier.work.lease.unwrap().claim,
+            CommandFailureCode::AuthorityRevoked,
+            crate::now_rfc3339(),
+        )
+        .await
+        .unwrap();
+    worker.run_scheduled(id).await.unwrap();
+    worker.run_scheduled(id).await.unwrap();
+    let bound = store.get_command(id).await.unwrap().unwrap();
+    assert_eq!(bound.receipt, command.receipt);
+    assert_eq!(bound.work.dispatch.unwrap().turn_sequence, turn);
+    assert_eq!(execution.checks.load(Ordering::SeqCst), 2);
+    assert!(matches!(
+        &inputs.lock().unwrap()[..],
+        [_, layer3_adapter::ConversationInput::Cancel]
+    ));
+}

@@ -87,6 +87,7 @@ impl MongoWarmPoolV2Store {
             allow_cold_fallback_activation: input.allow_cold_fallback_activation,
             now_ms: input.now_ms,
         };
+        let _pool_guard = self.outbox.writes.lock_pool(params.pool_id).await;
         if let Some(receipt) = self
             .try_fast_select_pool_and_guard_claim(
                 &input.ctx,
@@ -103,7 +104,6 @@ impl MongoWarmPoolV2Store {
         let fence_ref = &fence;
         let guard_record_ref = &guard_record;
         let params_ref = &params;
-
         self.run_snapshot_tx(|tx, _| {
             Box::pin(async move {
                 // Take a fenced write on the parent Sandbox in Txn-1 so rollback
@@ -163,11 +163,11 @@ impl MongoWarmPoolV2Store {
             allow_cold_fallback_activation: false,
             now_ms: input.now_ms,
         };
+        let _pool_guard = self.outbox.writes.lock_pool(params.pool_id).await;
         if let Some(receipt) = self.try_fast_guard_claim(None, &params).await? {
             return Ok(receipt);
         }
         let params_ref = &params;
-
         self.run_snapshot_tx(|tx, _| {
             Box::pin(async move { self.guard_claim_in_session(tx, params_ref).await })
         })
@@ -378,6 +378,7 @@ impl MongoWarmPoolV2Store {
         if claim_key.is_empty() || debt_key.is_empty() {
             return Err(WarmPoolV2StoreError::Invalid("adopt_detach_keys"));
         }
+        let _pool_guard = self.outbox.writes.lock_pool(&authority.pool_id).await;
         if let Some(pool_id) = self
             .try_fast_commit_adoption_and_detach(
                 claim_key,
@@ -396,7 +397,6 @@ impl MongoWarmPoolV2Store {
         // Adoption fails once rollback fences the Create. The cleanup guard retains custody.
         let fence = cold_claim_fence(sandbox_ctx)?;
         let fence_ref = &fence;
-
         let decremented = self
             .run_snapshot_tx(|tx, _| {
                 Box::pin(async move {
@@ -459,6 +459,11 @@ impl MongoWarmPoolV2Store {
         debt_key: &str,
         now_ms: i64,
     ) -> Result<Option<String>, WarmPoolV2StoreError> {
+        // Cleanup owns a Pending guard. Reject adoption before it can conflict
+        // with that cleanup's lease deletion or counter decrement.
+        self.outbox
+            .settle_pool_claim_guard_on_adopt(tx, debt_key, now_ms)
+            .await?;
         let deleted = self
             .claim_leases
             .find_one_and_delete(doc! { "_id": claim_key })
@@ -490,9 +495,6 @@ impl MongoWarmPoolV2Store {
         } else {
             None
         };
-        self.outbox
-            .settle_pool_claim_guard_on_adopt(tx, debt_key, now_ms)
-            .await?;
         Ok(decremented_pool_id)
     }
 }

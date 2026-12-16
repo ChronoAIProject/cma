@@ -150,9 +150,6 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
     if retained {
         assert!(active.lifecycle.checkpoints.latest.is_none());
         fixture.backend().restart_process().await;
-        if interrupt_revival {
-            fixture.backend().lose_process().await;
-        }
         reconciler.initialize(recovery_at).await.unwrap();
         assert_eq!(
             fixture.stored(&active.id).await.status,
@@ -165,11 +162,8 @@ async fn recovery_scenario(retained: bool, interrupt_revival: bool, pending_skil
             .receipts
             .iter()
             .any(|receipt| receipt.effect == AgentEffect::OpenConversation));
-        if !interrupt_revival {
-            // The boot drift triggers recovery. The stopped-source proof for
-            // numbered Resume also requires the old Pod to be gone.
-            fixture.backend().lose_process().await;
-        }
+        // Observe the replacement boot before removing the source Pod for Resume.
+        fixture.backend().lose_process().await;
     } else {
         assert_eq!(fixture.pause(&active).await.status, SandboxStatus::Paused);
         fixture

@@ -208,8 +208,13 @@ impl MongoSandboxStore {
                     let assigned = ownership
                         .preferred_member(&parent, &membership)
                         .map_err(failure)?;
+                    // An expired local owner still occupies its slot until
+                    // release or transfer. Reclaiming it reserves no new slot.
+                    let reclaim = owner.is_some_and(|owner| owner.token.instance_id == instance);
                     if assigned.is_some_and(|member| {
-                        member.instance_id == instance && member.can_claim(membership.now_ms)
+                        member.instance_id == instance
+                            && (member.can_claim(membership.now_ms)
+                                || (reclaim && member.owned_agents == member.max_owned_agents))
                     }) {
                         None
                     } else {

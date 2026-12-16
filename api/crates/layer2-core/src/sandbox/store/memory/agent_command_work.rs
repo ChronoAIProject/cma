@@ -101,6 +101,43 @@ pub(super) fn bind_dispatch(
     Ok(())
 }
 
+pub(super) fn reconcile(
+    state: &mut super::State,
+    id: &crate::ids::AgentCommandId,
+) -> Result<AdmittedAgentCommand, CommandLedgerError> {
+    use crate::sandbox::agent_io::CommandEvidence;
+    let mut command = state
+        .agent_commands
+        .get(id)
+        .cloned()
+        .ok_or(CommandLedgerError::NotFound)?;
+    command.validate()?;
+    if command.work.dispatch.is_none() || command.status.is_terminal() {
+        return Ok(command);
+    }
+    let agent_id = command.receipt.envelope.agent_id.clone();
+    let agent = state
+        .agents
+        .get(&agent_id)
+        .ok_or(CommandLedgerError::NotFound)?;
+    let mut lane = state
+        .agent_command_orders
+        .get(&agent_id)
+        .cloned()
+        .ok_or(CommandLedgerError::Corrupt)?;
+    let mut evidence = CommandEvidence::new(&command)?;
+    for entry in state.agent_logs.get(&agent_id).into_iter().flatten() {
+        evidence.observe(entry)?;
+    }
+    let retry_current = evidence.has_source_deferred()
+        && super::bindings::continuation_retry_authority(state, &command.receipt.envelope);
+    if evidence.apply_with_continuation_retry(&mut command, &mut lane, agent, retry_current)? {
+        state.agent_commands.insert(id.clone(), command.clone());
+        state.agent_command_orders.insert(agent_id, lane);
+    }
+    Ok(command)
+}
+
 #[async_trait]
 impl AgentCommandWorkerStore for InMemorySandboxStore {
     async fn command_reconcile_heads(
@@ -119,8 +156,15 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
             .filter_map(|id| state.agents.get(id))
             .map(|agent| CommandReconcileHead {
                 agent_id: agent.id.clone(),
+                sandbox_id: Some(agent.sandbox_id.clone()),
                 last_seq: agent.conversation.last_seq,
-                live: agent.status.is_live(),
+                status: agent.status,
+                working_without_approval: agent.status == crate::sandbox::AgentStatus::Working
+                    && !agent
+                        .conversation
+                        .turn_timeout
+                        .as_ref()
+                        .is_some_and(|policy| policy.is_waiting_for_external_approval()),
                 runtime_generation: agent.conversation.runtime_generation,
                 active_turn: agent.conversation.active_turn,
             })
@@ -188,38 +232,7 @@ impl AgentCommandWorkerStore for InMemorySandboxStore {
         &self,
         id: &crate::ids::AgentCommandId,
     ) -> Result<AdmittedAgentCommand, CommandLedgerError> {
-        use crate::sandbox::agent_io::CommandEvidence;
-        let mut state = self.lock();
-        let mut command = state
-            .agent_commands
-            .get(id)
-            .cloned()
-            .ok_or(CommandLedgerError::NotFound)?;
-        command.validate()?;
-        if command.work.dispatch.is_none() || command.status.is_terminal() {
-            return Ok(command);
-        }
-        let agent_id = command.receipt.envelope.agent_id.clone();
-        let agent = state
-            .agents
-            .get(&agent_id)
-            .ok_or(CommandLedgerError::NotFound)?;
-        let mut lane = state
-            .agent_command_orders
-            .get(&agent_id)
-            .cloned()
-            .ok_or(CommandLedgerError::Corrupt)?;
-        let mut evidence = CommandEvidence::new(&command)?;
-        for entry in state.agent_logs.get(&agent_id).into_iter().flatten() {
-            evidence.observe(entry)?;
-        }
-        let retry_current = evidence.has_source_deferred()
-            && super::bindings::continuation_retry_authority(&state, &command.receipt.envelope);
-        if evidence.apply_with_continuation_retry(&mut command, &mut lane, agent, retry_current)? {
-            state.agent_commands.insert(id.clone(), command.clone());
-            state.agent_command_orders.insert(agent_id, lane);
-        }
-        Ok(command)
+        reconcile(&mut self.lock(), id)
     }
 
     async fn claim_next_command(

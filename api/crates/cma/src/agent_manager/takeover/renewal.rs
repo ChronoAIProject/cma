@@ -339,24 +339,15 @@ impl DurableSandboxReceiverCustody {
             until: previous,
         };
         tokio::time::timeout_at(previous, async {
-            let current;
             let request = match &pin.custody {
                 PinnedCustody::Active(purpose) => CustodyRequest::Active {
                     sandbox: &pin.parent,
                     observed_epoch: pin.target.epoch,
                     purpose: *purpose,
                 },
-                PinnedCustody::Operation(pinned) => {
-                    let Some(ctx) = self
-                        .executing_create(&pin.parent, previous)
-                        .await?
-                        .filter(|ctx| ctx.owner_epoch == pinned.owner_epoch)
-                    else {
-                        return Ok(None);
-                    };
-                    current = ctx;
-                    CustodyRequest::Operation(&current)
-                }
+                // Both grant proofs reread the live operation, permitting
+                // only an extension of this exact lease.
+                PinnedCustody::Operation(pinned) => CustodyRequest::Operation(pinned),
             };
             if !request.matches(&grant) {
                 return Ok(None);

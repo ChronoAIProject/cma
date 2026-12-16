@@ -171,7 +171,7 @@ for (const width of [1440, 390]) {
       await page.goto('/');
       const notifications = page.getByRole('list', { name: 'Current notifications' });
       await expect(page.getByRole('main').getByRole('heading', { level: 1 })).toBeVisible();
-      await expect(notifications).toContainText('Deleting 1 environment');
+      await expect(notifications).toContainText('1 environment deletion unverified');
       await environments(page);
       await page.getByRole('button', { name: 'Expand Idle · No tasks sandboxes' }).click();
       await page
@@ -202,7 +202,7 @@ for (const width of [1440, 390]) {
       expect(pauseCalls).toBe(1);
       cleanupComplete = true;
       await expect(
-        notifications.getByText('Deleting 1 environment', { exact: true }),
+        notifications.getByText('1 environment deletion unverified', { exact: true }),
       ).not.toBeVisible({ timeout: 15000 });
       const metrics = await finishCapture(page, start);
       writeFileSync(info.outputPath('layout-evidence.json'), JSON.stringify(metrics, null, 2));
@@ -364,7 +364,7 @@ for (const width of [1440, 390]) {
       await page.screenshot({ path: info.outputPath('recovery-dialog.png') });
       failedRead = true;
       await receipt.click();
-      const detail = page.getByRole('dialog', { name: 'Deleting Sandbox' });
+      const detail = page.getByRole('dialog', { name: 'Sandbox deletion status' });
       await expect(detail.getByText(/Deletion status could not be refreshed/)).toBeVisible();
       expect(backendRefusals).toBeGreaterThan(0);
       await expect(detail.getByRole('button', { name: 'Copy support reference' })).toBeVisible();

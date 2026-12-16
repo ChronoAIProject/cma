@@ -74,6 +74,7 @@ pub(super) async fn load_initial(
     store: &MongoSandboxStore,
     request: &CommandReservation,
     pending_startup: bool,
+    replacement: Option<&CommandReservation>,
     session: &mut ClientSession,
 ) -> Result<InitialRead, ApplyError> {
     let completion =
@@ -91,7 +92,9 @@ pub(super) async fn load_initial(
         && request.binding.is_none()
         && request.envelope.continuation.is_none();
     if fast_path {
-        if let Some(read) = read_batched(store, request, fresh_completion, session).await? {
+        if let Some(read) =
+            read_batched(store, request, fresh_completion, replacement, session).await?
+        {
             return Ok(read);
         }
     }
@@ -139,6 +142,7 @@ async fn read_batched(
     store: &MongoSandboxStore,
     request: &CommandReservation,
     fresh_completion: Option<&OuterOperationCompletion>,
+    replacement: Option<&CommandReservation>,
     session: &mut ClientSession,
 ) -> Result<Option<InitialRead>, ApplyError> {
     let fresh_claim = fresh_completion.map(OuterOperationCompletion::claim);
@@ -151,7 +155,7 @@ async fn read_batched(
         base_len
     };
     let tail_witness_index = include_segmented.then_some(expected_len - 1);
-    let pipeline = build_pipeline(store, request, fresh_claim, include_segmented);
+    let pipeline = build_pipeline(store, request, fresh_claim, include_segmented, replacement);
     let mut cursor = store
         .sandboxes
         .aggregate(pipeline)
@@ -271,6 +275,7 @@ fn build_pipeline(
     request: &CommandReservation,
     fresh_claim: Option<&OperationClaim>,
     include_segmented: bool,
+    replacement: Option<&CommandReservation>,
 ) -> Vec<Document> {
     let agent_id = request.envelope.agent_id.as_str();
     let mut pipeline = vec![
@@ -298,11 +303,16 @@ fn build_pipeline(
         ],
         "existing",
     );
+    let id = request.envelope.command_id.as_str();
+    let id_filter = match replacement {
+        Some(message) => doc! { "_id": { "$in": [id, message.envelope.command_id.as_str()] } },
+        None => doc! { "_id": id },
+    };
     lookup_first(
         &mut pipeline,
         store.agent_commands.name(),
         vec![
-            doc! { "$match": { "_id": request.envelope.command_id.as_str() } },
+            doc! { "$match": id_filter },
             doc! { "$project": { "_id": 1 } },
             doc! { "$limit": 1_i64 },
         ],
@@ -345,7 +355,7 @@ fn build_pipeline(
         "order",
     );
     if matches!(
-        request.envelope.command,
+        replacement.unwrap_or(request).envelope.command,
         layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
     ) {
         lookup_first(

@@ -231,16 +231,26 @@ impl RpcPeer {
             .map_err(|_| RpcError::internal_error("RPC transport closed"))
     }
 
-    pub async fn send_request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+    fn request_frame(&self, method: &str, params: Value) -> (RpcId, Value) {
         let id = RpcId::Int(self.next_id.fetch_add(1, Ordering::Relaxed));
-        let (tx, rx) = oneshot::channel();
-        self.pending.lock().await.insert(id.clone(), tx);
         let frame = json!({
             "jsonrpc": "2.0",
             "id": id,
             "method": method,
             "params": params
         });
+        (id, frame)
+    }
+
+    pub fn send_unobserved_request(&self, method: &str, params: Value) -> Result<(), RpcError> {
+        let (_, frame) = self.request_frame(method, params);
+        self.send_raw(&frame)
+    }
+
+    pub async fn send_request(&self, method: &str, params: Value) -> Result<Value, RpcError> {
+        let (id, frame) = self.request_frame(method, params);
+        let (tx, rx) = oneshot::channel();
+        self.pending.lock().await.insert(id.clone(), tx);
         if let Err(err) = self.send_raw(&frame) {
             self.pending.lock().await.remove(&id);
             return Err(err);

@@ -107,7 +107,9 @@ pub(in crate::store) async fn verify_startup(
     }
 }
 
+#[track_caller]
 fn corrupt() -> SandboxStoreError {
+    layer2_core::dependency_diagnostics::response_integrity::Branch::Segment.record();
     SandboxStoreError::Corrupt("Agent log segment identity, format or integrity is invalid".into())
 }
 

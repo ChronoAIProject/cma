@@ -75,9 +75,13 @@ pub(super) fn api_message_recheck_delay(
 /// cooldown; every attempt still rereads and reauthorizes the command.
 pub(super) fn unclaimed_cooldown(command: &AdmittedAgentCommand, delay: Duration) -> Duration {
     let remaining = crate::seconds_from_rfc3339(&command.queue_deadline)
-        .zip(crate::seconds_from_rfc3339(&now_rfc3339()))
-        .map(|(deadline, now)| Duration::from_secs(deadline.saturating_sub(now)))
+        .and_then(|seconds| std::time::UNIX_EPOCH.checked_add(Duration::from_secs(seconds)))
+        .and_then(|deadline| deadline.duration_since(std::time::SystemTime::now()).ok())
         .unwrap_or_default();
+    // A transient check must not defer the only eligible worker until expiry.
+    if matches!(command.receipt.envelope.command, AgentCommand::Interrupt) && delay >= remaining {
+        return remaining.min(super::CONTROL_RETRY_DELAY);
+    }
     delay.min(remaining)
 }
 

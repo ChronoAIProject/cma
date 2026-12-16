@@ -15,7 +15,7 @@ mod prepared;
 use super::fenced_timeout::{
     ExecError, OperationContext, QuiescenceAuthority, QuiescenceEvidence, QuiescenceProof,
 };
-use super::native_create::CreateRollbackReceipt;
+use super::native_create::{CreateRollbackReceipt, RollbackHome};
 use super::SandboxWorker;
 use crate::store::MongoSandboxStore;
 
@@ -266,17 +266,20 @@ impl SandboxWorker {
                     attachment.request.sandbox_id == home.request.sandbox_id
                         && attachment.request.volume_id == home.request.volume_id
                 });
-                let Some(attachment) = matches.next() else {
+                observed_home = Some(if let Some(attachment) = matches.next() {
+                    if attachment.request != home.request || matches.next().is_some() {
+                        return Err(SandboxStoreError::Conflict.into());
+                    }
+                    attachment
+                        .receipt
+                        .validate_for(&home.request)
+                        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+                    RollbackHome::Observed(Box::new(attachment.receipt))
+                } else if store.expired_unbound_home(ctx, &home.request).await? {
+                    RollbackHome::Outstanding
+                } else {
                     return Ok(None);
-                };
-                if attachment.request != home.request || matches.next().is_some() {
-                    return Err(SandboxStoreError::Conflict.into());
-                }
-                attachment
-                    .receipt
-                    .validate_for(&home.request)
-                    .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-                observed_home = Some(attachment.receipt);
+                });
             }
         }
         let claim_cleanup = if let Some(confirmed) = detached_cleanup {

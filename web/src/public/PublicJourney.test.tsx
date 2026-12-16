@@ -95,6 +95,82 @@ describe('public visitor admission', () => {
     expect(client.requests.entryIntent).toHaveBeenCalledOnce();
   });
 
+  it('keeps the launch action out of the page while verifying a click, then allows a manual fallback on failure', async () => {
+    const client = publicClient();
+    vi.mocked(client.requests.preview).mockResolvedValue({
+      ...PUBLIC_PREVIEW,
+      always_review: false,
+    });
+    let fail!: () => void;
+    vi.mocked(client.requests.entryIntent).mockReturnValue(
+      new Promise((_, reject) => {
+        fail = () => reject(new Error('Unavailable'));
+      }),
+    );
+    const test = setup(auth(signedIn), client);
+    await waitFor(() => expect(client.requests.entryIntent).toHaveBeenCalledOnce());
+    expect(screen.queryByRole('button', { name: 'Open in CMA' })).not.toBeInTheDocument();
+    expect(client.requests.createOrResumeBound).not.toHaveBeenCalled();
+    await act(async () => fail());
+    const action = await screen.findByRole('button', { name: 'Open in CMA' });
+    expect(client.requests.createOrResumeBound).not.toHaveBeenCalled();
+    await test.user.click(action);
+    await waitFor(() => expect(client.requests.createOrResumeBound).toHaveBeenCalledOnce());
+  });
+
+  it.each(['click', 'OAuth return'] as const)(
+    'keeps the publisher and task below progress after %s without a second preview or start',
+    async (origin) => {
+      if (origin === 'OAuth return') createIntent(route);
+      const client = publicClient();
+      vi.mocked(client.requests.preview).mockResolvedValue({
+        ...PUBLIC_PREVIEW,
+        always_review: false,
+      });
+      vi.mocked(client.requests.entryIntent).mockResolvedValue({
+        accepted: true,
+        placement_id: route.placementId,
+      });
+      const provider = auth(signedIn);
+      const test = setup(provider, client);
+      await waitFor(() => expect(test.navigate).toHaveBeenCalledOnce());
+      const previews = vi.mocked(client.requests.preview).mock.calls.length;
+      expect(client.requests.entryIntent).toHaveBeenCalledTimes(origin === 'click' ? 1 : 0);
+      expect(screen.queryByRole('button', { name: 'Open in CMA' })).not.toBeInTheDocument();
+      const show = (launchId: string) =>
+        test.rerender(
+          <StrictMode>
+            <AuthContextProvider provider={provider}>
+              <PublicJourney
+                client={client}
+                route={{ kind: 'launch', launchId }}
+                onNavigate={test.navigate}
+              />
+            </AuthContextProvider>
+          </StrictMode>,
+        );
+      show(PUBLIC_RECORD.id);
+      const progress = await screen.findByRole('list', { name: 'Agent provisioning progress' });
+      const info = screen.getByRole('region', { name: PUBLIC_PREVIEW.title });
+      expect(progress.compareDocumentPosition(info)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(info).toHaveTextContent(PUBLIC_PREVIEW.description);
+      expect(info).toHaveTextContent('From ChronoAI');
+      expect(info).toHaveTextContent(PUBLIC_PREVIEW.what_happens[0]!);
+      await test.user.click(within(info).getByText('Technical details'));
+      expect(within(info).getByText(/Inspect this project/)).toBeVisible();
+      expect(client.requests.preview).toHaveBeenCalledTimes(previews);
+      expect(client.requests.createOrResumeBound).toHaveBeenCalledOnce();
+      vi.mocked(client.requests.read).mockResolvedValue({
+        ...PUBLIC_RECORD,
+        id: 'other-launch',
+        public_id: 'other-trigger',
+      });
+      show('other-launch');
+      await screen.findByRole('list', { name: 'Agent provisioning progress' });
+      expect(screen.queryByText(PUBLIC_PREVIEW.title)).not.toBeInTheDocument();
+    },
+  );
+
   it.each([{ accepted: false }, { accepted: true, placement_id: 'different-placement' }])(
     'does not admit no-review navigation without matching gesture evidence: %j',
     async (entry) => {
@@ -301,7 +377,7 @@ describe('public visitor admission', () => {
     expect(calls[2]?.[1]).toEqual(calls[1]?.[1]);
   });
 
-  it.each(['saved intent', 'pending entry check'] as const)(
+  it.each(['saved intent', 'verified entry'] as const)(
     'does not reuse entry evidence after a settled refusal with %s',
     async (source) => {
       if (source === 'saved intent') createIntent(route);
@@ -324,9 +400,10 @@ describe('public visitor admission', () => {
         )
         .mockResolvedValue(PUBLIC_RECORD);
       const test = setup(auth(signedIn), client);
-      if (source === 'pending entry check') {
+      if (source === 'verified entry') {
         await waitFor(() => expect(client.requests.entryIntent).toHaveBeenCalledOnce());
-        await test.user.click(screen.getByRole('button', { name: 'Open in CMA' }));
+        expect(screen.queryByRole('button', { name: 'Open in CMA' })).not.toBeInTheDocument();
+        await act(async () => settleEntry({ accepted: true, placement_id: route.placementId }));
       }
 
       expect(await screen.findByRole('alert')).toHaveTextContent('daily allowance');

@@ -1,0 +1,46 @@
+.bar,
+.summary,
+.method header,
+.method dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.bar,
+.summary {
+  flex-wrap: wrap;
+  color: var(--dsw-alias-label-secondary);
+  font: var(--dsw-font-xs-13);
+}
+.summary {
+  justify-content: flex-start;
+}
+.method {
+  display: grid;
+  width: min(400px, calc(100vw - 32px));
+  gap: 12px;
+  font: var(--dsw-font-xs-13);
+}
+.method header {
+  font: var(--dsw-font-base-strong-16);
+}
+.method p,
+.method dl,
+.method dd {
+  margin: 0;
+}
+.method p {
+  color: var(--dsw-alias-label-secondary);
+  line-height: 1.5;
+}
+.method dl {
+  display: grid;
+  gap: 8px;
+  padding-block: 12px;
+  border-block: 1px solid var(--dsw-alias-border-l2);
+}
+.method dd {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}

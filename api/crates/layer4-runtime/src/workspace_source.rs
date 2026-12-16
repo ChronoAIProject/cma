@@ -347,6 +347,8 @@ async fn clone_workspace(
         OsString::from(url),
         path.as_os_str().to_owned(),
     ]);
+    #[cfg(test)]
+    tests::checkout_takeover::configure_first_clone(path, &mut args);
     git.checked_clone(home, args).await?;
     Ok(())
 }

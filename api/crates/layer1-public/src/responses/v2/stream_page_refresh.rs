@@ -6,20 +6,32 @@ use layer2_core::sandbox::AgentResponseObservation;
 use tracing::Instrument;
 
 impl Open {
-    pub(super) async fn observed_command(
+    pub(super) async fn current_command(
         &self,
+        preflight: bool,
     ) -> Result<(AgentResponseReading, AgentEventStreamHeader), ReadFailure> {
-        let id = self
-            .receipt
-            .response_id
-            .as_ref()
-            .ok_or(ReadFailure::Receipt)?;
-        let (command, header, review_required) = self
-            .state
-            .commands
-            .response_for_observed_stream(&self.state.reads, &self.authorization, id)
-            .await
-            .map_err(ReadFailure::from)?;
+        let (command, header, review_required) = if self.observation.is_some() {
+            let id = self
+                .receipt
+                .response_id
+                .as_ref()
+                .ok_or(ReadFailure::Receipt)?;
+            self.state
+                .commands
+                .response_for_observed_stream(&self.state.reads, &self.authorization, id)
+                .await
+        } else {
+            self.state
+                .commands
+                .response_for_receipt_stream(
+                    &self.state.reads,
+                    &self.authorization,
+                    &self.receipt,
+                    preflight,
+                )
+                .await
+        }
+        .map_err(ReadFailure::from)?;
         if command.command.receipt != self.receipt {
             return Err(ReadFailure::Receipt);
         }
@@ -30,42 +42,11 @@ impl Open {
     }
 
     pub(super) async fn refresh_once(&self) -> Result<Option<PreparedRefresh>, ReadFailure> {
-        if self.observation.is_none() {
-            review::check_with_preflight(
-                &self.state,
-                &self.authorization,
-                &self.receipt,
-                self.prepare_bound_page && self.first,
-            )
-            .await?;
-        }
-        let id = self
-            .receipt
-            .response_id
-            .as_ref()
-            .ok_or(ReadFailure::Receipt)?;
         // Always re-read current command state and authority, including on quiet
         // heads: queued rejection and revocation need not append Agent events.
-        let (command, header) = if self.observation.is_some() {
-            self.observed_command().await?
-        } else {
-            let command = self
-                .state
-                .commands
-                .response_for_stream(&self.authorization, id)
-                .await
-                .map_err(ReadFailure::Command)?;
-            let header = self
-                .state
-                .reads
-                .event_stream_header(&self.authorization)
-                .await
-                .map_err(ReadFailure::Header)?;
-            (command, header)
-        };
-        if command.command.receipt != self.receipt {
-            return Err(ReadFailure::Receipt);
-        }
+        let (command, header) = self
+            .current_command(self.prepare_bound_page && self.first)
+            .await?;
         if (self.prepare_bound_page && self.first && command.output_binding.is_none())
             || (self.buffered_binding.is_some() && command.output_binding != self.buffered_binding)
         {
@@ -133,7 +114,7 @@ impl Open {
             pagination_required: false,
             seen: None,
         };
-        if self.observation.is_some() || self.durable_recovery.is_some() {
+        if self.observation.is_some() || self.durable_recovery {
             let mut bytes = 0;
             for event in events.into_iter().filter(|event| {
                 event["sequence_number"]

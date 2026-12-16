@@ -1,6 +1,7 @@
 import type { EffectiveConfigRow, EffectiveConfigSnapshot } from '@cma/client';
 import { Table } from '../ui/Table';
 import { Timestamp } from './records';
+import styles from './EffectiveConfig.module.css';
 
 const columns = [{ header: 'Setting' }, { header: 'Startup value' }, { header: 'Source' }] as const;
 
@@ -58,14 +59,15 @@ export function EffectiveConfigSnapshotView({
       {!snapshot.hash_complete ? (
         <p className="operator-notice">Snapshot coverage is incomplete.</p>
       ) : null}
-      {snapshot.settings.length === 0 && snapshot.effects.length === 0 ? null : (
+      {snapshot.settings.length > 0 ? (
+        <ConfigTable label={`${serviceLabel} settings`} rows={snapshot.settings} />
+      ) : null}
+      {snapshot.effects.length > 0 ? (
         <>
-          <ConfigTable label={`${serviceLabel} settings`} rows={snapshot.settings} />
-          {snapshot.effects.length > 0 ? (
-            <ConfigTable label={`${serviceLabel} derived effects`} rows={snapshot.effects} />
-          ) : null}
+          <h3>Derived effects</h3>
+          <ConfigTable label={`${serviceLabel} derived effects`} rows={snapshot.effects} />
         </>
-      )}
+      ) : null}
     </>
   );
 }
@@ -81,7 +83,7 @@ function ConfigTable({
     <Table
       label={label}
       columns={columns}
-      placement="effective-config__table"
+      placement={styles.tablePlacement}
       empty="No settings were reported."
     >
       {rows.map((row) => (
@@ -90,13 +92,13 @@ function ConfigTable({
             <span>{row.name}</span>
           </th>
           <td role="cell">
-            <span className="effective-config__field-label" aria-hidden="true">
+            <span className={styles.fieldLabel} aria-hidden="true">
               {columns[1].header}
             </span>
             <span>{valueLabel(row)}</span>
           </td>
           <td role="cell">
-            <span className="effective-config__field-label" aria-hidden="true">
+            <span className={styles.fieldLabel} aria-hidden="true">
               {columns[2].header}
             </span>
             <span>{sourceLabel(row)}</span>

@@ -15,7 +15,7 @@ pub struct AgentConnectionRecoveryCandidate {
     /// is not write authority: eligible recovery still rereads and fences state.
     pub recovery_eligible: bool,
     /// Whether the Agent has active work (`Working`/`WaitingApproval`, active
-    /// turn, or unsettled first message) requiring eager background attachment.
+    /// turn, unsettled first message or settings) requiring eager background attachment.
     pub active_work: bool,
     /// Monotonic applied revision from the same validated Agent observation.
     /// This can skip completed maintenance, never authorize a new write.
@@ -66,6 +66,7 @@ fn can_reattach(agent: &Agent) -> bool {
 fn needs_eager_attachment(agent: &Agent) -> bool {
     !matches!(agent.status, AgentStatus::Ready)
         || agent.conversation.active_turn.is_some()
+        || agent.settings_pending()
         || agent
             .conversation
             .first_message

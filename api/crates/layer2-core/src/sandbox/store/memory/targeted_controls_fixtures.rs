@@ -116,7 +116,7 @@ pub(in crate::sandbox::store::memory) async fn fixture() -> (
             turn_sequence: 2,
         },
         observed_agent_revision: agent.revision,
-        allow_cancel_output_advance: false,
+        revision_policy: Default::default(),
         agent_created_at: agent.created_at.clone(),
         retry_deadline: None,
     };

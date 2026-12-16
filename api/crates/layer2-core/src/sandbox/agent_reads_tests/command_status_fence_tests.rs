@@ -74,6 +74,50 @@ impl ResourceShareStore for FailingSnapshots {
 }
 
 #[tokio::test]
+async fn quiet_receipt_refresh_uses_one_current_snapshot_and_rechecks_revocation() {
+    let (store, commands, authority, agent) = setup(Authority::new()).await;
+    let receipt = commands
+        .admit(
+            &context("owner"),
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            submission("receipt-fence"),
+        )
+        .await
+        .unwrap()
+        .receipt;
+    let access = Arc::new(FailingSnapshots {
+        inner: store.clone(),
+        errors: Mutex::new(VecDeque::new()),
+        reads: AtomicUsize::new(0),
+    });
+    let reads = service(store.clone()).with_resource_access(Arc::new(ResourceAccessService::new(
+        access.clone(),
+        authority,
+    )));
+    let shared = share(&store, None).await;
+    let held = reads
+        .authorize_event_stream(&context("reader"), Some("selected-credential"), &agent.id)
+        .await
+        .unwrap();
+    for preflight in [true, false] {
+        access.reads.store(0, Ordering::SeqCst);
+        let (reading, _, review) = commands
+            .response_for_receipt_stream(&reads, &held, &receipt, preflight)
+            .await
+            .unwrap();
+        assert_eq!(reading.command.receipt, receipt);
+        assert!(!review);
+        assert_eq!(access.reads.load(Ordering::SeqCst), 1);
+    }
+    share(&store, Some(shared)).await;
+    assert!(commands
+        .response_for_receipt_stream(&reads, &held, &receipt, false)
+        .await
+        .is_err());
+}
+
+#[tokio::test]
 async fn response_stream_retries_only_unavailable_authorization_snapshots() {
     use ResourceAccessStoreError::{Conflict, Unavailable};
 

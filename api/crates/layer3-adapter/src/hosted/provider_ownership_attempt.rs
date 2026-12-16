@@ -180,9 +180,12 @@ impl ProviderHostedControlTransport {
             // Causal ordering is essential. Never confirm with a cached renewal.
             *phase.lock().unwrap() = Phase::Renew;
             status.clear();
-            authority.renew_for_challenge().await.map_err(|error| {
-                OwnershipFailure::new(Phase::Renew, Reason::AuthorityLost).with_error(error)
-            })?;
+            authority
+                .renew_for_challenge_until(deadline)
+                .await
+                .map_err(|error| {
+                    OwnershipFailure::new(Phase::Renew, Reason::AuthorityLost).with_error(error)
+                })?;
             self.check_selected_receiver(endpoint)
                 .await
                 .map_err(|failure| failure.exchange_failure(Phase::Renew))?;

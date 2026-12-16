@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "openapi_operations": 354,
+  "openapi_operations": 359,
   "operations": {
     "GET /api/v2/agents/{agent_id}/command-reviews": {
       "classification": "openapi",
@@ -355,6 +355,15 @@
       "required_problems": [
         "forbidden",
         "invalid_admin_request",
+        "not_authenticated",
+        "operator_service_unavailable"
+      ]
+    },
+    "GET /api/v1/admin/sandboxes/overview": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/sandboxes.rs# Current Sandbox status counts for operators.",
+      "required_problems": [
+        "forbidden",
         "not_authenticated",
         "operator_service_unavailable"
       ]
@@ -838,6 +847,17 @@
         "invalid-badge-query"
       ]
     },
+    "GET /api/v1/triggers/public/{public_id}/button/{placement_id}": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/trigger_button.rs# Registered HTTPS origins embed an isolated CMA navigation button.",
+      "required_problems": [],
+      "non_problem_statuses": {
+        "400": "api/crates/layer1-public/src/rest/trigger_button.rs# Only supported button languages and labels are accepted.",
+        "403": "api/crates/layer1-public/src/rest/trigger_button.rs# Missing or incompatible browser navigation metadata is refused.",
+        "404": "api/crates/layer1-public/src/rest/trigger_button.rs# Invalid, unpublished or retired destinations are refused.",
+        "503": "api/crates/layer1-public/src/rest/trigger_button.rs# A storage failure returns a service unavailable response."
+      }
+    },
     "GET /api/v1/triggers/public/{public_id}/open/{placement_id}": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/trigger_entry.rs# External navigation records deliberate click evidence without creating a Launch or resources.",
@@ -1066,6 +1086,33 @@
     "POST /api/v1/admin/settings/reset": {
       "classification": "openapi",
       "source": "api/crates/layer1-public/src/rest/admin.rs# Public handler and typed error projection define the operation contract.",
+      "required_problems": [
+        "forbidden",
+        "invalid_request",
+        "malformed_json",
+        "not_authenticated",
+        "request_too_large",
+        "settings_conflict",
+        "settings_unavailable",
+        "unsupported_media_type"
+      ]
+    },
+    "POST /api/v1/admin/settings/sandbox-quotas/lookup": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/settings/sandbox_quotas.rs# Owner quota requests use the platform settings authority and typed problem responses.",
+      "required_problems": [
+        "forbidden",
+        "invalid_request",
+        "malformed_json",
+        "not_authenticated",
+        "request_too_large",
+        "settings_unavailable",
+        "unsupported_media_type"
+      ]
+    },
+    "PUT /api/v1/admin/settings/sandbox-quotas": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/admin/settings/sandbox_quotas.rs# Owner quota requests use the platform settings authority and typed problem responses.",
       "required_problems": [
         "forbidden",
         "invalid_request",
@@ -1704,6 +1751,16 @@
         "trigger_already_exists",
         "trigger_service_unavailable"
       ]
+    },
+    "POST /api/v1/triggers/public/{public_id}/open/{placement_id}": {
+      "classification": "openapi",
+      "source": "api/crates/layer1-public/src/rest/trigger_button.rs# Same-origin form navigation records a click without starting a Launch.",
+      "required_problems": [],
+      "non_problem_statuses": {
+        "403": "api/crates/layer1-public/src/rest/trigger_button.rs# Missing or incompatible browser navigation metadata is refused.",
+        "404": "api/crates/layer1-public/src/rest/trigger_button.rs# Invalid, unpublished or retired destinations are refused.",
+        "503": "api/crates/layer1-public/src/rest/trigger_button.rs# A storage failure returns a service unavailable response."
+      }
     },
     "POST /api/v1/triggers/public/{public_id}/entry-intent": {
       "classification": "openapi",

@@ -1,0 +1,550 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "id": "admin-sandbox-quota-lookup-401",
+      "operation": "POST /api/v1/admin/settings/sandbox-quotas/lookup",
+      "scenario": "admin_anonymous",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/settings/sandbox-quotas/lookup",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner"
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-lookup-403",
+      "operation": "POST /api/v1/admin/settings/sandbox-quotas/lookup",
+      "scenario": "admin_forbidden",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/settings/sandbox-quotas/lookup",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner"
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-an-operator",
+          "title": "not an operator",
+          "status": 403,
+          "detail": "This operation requires an operator capability this caller does not hold.",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-lookup-422",
+      "operation": "POST /api/v1/admin/settings/sandbox-quotas/lookup",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/settings/sandbox-quotas/lookup",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": ""
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-request",
+          "title": "invalid request",
+          "status": 422,
+          "detail": "The JSON body does not match the platform settings contract.",
+          "code": "invalid_request"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-lookup-415",
+      "operation": "POST /api/v1/admin/settings/sandbox-quotas/lookup",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/settings/sandbox-quotas/lookup",
+        "headers": {},
+        "body": {
+          "owner_id": "quota-owner"
+        }
+      },
+      "response": {
+        "status": 415,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/unsupported-media-type",
+          "title": "unsupported media type",
+          "status": 415,
+          "detail": "The request must use the application/json media type.",
+          "code": "unsupported_media_type"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-lookup-200",
+      "operation": "POST /api/v1/admin/settings/sandbox-quotas/lookup",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/settings/sandbox-quotas/lookup",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner"
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner",
+          "revision": 0,
+          "default_limit": 10,
+          "override_limit": null,
+          "effective_limit": 10
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-lookup-503",
+      "operation": "POST /api/v1/admin/settings/sandbox-quotas/lookup",
+      "scenario": "settings_dependency_unavailable",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/settings/sandbox-quotas/lookup",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner"
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/settings-unavailable",
+          "title": "settings unavailable",
+          "status": 503,
+          "detail": "Platform settings could not be read or changed.",
+          "code": "settings_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-lookup-400",
+      "operation": "POST /api/v1/admin/settings/sandbox-quotas/lookup",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/settings/sandbox-quotas/lookup",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "rawBody": "{\""
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/malformed-json",
+          "title": "malformed json",
+          "status": 400,
+          "detail": "The request body is not valid JSON.",
+          "code": "malformed_json"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-lookup-413",
+      "operation": "POST /api/v1/admin/settings/sandbox-quotas/lookup",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "POST",
+        "path": "/api/v1/admin/settings/sandbox-quotas/lookup",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "rawBody": " ",
+        "rawBodyRepeat": 2097153
+      },
+      "response": {
+        "status": 413,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/request-too-large",
+          "title": "request too large",
+          "status": 413,
+          "detail": "The request body exceeds what this service accepts.",
+          "code": "request_too_large"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-change-401",
+      "operation": "PUT /api/v1/admin/settings/sandbox-quotas",
+      "scenario": "admin_anonymous",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/admin/settings/sandbox-quotas",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner",
+          "expected_revision": 0,
+          "limit": 0
+        }
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-authenticated",
+          "title": "not authenticated",
+          "status": 401,
+          "detail": "This operation requires an authenticated subject.",
+          "code": "not_authenticated"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-change-403",
+      "operation": "PUT /api/v1/admin/settings/sandbox-quotas",
+      "scenario": "admin_forbidden",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/admin/settings/sandbox-quotas",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner",
+          "expected_revision": 0,
+          "limit": 0
+        }
+      },
+      "response": {
+        "status": 403,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/not-an-operator",
+          "title": "not an operator",
+          "status": 403,
+          "detail": "This operation requires an operator capability this caller does not hold.",
+          "code": "forbidden"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-change-422",
+      "operation": "PUT /api/v1/admin/settings/sandbox-quotas",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/admin/settings/sandbox-quotas",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner",
+          "expected_revision": 0
+        }
+      },
+      "response": {
+        "status": 422,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/invalid-request",
+          "title": "invalid request",
+          "status": 422,
+          "detail": "The JSON body does not match the platform settings contract.",
+          "code": "invalid_request"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-change-415",
+      "operation": "PUT /api/v1/admin/settings/sandbox-quotas",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/admin/settings/sandbox-quotas",
+        "headers": {},
+        "body": {
+          "owner_id": "quota-owner",
+          "expected_revision": 0,
+          "limit": 0
+        }
+      },
+      "response": {
+        "status": 415,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/unsupported-media-type",
+          "title": "unsupported media type",
+          "status": 415,
+          "detail": "The request must use the application/json media type.",
+          "code": "unsupported_media_type"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-change-200",
+      "operation": "PUT /api/v1/admin/settings/sandbox-quotas",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/admin/settings/sandbox-quotas",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner",
+          "expected_revision": 0,
+          "limit": 0
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner",
+          "revision": 1,
+          "default_limit": 10,
+          "override_limit": 0,
+          "effective_limit": 0
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-change-503",
+      "operation": "PUT /api/v1/admin/settings/sandbox-quotas",
+      "scenario": "settings_dependency_unavailable",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/admin/settings/sandbox-quotas",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner",
+          "expected_revision": 0,
+          "limit": 0
+        }
+      },
+      "response": {
+        "status": 503,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/settings-unavailable",
+          "title": "settings unavailable",
+          "status": 503,
+          "detail": "Platform settings could not be read or changed.",
+          "code": "settings_unavailable"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-change-409",
+      "operation": "PUT /api/v1/admin/settings/sandbox-quotas",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/admin/settings/sandbox-quotas",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner",
+          "expected_revision": 0,
+          "limit": 0
+        }
+      },
+      "response": {
+        "status": 409,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/settings-conflict",
+          "title": "settings conflict",
+          "status": 409,
+          "detail": "Platform settings changed before this operation completed.",
+          "code": "settings_conflict"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-change-400",
+      "operation": "PUT /api/v1/admin/settings/sandbox-quotas",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/admin/settings/sandbox-quotas",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "rawBody": "{\""
+      },
+      "response": {
+        "status": 400,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/malformed-json",
+          "title": "malformed json",
+          "status": 400,
+          "detail": "The request body is not valid JSON.",
+          "code": "malformed_json"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-change-413",
+      "operation": "PUT /api/v1/admin/settings/sandbox-quotas",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/admin/settings/sandbox-quotas",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "rawBody": " ",
+        "rawBodyRepeat": 2097153
+      },
+      "response": {
+        "status": 413,
+        "headers": {
+          "content-type": "application/problem+json"
+        },
+        "body": {
+          "type": "https://spec.chrono-ai.fun/cma/1.0/problems/request-too-large",
+          "title": "request too large",
+          "status": 413,
+          "detail": "The request body exceeds what this service accepts.",
+          "code": "request_too_large"
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    },
+    {
+      "id": "admin-sandbox-quota-clear-200",
+      "operation": "PUT /api/v1/admin/settings/sandbox-quotas",
+      "scenario": "admin_operator",
+      "request": {
+        "method": "PUT",
+        "path": "/api/v1/admin/settings/sandbox-quotas",
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner",
+          "expected_revision": 1,
+          "limit": null
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "owner_id": "quota-owner",
+          "revision": 2,
+          "default_limit": 10,
+          "override_limit": null,
+          "effective_limit": 10
+        },
+        "bodyKind": "json"
+      },
+      "captures": {}
+    }
+  ]
+}

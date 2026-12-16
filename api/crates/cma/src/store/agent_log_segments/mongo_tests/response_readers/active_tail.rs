@@ -376,6 +376,22 @@ async fn active_proof_rejects_bad_leaves_and_recovers_after_predecessor_publicat
     .await
     .unwrap();
     assert_eq!(proof.latest_entry(), Some(&appended));
+    let captured = &fixture.agent;
+    let after = captured.conversation.last_seq - 1;
+    let page = restarted
+        .agent_log_page_projection(captured, after, 2)
+        .await
+        .expect("a committed append preserves the captured event prefix")
+        .unwrap();
+    assert_eq!(page.as_slice(), &fixture.active[fixture.active.len() - 1..]);
+    let mut foreign = captured.clone();
+    foreign.created_at = "2025-01-01T00:00:00Z".into();
+    assert!(matches!(
+        restarted
+            .agent_log_page_projection(&foreign, after, 2)
+            .await,
+        Err(SandboxStoreError::SequenceConflict)
+    ));
     super::super::super::active_proof::prepare(&client, &db, current.id.as_str())
         .await
         .unwrap();

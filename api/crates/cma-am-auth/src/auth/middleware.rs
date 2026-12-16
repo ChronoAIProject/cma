@@ -11,7 +11,7 @@ use axum::{
 };
 use layer1_public::{AuthenticatedSubject, DelegatedCredential};
 
-use super::AuthState;
+use super::{bearer_authorization::BearerUse, AuthState};
 use layer2_core::dependency_diagnostics::{
     self as diagnostics, Dependency, Failure, Operation, Reason,
 };
@@ -86,6 +86,16 @@ async fn attach_subject_inner(
         return super::resource_request::attach(&auth, request, next).await;
     }
     if bypasses_ambient_auth(request.uri().path()) {
+        if let Some(owner) = super::session_routes::logout_budget_owner(
+            &auth,
+            request.method(),
+            request.extensions().get(),
+            request.headers(),
+        )
+        .await
+        {
+            request.extensions_mut().insert(owner);
+        }
         let mut observation =
             crate::request_observation::Resolution::start(&request, "independent");
         observation.finish("bypassed", crate::request_observation::Consumer::Unknown);
@@ -111,23 +121,79 @@ async fn attach_subject_inner(
     let mut observation = crate::request_observation::Resolution::start(&request, "ambient");
     let personal_inventory = is_personal_inventory(&request);
     let mut browser_proof = None;
-    let capture_file_preview = request
+    let browser_command = post_auth::is_response_command_route(
+        request.method(),
+        request
+            .extensions()
+            .get::<axum::extract::MatchedPath>()
+            .map(|path| path.as_str()),
+    );
+    let capture_relay = request
         .extensions()
-        .get::<super::relay::ReuseFilePreviewIdentity>()
-        .is_some()
-        && request.method() == axum::http::Method::GET
+        .get::<axum::extract::MatchedPath>()
+        .is_some_and(|path| match (request.method().as_str(), path.as_str()) {
+            ("GET", "/api/v1/agents/{id}/models") | ("PATCH", "/api/v1/agents/{id}/settings") => {
+                true
+            }
+            ("GET", "/api/v1/agents/{id}/files/content") => request
+                .extensions()
+                .get::<super::relay::ReuseFilePreviewIdentity>()
+                .is_some(),
+            _ => false,
+        });
+    // Submissions and reads share issuer capacity. Interrupt, stop and queue
+    // controls keep their immediate path, including an expedited shared check.
+    let bearer_use = if request.uri().path() == "/auth/session" {
+        BearerUse::Profile
+    } else if !lookup
+        && !capture_relay
+        && !browser_command
         && request
             .extensions()
             .get::<axum::extract::MatchedPath>()
-            .is_some_and(|path| path.as_str() == "/api/v1/agents/{id}/files/content");
-    let need_profile = request.uri().path() == "/auth/session";
+            .is_some_and(|path| {
+                super::polling::eligible(
+                    request.method().as_str(),
+                    path.as_str(),
+                    request.uri().query(),
+                )
+            })
+    {
+        BearerUse::Poll
+    } else if matches!(request.method().as_str(), "GET" | "HEAD") && !lookup {
+        BearerUse::Read
+    } else if request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .is_some_and(|path| {
+            matches!(
+                (request.method().as_str(), path.as_str()),
+                (
+                    "POST",
+                    "/api/v2/responses"
+                        | "/api/v2/agents/{agent_id}/responses"
+                        | "/api/v1/agents"
+                        | "/api/v1/agents/{id}/input"
+                        | "/api/v1/agents/{id}/restart"
+                        | "/api/v1/sandboxes"
+                        | "/api/v1/sandboxes/{id}/pause"
+                        | "/api/v1/sandboxes/{id}/revive"
+                ) | ("PATCH", "/api/v1/agents/{id}/settings")
+                    | ("DELETE", "/api/v1/agents/{id}" | "/api/v1/sandboxes/{id}")
+            )
+        })
+    {
+        BearerUse::Submission
+    } else {
+        BearerUse::Request
+    };
     // Keep the resolver's state out of each diagnostic scope's future.
     let resolution = Box::pin(auth.resolve_request_with_proxy_inventory(
         request.headers(),
         personal_inventory,
-        (capture_file_preview || lookup).then_some(&mut browser_proof),
+        (capture_relay || lookup || browser_command).then_some(&mut browser_proof),
         lookup,
-        need_profile,
+        bearer_use,
     ));
     let ((resolved, failure), retry_after) = super::identity_throttle::capture(
         layer2_core::diagnostic_context::DiagnosticContext::current()
@@ -219,6 +285,7 @@ async fn attach_subject_inner(
             &auth,
             &resolved,
             &receipts,
+            browser_proof.take_if(|_| browser_command),
             post_auth.opening_standing,
             post_auth.api_bearer_custody,
         );
@@ -287,7 +354,7 @@ async fn attach_subject_inner(
         }
         if let Some(proof) = browser_proof
             .take_if(|_| !lookup)
-            .map(|proof| proof.bind(request.uri()))
+            .map(|proof| proof.bind(request.method(), request.uri()))
         {
             request.extensions_mut().insert(proof);
         }
@@ -310,8 +377,8 @@ async fn attach_subject_inner(
         let Some(context) = context else {
             return layer1_public::responses::v2::authentication_required();
         };
-        return match proof.current_for_receipt(&auth, &context).await {
-            Ok(()) => response,
+        return match proof.current_session(&auth, &context).await {
+            Ok(_) => response,
             Err(StatusCode::SERVICE_UNAVAILABLE) => {
                 layer1_public::responses::v2::control_receipt_unavailable()
             }

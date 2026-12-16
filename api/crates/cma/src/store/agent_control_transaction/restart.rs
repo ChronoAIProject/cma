@@ -33,7 +33,7 @@ use plan::plan;
 
 pub(in crate::store) const ACTIVE_RESTART_FIELD: &str = "control_restart_active_v1";
 const OWNER_STOP_ACKNOWLEDGEMENT: &str = "owner_stop_acknowledgement";
-pub(super) const ROLLBACK_STOP_FINALITY: &str = "agent_restart_rollback_finality";
+pub(in crate::store) const ROLLBACK_STOP_FINALITY: &str = "agent_restart_rollback_finality";
 
 pub(in crate::store) async fn schedule_restart(
     store: &MongoSandboxStore,
@@ -116,7 +116,7 @@ async fn apply(
     request: &AgentRestartRequest,
     mut scope: TransactionScope<'_>,
 ) -> Result<ApplyRestart, ApplyError> {
-    let current = scope.control_snapshot(store, &request.target).await?;
+    let mut current = scope.control_snapshot(store, &request.target).await?;
     let records = receipts::records(store);
     if let Some(row) = scope
         .find_one(&records, doc! {"_id": receipts::key(&request.claim)})
@@ -130,6 +130,25 @@ async fn apply(
         return Ok((acceptance, None, false, wake));
     }
 
+    let restored = if let Some(source) = request
+        .observed_process
+        .as_ref()
+        .filter(|source| source.qualified_runtime.is_some())
+    {
+        store
+            .restore_rollback_closure(
+                &mut current.row,
+                &current.agent,
+                &current.sandbox,
+                &source.stop,
+                Some(&mut scope),
+            )
+            .await
+            .map_err(store_error)
+            .map_err(ApplyError::Domain)?
+    } else {
+        false
+    };
     let (mut next, acceptance, logs) = plan(store, &current, request, &mut scope).await?;
     let stop_lease: ActiveOpLease = mongodb::bson::deserialize_from_bson(
         current
@@ -151,8 +170,13 @@ async fn apply(
         admitted_ms,
     )
     .ok_or(ApplyError::Domain(AgentControlStoreError::Conflict))?;
-    restart_lease.op_fence =
+    let successor =
         super::stop::successor_fence(&current.row, &stop_lease, restart_lease.op_fence)?;
+    restart_lease.op_fence = next
+        .work
+        .control_fence(successor)
+        .ok_or(ApplyError::Domain(AgentControlStoreError::Conflict))?;
+    next.work.next_fence = restart_lease.op_fence + 1;
     // Admission reserves the fence. A worker claims its own custody in the
     // routed shard before running any receiver effect.
     restart_lease.lease_until_ms = 0;
@@ -227,6 +251,9 @@ async fn apply(
         "channel_reuse_cleanup_execution": {"$exists": false},
         "channel_history_seal": {"$exists": false},
     }).map_err(guard_error)?;
+    let mut fields = agent_replacement_fields(&next)
+        .map_err(store_error)
+        .map_err(ApplyError::Domain)?;
     if acceptance
         .source
         .as_ref()
@@ -236,11 +263,12 @@ async fn apply(
         let witness = row
             .get_document(witness_field)
             .map_err(|_| ApplyError::Domain(AgentControlStoreError::RestartEvidenceRequired))?;
-        filter.insert(witness_field, witness);
+        if restored {
+            fields.insert(witness_field, witness);
+        } else {
+            filter.insert(witness_field, witness);
+        }
     }
-    let mut fields = agent_replacement_fields(&next)
-        .map_err(store_error)
-        .map_err(ApplyError::Domain)?;
     fields.extend(
         current
             .restart_predecessor_fields(&acceptance)
@@ -460,15 +488,23 @@ impl MongoSandboxStore {
         agent: &Agent,
         lease: &ActiveOpLease,
     ) -> Result<AgentRestartSource, SandboxStoreError> {
-        let row = self.agents.find_one(doc! {
+        let mut filter = doc! {
             "_id": agent.id.as_str(),
             "owner": agent.owner.as_str(),
             "revision": signed(agent.revision, "Agent revision").map_err(SandboxStoreError::Corrupt)?,
             "status": "restarting",
-            "op_lease": record_bson(lease).map_err(SandboxStoreError::Corrupt)?,
-        }).projection(doc! {(ACTIVE_RESTART_FIELD): 1, (RESTART_PREDECESSOR_FIELD): 1})
-          .read_concern(ReadConcern::majority()).await.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-          .ok_or(SandboxStoreError::Conflict)?;
+            "op_lease.lease_until_ms": {"$type": ["long", "int"]},
+        };
+        let lease_min = insert_renewed_lease_filter(&mut filter, lease)?;
+        filter.insert("$expr", lease_min);
+        let row = self
+            .agents
+            .find_one(filter)
+            .projection(doc! {(ACTIVE_RESTART_FIELD): 1, (RESTART_PREDECESSOR_FIELD): 1})
+            .read_concern(ReadConcern::majority())
+            .await
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
+            .ok_or(SandboxStoreError::Conflict)?;
         let acceptance: AgentRestartAcceptance = mongodb::bson::deserialize_from_bson(
             row.get(ACTIVE_RESTART_FIELD)
                 .ok_or(SandboxStoreError::Conflict)?

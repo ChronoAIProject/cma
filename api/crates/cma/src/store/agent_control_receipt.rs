@@ -20,8 +20,8 @@ const CONTROL_OPERATION_PREFIX: &str = "ctl_";
 
 mod owner_stop;
 pub(super) use owner_stop::{
-    observe_owner_stop_receipt, read_owner_stop_acknowledgement, settlement_predicate,
-    OwnerStopAcknowledgement, OWNER_STOP_ACKNOWLEDGEMENT,
+    observe_owner_stop_receipt, read_owner_stop_acknowledgement, read_stop_evidence,
+    settlement_predicate, OwnerStopAcknowledgement, OWNER_STOP_ACKNOWLEDGEMENT,
 };
 
 #[path = "agent_restart_control_predecessor.rs"]

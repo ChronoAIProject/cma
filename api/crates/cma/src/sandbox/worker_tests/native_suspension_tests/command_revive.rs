@@ -124,9 +124,12 @@ impl SandboxWorker {
             .retry_at(&active.id)
             .await
             .expect("lost Resume must schedule retry");
-        if let Ok(wait) = retry_at.duration_since(SystemTime::now()) {
-            tokio::time::sleep(wait).await;
-        }
+        // The admitted-operation query gates the retry on MongoDB's $$NOW.
+        let retry_ms = retry_at
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .unwrap()
+            .as_millis();
+        interval_until_ms(&store, i64::try_from(retry_ms).unwrap()).await;
         let claim = fixture.context(&active.id).await;
         check_claim(&operation, &claim);
         let claimed_parent = parents.find_one(parent_filter).await.unwrap().unwrap();

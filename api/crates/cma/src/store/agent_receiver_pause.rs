@@ -45,7 +45,7 @@ pub(crate) fn pause_receipt_sha256(
     Ok(format!("{:x}", Sha256::digest(evidence)))
 }
 
-fn committed_replacement(
+pub(super) fn committed_replacement(
     row: &Document,
     sandbox: &Sandbox,
     lease: &ActiveOpLease,
@@ -221,12 +221,52 @@ fn valid_digest(value: &str) -> bool {
     value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Read the cause only after the retained Revive published its terminal receipt
+/// at the current fence. Entering rollback alone does not settle an operation.
+pub(super) fn committed_revive_failure(
+    sandbox: &Sandbox,
+    row: &Document,
+) -> Option<(u64, &'static str)> {
+    let lease = sandbox.operation_lease()?;
+    if sandbox.status != SandboxStatus::Paused
+        || sandbox.runtime.is_some()
+        || lease.op_kind != MajorOpKind::ReviveSandbox
+        || lease.phase != OpExecPhase::FencingRollback
+        || row.get_str("op_committed_phase").ok()? != "fencing_rollback"
+        || u64::try_from(super::work_schema::sandbox_terminal_receipt_fence(row).ok()??).ok()?
+            != lease.op_fence
+        || !valid_digest(row.get_str("op_revive_rollback_sha256").ok()?)
+    {
+        return None;
+    }
+    let code = match row.get_str("op_rollback_cause").ok()? {
+        "deadline" => "sandbox_revive_timeout",
+        "effect_refused" => "runtime_unavailable",
+        _ => return None,
+    };
+    Some((lease.op_fence, code))
+}
+
 fn committed_generation(row: &Document, sandbox: &Sandbox, runtime: &RuntimeHandle) -> Option<u64> {
+    let lease = sandbox.operation_lease()?;
+    if sandbox.status == SandboxStatus::Paused && lease.op_kind == MajorOpKind::ReviveSandbox {
+        // Revive replaces the Pause receipt. Its terminal rollback records the
+        // generation whose physical absence the adapter must still verify.
+        let binding = sandbox.lifecycle.suspended_runtime.as_deref()?;
+        let generation = binding.provision_generation?;
+        let home = sandbox.retained_home_recovery()?;
+        committed_revive_failure(sandbox, row)?;
+        return (binding.runtime_id == runtime.as_str()
+            && binding.runtime_version == row.get_str("runtime_image").ok()?
+            && generation > 0
+            && generation == home.source_generation
+            && generation <= sandbox.lifecycle.runtime_generation_high_water)
+            .then_some(generation);
+    }
     let (binding, terminal) = committed_pause(row, sandbox)?;
     if binding.runtime_id != runtime.as_str() {
         return None;
     }
-    let lease = sandbox.operation_lease()?;
     match sandbox.status {
         SandboxStatus::Paused => terminal.match_pause_lease(lease)?,
         SandboxStatus::Retiring => {
@@ -369,15 +409,16 @@ impl RevivePauseProof {
             && valid_digest(&self.terminal.receipt_sha256)
     }
 
+    pub(super) fn matches_binding(&self, b: &RuntimeBinding) -> bool {
+        b.provision_generation == Some(self.runtime.generation)
+            && b.boot_id.as_deref() == Some(self.runtime.boot_id.as_str())
+            && pause_receipt_sha256(b, &self.runtime.home_identity)
+                .is_ok_and(|d| d == self.terminal.receipt_sha256)
+    }
+
     fn matched_binding<'a>(&'a self, sandbox: &'a Sandbox) -> Option<&'a RuntimeBinding> {
-        let valid = |b: &RuntimeBinding| {
-            b.provision_generation == Some(self.runtime.generation)
-                && b.boot_id.as_deref() == Some(self.runtime.boot_id.as_str())
-                && pause_receipt_sha256(b, &self.runtime.home_identity)
-                    .is_ok_and(|d| d == self.terminal.receipt_sha256)
-        };
         let suspended = sandbox.lifecycle.suspended_runtime.as_deref()?;
-        if valid(suspended) {
+        if self.matches_binding(suspended) {
             return Some(suspended);
         }
         suspended
@@ -386,20 +427,23 @@ impl RevivePauseProof {
             .then(|| {
                 self.binding
                     .as_ref()
-                    .filter(|o| o.runtime_id == suspended.runtime_id && valid(o))
+                    .filter(|o| o.runtime_id == suspended.runtime_id && self.matches_binding(o))
             })
             .flatten()
     }
 
     pub(super) fn matches_predecessor(&self, lease: &ActiveOpLease, sandbox: &Sandbox) -> bool {
-        self.operation_id == lease.op_id
-            && self.terminal.match_pause_lease(lease).is_some()
+        self.matches_pause_lease(lease)
             && valid_digest(&self.terminal.sha256)
             && self.runtime.sandbox_id == sandbox.id
             && self.matched_binding(sandbox).is_some()
             && sandbox
                 .retained_home_recovery()
                 .is_some_and(|home| home.home_identity == self.runtime.home_identity)
+    }
+
+    pub(super) fn matches_pause_lease(&self, lease: &ActiveOpLease) -> bool {
+        self.operation_id == lease.op_id && self.terminal.match_pause_lease(lease).is_some()
     }
 }
 

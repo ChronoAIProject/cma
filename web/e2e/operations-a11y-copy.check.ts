@@ -27,7 +27,11 @@ async function chromiumAXTree(page: Page) {
 async function disclosureNamesInAXTree(page: Page): Promise<readonly string[]> {
   const nodes = await chromiumAXTree(page);
   return nodes
-    .filter((node) => node.role?.value === 'DisclosureTriangle')
+    .filter(
+      (node) =>
+        node.role?.value === 'button' &&
+        / (details|configured values)$/.test(String(node.name?.value ?? '')),
+    )
     .map((node) => String(node.name?.value ?? '').trim());
 }
 
@@ -58,12 +62,15 @@ test('LOCAL Warm pools actions and disclosures #4941 #4905', async ({ page, base
       page.getByRole('table', { name: 'Shared desktop runtime retained previous templates' }),
     ).toBeVisible();
 
-    const summaryStats = await page.locator('.warm-pools summary').evaluateAll((elements) =>
-      elements.map((element) => ({
-        visible: (element.textContent ?? '').trim(),
-        ariaLabel: element.getAttribute('aria-label'),
-      })),
-    );
+    const summaryStats = await page
+      .getByRole('region', { name: 'Warm Pools' })
+      .locator('summary, button[aria-haspopup="dialog"]')
+      .evaluateAll((elements) =>
+        elements.map((element) => ({
+          visible: (element.textContent ?? '').trim(),
+          ariaLabel: element.getAttribute('aria-label'),
+        })),
+      );
     const configSummaries = summaryStats.filter((item) => item.visible === 'Pool configuration');
     const diagnosticSummaries = summaryStats.filter((item) => item.visible === 'Pool diagnostics');
     expect(configSummaries).toHaveLength(warmPoolItems.length);
@@ -74,7 +81,17 @@ test('LOCAL Warm pools actions and disclosures #4941 #4905', async ({ page, base
     }
 
     if (info.project.use.browserName === 'chromium') {
-      const disclosureNames = await disclosureNamesInAXTree(page);
+      const axNodes = await chromiumAXTree(page);
+      const disclosureNames = axNodes
+        .filter(
+          (node) =>
+            node.role?.value === 'DisclosureTriangle' ||
+            (node.role?.value === 'button' &&
+              node.properties?.some(
+                (property) => property.name === 'hasPopup' && property.value.value === 'dialog',
+              )),
+        )
+        .map((node) => String(node.name?.value ?? '').trim());
       expect(new Set(disclosureNames).size).toBe(disclosureNames.length);
 
       const axConfigNames = disclosureNames.filter((name) => name.startsWith('Pool configuration'));
@@ -104,7 +121,6 @@ test('LOCAL Warm pools actions and disclosures #4941 #4905', async ({ page, base
         'Pool diagnostics — Shared desktop, cma-runtime-omarchy 0.19.70, 1000 millicores / 4096 MiB',
       );
 
-      const axNodes = await chromiumAXTree(page);
       const axRowActionButtons = axNodes
         .filter((node) => node.role?.value === 'button')
         .map((node) => String(node.name?.value ?? '').trim())
@@ -148,9 +164,24 @@ test('LOCAL Warm pools actions and disclosures #4941 #4905', async ({ page, base
   await currentTable.focus();
   await page.keyboard.press('Tab');
   await expect(targetConfig).toBeFocused();
+  // Finish the focus scroll before opening a popover that dismisses on anchor scroll.
+  await targetConfig.evaluate(
+    () =>
+      new Promise<void>((resolve) =>
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+      ),
+  );
+  const initialHeight = await currentTable.evaluate((element) => element.clientHeight);
   await page.keyboard.press('Space');
-  await expect(targetConfig.locator('..')).toHaveAttribute('open', '');
-  await expect(previousConfig.locator('..')).not.toHaveAttribute('open');
+  const details = page.getByRole('dialog', { name: `Pool configuration — ${currentPool}` });
+  await expect(targetConfig).toHaveAttribute('aria-expanded', 'true');
+  await expect(previousConfig).toHaveAttribute('aria-expanded', 'false');
+  await expect(details.getByText(warmPoolItems[0]!.id)).toBeVisible();
+  await expect(details.getByText(warmPoolItems[0]!.config_sha256!)).toBeVisible();
+  expect(await currentTable.evaluate((element) => element.clientHeight)).toBe(initialHeight);
+  await page.keyboard.press('Escape');
+  await expect(details).toBeHidden();
+  await expect(targetConfig).toBeFocused();
 
   await page.keyboard.press('Tab');
   const diagnostic = currentTable.getByLabel(`Pool diagnostics — ${currentPool}`, {
@@ -158,7 +189,12 @@ test('LOCAL Warm pools actions and disclosures #4941 #4905', async ({ page, base
   });
   await expect(diagnostic).toBeFocused();
   await page.keyboard.press('Enter');
-  await expect(diagnostic.locator('..')).toHaveAttribute('open', '');
+  const diagnostics = page.getByRole('dialog', { name: `Pool diagnostics — ${currentPool}` });
+  await expect(diagnostic).toHaveAttribute('aria-expanded', 'true');
+  await expect(diagnostics.getByText(warmPoolItems[0]!.resource_name!)).toBeVisible();
+  await diagnostics.getByRole('button', { name: 'Close' }).click();
+  await expect(diagnostics).toBeHidden();
+  await expect(diagnostic).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(
     currentTable.getByRole('spinbutton', { name: `Ready Sandbox target for ${currentPool}` }),
@@ -263,6 +299,7 @@ test('LOCAL #4906 Usage report renders administrator-facing coverage notices wit
   ];
 
   const verifyUsageNotices = async () => {
+    await page.getByRole('tab', { name: 'Resource usage', exact: true }).click();
     const noticeList = page.getByRole('list', { name: 'Usage report coverage notices' });
     await expect(noticeList).toBeVisible();
     await expect(noticeList.getByRole('listitem')).toHaveText(expectedNotices);
@@ -342,12 +379,14 @@ test('LOCAL #4908 Platform settings exposes unique section-scoped Details and Co
 
   const verifySettingsDisclosures = async (expectConfiguredValues: boolean) => {
     await expect(page.getByRole('navigation', { name: 'Settings overview' })).toBeVisible();
-    const summaries = await page.locator('.operator-settings summary').evaluateAll((elements) =>
-      elements.map((element) => ({
-        visible: (element.textContent ?? '').trim(),
-        ariaLabel: element.getAttribute('aria-label'),
-      })),
-    );
+    const summaries = await page
+      .locator('.operator-setting-card button[aria-haspopup="dialog"]')
+      .evaluateAll((elements) =>
+        elements.map((element) => ({
+          visible: (element.textContent ?? '').trim(),
+          ariaLabel: element.getAttribute('aria-label'),
+        })),
+      );
 
     const detailSummaries = summaries.filter((item) => item.visible === 'Details');
     expect(detailSummaries.map((item) => item.ariaLabel)).toEqual(expectedDetails);
@@ -396,18 +435,25 @@ test('LOCAL #4908 Platform settings exposes unique section-scoped Details and Co
   await expect(page.getByText('Settings saved at revision 5.')).toBeVisible();
   await verifySettingsDisclosures(true);
 
-  const spendDetails = page
-    .getByRole('region', { name: 'Spend controls', exact: true })
-    .locator('summary', { hasText: /^Details$/ });
+  const spendDetails = page.getByRole('button', { name: 'Spend controls details', exact: true });
+  const other = page.getByRole('button', { name: 'Cloud metering details', exact: true });
+  await spendDetails.scrollIntoViewIfNeeded();
+  await spendDetails.focus();
+  // Let the browser dispatch the scroll triggered by moving up from Save.
+  // An open nonmodal popover dismisses when its scroll container moves.
+  await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => resolve())));
+  const top = () => spendDetails.evaluate((element) => element.getBoundingClientRect().top);
+  const initial = await top();
   await spendDetails.press('Enter');
+  const help = page.getByRole('dialog', { name: 'Spend controls details' });
+  await expect(help).toBeVisible();
+  await expect(spendDetails).toHaveAttribute('aria-expanded', 'true');
+  await expect(other).toHaveAttribute('aria-expanded', 'false');
+  expect(await top()).toBe(initial);
+  await page.keyboard.press('Escape');
+  await expect(help).toBeHidden();
   await expect(spendDetails).toBeFocused();
-  await expect(spendDetails.locator('..')).toHaveAttribute('open', '');
-  await expect(
-    page
-      .getByRole('region', { name: 'Cloud metering', exact: true })
-      .locator('summary', { hasText: /^Details$/ })
-      .locator('..'),
-  ).not.toHaveAttribute('open');
+  expect(await top()).toBe(initial);
 
   await page.reload();
   await verifySettingsDisclosures(true);

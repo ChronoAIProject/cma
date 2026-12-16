@@ -163,7 +163,10 @@ for (const parkedStatus of ['active', 'paused'] as const) {
     await expect(page.getByRole('dialog', { name: 'Sandbox deleted', exact: true })).toHaveCount(0);
     await captureThemes(page, info, 'accepted-progress');
     inaccessible = true;
-    await expect(progress).toContainText('Deletion could not be verified');
+    const unverified = page.getByRole('dialog', { name: 'Sandbox deletion status', exact: true });
+    await expect(unverified).toContainText('Deletion could not be verified');
+    await expect(unverified).toContainText('Needs verification');
+    await expect(unverified).not.toContainText(boundary.sandbox.name);
     await expect(page.getByRole('dialog', { name: 'Sandbox deleted', exact: true })).toHaveCount(0);
     inaccessible = false;
     boundary.sandbox = {
@@ -171,7 +174,7 @@ for (const parkedStatus of ['active', 'paused'] as const) {
       status: 'retired',
       revision: boundary.sandbox.revision + 1,
     };
-    await progress.getByRole('button', { name: 'Refresh status', exact: true }).click();
+    await unverified.getByRole('button', { name: 'Refresh status', exact: true }).click();
     await expect(page.getByRole('dialog', { name: 'Sandbox deleted', exact: true })).toBeVisible();
     expect(deletes).toHaveLength(uncertain ? 2 : 1);
     expect(boundary.writes).toEqual([]);

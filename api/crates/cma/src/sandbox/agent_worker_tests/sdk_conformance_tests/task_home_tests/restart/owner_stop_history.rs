@@ -1,4 +1,4 @@
-use layer2_core::agent_ownership::OwnershipCoordinator;
+use layer2_core::agent_ownership::{AgentPlacementTarget, OwnershipCoordinator};
 use layer2_core::sandbox::store::{AgentLogPublicationIdentity, AgentLogStore};
 use layer2_core::sandbox::{Agent, AgentLogEntry, AgentLogKind};
 use mongodb::bson::{doc, serialize_to_document, Document};
@@ -11,7 +11,14 @@ pub(super) async fn adopt(
     coordinator: &OwnershipCoordinator,
 ) {
     enable_segments(store, agent).await;
-    let authority = coordinator.local(&agent.id).await.unwrap();
+    let authority = coordinator
+        .acquire_target(&AgentPlacementTarget {
+            agent_id: agent.id.clone(),
+            sandbox_id: agent.sandbox_id.clone(),
+        })
+        .await
+        .expect("read the historical Agent's ownership")
+        .expect("claim ownership for fenced history adoption");
     let identity = AgentLogPublicationIdentity {
         key: "restart-adoption".into(),
         appended_at: layer2_core::now_rfc3339(),
@@ -196,6 +203,16 @@ async fn exercise_receipt_transaction(segmented: bool) {
         boundary
     })))
     .await;
+    let owner = fixture.coordinator.clone();
+    let maintenance = tokio::spawn(async move {
+        let mut ticks = tokio::time::interval(Duration::from_millis(
+            layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+        ));
+        loop {
+            ticks.tick().await;
+            owner.maintain().await.unwrap();
+        }
+    });
     let receiver = receiver.get().expect("fixture installs the typed receiver");
     let harness = &fixture.harness;
     let store = harness.store.clone();
@@ -367,5 +384,7 @@ async fn exercise_receipt_transaction(segmented: bool) {
         1
     );
     budget.assert_settled_once(&store).await;
+    maintenance.abort();
+    assert!(maintenance.await.unwrap_err().is_cancelled());
     fixture.database.drop().await.unwrap();
 }

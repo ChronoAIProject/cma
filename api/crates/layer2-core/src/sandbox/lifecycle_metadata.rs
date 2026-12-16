@@ -60,6 +60,9 @@ pub struct SandboxLifecycleMetadata {
     /// Hydrated from the store's retained operation lease on reads.
     #[serde(skip)]
     pub op_lease: Option<super::lifecycle::ActiveOpLease>,
+    /// Read-only failure of the retained Revive at its terminal write fence.
+    #[serde(skip)]
+    pub committed_revive_failure: Option<(u64, &'static str)>,
     /// Hydrated from the store's retirement settlement marker.
     #[serde(skip)]
     pub owner_slot_released: bool,
@@ -71,6 +74,9 @@ pub struct SandboxLifecycleMetadata {
     pub settled_rollback_update: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub runtime_image_origin: Option<super::SandboxRuntimeImageOrigin>,
+    /// The Machine release selected at Launch admission, outside the immutable Trigger profile.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trigger_machine_image: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retained_startup_policy: Option<Box<super::RetainedRuntimePolicyBinding>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -119,7 +125,9 @@ impl Default for SandboxLifecycleMetadata {
             owner_slot_released: false,
             rollback_image: None,
             settled_rollback_update: false,
+            committed_revive_failure: None,
             runtime_image_origin: None,
+            trigger_machine_image: None,
             retained_startup_policy: None,
             custom_runtime: None,
             runtime_migration_admission: None,

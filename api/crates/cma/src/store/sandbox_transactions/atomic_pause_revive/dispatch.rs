@@ -26,9 +26,6 @@ impl MongoSandboxStore {
         ctx: &OperationContext,
     ) -> Result<Option<ReviveBatchDispatch>, SandboxStoreError> {
         use crate::sandbox::worker::fenced_timeout::OperationResource;
-        use crate::store::sandboxes::read_sandbox;
-        use crate::store::work_schema::sandbox_phase_filter;
-        use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
 
         if ctx.resource != OperationResource::Sandbox
             || ctx.lease.op_kind != MajorOpKind::ReviveSandbox
@@ -36,7 +33,7 @@ impl MongoSandboxStore {
         {
             return Ok(None);
         }
-        let phase = sandbox_phase_filter(
+        let phase = crate::store::work_schema::sandbox_phase_filter(
             SandboxStatus::Reviving.as_str(),
             ctx,
             OpExecPhase::Executing,
@@ -58,13 +55,25 @@ impl MongoSandboxStore {
         else {
             return Ok(None);
         };
-        let sandbox = read_sandbox(&row)?;
+        Self::revive_dispatch_from_row(ctx, &row)
+    }
+
+    pub(crate) fn revive_dispatch_from_row(
+        ctx: &OperationContext,
+        row: &mongodb::bson::Document,
+    ) -> Result<Option<ReviveBatchDispatch>, SandboxStoreError> {
+        use crate::store::sandboxes::read_sandbox;
+        use layer3_adapter::{RuntimeTransitionAction, RuntimeTransitionPermit};
+        if !row.contains_key("op_revive_dispatch")
+            || !row.contains_key("op_runtime_transition_permit")
+        {
+            return Ok(None);
+        }
+        let sandbox = read_sandbox(row)?;
         let current = sandbox
             .in_flight_operation()
             .ok_or(SandboxStoreError::Conflict)?;
-        let mut renewed = ctx.lease.clone();
-        renewed.lease_until_ms = current.lease_until_ms;
-        if &renewed != current || current.lease_until_ms < ctx.lease.lease_until_ms {
+        if !current.renews(&ctx.lease) {
             return Ok(None);
         }
         let decode_error =
@@ -299,7 +308,19 @@ fn valid_revive_dispatch(
 }
 
 #[cfg(test)]
-pub(super) async fn verify_revive_receiver_readback() {
+#[path = "dispatch_grant_tests.rs"]
+mod grant_tests;
+
+#[cfg(test)]
+async fn prepared_dispatch_fixture() -> (
+    mongodb::Client,
+    String,
+    MongoSandboxStore,
+    Sandbox,
+    OperationContext,
+    ReviveBatchDispatch,
+    layer3_adapter::RuntimeTransitionPermit,
+) {
     use crate::sandbox::worker::fenced_timeout::Confirmed;
     use crate::store::sandbox_maintenance::mongo_integration_tests::database;
     use crate::store::sandbox_mongo::{commit_transaction, start_transaction, CommitOutcome};
@@ -377,6 +398,12 @@ pub(super) async fn verify_revive_receiver_readback() {
         store.read_revive_receiver_dispatch(&ctx).await.unwrap(),
         Some(dispatch.clone())
     );
+    (client, name, store, sandbox, ctx, dispatch, permit)
+}
+
+#[cfg(test)]
+pub(super) async fn verify_revive_receiver_readback() {
+    let (client, name, store, sandbox, ctx, dispatch, permit) = prepared_dispatch_fixture().await;
     for stale in [
         {
             let mut stale = ctx.clone();

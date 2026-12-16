@@ -116,16 +116,14 @@ impl AgentManager {
 
     pub(crate) async fn join_recovering_supervisor(&self, until: Instant) -> Result<(), String> {
         self.join_supervisor_with_expiry(until, true).await?;
+        // The coordinator retains admitted writes until quiesce_drain after
+        // membership expiry is confirmed. Aborting here loses late receipts.
         self.lifecycle
             .get()
             .ok_or("Agent Manager lifecycle drain is missing")?
             .drain(until.saturating_duration_since(Instant::now()))
             .await
-            .map_err(|_| "Agent Manager local lifecycle drain was not confirmed")?;
-        self.coordinator
-            .abort_operations_until(until)
-            .await
-            .map_err(|_| "Agent Manager lease operation termination was not confirmed".into())
+            .map_err(|_| "Agent Manager local lifecycle drain was not confirmed".into())
     }
 
     async fn join_supervisor(&self, until: Instant) -> Result<(), String> {

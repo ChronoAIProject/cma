@@ -106,8 +106,18 @@ impl AuthState {
         &self,
         deadline: tokio::time::Instant,
     ) -> Result<ProviderMetadata, Error> {
-        if let Some(metadata) = self.metadata.read().await.clone() {
-            return Ok(metadata);
+        if let Ok(cached) = self.metadata.try_read() {
+            if let Some(metadata) = cached.as_ref() {
+                return Ok(metadata.clone());
+            }
+        }
+        // Only the first cold caller fetches the issuer document. Each waiter
+        // keeps its own deadline and retries initialization after an error.
+        let mut cached = tokio::time::timeout_at(deadline, self.metadata.write())
+            .await
+            .map_err(|_| Error::Transient("timeout"))?;
+        if let Some(metadata) = cached.as_ref() {
+            return Ok(metadata.clone());
         }
         let AuthMode::Provider { base_url, .. } = &self.mode else {
             return super::verification_diagnostics::configuration(
@@ -151,7 +161,7 @@ impl AuthState {
             super::verification_diagnostics::Endpoint::Discovery,
             parsed,
         )?;
-        *self.metadata.write().await = Some(metadata.clone());
+        *cached = Some(metadata.clone());
         Ok(metadata)
     }
 }

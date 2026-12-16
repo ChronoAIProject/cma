@@ -5,6 +5,11 @@ use super::*;
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_FAILPOINT_URI pointing at a failpoint-enabled replica set"]
 async fn checkpoint_paces_a_proven_abort_and_keeps_the_exact_receipt() {
+    exercise_checkpoint_retry(false).await;
+    exercise_checkpoint_retry(true).await;
+}
+
+async fn exercise_checkpoint_retry(publish: bool) {
     use mongodb::{event::command::CommandEvent, event::EventHandler};
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
@@ -16,11 +21,14 @@ async fn checkpoint_paces_a_proven_abort_and_keeps_the_exact_receipt() {
     options.app_name = Some(name.clone());
     let commands = Arc::new(Mutex::new((None, None)));
     let observed = commands.clone();
+    let failed = Arc::new(tokio::sync::Notify::new());
+    let notify = failed.clone();
     options.command_event_handler = Some(EventHandler::callback(move |event| {
         let mut commands = observed.lock().unwrap();
         match event {
             CommandEvent::Failed(event) if event.command_name == "update" => {
                 commands.0 = Some(Instant::now());
+                notify.notify_one();
             }
             CommandEvent::Started(event)
                 if event
@@ -37,7 +45,11 @@ async fn checkpoint_paces_a_proven_abort_and_keeps_the_exact_receipt() {
     let client = Client::with_options(options).unwrap();
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let current = working(&store, "sbx_checkpoint_pacing").await;
-    let checkpoint = partial(&current, "retained partial");
+    let mutation = publish.then(|| update(&current, "retained output"));
+    let checkpoint = mutation
+        .as_ref()
+        .map_or_else(|| partial(&current, "retained partial"), boundary);
+    let expected = mutation.as_ref().map_or(&current, |m| &m.agent).clone();
     admin
         .database("admin")
         .run_command(doc! {
@@ -47,14 +59,30 @@ async fn checkpoint_paces_a_proven_abort_and_keeps_the_exact_receipt() {
         })
         .await
         .unwrap();
-    let result = store
-        .commit_agent_message_update(current.clone(), None, checkpoint.clone(), None)
-        .await;
+    let writing =
+        store.commit_agent_message_update(current.clone(), None, checkpoint.clone(), mutation);
+    let waiting_control = async {
+        failed.notified().await;
+        let _control = store.agent_writes.lock(&current.id).await;
+        let before_retry = commands.lock().unwrap().1.is_none();
+        let saved = store.agent_message_checkpoint(&current.id).await.unwrap();
+        (before_retry, saved)
+    };
+    let result = tokio::time::timeout(Duration::from_secs(8), async {
+        tokio::join!(writing, waiting_control)
+    })
+    .await;
     admin
         .database("admin")
         .run_command(doc! { "configureFailPoint": "failCommand", "mode": "off" })
         .await
         .unwrap();
+    let (result, (before_retry, saved)) = result.expect("a contended checkpoint must finish");
+    assert!(
+        before_retry,
+        "a confirmed abort must yield the Agent lock before retrying (publish={publish})"
+    );
+    assert!(saved.is_none(), "the aborted checkpoint was visible");
     let (failure, retry) = *commands.lock().unwrap();
     let retry_delay = retry.unwrap().duration_since(failure.unwrap());
     assert!(retry_delay >= Duration::from_millis(10), "{retry_delay:?}");
@@ -63,7 +91,7 @@ async fn checkpoint_paces_a_proven_abort_and_keeps_the_exact_receipt() {
         store.agent_message_checkpoint(&current.id).await.unwrap(),
         Some(checkpoint),
     );
-    assert_eq!(store.get_agent(&current.id).await.unwrap(), Some(current),);
+    assert_eq!(store.get_agent(&current.id).await.unwrap(), Some(expected));
     client.database(&name).drop().await.unwrap();
 }
 

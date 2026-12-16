@@ -1,6 +1,7 @@
 use super::super::{corrupt, digest, reads};
 use super::*;
 use crate::store::agent_log::read_entry;
+use layer2_core::dependency_diagnostics::response_integrity::Branch;
 use mongodb::bson::RawDocumentBuf;
 
 pub(super) async fn read(
@@ -49,6 +50,7 @@ pub(super) async fn read_budgeted(
             .ok_or_else(corrupt)?
     };
     if crate::store::agents::read_agent(&row)? != captured.agent {
+        Branch::Snapshot.record();
         return Err(SandboxStoreError::SequenceConflict.into());
     }
     match captured.format {
@@ -72,6 +74,7 @@ pub(super) async fn read_budgeted(
                 super::super::read_head(store, &row, session, snapshot).await?
             };
             if head != captured.active_head {
+                Branch::Snapshot.record();
                 return Err(SandboxStoreError::SequenceConflict.into());
             }
         }
@@ -124,6 +127,7 @@ pub(super) async fn read_budgeted(
             .ok_or(SandboxStoreError::AgentLogCapacityExceeded)?;
         let entry = read_entry(&Document::try_from(&raw).map_err(|_| corrupt())?)?;
         if entry.agent_id != captured.agent.id || sequences.get(entries.len()) != Some(&entry.seq) {
+            Branch::SourcePoints.record();
             return Err(SandboxStoreError::SequenceConflict.into());
         }
         let seq = entry.seq as i64;
@@ -157,6 +161,7 @@ pub(super) async fn read_budgeted(
         entries.push(entry);
     }
     if entries.len() != sequences.len() {
+        Branch::SourcePoints.record();
         return Err(SandboxStoreError::SequenceConflict.into());
     }
     if let Some(budget) = budget {

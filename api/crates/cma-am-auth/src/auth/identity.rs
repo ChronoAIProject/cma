@@ -2,6 +2,7 @@
 
 use layer2_core::StoreError;
 
+use super::bearer_authorization::BearerUse;
 use super::verification_diagnostics::{claims, configuration, Endpoint};
 use super::verification_error::ProviderVerificationError;
 use super::{
@@ -32,19 +33,15 @@ pub async fn request_for_bearer(
     auth: &AuthState,
     token: String,
 ) -> Result<Option<RequestAuth>, StoreError> {
-    request_for_bearer_with_profile(auth, token, false).await
+    request_for_bearer_use(auth, token, BearerUse::Request).await
 }
 
-pub(super) async fn request_for_bearer_with_profile(
+pub(super) async fn request_for_bearer_use(
     auth: &AuthState,
     token: String,
-    need_profile: bool,
+    usage: BearerUse,
 ) -> Result<Option<RequestAuth>, StoreError> {
-    let verification = if need_profile {
-        super::bearer_authorization::verify_request_with_profile(auth, &token).await
-    } else {
-        super::bearer_authorization::verify_request(auth, &token).await
-    };
+    let verification = super::bearer_authorization::verify_request(auth, &token, usage).await;
     match verification {
         Ok(verified) => match &verified.permissions {
             permissions::PermissionEvidence::Active(permission_names) => Ok(Some(RequestAuth {
@@ -87,9 +84,23 @@ pub async fn resolve_subject(
     metadata: &ProviderMetadata,
     access_token: &str,
 ) -> Result<(layer2_core::SubjectId, Vec<String>, Profile), String> {
-    let verified = verify_subject(auth, metadata, access_token)
+    // Login callbacks run both identity reads. Charge them to the same
+    // verification budget while keeping the callback's original deadline.
+    let deadline = tokio::time::Instant::now() + super::identity_http::DIRECT_TIMEOUT;
+    let _slot = super::identity_retry::verification_slot(auth, deadline)
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|failure| failure.error.to_string())?;
+    let verified = verify_subject_expected(
+        auth,
+        metadata,
+        access_token,
+        None,
+        deadline,
+        true,
+        &TokenEpoch::default(),
+    )
+    .await
+    .map_err(|error| error.to_string())?;
     match verified.permissions {
         permissions::PermissionEvidence::Active(permissions) => {
             Ok((verified.subject, permissions, verified.profile))
@@ -105,7 +116,7 @@ pub async fn verify_subject(
     metadata: &ProviderMetadata,
     access_token: &str,
 ) -> Result<VerifiedSubject, ProviderVerificationError> {
-    verify_subject_expected(
+    let result = verify_subject_expected(
         auth,
         metadata,
         access_token,
@@ -113,27 +124,6 @@ pub async fn verify_subject(
         tokio::time::Instant::now() + super::identity_http::DIRECT_TIMEOUT,
         true,
         &TokenEpoch::default(),
-    )
-    .await
-}
-
-pub(super) async fn verify_subject_expected(
-    auth: &AuthState,
-    metadata: &ProviderMetadata,
-    access_token: &str,
-    expected_subject: Option<&str>,
-    deadline: tokio::time::Instant,
-    need_profile: bool,
-    epoch: &TokenEpoch,
-) -> Result<VerifiedSubject, ProviderVerificationError> {
-    let result = verify_subject_once(
-        auth,
-        metadata,
-        access_token,
-        expected_subject,
-        deadline,
-        need_profile,
-        epoch,
     )
     .await;
     if result
@@ -146,7 +136,7 @@ pub(super) async fn verify_subject_expected(
     result
 }
 
-async fn verify_subject_once(
+pub(super) async fn verify_subject_expected(
     auth: &AuthState,
     metadata: &ProviderMetadata,
     access_token: &str,
@@ -308,6 +298,9 @@ async fn verify_subject_introspection_only(
                         "identity provider advertises no introspection endpoint".into(),
                     )
                 })?;
+                if expected_subject.is_some() {
+                    claims(Endpoint::Introspection, response.require_live_access())?;
+                }
                 let subject = response.subject()?;
                 if expected_subject.is_some_and(|expected| expected != subject) {
                     return claims(

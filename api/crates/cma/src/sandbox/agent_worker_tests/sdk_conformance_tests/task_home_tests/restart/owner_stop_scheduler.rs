@@ -46,6 +46,23 @@ pub(super) async fn register(
     .unwrap()
 }
 
+pub(super) fn serve(tasks: &mut tokio::task::JoinSet<()>, coordinator: Arc<OwnershipCoordinator>) {
+    tasks.spawn(async move {
+        let mut tick = tokio::time::interval(Duration::from_millis(
+            layer2_core::agent_ownership::HEARTBEAT_INTERVAL_MS,
+        ));
+        loop {
+            tick.tick().await;
+            coordinator.maintain().await.unwrap();
+        }
+    });
+}
+
+pub(super) async fn finish_serving(mut tasks: tokio::task::JoinSet<()>) {
+    tasks.abort_all();
+    assert!(tasks.join_next().await.unwrap().unwrap_err().is_cancelled());
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn exercise(
     database: (&mongodb::Client, &mongodb::Database),
@@ -54,7 +71,7 @@ pub(super) async fn exercise(
     caller: &Caller,
     sandbox: &Sandbox,
     coordinator: &Arc<OwnershipCoordinator>,
-    restart_supported: &AtomicBool,
+    runtime_boundary: &RuntimeBoundary,
     budget: &OwnerStopBudgetFixture,
     fault: Fault,
 ) {
@@ -123,6 +140,7 @@ pub(super) async fn exercise(
         response = &mut stop => panic!("Stop returned {} while the Agent row was locked", response.status()),
         _ = tokio::time::sleep(Duration::from_millis(300)) => {}
     }
+    budget.assert_held(&harness.store).await;
     writer.commit_transaction().await.unwrap();
     let stop = tokio::time::timeout(Duration::from_secs(5), stop)
         .await
@@ -134,20 +152,23 @@ pub(super) async fn exercise(
     assert_eq!(admitted.op_kind, MajorOpKind::StopAgent);
     assert_eq!(pending.requested_stop_reason, Some(AgentStopReason::Owner));
 
-    budget.assert_held(&harness.store).await;
+    assert!(pending.conversation.active_turn.is_none());
+    let history = peer
+        .agent_log(&working.id, working.conversation.last_seq, 100)
+        .await
+        .unwrap();
+    let interrupted = AgentLogKind::TurnInterrupted {
+        turn_sequence: working.conversation.active_turn.unwrap(),
+    };
+    assert!(history.iter().any(|entry| entry.kind == interrupted));
+    budget.assert_settled_once(&harness.store).await;
     let routing = fixture_routing(&coordinator.instance_id);
     fail_first_publication(database, harness, &pending, admitted, fault, &routing).await;
-    if matches!(fault, Fault::OwnershipConflict) {
-        budget.assert_held(&harness.store).await;
-    }
+    runtime_boundary.assert_stopped(&harness.runtime, sandbox, working);
+    budget.assert_settled_once(&harness.store).await;
 
-    let maintenance_owner = coordinator.clone();
-    let maintenance = tokio::spawn(async move {
-        loop {
-            maintenance_owner.maintain().await.unwrap();
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-    });
+    let mut maintenance = tokio::task::JoinSet::new();
+    serve(&mut maintenance, coordinator.clone());
 
     let (shutdown, signal) = watch::channel(false);
     let scheduler = AgentScheduler::new(
@@ -188,7 +209,9 @@ pub(super) async fn exercise(
         working.conversation.conversation_id.as_deref()
     );
 
-    restart_supported.store(true, Ordering::SeqCst);
+    runtime_boundary
+        .restart_supported
+        .store(true, Ordering::SeqCst);
     let restart = request(&router, &working.id, "restart", "restart-on-peer").await;
     assert_eq!(restart.status(), StatusCode::ACCEPTED);
     let replay = request(&router, &working.id, "restart", "restart-on-peer").await;
@@ -199,6 +222,7 @@ pub(super) async fn exercise(
     );
 
     let resumed = wait_for(harness, &working.id, AgentStatus::Ready).await;
+    runtime_boundary.wait_for_restart_replay().await;
     assert_eq!(resumed.sandbox_id, working.sandbox_id);
     assert_eq!(resumed.worktree_id, working.worktree_id);
     assert_eq!(
@@ -229,9 +253,16 @@ pub(super) async fn exercise(
     );
     shutdown.send(true).unwrap();
     scheduler.await.unwrap();
-    maintenance.abort();
-    assert!(maintenance.await.unwrap_err().is_cancelled());
+    finish_serving(maintenance).await;
     budget.assert_settled_once(&harness.store).await;
+
+    let stops = runtime_boundary.stop_receipts.lock().unwrap();
+    let (first, replays) = stops.split_first().unwrap();
+    let expected_replays = match fault {
+        Fault::OwnershipConflict => std::slice::from_ref(first),
+        Fault::LostCommitReply => &[],
+    };
+    assert_eq!(replays, expected_replays);
 }
 
 fn fixture_routing(member: &str) -> DispatchRouting {

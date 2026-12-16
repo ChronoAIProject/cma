@@ -306,11 +306,12 @@ impl Fixture {
     }
 }
 
-fn bind_fixture_runtime(sandbox: &mut Sandbox) {
+pub(super) fn bind_fixture_runtime(sandbox: &mut Sandbox) -> bool {
     use layer2_core::sandbox::SandboxHome;
     use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
 
-    if sandbox.lifecycle.home.is_none() {
+    let missing_home = sandbox.lifecycle.home.is_none();
+    if missing_home {
         let mut home = SandboxHome::reserve(
             &sandbox.id,
             HomeVolumePolicy {
@@ -333,10 +334,27 @@ fn bind_fixture_runtime(sandbox: &mut Sandbox) {
         sandbox.lifecycle.home = Some(Box::new(home));
     }
     let runtime = sandbox.runtime.as_mut().unwrap();
-    if !runtime.valid_boot_id() {
+    // Legacy bindings permit an absent boot ID. A startup proof requires one.
+    let missing_boot = runtime.boot_id.is_none();
+    if missing_boot {
         runtime.boot_id = Some("f".repeat(32));
     }
     sandbox.validate().unwrap();
+    missing_home || missing_boot
+}
+
+#[test]
+fn onboarding_fixture_binds_a_missing_boot_once_even_with_an_existing_home() {
+    let mut sandbox = active_sandbox("sbx_onboarding");
+    bind_fixture_runtime(&mut sandbox);
+    let runtime = sandbox.runtime.as_mut().unwrap();
+    runtime.boot_id = None;
+    assert!(bind_fixture_runtime(&mut sandbox));
+    assert!(sandbox.runtime.as_ref().unwrap().boot_id.is_some());
+    sandbox.runtime.as_mut().unwrap().boot_id = Some("a".repeat(32));
+    let bound = sandbox.clone();
+    assert!(!bind_fixture_runtime(&mut sandbox));
+    assert_eq!(sandbox, bound);
 }
 
 async fn publish_startup(
@@ -356,14 +374,8 @@ async fn publish_startup(
     };
 
     let mut sandbox = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
-    if sandbox.lifecycle.home.is_none()
-        || sandbox
-            .runtime
-            .as_ref()
-            .is_some_and(|runtime| !runtime.valid_boot_id())
-    {
+    if bind_fixture_runtime(&mut sandbox) {
         let previous = sandbox.revision;
-        bind_fixture_runtime(&mut sandbox);
         sandbox.revision += 1;
         store.save_sandbox(previous, sandbox).await.unwrap();
     }

@@ -1,23 +1,10 @@
-//! Shared physical 16-session admission gate and Ownership reserve floor
+//! Shared physical session admission gate and Ownership reserve floor
 //! across live transports, detached settlement, and isolated probes.
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex as StdMutex, Weak};
 
-use super::{NativeHttpSlot, RuntimeWorkloadClass, TransportState, MAX_HTTP_SESSIONS};
-
-/// Minimum session headroom preserved for Continuity/Control (e.g. Ownership)
-/// across every ordinary native HTTP admission (both pooled and ephemeral),
-/// even when configured `native_http_session_reserve` is 0.
-pub(in crate::hosted::provider_transport) const OWNERSHIP_SESSION_RESERVE_FLOOR: usize = 4;
-
-pub(in crate::hosted::provider_transport) fn effective_session_reserve(
-    configured_reserve: usize,
-) -> usize {
-    configured_reserve
-        .max(OWNERSHIP_SESSION_RESERVE_FLOOR)
-        .min(MAX_HTTP_SESSIONS.saturating_sub(1))
-}
+use super::{NativeHttpSlot, RuntimeWorkloadClass, TransportState};
 
 pub(in crate::hosted::provider_transport) struct EphemeralWaitGuard(Arc<AtomicUsize>);
 
@@ -135,10 +122,8 @@ impl GateState {
     fn check_ordinary_reserve(
         &self,
         exclude_id: Option<u64>,
-        configured_reserve: usize,
+        limit: usize,
     ) -> Option<OrdinaryReserveBlock> {
-        let reserve = effective_session_reserve(configured_reserve);
-        let limit = MAX_HTTP_SESSIONS - reserve;
         let (total_busy, non_exiting_busy, non_exiting_ordinary) = self.busy_counts(exclude_id);
         let has_exiting = total_busy > non_exiting_busy;
         if non_exiting_busy >= limit {
@@ -147,7 +132,7 @@ impl GateState {
             }
             tracing::debug!(
                 busy_others = non_exiting_busy,
-                reserve,
+                limit,
                 "Native HTTP session reserve refused ordinary admission"
             );
             return Some(OrdinaryReserveBlock::Refused);
@@ -175,10 +160,11 @@ impl GateState {
     }
 }
 
-/// Shared physical 16-session admission authority across live transports,
+/// Shared physical session admission authority across live transports,
 /// detached receiver settlement, and isolated boot-proof probes.
-#[derive(Default)]
 pub(in crate::hosted::provider_transport) struct PhysicalSessionGate {
+    pub(in crate::hosted::provider_transport) limit: usize,
+    ordinary_limit: usize,
     inner: StdMutex<GateState>,
     wake: Arc<tokio::sync::Notify>,
     peak_allocated: AtomicUsize,
@@ -187,7 +173,7 @@ pub(in crate::hosted::provider_transport) struct PhysicalSessionGate {
     waiting_pooled_exiting: Arc<AtomicUsize>,
 }
 
-/// RAII token for one slot inside `PhysicalSessionGate`'s 16-session ceiling.
+/// RAII token for one slot inside `PhysicalSessionGate`'s session ceiling.
 /// For pooled slots, both `NativeHttpSlot` and the underlying Kubernetes
 /// `RuntimeStream` teardown hold clones of `Arc<PhysicalSlot>` so map removal
 /// or cancellation never releases the slot before stream teardown completes.
@@ -251,6 +237,25 @@ pub(super) enum RetryState {
 }
 
 impl PhysicalSessionGate {
+    pub(in crate::hosted::provider_transport) fn new(
+        config: crate::agent_sandbox::RuntimeCapacityConfig,
+    ) -> Self {
+        let limit = config.native_http_session_limit;
+        Self {
+            limit,
+            ordinary_limit: limit
+                - crate::agent_sandbox::RuntimeCapacityConfig::effective_session_reserve(
+                    config.native_http_session_reserve,
+                ),
+            inner: Default::default(),
+            wake: Default::default(),
+            peak_allocated: Default::default(),
+            peak_ordinary_in_use: Default::default(),
+            waiting_ephemeral: Default::default(),
+            waiting_pooled_exiting: Default::default(),
+        }
+    }
+
     fn lock(&self) -> std::sync::MutexGuard<'_, GateState> {
         self.inner
             .lock()
@@ -278,7 +283,7 @@ impl PhysicalSessionGate {
 
     pub(super) fn retry_state(&self) -> RetryState {
         let gate = self.lock();
-        if gate.slots.len() < MAX_HTTP_SESSIONS {
+        if gate.slots.len() < self.limit {
             RetryState::SlotAvailable
         } else if gate.has_exiting_slot() {
             RetryState::WaitExiting
@@ -328,13 +333,12 @@ impl PhysicalSessionGate {
         &self,
         slot: &Arc<NativeHttpSlot>,
         class: RuntimeWorkloadClass,
-        configured_reserve: usize,
     ) -> PooledReuseAttempt {
         let ordinary = class.effective() == RuntimeWorkloadClass::Ordinary;
         let id = slot.physical_id();
         let mut gate = self.lock();
         if ordinary {
-            match gate.check_ordinary_reserve(Some(id), configured_reserve) {
+            match gate.check_ordinary_reserve(Some(id), self.ordinary_limit) {
                 Some(OrdinaryReserveBlock::Refused) => return PooledReuseAttempt::ReserveRefused,
                 Some(OrdinaryReserveBlock::WaitExiting) => return PooledReuseAttempt::WaitExiting,
                 None => {}
@@ -357,7 +361,6 @@ impl PhysicalSessionGate {
     pub(super) fn try_admit_and_allocate_pooled(
         self: &Arc<Self>,
         class: RuntimeWorkloadClass,
-        configured_reserve: usize,
         build: impl FnOnce(Arc<PhysicalSlot>, Arc<AtomicBool>, Arc<AtomicBool>) -> Arc<NativeHttpSlot>,
         install: impl FnOnce(&Arc<NativeHttpSlot>),
     ) -> PooledAllocation {
@@ -365,7 +368,7 @@ impl PhysicalSessionGate {
         let id = {
             let mut gate = self.lock();
             if ordinary {
-                match gate.check_ordinary_reserve(None, configured_reserve) {
+                match gate.check_ordinary_reserve(None, self.ordinary_limit) {
                     Some(OrdinaryReserveBlock::Refused) => return PooledAllocation::ReserveRefused,
                     Some(OrdinaryReserveBlock::WaitExiting) => {
                         return PooledAllocation::WaitExiting;
@@ -373,7 +376,7 @@ impl PhysicalSessionGate {
                     None => {}
                 }
             }
-            if gate.slots.len() >= MAX_HTTP_SESSIONS {
+            if gate.slots.len() >= self.limit {
                 return PooledAllocation::NeedEvict;
             }
             let id = gate.next_slot_id();
@@ -412,21 +415,20 @@ impl PhysicalSessionGate {
     pub(super) fn try_acquire_ephemeral(
         self: &Arc<Self>,
         class: RuntimeWorkloadClass,
-        configured_reserve: usize,
     ) -> EphemeralAttempt {
         let class = class.effective();
         let ordinary = class == RuntimeWorkloadClass::Ordinary;
         let limit = if ordinary {
-            MAX_HTTP_SESSIONS - effective_session_reserve(configured_reserve)
+            self.ordinary_limit
         } else {
-            MAX_HTTP_SESSIONS
+            self.limit
         };
         let mut gate = self.lock();
         let (total_busy, _, _) = gate.busy_counts(None);
         if total_busy >= limit {
             return EphemeralAttempt::Wait;
         }
-        if gate.slots.len() >= MAX_HTTP_SESSIONS {
+        if gate.slots.len() >= self.limit {
             return EphemeralAttempt::NeedEvict;
         }
         let id = gate.next_slot_id();

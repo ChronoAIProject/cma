@@ -31,7 +31,16 @@ enum Form {
 }
 
 impl Form {
-    async fn admit(
+    // Avoid retaining all admission forms in the calling test's future.
+    fn admit(
+        self,
+        service: &AgentCommandService,
+        request: TargetedControlSubmission,
+    ) -> impl std::future::Future<Output = Result<crate::ids::AgentCommandId, String>> + '_ {
+        Box::pin(self.admit_selected(service, request))
+    }
+
+    async fn admit_selected(
         self,
         service: &AgentCommandService,
         request: TargetedControlSubmission,
@@ -98,8 +107,21 @@ async fn assert_no_wake(wake: &Notify) {
         .is_err());
 }
 
-#[tokio::test]
-async fn confirmed_cancel_wakes_once_for_every_admission_form() {
+#[test]
+fn confirmed_cancel_wakes_once_for_every_admission_form() {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .worker_threads(1)
+        .thread_stack_size(2 * 1024 * 1024)
+        .build()
+        .unwrap();
+    // The future passed directly to block_on runs on the calling thread.
+    runtime
+        .block_on(runtime.spawn(check_cancel_wakes()))
+        .unwrap();
+}
+
+async fn check_cancel_wakes() {
     for form in [Form::Ordinary, Form::Targeted, Form::Public, Form::Pair] {
         let (store, service, _, request) = fixture().await;
         let owners = Arc::new(MemoryOwnershipStore::default());

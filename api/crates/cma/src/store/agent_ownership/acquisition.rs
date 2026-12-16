@@ -73,8 +73,10 @@ impl MongoAgentOwnership {
         instance: &str,
         placement: &dyn ParentPlacement,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
-        self.ensure_owner_row(&target.agent_id).await?;
-        self.change(Change::Acquire(target, instance, placement))
+        if self.admission.is_none() {
+            self.ensure_owner_row(&target.agent_id).await?;
+        }
+        self.change(Change::Acquire(target, instance, placement), None)
             .await
     }
 
@@ -121,26 +123,29 @@ impl MongoAgentOwnership {
         }
     }
 
-    pub(super) async fn renew_owner(
+    pub(super) async fn renew_owner_until(
         &self,
         token: &OwnershipToken,
-    ) -> Result<OwnershipLease, OwnershipError> {
-        self.change(Change::Renew(RenewalDiagnostic::new(token)))
-            .await?
-            .ok_or(OwnershipError::Stale)
+        until: Option<Instant>,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.change(Change::Renew(RenewalDiagnostic::new(token)), until)
+            .await
     }
 
     pub(super) async fn release_owner(&self, token: &OwnershipToken) -> Result<(), OwnershipError> {
-        self.change(Change::Release(token)).await.map(|_| ())
+        self.change(Change::Release(token), None).await.map(|_| ())
     }
 
     async fn change(
         &self,
         mut change: Change<'_>,
+        challenge: Option<Instant>,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
         let mut last_conflict = None;
         let started = Instant::now();
-        let deadline = started + Duration::from_millis(STORE_DEADLINE_MS);
+        // The challenge already bounds admission, the write and its reply.
+        // Queueing must consume that same window, even before a first attempt.
+        let deadline = challenge.unwrap_or(started + Duration::from_millis(STORE_DEADLINE_MS));
         if let Some(diagnostic) = change.renewal() {
             if self.uses_member_admission(&diagnostic.token().instance_id) {
                 diagnostic.observe_admission(started, deadline);
@@ -154,10 +159,10 @@ impl MongoAgentOwnership {
         if let Some(diagnostic) = change.renewal() {
             let outcome = match &result {
                 Ok(Ok(Some(_))) => None,
-                Ok(Ok(None) | Err(OwnershipError::Stale)) => Some("stale"),
+                Ok(Err(OwnershipError::Stale)) => Some("stale"),
                 Ok(Err(OwnershipError::IncompatibleProtocol)) => Some("incompatible_protocol"),
                 Ok(Err(OwnershipError::Invalid(_))) => Some("invalid_record"),
-                Ok(Err(OwnershipError::Unavailable(_))) => Some("store_unavailable"),
+                Ok(Ok(None) | Err(OwnershipError::Unavailable(_))) => Some("store_unavailable"),
                 Err(_) => Some("transaction_deadline"),
             };
             diagnostic.finish(outcome);
@@ -173,17 +178,56 @@ impl MongoAgentOwnership {
         }
     }
 
-    async fn observed_prior_member(&self, id: &AgentId, instance: &str) -> Option<String> {
-        let row = self
-            .owners
-            .find_one(doc! {"_id": id.as_str()})
-            .projection(doc! {"instance_id": 1})
+    // Read the binding, owner and exact termination proof at one server time.
+    // This is also the pre-admission read. Only a live incumbent can finish
+    // there; every takeover repeats the same check in the write transaction.
+    fn acquisition_view(&self, target: &AgentPlacementTarget) -> Vec<Document> {
+        let parent = target.sandbox_id.as_str();
+        let shard_id = i32::from(sandbox_shard_id(parent));
+        let agent = doc! {"_id": target.agent_id.as_str(), "$expr": {"$and": [
+            {"$eq": [{"$type": "$sandbox_id"}, "string"]},
+            {"$eq": ["$sandbox_id", {"$literal": parent}]},
+            {"$eq": [{"$type": "$record.sandbox_id"}, "string"]},
+            {"$eq": ["$record.sandbox_id", {"$literal": parent}]},
+            {"$in": [{"$type": "$shard_id"}, ["int", "long"]]},
+            {"$eq": ["$shard_id", shard_id]},
+        ]}};
+        vec![
+            doc! {"$match": agent},
+            doc! {"$project": {"_id": 1}},
+            doc! {"$lookup": {
+                "from": OWNERS, "localField": "_id", "foreignField": "_id", "as": "owner",
+            }},
+            doc! {"$set": {"owner": {"$first": "$owner"}}},
+            doc! {"$lookup": {
+                "from": MEMBERS, "localField": "owner.instance_id", "foreignField": "_id",
+                "pipeline": [{"$match": terminated_incarnation_filter()}, {"$project": {"_id": 1}}],
+                "as": "terminated",
+            }},
+            doc! {"$project": {
+                "owner": 1, "terminated": {"$ne": ["$terminated", []]},
+                "live": {"$and": [
+                    {"$eq": [{"$type": "$owner.instance_id"}, "string"]},
+                    {"$gt": ["$owner.expires_at", "$$NOW"]},
+                ]},
+            }},
+        ]
+    }
+
+    async fn observe_placement(
+        &self,
+        target: &AgentPlacementTarget,
+    ) -> Result<Document, OwnershipError> {
+        self.database
+            .collection::<Document>(super::super::sandbox_mongo::AGENTS)
+            .aggregate(self.acquisition_view(target))
+            .read_concern(mongodb::options::ReadConcern::snapshot())
             .await
-            .ok()??;
-        row.get_str("instance_id")
-            .ok()
-            .filter(|prior| !prior.is_empty() && *prior != instance)
-            .map(str::to_owned)
+            .map_err(unavailable)?
+            .try_next()
+            .await
+            .map_err(unavailable)?
+            .ok_or(OwnershipError::Stale)
     }
 
     async fn change_with_retry(
@@ -195,7 +239,24 @@ impl MongoAgentOwnership {
         let mut delay = Duration::from_millis(5);
         let mut transfer_from = match change {
             Change::Acquire(target, instance, _) if self.admission.is_some() => {
-                self.observed_prior_member(&target.agent_id, instance).await
+                let view = self.observe_placement(target).await?;
+                match view.get_document("owner") {
+                    Ok(row) if view.get_bool("live").map_err(invalid)? => {
+                        let lease = owner_from(row)?;
+                        if lease.token.instance_id == *instance {
+                            return Ok(Some(lease));
+                        }
+                        if !view.get_bool("terminated").map_err(invalid)? {
+                            return Ok(None);
+                        }
+                        Some(lease.token.instance_id)
+                    }
+                    Ok(row) => row.get_str("instance_id").ok().map(str::to_owned),
+                    Err(_) => {
+                        self.ensure_owner_row(&target.agent_id).await?;
+                        None
+                    }
+                }
             }
             _ => None,
         };
@@ -219,18 +280,27 @@ impl MongoAgentOwnership {
                     .admit_member_writes(&[prior, member], deadline, operation)
                     .await
                     .map_err(unavailable)?,
-                None => self
+                None => match self
                     .admit_member_writes(&[member], deadline, operation)
                     .await
-                    .map_err(unavailable)?,
+                {
+                    Ok(permits) => permits,
+                    // No session was opened. Preserve that proof for retirement
+                    // without misclassifying a timeout after an attempted write.
+                    Err(_) if matches!(change, Change::Renew(_)) && last_conflict.is_none() => {
+                        return Ok(None)
+                    }
+                    Err(error) => return Err(unavailable(error)),
+                },
             };
             change.phase("start_session");
-            let mut session = self
+            let session = self
                 .client
                 .start_session()
                 .await
                 .inspect_err(|error| change.driver_error(error))
                 .map_err(unavailable)?;
+            let mut session = crate::store::transaction_terminal::GuardedSession::from(session);
             let admission =
                 (!permits.is_empty()).then(|| AdmittedTransaction::with_permits(permits, &session));
             match with_member_permit(
@@ -273,7 +343,9 @@ impl MongoAgentOwnership {
                     self.acquire_attempt(t, m, *p, admitted_prior, session)
                         .await
                 }
-                Change::Renew(diagnostic) => self.renew_attempt(diagnostic, session).await,
+                Change::Renew(diagnostic) => {
+                    self.renew_attempt(diagnostic, session).await.map(Some)
+                }
                 Change::Release(token) => self.release_attempt(token, session).await,
             },
             Err(error) => Err(AttemptError::Driver(error)),
@@ -322,69 +394,34 @@ impl MongoAgentOwnership {
         session: &mut ClientSession,
     ) -> Result<Option<OwnershipLease>, AttemptError> {
         let id = &target.agent_id;
-        let parent = target.sandbox_id.as_str();
-        let shard_id = i32::from(sandbox_shard_id(parent));
-        if self
+        let view = self
             .database
             .collection::<Document>(super::super::sandbox_mongo::AGENTS)
-            .find_one(doc! {"_id": id.as_str(), "$expr": {"$and": [
-                {"$eq": [{"$type": "$sandbox_id"}, "string"]},
-                {"$eq": ["$sandbox_id", {"$literal": parent}]},
-                {"$eq": [{"$type": "$record.sandbox_id"}, "string"]},
-                {"$eq": ["$record.sandbox_id", {"$literal": parent}]},
-                {"$in": [{"$type": "$shard_id"}, ["int", "long"]]},
-                {"$eq": ["$shard_id", shard_id]},
-            ]}})
-            .projection(doc! {"_id": 1})
+            .aggregate(self.acquisition_view(target))
             .session(&mut *session)
             .await?
-            .is_none()
-        {
-            return Err(OwnershipError::Stale.into());
-        }
-        let row = self
-            .owners
-            .find_one(doc! {"_id": id.as_str()})
-            .session(&mut *session)
+            .stream(&mut *session)
+            .try_next()
             .await?
             .ok_or(OwnershipError::Stale)?;
-        super::super::sandbox_mongo::require_version(&row).map_err(invalid)?;
+        let row = view
+            .get_document("owner")
+            .map_err(|_| OwnershipError::Stale)?;
+        super::super::sandbox_mongo::require_version(row).map_err(invalid)?;
         if row.get_i64("protocol").map_err(invalid)? != i64::from(PROTOCOL_VERSION) {
             return Err(OwnershipError::IncompatibleProtocol.into());
         }
         let epoch = row.get_i64("epoch").map_err(invalid)?;
         let previous = row.get_str("instance_id").ok();
-        // A live owner is authoritative even if this process has no local link,
-        // unless its exact container incarnation is durably proved terminated.
-        let incumbent_live = self
-            .owners
-            .find_one(doc! {
-                "_id": id.as_str(), "instance_id": {"$type": "string"},
-                "$expr": {"$gt": ["$expires_at", "$$NOW"]},
-            })
-            .session(&mut *session)
-            .await?
-            .is_some();
-        let previous_terminated = if incumbent_live {
-            match previous {
-                Some(prev) if prev == instance => return Ok(Some(owner_from(&row)?)),
-                Some(prev) if !prev.is_empty() => {
-                    let mut termination = terminated_incarnation_filter();
-                    termination.insert("_id", prev);
-                    self.members
-                        .find_one(termination)
-                        .projection(doc! {"_id": 1})
-                        .session(&mut *session)
-                        .await?
-                        .is_some()
-                }
-                _ => false,
+        let incumbent_live = view.get_bool("live").map_err(invalid)?;
+        let previous_terminated = incumbent_live && view.get_bool("terminated").map_err(invalid)?;
+        if incumbent_live {
+            if previous == Some(instance) {
+                return Ok(Some(owner_from(row)?));
             }
-        } else {
-            false
-        };
-        if incumbent_live && !previous_terminated {
-            return Ok(None);
+            if !previous_terminated {
+                return Ok(None);
+            }
         }
         // Each retry selects from a fresh store sample after checking the incumbent.
         let membership = self.current_membership().await?;

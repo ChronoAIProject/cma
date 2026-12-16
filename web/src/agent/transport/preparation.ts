@@ -1,7 +1,7 @@
 import { raceWithAbortSignal } from '@cma/client';
 import type { ReadOptions } from '../../api/client';
 import type { AgentV2Session } from './client';
-import type { CurrentUser } from './identityGate';
+import { createIdentityHandoff, type CurrentUser } from './identityGate';
 
 export interface AgentTransportPreparation {
   /** Transfer this exact preparation to the first navigation load. */
@@ -11,10 +11,13 @@ export interface AgentTransportPreparation {
 }
 
 export interface AgentOpeningPreparation extends AgentTransportPreparation {
+  /** Speculative reads can transfer only with their exact transport selection. */
+  readonly canAdoptNavigation?: () => boolean;
   /** Only a classified personal route may admit reads before selection finishes. */
   readonly authorizeRead: (signal: AbortSignal) => Promise<{
     readonly owner: string;
     readonly assertCurrent: () => void;
+    readonly registerPreview?: () => ((session: AgentV2Session) => boolean) | undefined;
     readonly selectedEvents?: Promise<AgentV2Session['events'] | undefined>;
   }>;
 }
@@ -26,6 +29,7 @@ interface PreparedTransport {
   readonly result: Promise<AgentV2Session | undefined>;
   readonly identity: Promise<AgentV2Session>;
   readonly leases: Set<object>;
+  readonly finalCheck: { started: boolean; openingRead: boolean; preview?: () => boolean };
   admission?: 'selecting' | 'joined';
   transferred: boolean;
 }
@@ -39,6 +43,7 @@ export function createTransportPreparation(
     read: ReadOptions,
     owner: string,
     onIdentity: (session: AgentV2Session) => void,
+    onFinalCheck: () => void,
   ) => Promise<AgentV2Session | undefined>,
   open: (agent: string, read: ReadOptions) => Promise<AgentV2Session | undefined>,
   check: CurrentUser,
@@ -48,9 +53,14 @@ export function createTransportPreparation(
     const lease = {};
     value.leases.add(lease);
     return {
+      canAdoptNavigation:
+        kind === 'navigation'
+          ? () => prepared === value && value.transferred && !value.request.signal.aborted
+          : undefined,
       async authorizeRead(signal) {
         const current = AbortSignal.any([signal, value.request.signal]);
         current.throwIfAborted();
+        value.finalCheck.openingRead = true;
         if (value.admission === 'selecting') value.admission = 'joined';
         // Register after personal access. Only a selection whose check has not
         // started yet can share this request through the same identity gate.
@@ -76,6 +86,10 @@ export function createTransportPreparation(
         return {
           owner: session.owner,
           assertCurrent,
+          registerPreview() {
+            if (value.finalCheck.started) return;
+            return (selected) => selected === session && value.finalCheck.preview?.() === true;
+          },
           selectedEvents,
         };
       },
@@ -112,23 +126,25 @@ export function createTransportPreparation(
     });
     // Selection failures remain on result; identity has a separate early reader.
     void identity.catch(() => undefined);
+    const finalCheck = { started: false, openingRead: false };
     const value: PreparedTransport = {
       agent,
       owner,
       request,
-      result: select(agent, { signal: request.signal }, owner, identified).catch(
-        (error: unknown) => {
-          failed(error);
-          throw error;
-        },
-      ),
+      finalCheck,
+      result: select(agent, { signal: request.signal }, owner, identified, () => {
+        finalCheck.started = true;
+      }).catch((error: unknown) => {
+        failed(error);
+        throw error;
+      }),
       identity,
       leases: new Set(),
       admission: 'selecting',
       transferred: false,
     };
     // Only a selection, access read and load registered synchronously can
-    // share a proof. After this turn a transferred selection must recheck.
+    // share the initial proof. Eligibility can still require a later check.
     queueMicrotask(() => {
       value.admission = undefined;
     });
@@ -166,15 +182,18 @@ export function createTransportPreparation(
         return open(agent, read);
       }
       const simultaneousRead = value.admission === 'joined';
+      const pendingOpeningCheck = value.finalCheck.openingRead && !value.finalCheck.started;
       const abort = () => value.request.abort();
       read.signal?.addEventListener('abort', abort, { once: true });
       try {
         const session = await value.result;
         read.signal?.throwIfAborted();
         value.request.signal.throwIfAborted();
-        // A navigation must not reuse an earlier selection proof. A load
-        // already registered with this access read has its own fresh check.
-        if (!simultaneousRead) session?.discardEntryHandoff();
+        // A route registered while eligibility is pending is already covered
+        // by the subsequent account check. Never adopt an in-flight proof.
+        const checkedAfterLoad = pendingOpeningCheck && value.finalCheck.started;
+        if (checkedAfterLoad && session) value.finalCheck.preview = createIdentityHandoff();
+        if (!simultaneousRead && !checkedAfterLoad) session?.discardEntryHandoff();
         return session ?? (await open(agent, read));
       } finally {
         read.signal?.removeEventListener('abort', abort);

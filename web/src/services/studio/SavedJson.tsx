@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
+import actions from '../ServiceActions.module.css';
 import type { Channel } from '../channelTypes';
 import type { ChannelSelection } from '../channelTopology';
 import { configurationPreview, routingPreview, type DraftPreview } from './configurationPreview';
@@ -23,7 +24,14 @@ function JsonCard({ title, context, value }: { title: string; context: string; v
       <h3>{title}</h3>
       <p>{context} · Read-only · Credentials and private fields omitted</p>
       <pre>{preview}</pre>
-      <Button onClick={() => void copy()}>Copy redacted JSON</Button>
+      <Button
+        variant="outline"
+        size="sm"
+        placement={actions.copyPlacement}
+        onClick={() => void copy()}
+      >
+        Copy redacted JSON
+      </Button>
       <AsyncStatus as="p" live="polite" className={status ? undefined : 'sr-only'}>
         {status}
       </AsyncStatus>

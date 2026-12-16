@@ -1,6 +1,9 @@
 //! Complete Mongo runtime authority and atomic recovery from runtime loss.
 
-use crate::store::transaction_terminal::GuardedTerminal as _;
+use crate::store::agent_ownership::admission::{store_deadline, AdmittedOpenError};
+use crate::store::transaction_terminal::{
+    run_admitted_until_settled, AdmittedTransaction, GuardedTerminal as _,
+};
 use futures_util::future::BoxFuture;
 #[cfg(test)]
 use futures_util::TryStreamExt;
@@ -317,90 +320,98 @@ impl SandboxReconciliationStore for MongoSandboxStore {
         request: SandboxRuntimeLossRequest,
     ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
         validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, None, false).await
+        recover(self, request, None, None).await
     }
+}
 
-    async fn recover_startup_runtime_loss(
-        &self,
-        request: SandboxRuntimeLossRequest,
-    ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
-        validate_sandbox_runtime_loss_request(&request)?;
-        recover(self, request, None, self.startup_document_containment).await
-    }
+const REGISTERED_PRECOMMIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);
+
+enum LossTransaction {
+    PrepareDeadline,
+    Observed(SandboxRuntimeLossOutcome),
+    Commit(Box<transaction::RecoveryReceipt>, CommitOutcome),
 }
 
 async fn recover(
     store: &MongoSandboxStore,
     request: SandboxRuntimeLossRequest,
     retirement: Option<&RetirementAction>,
-    contain_event_gap: bool,
+    member: Option<&WorkScope<'_>>,
 ) -> Result<SandboxRuntimeLossOutcome, SandboxStoreError> {
     let mut last_transient = None;
     for attempt in 0..TRANSACTION_ATTEMPTS {
         if attempt > 0 {
             tokio::task::yield_now().await;
         }
-        let mut session = match store.client.start_session().await {
-            Ok(session) => session,
-            Err(error) if is_transient(&error) => {
+        // The snapshot will write the member fence before commit. Enter the same
+        // admission lane as renewals before taking that snapshot.
+        let (mut session, admission) = match store
+            .open_admitted_session(
+                member.map(|scope| scope.member_instance_id),
+                store_deadline(),
+                "runtime_loss",
+            )
+            .await
+        {
+            Ok(opened) => opened,
+            Err(AdmittedOpenError::Driver(error)) if is_transient(&error) => {
                 last_transient = Some(error.to_string());
                 continue;
             }
-            Err(error) => return Err(SandboxStoreError::Unavailable(error.to_string())),
+            Err(error) => return Err(error.into_store()),
         };
-        let receipt = match apply_attempt(store, &request, retirement, &mut session).await {
-            Ok(RecoveryApplication::Complete(outcome)) => {
-                let _ = session.abort_guarded().await;
-                return Ok(outcome);
-            }
-            Ok(RecoveryApplication::Persist(receipt)) => receipt,
-            Err(ApplyError::EventSequenceConflict) => {
-                let aborted = session.abort_guarded().await;
-                if !contain_event_gap {
-                    return Err(SandboxStoreError::SequenceConflict);
-                }
-                aborted.map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-                if super::sandbox_quarantine::event_gap(store, &request).await? {
-                    return Err(SandboxStoreError::Corrupt(
-                        "Sandbox event history is quarantined".into(),
-                    ));
-                }
-                return Err(SandboxStoreError::Conflict);
-            }
-            Err(ApplyError::Domain(error)) => {
-                let _ = session.abort_guarded().await;
-                return Err(error);
-            }
-            Err(ApplyError::Driver(error)) if is_transient(&error) => {
-                let _ = session.abort_guarded().await;
-                let write_conflict = match error.kind.as_ref() {
-                    ErrorKind::Command(error) => error.code == 112,
-                    ErrorKind::Write(WriteFailure::WriteError(error)) => error.code == 112,
-                    _ => false,
+        // Keep cancellation cleanup armed even when the member admission switch is off.
+        let admission =
+            admission.or_else(|| member.map(|_| AdmittedTransaction::with_permit(None, &session)));
+        let result = run_admitted_until_settled(
+            admission,
+            || async {
+                let prepare = prepare_loss(store, &request, retirement, member, &mut session);
+                let prepared = if member.is_some() {
+                    let deadline = tokio::time::Instant::now() + REGISTERED_PRECOMMIT_TIMEOUT;
+                    match tokio::time::timeout_at(deadline, prepare).await {
+                        Ok(result) if tokio::time::Instant::now() < deadline => result,
+                        _ => return Ok(LossTransaction::PrepareDeadline),
+                    }
+                } else {
+                    prepare.await
                 };
-                if write_conflict && retirement.is_none() {
-                    tracing::debug!(
-                        target: "cma::agent_manager::writer_publication",
-                        parent: None,
-                        sandbox_sha256 = %format_args!("{:x}", Sha256::digest(request.sandbox_id.as_str().as_bytes())),
-                        operation = "runtime_loss",
-                        failure = "known_aborted_cas",
-                        "Runtime loss transaction aborted before rebuilding recovery"
-                    );
+                match prepared {
+                    Ok(RecoveryApplication::Persist(receipt)) => {
+                        let mut phase = telemetry::Phase::new("commit");
+                        let commit = commit_transaction(&mut session).await;
+                        phase.finish(matches!(&commit, CommitOutcome::Committed));
+                        Ok(LossTransaction::Commit(receipt, commit))
+                    }
+                    Ok(RecoveryApplication::Complete(outcome)) => {
+                        let _ = session.abort_guarded().await;
+                        Ok(LossTransaction::Observed(outcome))
+                    }
+                    Err(error) => {
+                        let _ = session.abort_guarded().await;
+                        Err(error)
+                    }
                 }
+            },
+            |result| !matches!(result, Ok(LossTransaction::PrepareDeadline)),
+        )
+        .await;
+        let (receipt, commit) = match result {
+            Ok(LossTransaction::PrepareDeadline) => {
+                return Err(SandboxStoreError::Unavailable(
+                    "runtime-loss transaction preparation deadline exceeded".into(),
+                ))
+            }
+            Ok(LossTransaction::Commit(receipt, commit)) => (receipt, commit),
+            Ok(LossTransaction::Observed(outcome)) => return Ok(outcome),
+            Err(ApplyError::Domain(error)) => return Err(error),
+            Err(ApplyError::Driver(error)) if is_transient(&error) => {
                 last_transient = Some(error.to_string());
                 continue;
             }
             Err(ApplyError::Driver(error)) => {
-                let _ = session.abort_guarded().await;
                 return Err(SandboxStoreError::Unavailable(error.to_string()));
             }
-        };
-        let commit = {
-            let mut phase = telemetry::Phase::new("commit");
-            let result = commit_transaction(&mut session).await;
-            phase.finish(matches!(&result, CommitOutcome::Committed));
-            result
         };
         match commit {
             CommitOutcome::Committed => return Ok(receipt.outcome),
@@ -439,6 +450,38 @@ async fn recover(
         "runtime-loss recovery exhausted its retry budget: {}",
         last_transient.unwrap_or_else(|| "no driver result".into())
     )))
+}
+
+async fn prepare_loss(
+    store: &MongoSandboxStore,
+    request: &SandboxRuntimeLossRequest,
+    retirement: Option<&RetirementAction>,
+    member: Option<&WorkScope<'_>>,
+    session: &mut mongodb::ClientSession,
+) -> Result<RecoveryApplication, ApplyError> {
+    let result = apply_attempt(store, request, retirement, session).await;
+    if let Err(ApplyError::Driver(error)) = &result {
+        let write_conflict = match error.kind.as_ref() {
+            ErrorKind::Command(error) => error.code == 112,
+            ErrorKind::Write(WriteFailure::WriteError(error)) => error.code == 112,
+            _ => false,
+        };
+        if retirement.is_none() && write_conflict && is_transient(error) {
+            tracing::debug!(
+                target: "cma::agent_manager::writer_publication",
+                parent: None,
+                sandbox_sha256 = %format_args!("{:x}", Sha256::digest(request.sandbox_id.as_str().as_bytes())),
+                operation = "runtime_loss",
+                failure = "known_aborted_cas",
+                "Runtime loss transaction aborted before rebuilding recovery"
+            );
+        }
+    }
+    let application = result?;
+    if let (Some(scope), RecoveryApplication::Persist(_)) = (member, &application) {
+        transaction::confirm_loss_member(store, scope, &request.sandbox_id, session).await?;
+    }
+    Ok(application)
 }
 
 /// The format hint selects a transaction entry, never proof or adoption.

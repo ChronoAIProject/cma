@@ -1,9 +1,12 @@
 use crate::store::agent_ownership::admission::store_deadline;
-use crate::store::transaction_terminal::{run_admitted, GuardedTerminal as _};
+use crate::store::agent_ownership::{owner_from, OWNERS};
+use crate::store::transaction_terminal::{run_admitted, AdmittedTransaction, GuardedTerminal as _};
+use layer2_core::agent_ownership::ReconciliationOwner;
 use layer2_core::sandbox::agent_io::{
     AdmittedAgentCommand, AgentCommandWorkerStore, CommandClaim, CommandClaimRequest,
     CommandFailureCode, CommandLedgerError,
 };
+use layer2_core::sandbox::store::{Page, PageRequest};
 
 use super::super::sandbox_mongo::{
     commit_transaction, is_transient, CommitOutcome, MongoSandboxStore, TRANSACTION_ATTEMPTS,
@@ -36,6 +39,24 @@ pub(in crate::store) enum Change {
     },
 }
 
+fn observed_owner(
+    document: &mongodb::bson::Document,
+    command: &AdmittedAgentCommand,
+) -> Option<ReconciliationOwner> {
+    let [row] = document.get_array("scan_owner").ok()?.as_slice() else {
+        return None;
+    };
+    let lease = owner_from(row.as_document()?).ok()?;
+    let now = document.get_datetime("scan_time").ok()?.timestamp_millis();
+    if lease.token.agent_id != command.receipt.envelope.agent_id || lease.expires_at_ms <= now {
+        return None;
+    }
+    Some(ReconciliationOwner {
+        token: lease.token,
+        remaining_ms: u64::try_from(lease.expires_at_ms.checked_sub(now)?).ok()?,
+    })
+}
+
 #[async_trait::async_trait]
 impl AgentCommandWorkerStore for MongoSandboxStore {
     async fn command_reconcile_heads(
@@ -62,11 +83,19 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
 
     async fn command_work_page(
         &self,
-        page: &layer2_core::sandbox::store::PageRequest,
-    ) -> Result<layer2_core::sandbox::store::Page<AdmittedAgentCommand>, CommandLedgerError> {
+        page: &PageRequest,
+    ) -> Result<Page<AdmittedAgentCommand>, CommandLedgerError> {
+        Ok(self.command_work_page_with_owners(page).await?.0)
+    }
+
+    async fn command_work_page_with_owners(
+        &self,
+        page: &PageRequest,
+    ) -> Result<(Page<AdmittedAgentCommand>, Option<Vec<ReconciliationOwner>>), CommandLedgerError>
+    {
         use futures_util::TryStreamExt;
         use mongodb::bson::doc;
-        layer2_core::sandbox::store::PageRequest::new(page.limit, page.cursor.clone())
+        PageRequest::new(page.limit, page.cursor.clone())
             .map_err(|_| CommandLedgerError::Invalid)?;
         let mut filter = doc! {
             "status": super::records::work_scan_status_filter(),
@@ -82,30 +111,54 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
             )
             .await
         {
-            return Ok(layer2_core::sandbox::store::Page {
-                items: Vec::new(),
-                next: None,
-            });
+            return Ok((
+                Page {
+                    items: Vec::new(),
+                    next: None,
+                },
+                None,
+            ));
         }
         if let Some(cursor) = &page.cursor {
             filter.insert("_id", doc! { "$type": "string", "$gt": cursor });
         }
-        let mut cursor = self
-            .agent_commands
-            .find(filter)
-            .sort(doc! { "_id": 1 })
-            .hint(mongodb::options::Hint::Name(
-                "agent_command_work_scan".into(),
-            ))
-            .limit(i64::from(page.limit) + 1)
-            .max_time(std::time::Duration::from_secs(10))
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
+        let limit = i64::from(page.limit) + 1;
+        let hint = mongodb::options::Hint::Name("agent_command_work_scan".into());
+        let bound = std::time::Duration::from_secs(10);
+        // Only join the scanned page. The owner observation never grants
+        // execution and cannot hide a row or change the ledger cursor.
+        let joined = if self.agent_ownership.is_some() {
+            self.agent_commands.aggregate([
+                doc! {"$match": filter.clone()},
+                doc! {"$sort": {"_id": 1}},
+                doc! {"$limit": limit},
+                // Malformed-row disposition compares the exact stored BSON.
+                doc! {"$project": {"_id": 0, "command": "$$ROOT", "scan_time": "$$NOW"}},
+                doc! {"$lookup": {
+                    "from": OWNERS, "localField": "command.agent_id", "foreignField": "_id", "as": "scan_owner",
+                }},
+            ]).hint(hint.clone()).max_time(bound).await.ok()
+        } else {
+            None
+        };
+        let mut owners = joined.as_ref().map(|_| Vec::new());
+        let mut cursor = match joined {
+            Some(cursor) => cursor,
+            None => self
+                .agent_commands
+                .find(filter)
+                .sort(doc! { "_id": 1 })
+                .hint(hint)
+                .limit(limit)
+                .max_time(bound)
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)?,
+        };
         let mut items = Vec::new();
         let mut examined = 0;
         let mut last = page.cursor.clone();
         let mut next = None;
-        while let Some(document) = cursor
+        while let Some(row) = cursor
             .try_next()
             .await
             .map_err(|_| CommandLedgerError::Unavailable)?
@@ -115,22 +168,33 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
                 break;
             }
             examined += 1;
+            let document = if owners.is_some() {
+                row.get_document("command")
+                    .map_err(|_| CommandLedgerError::Corrupt)?
+            } else {
+                &row
+            };
             let id = document
                 .get_str("_id")
                 .map_err(|_| CommandLedgerError::Corrupt)?;
             last = Some(id.to_owned());
-            match super::records::read(&document) {
+            match super::records::read(document) {
                 Ok(command)
-                    if super::reconcile_park::stop_response_recheck(&document).is_none()
+                    if super::reconcile_park::stop_response_recheck(document).is_none()
                         || super::targeted_control::validate_retained_cancel(
-                            &document, &command,
+                            document, &command,
                         )
                         .is_ok() =>
                 {
+                    if let Some(owners) = &mut owners {
+                        if let Some(owner) = observed_owner(&row, &command) {
+                            owners.push(owner);
+                        }
+                    }
                     items.push(command)
                 }
                 Ok(_) | Err(CommandLedgerError::Corrupt) => {
-                    super::reconcile_park::malformed(self, &document).await?
+                    super::reconcile_park::malformed(self, document).await?
                 }
                 Err(error) => return Err(error),
             }
@@ -139,7 +203,7 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
             .observed(super::super::empty_discovery::Kind::Commands, examined == 0);
         let mut result = layer2_core::sandbox::agent_io::finish_command_work_page(items, page)?;
         result.next = next;
-        Ok(result)
+        Ok((result, owners))
     }
 
     async fn reconcile_command(
@@ -167,6 +231,41 @@ impl AgentCommandWorkerStore for MongoSandboxStore {
             }
         }
         command.ok_or(CommandLedgerError::NotFound)
+    }
+
+    async fn recover_ended_interrupt(
+        &self,
+        agent: &layer2_core::sandbox::Agent,
+    ) -> Result<bool, CommandLedgerError> {
+        use layer2_core::sandbox::store::{
+            AgentConversationMutation, AgentConversationStore, SandboxStoreError,
+        };
+        if self.agent_ownership.is_none() {
+            return Ok(false);
+        }
+        let Some(mutation) =
+            AgentConversationMutation::ended_interrupt(agent, layer2_core::now_rfc3339())
+        else {
+            return Ok(false);
+        };
+        match self.commit_agent_conversation(mutation).await {
+            Ok(_) => Ok(true),
+            Err(SandboxStoreError::Conflict | SandboxStoreError::SequenceConflict) => Ok(false),
+            Err(err) => Err(super::reconcile::domain_error(err)),
+        }
+    }
+
+    async fn interrupt_lane(
+        &self,
+        agent: &layer2_core::AgentId,
+    ) -> Result<Option<layer2_core::sandbox::agent_io::CommandLane>, CommandLedgerError> {
+        let lane = self
+            .agent_command_orders
+            .find_one(mongodb::bson::doc! { "_id": agent.as_str() })
+            .await
+            .map_err(|_| CommandLedgerError::Unavailable)?
+            .ok_or(CommandLedgerError::StaleClaim)?;
+        super::lane_records::read(&lane, agent.as_str()).map(Some)
     }
 
     async fn claim_next_command(
@@ -290,11 +389,27 @@ async fn transaction_observed(
 
     let reconciling = matches!(&change, Change::Reconcile(_));
     let member = store.admitted_current_owner_member();
+    // Lease changes fence the sandbox, command and Agent lane. Only terminal
+    // projection can also write the member, which needs its shared permit.
+    let lease_only = matches!(
+        &change,
+        Change::Claim { .. } | Change::Renew { .. } | Change::Release { .. }
+    );
     for attempt in 1..=TRANSACTION_ATTEMPTS {
-        let (mut session, admission) = store
-            .open_admitted_session(member.as_deref(), store_deadline(), "command_worker")
-            .await
-            .map_err(|_| CommandLedgerError::Unavailable)?;
+        let (mut session, admission) = if lease_only && member.is_some() {
+            let session = tokio::time::timeout_at(store_deadline(), store.client.start_session())
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)?
+                .map_err(|_| CommandLedgerError::Unavailable)?;
+            let session = crate::store::transaction_terminal::GuardedSession::from(session);
+            let guard = AdmittedTransaction::with_permit(None, &session);
+            (session, Some(guard))
+        } else {
+            store
+                .open_admitted_session(member.as_deref(), store_deadline(), "command_worker")
+                .await
+                .map_err(|_| CommandLedgerError::Unavailable)?
+        };
         let step = run_admitted(admission, || async {
             let mut scope = TransactionScope::start(&mut session)
                 .await

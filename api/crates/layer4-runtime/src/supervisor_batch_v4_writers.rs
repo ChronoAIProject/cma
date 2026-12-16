@@ -46,7 +46,7 @@ impl Supervisor {
                 }
             }
         }
-        if has_prior_writers {
+        if has_prior_writers && !self.writer_boundary.began_pid_namespace() {
             self.writer_boundary
                 .require_no_writers_with_desktop(self.desktop_process.as_ref())
                 .map_err(finality)?;

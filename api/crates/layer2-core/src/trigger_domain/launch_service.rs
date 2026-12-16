@@ -264,6 +264,11 @@ impl LaunchService {
                 return Err(LaunchServiceError::Disabled);
             }
             let trigger = self.public_trigger(public_id).await?;
+            if trigger.revision.content.target.machine_included()
+                && !self.policy.allows_machine(&caller.subject)
+            {
+                return Err(LaunchServiceError::Forbidden);
+            }
             self.check_visitor_allowance(caller, policy.visitor_launches_per_day)
                 .await?;
             let profiles = self
@@ -289,9 +294,13 @@ impl LaunchService {
                 self.require_sandbox_credentials(&caller.subject).await?;
             }
             let checked_at = now_rfc3339();
-            let required_services = self
-                .required_services(&caller.subject, &resolved.resolution, &profiles)
-                .await?;
+            let required_services = match resolved.existing_services.as_ref() {
+                Some(services) => services.clone(),
+                None => {
+                    self.required_services(&caller.subject, &resolved.resolution, &profiles)
+                        .await?
+                }
+            };
             let requirements = RequirementsSnapshot {
                 services: self
                     .connections
@@ -453,6 +462,7 @@ impl LaunchService {
 pub(super) struct ResolvedLaunch {
     pub resolution: LaunchResolution,
     pub existing_agent: bool,
+    pub existing_services: Option<Vec<crate::ServiceId>>,
 }
 
 impl ResolvedLaunch {
@@ -464,6 +474,7 @@ impl ResolvedLaunch {
         Self {
             resolution,
             existing_agent,
+            existing_services: None,
         }
     }
 }

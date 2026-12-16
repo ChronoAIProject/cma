@@ -144,6 +144,34 @@ impl ResourceAccessService {
         Ok(current)
     }
 
+    /// One response for one atomic pair. The first check covers the caller
+    /// and owner, and both capabilities must still match this exact scope.
+    pub(crate) async fn validate_paired_read_result(
+        &self,
+        target: &ResourceTarget,
+        first: (&AuthorizedResource, ResourceCapability),
+        second: (&AuthorizedResource, ResourceCapability),
+    ) -> Result<(), ResourceAccessError> {
+        let (first, first_capability) = first;
+        let (second, second_capability) = second;
+        if first.caller.subject != second.caller.subject {
+            return Err(AccessError::NotFound.into());
+        }
+        let current = self
+            .current_read_snapshot(first, target, first_capability)
+            .await?;
+        second.decision.require(second_capability)?;
+        let scope = second.snapshot.scope(target)?;
+        self.validate_current_read_snapshot_after_standing(
+            second,
+            target,
+            second_capability,
+            &scope,
+            &current,
+        )
+        .await
+    }
+
     /// Validate a snapshot already read under the store's current transaction.
     /// Inventory release validation uses this to check every row while keeping
     /// all current reads on one Mongo session.

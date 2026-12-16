@@ -159,7 +159,7 @@ impl ControlPlaneComposition {
             config,
             &agent_manager,
             &sandbox_lifecycle,
-            stores.sandbox_model.clone(),
+            &stores,
             adapters.owner_controls,
             (
                 auth.clone(),
@@ -194,7 +194,6 @@ impl ControlPlaneComposition {
             .sandbox_model
             .install_post_commit_wake(wake.clone())
             .map_err(|error| error.to_string())?;
-        wake.spawn_startup_peer_refresh();
         let admin = runtime_inventory::admin_state_for_mode(
             config.features,
             Arc::clone(&settings),
@@ -426,7 +425,7 @@ impl ControlPlaneComposition {
             browser_connections,
             auth.clone(),
             recorder,
-            (limits, config),
+            (limits, config, &stores.settings),
             (
                 routes::health(&stores, &workers, config).await?,
                 tool_routes,
@@ -438,6 +437,7 @@ impl ControlPlaneComposition {
             provider_verification: verification,
             creation_outcomes,
             activity_worker,
+            concurrency_settings: stores.settings.clone(),
             runtime_switch_refresh,
             workers,
             document_reclaimer,

@@ -10,7 +10,7 @@ use layer2_core::agent_ownership::{LifecycleLeaseClaim, LifecycleResource, Track
 use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{
     store::{AgentRestartSource, AgentRuntimeLineage, SandboxStoreError},
-    Agent, AgentStatus, SandboxStatus, WorkspaceStatus, WorktreeStatus,
+    Agent, SandboxStatus, WorkspaceStatus, WorktreeStatus,
 };
 use layer3_adapter::codex::render_launch;
 use layer3_adapter::hosted::{
@@ -27,13 +27,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum CustodyLoss {
+pub(super) enum CustodyLoss {
     Withdrawn,
     Expired,
 }
 
 impl AgentWorker {
-    pub(super) fn track_restart_lease(
+    pub(super) fn track_control_lease(
         &self,
         agent: &Agent,
         lease: &ActiveOpLease,
@@ -45,7 +45,7 @@ impl AgentWorker {
             .track_lifecycle_lease(LifecycleLeaseClaim {
                 resource: LifecycleResource::Agent,
                 resource_id: agent.id.as_str().to_owned(),
-                status: AgentStatus::Restarting.as_str().to_owned(),
+                status: agent.status.as_str().to_owned(),
                 lease: lease.clone(),
             })
             .map(Some)
@@ -182,6 +182,24 @@ fn current_time_ms() -> Result<i64, SandboxStoreError> {
         .ok_or(SandboxStoreError::Conflict)
 }
 
+// Use the latest confirmed expiry for each transaction's local time budget.
+// The store still checks the exact fence, phase and absolute deadline.
+pub(super) fn confirmed_control_lease(
+    tracked: Option<&TrackedLifecycleLease>,
+    original: &ActiveOpLease,
+) -> Result<ActiveOpLease, SandboxStoreError> {
+    let Some(tracked) = tracked else {
+        return Ok(original.clone());
+    };
+    tracked
+        .subscribe()
+        .borrow()
+        .as_ref()
+        .filter(|claim| claim.lease.renews(original))
+        .map(|claim| claim.lease.clone())
+        .ok_or(SandboxStoreError::Conflict)
+}
+
 fn restart_execution_cutoff_ms(lease: &ActiveOpLease) -> i64 {
     lease
         .deadline_at_ms
@@ -193,7 +211,7 @@ fn restart_deadline_remaining(lease: &ActiveOpLease, now_ms: i64) -> Duration {
     Duration::from_millis(u64::try_from(remaining).unwrap_or_default())
 }
 
-async fn wait_for_restart_custody_loss(
+pub(super) async fn wait_for_control_custody_loss(
     tracked: Option<&TrackedLifecycleLease>,
     lease: &ActiveOpLease,
     clock: &(dyn Fn() -> i64 + Sync),
@@ -239,6 +257,12 @@ impl AgentWorker {
         use crate::sandbox::worker::fenced_timeout::{Outcome, RollbackCause};
         use cma_am_mongo_primitives::guarded::TransitionOutcome;
 
+        // Loading the source, inspecting the runtime and pinning the dispatch
+        // all consume the same worker lease as the restart itself.
+        let tracked_lease = match self.track_control_lease(agent, lease) {
+            Ok(tracked) => tracked,
+            Err(()) => return Ok(Outcome::StaleFence),
+        };
         let source = store.scoped_restart_source(agent, lease).await?;
         let context = self
             .context(agent)
@@ -254,34 +278,34 @@ impl AgentWorker {
         );
         let request = restart_request(agent, &source, lease, &open)
             .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
-        let rollback_inline = |cause| {
+        let rollback_inline = async |cause, tracked: Option<Arc<TrackedLifecycleLease>>| {
+            let current = confirmed_control_lease(tracked.as_deref(), lease)?;
+            drop(tracked);
             self.reserve_and_run_restart_rollback(
                 store,
                 agent,
-                lease,
+                &current,
                 cause,
                 Some((&context, &source)),
             )
+            .await
         };
         let cutoff_ms = restart_execution_cutoff_ms(lease);
+        let dispatch_lease = confirmed_control_lease(tracked_lease.as_deref(), lease)?;
         let Some(dispatch) = store
-            .pin_scoped_restart_dispatch(agent, lease, request, open)
+            .pin_scoped_restart_dispatch(agent, &dispatch_lease, request, open)
             .await?
         else {
             if current_time_ms()? >= cutoff_ms {
-                return rollback_inline(RollbackCause::Deadline).await;
+                return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
             }
             return Ok(Outcome::Superseded);
         };
         let request = dispatch.request();
         let now_ms = current_time_ms()?;
         if now_ms >= cutoff_ms {
-            return rollback_inline(RollbackCause::Deadline).await;
+            return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
         }
-        let tracked_lease = match self.track_restart_lease(agent, lease) {
-            Ok(tracked) => tracked,
-            Err(()) => return Ok(Outcome::StaleFence),
-        };
         let remaining_to_cutoff = restart_deadline_remaining(lease, now_ms);
         let bounded_by_cutoff = remaining_to_cutoff <= self.config.open_timeout;
         let deadline_timeout = remaining_to_cutoff.min(self.config.open_timeout);
@@ -315,12 +339,11 @@ impl AgentWorker {
                     "RestartAgent attempt timed out"
                 );
                 if reached_deadline {
-                    drop(tracked_lease);
-                    return rollback_inline(RollbackCause::Deadline).await;
+                    return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
                 }
                 return Ok(Outcome::RetryScheduled);
             }
-            custody = wait_for_restart_custody_loss(tracked_lease.as_deref(), lease, &wall_clock) => {
+            custody = wait_for_control_custody_loss(tracked_lease.as_deref(), lease, &wall_clock) => {
                 if current_time_ms()? >= cutoff_ms {
                     tracing::warn!(
                         agent_id = %agent.id,
@@ -328,8 +351,7 @@ impl AgentWorker {
                         op_fence = lease.op_fence,
                         "RestartAgent custody ended at deadline; rolling back inline"
                     );
-                    drop(tracked_lease);
-                    return rollback_inline(RollbackCause::Deadline).await;
+                    return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
                 }
                 tracing::warn!(
                     agent_id = %agent.id,
@@ -358,8 +380,7 @@ impl AgentWorker {
                         "RestartAgent effect failed"
                     );
                     if reached_deadline {
-                        drop(tracked_lease);
-                        return rollback_inline(RollbackCause::Deadline).await;
+                        return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
                     }
                     return Ok(Outcome::RetryScheduled);
                 }
@@ -373,9 +394,9 @@ impl AgentWorker {
         let offered =
             super::support::runtime_capabilities(self.dependencies.adapter.capabilities());
         if offered.require(agent.capabilities.iter()).is_err() {
-            drop(tracked_lease);
-            return rollback_inline(RollbackCause::EffectRefused).await;
+            return rollback_inline(RollbackCause::EffectRefused, tracked_lease).await;
         }
+        let ready_lease = confirmed_control_lease(tracked_lease.as_deref(), lease)?;
         let attachment = self
             .dependencies
             .registry
@@ -393,7 +414,7 @@ impl AgentWorker {
         let state = store
             .publish_scoped_restart_ready(
                 agent,
-                lease,
+                &ready_lease,
                 &dispatch,
                 &acknowledgement,
                 &layer2_core::now_rfc3339(),
@@ -420,8 +441,7 @@ impl AgentWorker {
         };
         self.dependencies.registry.rollback(&attachment);
         if matches!(outcome, Ok(Outcome::Superseded)) && current_time_ms()? >= cutoff_ms {
-            drop(tracked_lease);
-            return rollback_inline(RollbackCause::Deadline).await;
+            return rollback_inline(RollbackCause::Deadline, tracked_lease).await;
         }
         outcome
     }
@@ -462,7 +482,7 @@ mod tests {
         )
         .unwrap();
         lease.lease_until_ms = 5_000;
-        let loss = wait_for_restart_custody_loss(None, &lease, &|| 5_000).await;
+        let loss = wait_for_control_custody_loss(None, &lease, &|| 5_000).await;
         assert_eq!(loss, CustodyLoss::Expired);
     }
 }

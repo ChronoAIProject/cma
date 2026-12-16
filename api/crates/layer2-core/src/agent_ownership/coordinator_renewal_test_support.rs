@@ -5,6 +5,9 @@ use crate::agent_ownership::{
 use std::sync::Mutex as StdMutex;
 use tokio::sync::Notify;
 
+// Simulate a short receipt independently of the deployment's member TTL.
+pub(super) const SHORT_MEMBER_LEASE_MS: u64 = 3_600;
+
 #[derive(Clone)]
 pub(super) enum Reply {
     Error(OwnershipError),
@@ -16,6 +19,7 @@ pub(super) enum Reply {
 #[derive(Clone)]
 pub(super) enum BatchReply {
     Renew,
+    LostReply,
     Partial,
     PartialOnce,
     DifferentToken,
@@ -42,6 +46,7 @@ pub(super) struct Store {
     batch_supported: AtomicBool,
     pub(super) batch_reply: StdMutex<BatchReply>,
     pub(super) batch_delay: StdMutex<Duration>,
+    pub(super) batch_deadlines: StdMutex<Vec<Instant>>,
     pub(super) batch_events: StdMutex<Vec<RenewalEvent>>,
     active: AtomicUsize,
     pub(super) maximum: AtomicUsize,
@@ -89,6 +94,11 @@ impl Store {
             None => self.inner.heartbeat(id, draining).await?,
         };
         match self.heartbeat_mode.load(Ordering::SeqCst) {
+            17 => {
+                membership.members[0].expires_at_ms =
+                    membership.now_ms + SHORT_MEMBER_LEASE_MS as i64;
+                tokio::time::sleep(Duration::from_millis(1800)).await;
+            }
             12 => {
                 self.entered.notify_one();
                 self.resume.notified().await;
@@ -202,6 +212,10 @@ impl OwnershipStore for Store {
         self.batch_supported.load(Ordering::SeqCst)
     }
 
+    fn supports_batch_observation(&self) -> bool {
+        true
+    }
+
     async fn observe_renewal_batch(
         &self,
         tokens: &[OwnershipToken],
@@ -212,6 +226,10 @@ impl OwnershipStore for Store {
             .push(RenewalEvent::Observe(
                 tokens.iter().map(|token| token.agent_id.clone()).collect(),
             ));
+        if self.gate.load(Ordering::SeqCst) {
+            self.entered.notify_one();
+            self.resume.notified().await;
+        }
         let mut leases = Vec::with_capacity(tokens.len());
         for token in tokens {
             if let Some(lease) = self.inner.owner(&token.agent_id).await? {
@@ -221,6 +239,15 @@ impl OwnershipStore for Store {
             }
         }
         Ok(leases)
+    }
+
+    async fn renew_batch_until(
+        &self,
+        tokens: &[OwnershipToken],
+        until: Instant,
+    ) -> Result<RenewalBatch, OwnershipError> {
+        self.batch_deadlines.lock().unwrap().push(until);
+        self.renew_batch(tokens).await
     }
 
     async fn renew_batch(&self, tokens: &[OwnershipToken]) -> Result<RenewalBatch, OwnershipError> {
@@ -247,10 +274,13 @@ impl OwnershipStore for Store {
         match reply {
             BatchReply::Partial | BatchReply::PartialOnce => Ok(RenewalBatch::PartialMatchAborted),
             BatchReply::Failure(error) => Err(error),
-            BatchReply::Renew | BatchReply::DifferentToken => {
+            BatchReply::Renew | BatchReply::LostReply | BatchReply::DifferentToken => {
                 let mut leases = Vec::new();
                 for token in tokens {
                     leases.push(self.inner.renew(token).await?);
+                }
+                if matches!(reply, BatchReply::LostReply) {
+                    return Err(OwnershipError::Unavailable("lost renewal reply".into()));
                 }
                 if matches!(reply, BatchReply::DifferentToken) {
                     leases.last_mut().unwrap().token.epoch += 1;
@@ -273,26 +303,30 @@ impl Fixture {
     }
 
     pub(super) async fn with_batch(count: usize, supported: bool, enabled: bool) -> Self {
+        Self::with_batch_policy(count, supported, enabled, MaintenancePolicy::Legacy).await
+    }
+
+    pub(super) async fn with_batch_policy(
+        count: usize,
+        supported: bool,
+        enabled: bool,
+        policy: MaintenancePolicy,
+    ) -> Self {
         let store = Self::store(supported);
         let manager = if enabled {
             let manager = OwnershipCoordinator::prepare_with_policy_options(
                 store.clone(),
                 Self::member(),
                 false,
-                MaintenancePolicy::Legacy,
+                policy,
                 true,
             );
             manager.activate().await.unwrap();
             manager
         } else {
-            OwnershipCoordinator::register_with_policy(
-                store.clone(),
-                Self::member(),
-                false,
-                MaintenancePolicy::Legacy,
-            )
-            .await
-            .unwrap()
+            OwnershipCoordinator::register_with_policy(store.clone(), Self::member(), false, policy)
+                .await
+                .unwrap()
         };
         let mut owners = Vec::new();
         for index in 0..count {
@@ -365,6 +399,7 @@ impl Fixture {
             batch_supported: AtomicBool::new(batch_supported),
             batch_reply: StdMutex::new(BatchReply::Renew),
             batch_delay: StdMutex::new(Duration::ZERO),
+            batch_deadlines: StdMutex::default(),
             batch_events: StdMutex::default(),
             active: AtomicUsize::new(0),
             maximum: AtomicUsize::new(0),

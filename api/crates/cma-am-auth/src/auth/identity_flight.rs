@@ -60,10 +60,7 @@ pub(super) trait IdentityStore: Send + Sync {
         stamp: &EvidenceStamp,
     ) -> Option<Epoch>;
     fn invalidate_token(&self, token: &str);
-    fn invalidate_key(&self, key: &TokenHash, token: &str) {
-        let _ = key;
-        self.invalidate_token(token);
-    }
+    fn invalidate_epoch(&self, key: &TokenHash, epoch: &Epoch);
     fn clear(&self);
     #[cfg(any(test, feature = "test-support"))]
     fn active_receipts(&self) -> usize;
@@ -191,8 +188,14 @@ impl IdentityStore for MemoryIdentityStore {
             .remove(&key);
     }
 
-    fn invalidate_key(&self, key: &TokenHash, _token: &str) {
-        self.epochs.lock().expect("identity fence lock").remove(key);
+    fn invalidate_epoch(&self, key: &TokenHash, epoch: &Epoch) {
+        let mut epochs = self.epochs.lock().expect("identity fence lock");
+        if epochs
+            .get(key)
+            .is_some_and(|entry| entry.epoch.ptr_eq(&Arc::downgrade(epoch)))
+        {
+            epochs.remove(key);
+        }
     }
 
     fn clear(&self) {

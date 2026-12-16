@@ -10,10 +10,11 @@ pub(super) struct ModelCreditRefusal {
     pending: Option<AdmissionHold>,
 }
 
-pub(super) struct ReservationPolicy {
+pub(super) struct ReservationPolicy<'a> {
     pub(super) requires_funding: bool,
     pub(super) may_refresh: bool,
     pub(super) sandbox_fence: Option<u64>,
+    pub(super) retained_append: Option<&'a crate::sandbox::Agent>,
 }
 
 impl ModelCreditRefusal {
@@ -85,7 +86,7 @@ impl AgentCommandService {
         authorized: &AuthorizedResource,
         target: &ResourceTarget,
         mut request: CommandReservation,
-        policy: ReservationPolicy,
+        policy: ReservationPolicy<'_>,
         deferred_refusal: &mut ModelCreditRefusal,
     ) -> Result<Result<CommandReservationResult, CommandLedgerError>, CommandAdmissionError> {
         let capability = command_capability(&request.envelope.command);
@@ -138,13 +139,16 @@ impl AgentCommandService {
             .with_authority_bound(authorized, capability, async {
                 // During the store call a dropped future may hide a commit.
                 let in_flight = refusal.pending.take();
-                let result = match policy.sandbox_fence {
-                    Some(fence) => {
+                let result = match (policy.sandbox_fence, policy.retained_append) {
+                    (Some(fence), _) => {
                         self.store
                             .reserve_command_at_sandbox_fence(request, fence)
                             .await
                     }
-                    None => self.store.reserve_command(request).await,
+                    (None, Some(observed)) => {
+                        self.store.reserve_retained_append(request, observed).await
+                    }
+                    (None, None) => self.store.reserve_command(request).await,
                 };
                 refusal.pending =
                     in_flight.filter(|held| admission_refused(&result, &held.checkpoint));

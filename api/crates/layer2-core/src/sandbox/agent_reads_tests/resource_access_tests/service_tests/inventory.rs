@@ -143,7 +143,7 @@ async fn inventory_filters_before_pagination_and_deduplicates_overlapping_grants
 
 #[tokio::test]
 async fn organization_scope_requires_explicit_ownership_and_fresh_request_evidence() {
-    let (store, authority, access, _) = setup(Reply::Role(OrganizationRole::Member)).await;
+    let (store, authority, access, target) = setup(Reply::Role(OrganizationRole::Member)).await;
     insert_hierarchy(
         &store,
         "org-agent",
@@ -192,6 +192,31 @@ async fn organization_scope_requires_explicit_ownership_and_fresh_request_eviden
         .await
         .unwrap();
     assert_eq!(ids(&found), ["org-agent"]);
+    let share = access
+        .change_share(
+            &context("owner"),
+            Some("request-credential"),
+            create(&target, "mixed-inventory"),
+        )
+        .await
+        .unwrap()
+        .share;
+    let mixed = access
+        .organization_agent_inventory(
+            &context("recipient"),
+            Some("request-credential"),
+            &organization,
+            &query(),
+            &page(200, None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(ids(&mixed), ["agent", "org-agent"]);
+    assert_eq!(
+        mixed.items[0].decision.share_revisions,
+        [(share.id, share.revision)]
+    );
+    assert!(mixed.items[1].decision.share_revisions.is_empty());
     let mut stale = context("recipient");
     stale.memberships = org_admin().memberships;
     for reply in [Reply::Missing, Reply::Outage, Reply::Foreign] {
@@ -321,6 +346,7 @@ struct GatedInventory {
     entered: Arc<tokio::sync::Notify>,
     resume: Arc<tokio::sync::Notify>,
     batch_reads: Arc<AtomicUsize>,
+    hold_release: bool,
 }
 #[async_trait]
 impl ResourceAccessStore for GatedInventory {
@@ -353,9 +379,21 @@ impl ResourceAccessStore for GatedInventory {
             .store
             .organization_agents(organization, query, page)
             .await?;
-        self.entered.notify_one();
-        self.resume.notified().await;
+        if !self.hold_release {
+            self.entered.notify_one();
+            self.resume.notified().await;
+        }
         Ok(result)
+    }
+    async fn organization_agent_page_fence(
+        &self,
+        _: &[crate::sandbox::Agent],
+    ) -> Result<Option<Vec<ResourceAccessSnapshot>>, ResourceAccessStoreError> {
+        if self.hold_release {
+            self.batch_reads.fetch_add(1, Ordering::SeqCst);
+            self.resume.notified().await;
+        }
+        Ok(None)
     }
     async fn resource_access_snapshot(
         &self,
@@ -368,6 +406,10 @@ impl ResourceAccessStore for GatedInventory {
         targets: &[ResourceTarget],
     ) -> Result<Vec<ResourceAccessSnapshot>, ResourceAccessStoreError> {
         self.batch_reads.fetch_add(1, Ordering::SeqCst);
+        assert_eq!(
+            targets,
+            [selector("agent").target(), selector("z-lookahead").target()]
+        );
         self.store.resource_access_snapshots(targets).await
     }
 }
@@ -390,6 +432,56 @@ impl ResourceShareStore for GatedInventory {
         id: &str,
     ) -> Result<Option<ResourceShare>, ResourceAccessStoreError> {
         self.store.resource_share(id).await
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn stalled_discovery_or_release_never_returns_a_partial_organization_page() {
+    for hold_release in [false, true] {
+        let (store, authority, access, target) = setup(Reply::Role(OrganizationRole::Viewer)).await;
+        access
+            .change_share(
+                &context("owner"),
+                Some("request-credential"),
+                create(&target, "first"),
+            )
+            .await
+            .unwrap();
+        let batch_reads = Arc::new(AtomicUsize::new(0));
+        let gated = ResourceAccessService::new(
+            Arc::new(GatedInventory {
+                store,
+                entered: Arc::default(),
+                resume: Arc::default(),
+                batch_reads: batch_reads.clone(),
+                hold_release,
+            }),
+            authority,
+        );
+        let started = tokio::time::Instant::now();
+        let result = tokio::time::timeout(
+            Duration::from_secs(16),
+            gated.organization_agent_inventory(
+                &context("recipient"),
+                Some("request-credential"),
+                &SubjectId::new("org"),
+                &query(),
+                &page(1, None),
+            ),
+        )
+        .await
+        .expect("the inventory deadline must cancel a stalled store");
+        assert!(matches!(
+            result,
+            Err(ResourceAccessError::Store(
+                ResourceAccessStoreError::Unavailable
+            ))
+        ));
+        assert!(started.elapsed() >= Duration::from_secs(15));
+        assert_eq!(
+            batch_reads.load(Ordering::SeqCst),
+            usize::from(hold_release)
+        );
     }
 }
 
@@ -433,6 +525,7 @@ async fn revoking_only_the_hidden_lookahead_rejects_a_buffered_next_cursor() {
             entered: entered.clone(),
             resume: resume.clone(),
             batch_reads: batch_reads.clone(),
+            hold_release: false,
         }),
         authority,
     );

@@ -78,13 +78,13 @@ pub(in crate::store) fn retirement_slot_release() -> mongodb::bson::Document {
 }
 
 impl MongoSandboxStore {
-    /// Once R1 wins, Phase B can no longer record a new dispatch. A missing
-    /// marker under that exact lease proves the original cold create never sent.
+    /// A fenced unbound Home prevents compute dispatch. After the original
+    /// deadline its sole PVC request may still be outstanding and needs a debt.
     pub(crate) async fn confirm_undispatched_create_rollback(
         &self,
         ctx: &OperationContext,
     ) -> Result<bool, SandboxStoreError> {
-        cold_allocation_dispatch(ctx)?;
+        let plain = cold_allocation_dispatch(ctx)?;
         if ctx.lease.phase != OpExecPhase::FencingRollback {
             return Err(SandboxStoreError::Conflict);
         }
@@ -93,7 +93,7 @@ impl MongoSandboxStore {
         let origin = signed(ctx.lease.originating_fence(), "originating_fence")
             .map_err(SandboxStoreError::Corrupt)?;
         let dispatch = format!("${ALLOCATION_DISPATCH}");
-        Ok(self
+        let row = self
             .sandboxes
             .find_one(doc! {"$and": [
                 authority,
@@ -102,18 +102,42 @@ impl MongoSandboxStore {
                         {"$ifNull": ["$op_lease.admitted_fence", "$op_lease.op_fence"]},
                         origin,
                     ]},
-                    {"$eq": [{"$type": dispatch}, "missing"]},
+                    {"$or": [
+                        {"$and": [
+                            {"$eq": [{"$type": &dispatch}, "missing"]},
+                            {"$in": [{"$type": "$record.lifecycle.home"}, ["missing", "null"]]},
+                        ]},
+                        {"$and": [
+                            {"$eq": [dispatch, {"$literal": plain}]},
+                            {"$or":[
+                                {"$eq": [{"$type": "$op_create_home_ack"}, "object"]},
+                                {"$gte": [{"$toLong":"$$NOW"}, "$op_lease.deadline_at_ms"]},
+                            ]},
+                            {"$eq": [{"$type": "$op_create_provider_posts"}, "missing"]},
+                        ]},
+                    ]},
                     {"$eq": [{"$type": "$warm_pool_v2_claim_guard"}, "missing"]},
                     {"$eq": [{"$type": "$warm_pool_v2_detached_authority"}, "missing"]},
                     {"$in": [{"$type": "$record.runtime"}, ["missing", "null"]]},
-                    {"$in": [{"$type": "$record.lifecycle.home"}, ["missing", "null"]]},
                 ]}},
             ]})
-            .projection(doc! {"_id": 1})
+            .projection(doc! {ALLOCATION_DISPATCH:1, HOME_DISPATCH:1, HOME_SINGLE_SEND_ORIGIN:1, HOME_ACK:1, "owner":1, "record.lifecycle.home":1})
             .read_concern(mongodb::options::ReadConcern::majority())
             .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .is_some())
+            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?;
+        let Some(row) = row else { return Ok(false) };
+        if !row.contains_key(ALLOCATION_DISPATCH) {
+            return Ok(true);
+        }
+        if home_dispatch::unbound_original(&row, ctx)?.is_none() {
+            return Ok(false);
+        }
+        let owner = row
+            .get_str("owner")
+            .map_err(|_| SandboxStoreError::Conflict)?;
+        Ok(!self
+            .has_existing_v2_claim_guard_or_lease(ctx, owner)
+            .await?)
     }
 
     /// A single majority-acknowledged CAS records possible provider dispatch.

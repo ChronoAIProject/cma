@@ -46,7 +46,12 @@ struct Saturated {
 
 impl Saturated {
     async fn fill(store: MongoSandboxStore, peer_client: &Client, name: &str) -> Self {
+        use crate::store::sandbox_admission_mongo_integration_tests::owner_replicas::routed_store;
+
         let store = store.with_global_sandbox_limit(HOME_LIMIT);
+        let peer = routed_store(peer_client, name)
+            .await
+            .with_global_sandbox_limit(HOME_LIMIT);
         super::super::ceilings_tests::configure(
             &store,
             AdmissionCeilings {
@@ -57,10 +62,7 @@ impl Saturated {
             },
         )
         .await;
-        let peer = MongoSandboxStore::open(peer_client, name)
-            .await
-            .unwrap()
-            .with_global_sandbox_limit(HOME_LIMIT);
+        store.install_sandbox_admission_routing_fixture().unwrap();
         assert_eq!(store.sandboxes.count_documents(doc! {}).await.unwrap(), 1);
         let first = admission(0, "capacity-owner-a");
         let second = admission(1, "capacity-owner-b");
@@ -168,15 +170,10 @@ async fn sample(
 ) -> (Duration, u32, u32) {
     let (capacity, elapsed) = match control {
         Control::Stop => {
-            let (store, agent, _, _) = composed(name, client).await;
+            let store = MongoSandboxStore::open(client, name).await.unwrap();
+            let agent = ready_conversation_fixture(&store, "capacity").await;
             let parent = store.get_sandbox(&agent.sandbox_id).await.unwrap().unwrap();
-            let workspace = ready_workspace(&parent, agent.workspace_id.as_str(), "project");
-            let (mut worktree, _) = worktree_and_agent(&parent.id);
-            worktree.id = agent.worktree_id.clone();
-            worktree.workspace_id = workspace.id.clone();
-            worktree.agent_id = Some(agent.id.clone());
-            store.create_workspace(workspace).await.unwrap();
-            store.create_worktree(worktree).await.unwrap();
+            let (store, agent, _, _) = compose_active(store, agent, parent).await;
             let capacity = Saturated::fill(store, peer_client, name).await;
             let request = AgentStopRequest {
                 target: AgentControlTarget::from(&agent),

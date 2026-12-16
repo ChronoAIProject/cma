@@ -180,8 +180,8 @@ impl AgentSandboxBackend {
     ) -> Result<()> {
         let mut candidate = binding::Assignment::for_request(&hydration.pod, &hydration.request)?
             .ok_or_else(|| {
-                AdapterError::Rejected("retained receiver lacks its incarnation".into())
-            })?;
+            AdapterError::Rejected("retained receiver lacks its incarnation".into())
+        })?;
         candidate.native_home = Some(home.clone());
         let mut assignments = self.assignments.lock().unwrap();
         let current = assignments.get(handle);
@@ -219,7 +219,8 @@ impl AgentSandboxBackend {
     ) -> Result<()> {
         self.check_startup_hold_before_wait(handle, request, None)
             .await?;
-        let mut timing = crate::agent_sandbox::resume_timing::ResumeTiming::new();
+        let mut poll_timing = (!self.client.has_reflector())
+            .then(|| crate::agent_sandbox::resume_timing::ResumeTiming::new(handle));
         let resumed_generation = request
             .metadata
             .get("cma/runtime-generation")
@@ -227,7 +228,9 @@ impl AgentSandboxBackend {
         let ready = self
             .wait_ready_with_breaker(handle, target, resumed_generation)
             .await?;
-        timing.completed("wait_ready");
+        if let Some(timing) = &mut poll_timing {
+            timing.completed("wait_ready");
+        }
         if let Some(until) = request.funded_until {
             // Readiness can consume the remaining window; never bind expired work.
             crate::agent_sandbox::funding::deadline(until)?;

@@ -31,3 +31,21 @@ export function operationsAccessibilityTest(
     }
   }
 }
+
+export async function openSettingsSection(page: Page, name: string) {
+  const navigation = page.getByRole('navigation', { name: 'Platform settings sections' });
+  if (await navigation.isVisible()) {
+    await navigation.getByRole('link', { name, exact: true }).press('Enter');
+    return;
+  }
+  const picker = page.getByRole('button', { name: /Find a setting or section/ });
+  await picker.press('Enter');
+  const search = page.getByRole('textbox', { name: /Search find a setting or section/i });
+  await expect(search).toBeFocused();
+  await search.fill(name);
+  await expect(page.getByRole('option')).toHaveAccessibleName(name);
+  await search.press('ArrowDown');
+  await search.press('Enter');
+  await expect(picker).toBeFocused();
+  await expect(picker).toContainText(name);
+}

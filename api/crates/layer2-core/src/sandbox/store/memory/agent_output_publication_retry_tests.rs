@@ -320,11 +320,33 @@ async fn prepublication_failure_preserves_an_earlier_ambiguous_anchor() {
 
     assert!(matches!(
         recorder.record_output(id, 1, &mut assembly, &terminal, NOW.into()).await,
-        Err(AgentConversationError::Unavailable(detail))
+        Err(AgentConversationError::InvalidState(detail))
             if detail.contains("no longer the current checkpoint")
     ));
     assert_eq!(store.agent_message_snapshot(id).await.unwrap(), advanced);
     assert_eq!(store.agent_log(id, 0, 200).await.unwrap(), logs);
+
+    // The old observer must leave its journal receipt unacknowledged.
+    // Resume from the durable cursor, exactly as a replacement observer does.
+    let mut resumed = AgentMessageAssembly::default();
+    recorder
+        .restore_assembly(id, 1, &mut resumed)
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        let result = recorder
+            .record_output(id, 1, &mut resumed, &terminal, NOW.into())
+            .await
+            .unwrap();
+        assert_eq!(
+            result.committed.as_ref().map(|source| source.cursor),
+            Some(2)
+        );
+    }
+    assert_original_turn_reply(
+        &store.agent_log(id, 0, 200).await.unwrap(),
+        working.conversation.active_turn.unwrap(),
+    );
 }
 
 fn idle_commands_update(cursor: u64) -> ConversationUpdate {

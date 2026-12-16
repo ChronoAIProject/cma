@@ -36,7 +36,7 @@ mod scheduler;
 pub(crate) use scheduler::RetryWake;
 mod stale_turn_reconciliation;
 #[cfg(test)]
-pub(crate) use stale_turn_reconciliation::assert_partial_does_not_request_stop;
+pub(crate) use stale_turn_reconciliation::assert_unsealed_probe;
 mod suggestion_worker;
 pub(crate) mod suggestions;
 mod title_budget;
@@ -172,7 +172,7 @@ pub(crate) mod binding_lifecycle_test_support {
     };
     pub(crate) use super::live_agents::{
         spawn_update_task, DurableAgentConnectionLossHandler, LiveAgentAttachmentIdentity,
-        LiveAgentConnectionLossHandler,
+        LiveAgentConnectionLossHandler, OnDemandAttachments,
     };
     pub(crate) use super::worker::lifecycle::reopen_output::drain as drain_reopen_output;
     pub(crate) use super::workspace_worker::{

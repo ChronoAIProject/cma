@@ -101,12 +101,15 @@ async fn runtime_update_mongo_defers_work_and_fences_all_children_when_idle() {
         insert_agent(&store, &agent, IDLE_AT).await;
         store.create_workspace(workspace.clone()).await.unwrap();
         if scenario == "unreadable_ceilings" {
-            store.budget_settings.insert_one(doc! {
-                "_id": "platform",
-                "document_schema_version": crate::store::sandbox_mongo::DOCUMENT_SCHEMA_VERSION,
-                "settings": mongodb::bson::serialize_to_bson(&store.initial_settings.platform()).unwrap(),
-                "admission_ceilings": "malformed ceilings",
-            }).await.unwrap();
+            let updated = store
+                .budget_settings
+                .update_one(
+                    doc! {"_id": "platform"},
+                    doc! {"$set": {"admission_ceilings": "malformed ceilings"}},
+                )
+                .await
+                .unwrap();
+            assert_eq!(updated.modified_count, 1);
         }
         let now_ms = store
             .sandbox_phases("active")

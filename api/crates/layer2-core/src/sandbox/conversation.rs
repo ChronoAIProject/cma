@@ -50,7 +50,52 @@ pub struct AgentUpdateOutcome {
     pub turn_closed: bool,
 }
 
+impl AgentLogEntry {
+    pub fn originating_command(&self) -> Option<crate::ids::AgentCommandId> {
+        match &self.kind {
+            super::AgentLogKind::TurnStarted {
+                turn_sequence,
+                origin_key: Some(key),
+                ..
+            } if *turn_sequence == self.seq => key
+                .strip_prefix("command:")
+                .map(|id| crate::ids::AgentCommandId(id.to_owned())),
+            _ => None,
+        }
+    }
+}
+
+impl super::agent_io::AdmittedAgentCommand {
+    /// A live output publication may reconcile only the message that started its Turn.
+    pub fn is_published_response(&self, previous: &super::Agent, turn: u64) -> bool {
+        self.receipt.response_id.is_some()
+            && !self.receipt.envelope.is_first_message()
+            && matches!(
+                self.receipt.envelope.command,
+                super::agent_io::AgentCommand::Message { .. }
+            )
+            && self.receipt.envelope.agent_id == previous.id
+            && self.work.dispatch.as_ref().is_some_and(|dispatch| {
+                dispatch.turn_sequence == turn
+                    && Some(dispatch.runtime_generation) == previous.conversation.runtime_generation
+            })
+    }
+}
+
 impl AgentUpdateOutcome {
+    pub fn completed_turn(&self, previous: &super::Agent) -> Option<u64> {
+        let turn = previous.conversation.active_turn?;
+        (self.turn_closed
+            && self.appended.iter().any(|entry| {
+                entry.agent_id == previous.id
+                    && entry.kind
+                        == super::AgentLogKind::TurnCompleted {
+                            turn_sequence: turn,
+                        }
+            }))
+        .then_some(turn)
+    }
+
     pub(crate) fn quiet() -> Self {
         Self {
             appended: Vec::new(),

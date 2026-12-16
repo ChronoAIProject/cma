@@ -1,11 +1,16 @@
 use super::*;
 
+thread_local! {
+    pub(super) static SNAPSHOT_READS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 #[async_trait::async_trait]
 impl AgentConversationStore for LostCommitReply {
     async fn agent_message_snapshot(
         &self,
         id: &AgentId,
     ) -> Result<Option<crate::sandbox::store::AgentMessageSnapshot>, SandboxStoreError> {
+        SNAPSHOT_READS.set(SNAPSHOT_READS.get() + 1);
         let snapshot = self.store.agent_message_snapshot(id).await?;
         if self.advance_on_read.swap(false, Ordering::SeqCst) {
             let current = self.store.get_agent(id).await?.unwrap();

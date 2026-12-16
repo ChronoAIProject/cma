@@ -68,7 +68,7 @@ impl PromptRecovery {
 
     pub(super) fn mark_completed(&mut self, id: &str) {
         if let Some(prompt_id) = PromptIdentity::parse(id) {
-            self.active = None;
+            self.clear_active_if(id);
             self.completed = Some(prompt_id);
         }
     }
@@ -81,6 +81,25 @@ impl PromptRecovery {
 }
 
 impl Bridge {
+    pub(in super::super) async fn rejoining_prompt(&self, resume: Option<&str>) -> (bool, bool) {
+        // Ready has already checked the pinned stream and the current owner.
+        let recovery = self.recovery.lock().await;
+        let pinned = recovery
+            .expected
+            .as_ref()
+            .is_some_and(|expected| recovery.active_matches(expected.as_str()))
+            && crate::hosted::hosted_control_transport::current_attachment_identity().is_some_and(
+                |identity| {
+                    identity.stream_id.is_some()
+                        && resume == Some(identity.conversation_id.0.as_ref())
+                },
+            );
+        (
+            recovery.expected.is_some() || recovery.outcome.is_some(),
+            pinned,
+        )
+    }
+
     pub(in super::super) async fn remember_prompt(&self, prompt_id: PromptIdentity) {
         self.recovery.lock().await.remember(prompt_id);
     }
@@ -131,4 +150,22 @@ impl Bridge {
             updates.send(outcome).await;
         }
     }
+}
+
+#[test]
+fn only_the_recovered_prompt_can_clear_its_active_identity() {
+    let current = PromptIdentity::new("retained", 19, 158);
+    let mut recovery = PromptRecovery::new(Some(current.clone()), None).unwrap();
+    for earlier in [
+        PromptIdentity::new("retained", 19, 157),
+        PromptIdentity::new("retained", 18, 158),
+        PromptIdentity::new("other", 19, 158),
+    ] {
+        recovery.mark_completed(earlier.as_str());
+        assert!(recovery.was_completed(earlier.as_str()));
+        assert!(recovery.active_matches(current.as_str()));
+        assert_eq!(recovery.expected.as_ref(), Some(&current));
+    }
+    recovery.mark_completed(current.as_str());
+    assert!(!recovery.active_matches(current.as_str()));
 }

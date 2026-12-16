@@ -12,6 +12,14 @@ pub(super) fn category(entry: Entry, fault: Fault, kind: Kind) -> usize {
     }
 }
 pub(super) async fn run(entry: Entry, fault: Fault, kind: Kind, evidence: bool) {
+    if entry.retains_cooldown() && fault == Fault::RateLimited {
+        // A longer floor cannot fit a fresh request, even after the provider recovers.
+        run_case(entry, Fault::LongBackoff, kind, evidence).await;
+    }
+    run_case(entry, fault, kind, evidence).await;
+}
+
+async fn run_case(entry: Entry, fault: Fault, kind: Kind, evidence: bool) {
     let fixture = fixtures::Fixture::new(entry, evidence).await;
     *fixture.provider.reply.write().await = Some(fault);
     let before = fixture.provider.calls.load(Ordering::SeqCst);
@@ -56,14 +64,15 @@ pub(super) async fn run(entry: Entry, fault: Fault, kind: Kind, evidence: bool) 
         fixture.provider.gate.release.notify_waiters();
     }
 
-    if entry.retains_cooldown() && fault == Fault::RateLimited {
+    if fault == Fault::LongBackoff {
+        assert_eq!(attempted, live_checks(entry));
         let before = fixture.provider.calls.load(Ordering::SeqCst);
         let (response, _) = bounded_request(&fixture, kind).await;
         check(
             &fixture, entry, fault, kind, evidence, "cooldown", &response,
         );
-        assert!(fixture.provider.calls.load(Ordering::SeqCst) - before <= 1);
-        advance_idle(RETRY_AFTER).await;
+        assert_eq!(fixture.provider.calls.load(Ordering::SeqCst), before);
+        advance_idle(LONG_BACKOFF).await;
     }
     if entry == Entry::ProxyExpiredKeys && fault != Fault::Delayed {
         let before = fixture.provider.calls.load(Ordering::SeqCst);
@@ -106,8 +115,42 @@ pub(super) async fn run(entry: Entry, fault: Fault, kind: Kind, evidence: bool) 
         }
     }
     recover(&fixture, entry, fault, kind, evidence).await;
+    if fault == Fault::LongBackoff {
+        assert_eq!(
+            fixture.provider.calls.load(Ordering::SeqCst) - before,
+            2 * live_checks(entry)
+        );
+    }
+    if entry.retains_cooldown() && fault == Fault::RateLimited {
+        // Two live attempts were throttled. The next caller waits for the
+        // retained floor before its single fresh check can authorize work.
+        assert_eq!(attempted, 2 * live_checks(entry));
+        let arrivals = fixture.provider.arrivals.lock().unwrap();
+        for path in ["/introspect", "/userinfo"] {
+            let times: Vec<_> = arrivals
+                .iter()
+                .filter_map(|(endpoint, at)| (endpoint == path).then_some(*at))
+                .collect();
+            if entry == Entry::DirectJwt && path == "/userinfo" {
+                assert!(times.is_empty());
+            } else {
+                assert_eq!(times.len(), 3, "{entry:?} {path}");
+                for pair in times.windows(2) {
+                    assert!(pair[1] - pair[0] >= RETRY_AFTER, "early dispatch to {path}");
+                }
+            }
+        }
+    }
     if category == 2 {
         recover(&fixture, entry, fault, Kind::Read, evidence).await;
+    }
+}
+
+fn live_checks(entry: Entry) -> usize {
+    if entry == Entry::DirectJwt {
+        1
+    } else {
+        2
     }
 }
 
@@ -211,7 +254,12 @@ fn check(
                     assert_eq!(delay, 5);
                 }
             } else if phase == "fault" {
-                assert_eq!(delay, if fault == Fault::RateLimited { 2 } else { 3 });
+                let expected = match fault {
+                    Fault::RateLimited => RETRY_AFTER.as_secs(),
+                    Fault::LongBackoff => LONG_BACKOFF.as_secs(),
+                    _ => 3,
+                };
+                assert_eq!(delay, expected);
             } else {
                 assert!(delay > 0);
             }

@@ -35,6 +35,8 @@ struct MockCodexState {
     stop_capability: Option<Value>,
     next_turn: u64,
     hold_turn: bool,
+    hold_interrupt: bool,
+    omit_interrupt_reply: bool,
     fail_turn: Option<String>,
     emit_pre_ack_delta: Option<String>,
     hold_name_set: Option<tokio::sync::watch::Receiver<bool>>,
@@ -60,6 +62,8 @@ impl Default for MockCodexState {
             stop_capability: None,
             next_turn: 0,
             hold_turn: false,
+            hold_interrupt: false,
+            omit_interrupt_reply: false,
             fail_turn: None,
             emit_pre_ack_delta: None,
             hold_name_set: None,
@@ -271,6 +275,9 @@ fn spawn_mock_codex(
                         continue;
                     }
                     let reply = handle_mock_codex_rpc(&state, &tx, &method, &params);
+                    if method == "turn/interrupt" && state.lock().unwrap().omit_interrupt_reply {
+                        continue;
+                    }
                     let frame = match reply {
                         Ok(result) => json!({ "jsonrpc": "2.0", "id": id, "result": result }),
                         Err(err) => json!({ "jsonrpc": "2.0", "id": id, "error": err }),
@@ -523,6 +530,9 @@ fn handle_mock_codex_rpc(
             Ok(json!({ "turn": { "id": turn_id, "status": "inProgress" } }))
         }
         "turn/interrupt" => {
+            if st.hold_interrupt {
+                return Ok(json!({}));
+            }
             let tid = params
                 .get("threadId")
                 .and_then(Value::as_str)
@@ -592,6 +602,9 @@ fn handle_mock_codex_rpc(
         other => Err(RpcError::method_not_found(other)),
     }
 }
+
+#[path = "cancel_tests.rs"]
+mod cancel_tests;
 
 #[test]
 fn open_completion_canonical_vectors_match_utf16_sha256_goldens() {

@@ -9,6 +9,7 @@ mod deadline;
 mod operator;
 #[path = "sandbox_control_platform_tests.rs"]
 mod platform;
+mod preparation;
 #[path = "sandbox_control_retained_tests.rs"]
 mod retained;
 

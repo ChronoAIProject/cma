@@ -68,11 +68,11 @@ export function useRecordedProgress(client: PublicClient, id: string) {
   useEffect(() => {
     const controller = createRequestCancellation();
     let timer: ReturnType<typeof setTimeout> | undefined;
-    let cursor = observed.current?.record?.event_head ?? 0;
+    let minimum = observed.current?.record?.event_head ?? 0;
     let latest: Launch | undefined;
     let failures = 0;
     let outageBeganAt: number | undefined;
-    const read = async (minimum = cursor) => {
+    const read = async () => {
       const value = await client.requests.read(id, { signal: controller.signal });
       if (controller.signal.aborted) return;
       if (value.event_head < minimum)
@@ -80,7 +80,7 @@ export function useRecordedProgress(client: PublicClient, id: string) {
       if (!observe(value))
         throw new ProtocolError('The recorded progress is older than the last observation');
       latest = value;
-      cursor = value.event_head;
+      minimum = value.event_head;
     };
     const poll = async () => {
       try {
@@ -108,21 +108,29 @@ export function useRecordedProgress(client: PublicClient, id: string) {
         await read();
         if (controller.signal.aborted || latest === undefined || stopped(latest)) return;
         for (let attempt = 0; attempt < 2; attempt += 1) {
+          const timeout = AbortSignal.timeout(45_000);
           try {
             await client.requests.stream(id, {
-              signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
-              after: cursor,
+              signal: AbortSignal.any([controller.signal, timeout]),
+              after: latest.event_head,
               onEvent: async (event) => {
-                if (event.seq <= cursor) return;
-                await read(event.seq);
+                if (event.seq <= minimum) return;
+                minimum = event.seq;
+                await read();
                 if (latest !== undefined && stopped(latest)) controller.abort();
               },
             });
-          } catch (cause) {
-            if (controller.signal.aborted) return;
-            setError(refusalSentence(cause));
+          } catch {
+            // The stream is a hint. Only a failed snapshot check makes progress unavailable.
           }
           if (controller.signal.aborted) return;
+          // A delivered event may precede its snapshot. Poll with the same minimum
+          // instead of acknowledging it or immediately replaying it on another stream.
+          if (minimum > latest.event_head) break;
+          if (timeout.aborted) {
+            await read();
+            if (controller.signal.aborted || stopped(latest)) return;
+          }
         }
       } catch (cause) {
         if (controller.signal.aborted) return;

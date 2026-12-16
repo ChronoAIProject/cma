@@ -347,8 +347,8 @@ async fn incomplete_rejoin_prompt_refusal_retains_terminal_identity_and_allows_r
             .await;
             assert!(matches!(received.recv().await.unwrap(),
                 ConversationUpdate::FailedForPrompt { prompt_id: actual, message, capability }
-                if actual == prompt_id && message.starts_with("The Agent run failed.")
-                    && capability.as_deref() == Some("agent_turn_failed")));
+                if actual == prompt_id && message.starts_with("The provider reported an error")
+                    && capability.as_deref() == Some("provider_turn_failed")));
         } else {
             respond(
                 &mut server,

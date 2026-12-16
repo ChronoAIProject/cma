@@ -23,6 +23,10 @@ pub struct LaunchPolicy {
 #[async_trait]
 pub trait LaunchPolicySource: Send + Sync {
     async fn current_launch_policy(&self) -> Result<LaunchPolicy, LaunchServiceError>;
+
+    fn allows_machine(&self, _owner: &crate::SubjectId) -> bool {
+        false
+    }
 }
 
 #[async_trait]

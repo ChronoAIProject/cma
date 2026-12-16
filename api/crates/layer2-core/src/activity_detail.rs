@@ -32,6 +32,7 @@ pub enum DetailKey {
     ActorScope,
     ScopeOwner,
     HttpStatus,
+    DurationMs,
     GatewayAuditWriter,
 }
 
@@ -61,6 +62,7 @@ impl DetailKey {
             Self::ActorScope => "actor_scope",
             Self::ScopeOwner => "scope_owner",
             Self::HttpStatus => "http_status",
+            Self::DurationMs => "duration_ms",
             Self::GatewayAuditWriter => "gateway_audit_writer",
         }
     }
@@ -90,6 +92,7 @@ impl DetailKey {
             "actor_scope" => Self::ActorScope,
             "scope_owner" => Self::ScopeOwner,
             "http_status" => Self::HttpStatus,
+            "duration_ms" => Self::DurationMs,
             "gateway_audit_writer" => Self::GatewayAuditWriter,
             _ => return None,
         })
@@ -131,6 +134,7 @@ impl ActivityDetail {
             DetailKey::CredentialKind,
             DetailKey::ActorScope,
             DetailKey::HttpStatus,
+            DetailKey::DurationMs,
         ] {
             if let Some(value) = self.get(key) {
                 summary.record(key, value);

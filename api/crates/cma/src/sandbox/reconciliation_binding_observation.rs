@@ -24,9 +24,7 @@ use layer2_core::binding_diagnostics::{
 };
 use layer2_core::{
     agent_ownership::WorkScope,
-    sandbox::{
-        lifecycle::ActiveOpLease, RuntimeBinding, SandboxHome, SandboxStatus, SandboxStoreError,
-    },
+    sandbox::{lifecycle::ActiveOpLease, RuntimeBinding, SandboxHome, SandboxStoreError},
     sandbox_shard_id,
 };
 use layer3_adapter::RuntimeStatus;
@@ -107,6 +105,42 @@ impl ScopedBindingStore for MongoBindingPublisher<'_> {
                 StepError::Store(mongo_error(error))
             }
         };
+        // A repeated observation has no effect to publish. Check the exact
+        // binding and active member without queuing behind other Agents' writes.
+        if observation.lease.is_none()
+            && observation.sandbox.runtime.as_ref().is_some_and(|runtime| {
+                runtime.provision_generation == Some(observation.generation)
+                    && runtime.boot_id.as_ref() == Some(&observation.status.boot_id)
+            })
+            && observation.apply_status(&mut observation.sandbox.clone())?
+                == Publication::AlreadyObserved
+        {
+            return bound_store_step(STORE_STEP, "unchanged binding", async {
+                if !scope_is_current(self.routing, scope, self.shutdown)
+                    || !observation.committed(self.sandboxes).await?
+                {
+                    return Ok(Publication::Superseded);
+                }
+                if let Some(members) = self.members {
+                    if members
+                        .find_one(active_member(scope))
+                        .projection(doc! { "_id": 1 })
+                        .read_concern(ReadConcern::majority())
+                        .await
+                        .map_err(mongo_error)?
+                        .is_none()
+                    {
+                        return Ok(Publication::Superseded);
+                    }
+                }
+                Ok(if scope_is_current(self.routing, scope, self.shutdown) {
+                    Publication::AlreadyObserved
+                } else {
+                    Publication::Superseded
+                })
+            })
+            .await;
+        }
         let mut last_retry = None;
         for attempt in 0..TRANSACTION_ATTEMPTS {
             contention_backoff(attempt).await;
@@ -310,13 +344,13 @@ impl BindingObservation<'_> {
                 FenceCheck::Superseded => return Ok(Publication::Superseded),
             }
         }
-        let Some(runtime) = sandbox
+        if sandbox
             .runtime
             .as_ref()
-            .filter(|runtime| runtime.provision_generation == Some(self.generation))
-        else {
+            .is_none_or(|runtime| runtime.provision_generation != Some(self.generation))
+        {
             return Ok(Publication::Superseded);
-        };
+        }
         let row = sandboxes
             .find_one(self.row_filter(sandbox)?)
             .projection(binding_projection())
@@ -327,28 +361,10 @@ impl BindingObservation<'_> {
             return Ok(Publication::Superseded);
         }
 
-        if matches!(
-            sandbox.status,
-            SandboxStatus::Active | SandboxStatus::Pausing
-        ) && (!self.status.installation_ready || !self.status.credential_ready)
-        {
-            return Ok(Publication::Superseded);
-        }
-        if !sandbox
-            .runtime_process_matches(self.status)
-            .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?
-        {
-            return Ok(Publication::Superseded);
-        }
         let mut next = sandbox.clone();
-        next.record_runtime_boot(
-            runtime,
-            self.status,
-            layer2_core::rfc3339_at(self.observed_at),
-        )
-        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
-        if next == *sandbox {
-            return Ok(Publication::AlreadyObserved);
+        let outcome = self.apply_status(&mut next)?;
+        if outcome != Publication::Published {
+            return Ok(outcome);
         }
         let revision = signed(next.revision, "sandbox revision")?;
         // The transaction writes the same row it read. A concurrent mutation

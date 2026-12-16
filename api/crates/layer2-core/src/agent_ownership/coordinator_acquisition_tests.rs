@@ -42,6 +42,36 @@ fn install_pending(manager: &OwnershipCoordinator, id: &AgentId) -> Arc<LeaseWri
 }
 
 #[tokio::test(start_paused = true)]
+async fn drain_retains_existing_custody_and_rejects_uncertain_or_incompatible_acquisitions() {
+    let manager = coordinator().await;
+    let id = AgentId("agent".into());
+    let prior = manager.acquire(&id).await.unwrap().unwrap();
+    manager.stop_admission();
+    for (outcome, expected) in [
+        (WriteOutcome::NotIssued(OwnershipError::Stale), None),
+        (
+            WriteOutcome::NotIssued(OwnershipError::IncompatibleProtocol),
+            Some(OwnershipError::IncompatibleProtocol),
+        ),
+        (
+            WriteOutcome::Uncertain(OwnershipError::Unavailable("unknown".into())),
+            Some(OwnershipError::Unavailable("unknown".into())),
+        ),
+    ] {
+        let pending = install_pending(&manager, &id);
+        let result = manager.apply_acquisition(&id, &pending, outcome, None, false);
+        assert_eq!(
+            result.map(|owner| owner.is_some()),
+            expected.map_or(Ok(false), Err)
+        );
+        assert!(Arc::ptr_eq(&manager.owned().await[0], &prior));
+        assert!(!prior.is_current());
+        assert!(manager.local(&id).await.is_none());
+        assert!(manager.start_acquisition(&id, Some(&prior)).is_none());
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn delayed_acquisition_cannot_publish_with_lost_membership_or_wrong_identity() {
     let manager = coordinator().await;
     let id = AgentId("agt_test".into());
@@ -100,11 +130,22 @@ async fn delayed_acquisition_cannot_publish_with_lost_membership_or_wrong_identi
     );
     assert!(result.unwrap().is_none());
     assert!(manager.local(&id).await.is_none());
-    let owned = manager.owned.lock().unwrap();
-    let retained = owned[&id].authority.as_ref().unwrap();
+    let retained = {
+        let owned = manager.owned.lock().unwrap();
+        assert!(owned[&id].acquisition.is_none());
+        owned[&id].authority.clone().unwrap()
+    };
     assert_eq!(&retained.token, &valid.token);
     assert!(retained.retirement_pending());
-    assert!(owned[&id].acquisition.is_none());
+    // A later healthy heartbeat cannot publish this discarded acquisition.
+    let renewed = started + Duration::from_secs(15);
+    *manager.member_deadline.lock().unwrap() = renewed;
+    assert!(manager.is_ready());
+    assert_eq!(retained.renew_until(renewed), Err(OwnershipError::Stale));
+    assert!(retained.is_unpublished());
+    assert!(!retained.can_start_prompt());
+    assert!(manager.local(&id).await.is_none());
+    assert_eq!(retained.run(async {}).await, Err(OwnershipError::Stale));
 }
 
 #[tokio::test(start_paused = true)]
@@ -177,6 +218,53 @@ async fn stale_acquisition_results_do_not_replace_pending_or_newer_epoch_custody
         cleanup.settlement,
         Some(Settlement::Superseded { newer_epoch: 5 })
     );
+}
+
+#[tokio::test(start_paused = true)]
+async fn pending_lease_work_defers_preflight_only_until_settlement_can_run() {
+    let manager = coordinator().await;
+    let id = AgentId("agt_pending".into());
+    let (release, wait) = tokio::sync::oneshot::channel();
+    let pending = LeaseWrite::renewal_with(async move {
+        let _ = wait.await;
+        Err(OwnershipError::Stale)
+    });
+    manager
+        .owned
+        .lock()
+        .unwrap()
+        .entry(id.clone())
+        .or_default()
+        .acquisition = Some(pending.clone());
+    assert!(manager.new_acquisition_deferred(&id));
+    release.send(()).unwrap();
+    pending
+        .join_until(Instant::now() + Duration::from_secs(1))
+        .await
+        .unwrap();
+    assert!(!manager.new_acquisition_deferred(&id));
+}
+
+#[tokio::test(start_paused = true)]
+async fn relay_wait_is_bounded_and_never_starts_another_grant_or_holds_up_drain() {
+    let manager = coordinator().await;
+    let id = AgentId("agt_waiting".into());
+    let held = manager.agent_acquisitions.try_lock(&id).unwrap();
+    let waiting = manager.acquire_for_relay(&id);
+    tokio::pin!(waiting);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert!(manager.acquisition.try_write().is_ok());
+    tokio::time::advance(Duration::from_millis(STORE_DEADLINE_MS + 1)).await;
+    assert!(waiting.await.unwrap().is_none());
+    assert!(manager.store.owner(&id).await.unwrap().is_none());
+    let pending = manager.acquire_for_relay(&id);
+    tokio::pin!(pending);
+    assert!(futures_util::poll!(&mut pending).is_pending());
+    manager.stop_admission();
+    drop(held);
+    assert!(pending.await.unwrap().is_none());
+    assert!(manager.owned.lock().unwrap().is_empty());
+    assert!(manager.store.owner(&id).await.unwrap().is_none());
 }
 
 #[tokio::test(start_paused = true)]
@@ -289,6 +377,47 @@ async fn an_expired_acquisition_is_retained_only_for_settlement() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn observed_owner_can_join_a_confirmed_grant_after_the_first_waiter_left() {
+    for (stale, overlap) in [(false, false), (true, false), (false, true), (true, true)] {
+        let manager = coordinator().await;
+        let id = AgentId("agt_addressed".into());
+        let write = manager.start_acquisition(&id, None).unwrap();
+        let outcome = write
+            .join_until(Instant::now() + Duration::from_secs(1))
+            .await
+            .unwrap();
+        assert!(matches!(
+            outcome,
+            WriteOutcome::Acquired { lease: Some(_), .. }
+        ));
+        let mut observed = manager.store.owner(&id).await.unwrap().unwrap().token;
+        assert!(manager.local(&id).await.is_none());
+        if stale {
+            observed.epoch += 1;
+        }
+        let held = overlap.then(|| manager.agent_acquisitions.try_lock(&id).unwrap());
+        let joining = manager.acquire_observed_owner(&id, &observed, "fixture");
+        tokio::pin!(joining);
+        if overlap {
+            assert!(futures_util::poll!(&mut joining).is_pending());
+            assert!(manager.acquisition.try_write().is_ok());
+        }
+        drop(held);
+        let joined = joining.await.unwrap();
+        let current = manager.store.owner(&id).await.unwrap().unwrap();
+        assert_eq!(current.token.epoch, 1);
+        if stale {
+            assert!(joined.is_none());
+            assert!(manager.local(&id).await.is_none());
+        } else {
+            let joined = joined.expect("current confirmed grant should remain usable");
+            assert_eq!(joined.token, observed);
+            assert!(Arc::ptr_eq(&joined, &manager.local(&id).await.unwrap()));
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
 async fn joining_an_abandoned_store_write_keeps_its_epoch_for_cleanup() {
     let manager = coordinator().await;
     let id = AgentId("agt_abandoned".into());
@@ -376,11 +505,12 @@ impl OwnershipStore for BlockingFirstAgentStore {
         id: &AgentId,
         instance: &str,
     ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        let granted = self.inner.acquire(id, instance).await?;
         if *id == self.blocked_agent {
             self.entered.notify_one();
             self.release.notified().await;
         }
-        self.inner.acquire(id, instance).await
+        Ok(granted)
     }
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError> {
         self.inner.renew(token).await
@@ -441,6 +571,12 @@ async fn distinct_agents_acquire_concurrently_without_blocking_each_other_and_fi
 
     // A second attempt for the SAME agent defers while A is in flight...
     assert!(manager.acquire(&agent_a).await.unwrap().is_none());
+    // A relay that already saw the committed owner must not treat the gap
+    // before local publication as a refusal.
+    let observed = store.owner(&agent_a).await.unwrap().unwrap().token;
+    let control = manager.acquire_observed_owner(&agent_a, &observed, "fixture");
+    tokio::pin!(control);
+    assert!(futures_util::poll!(&mut control).is_pending());
     // ...while a DISTINCT agent acquires immediately without blocking on A!
     let authority_b = tokio::time::timeout(Duration::from_secs(1), manager.acquire(&agent_b))
         .await
@@ -455,6 +591,108 @@ async fn distinct_agents_acquire_concurrently_without_blocking_each_other_and_fi
 
     store.release.notify_one();
     let authority_a = task_a.await.unwrap().unwrap().unwrap();
+    let joined = control.await.unwrap().unwrap();
+    assert!(Arc::ptr_eq(&authority_a, &joined));
     assert_eq!(authority_a.token.agent_id, agent_a);
-    assert_eq!(woken.lock().unwrap().as_slice(), &[agent_b, agent_a]);
+    assert_eq!(
+        woken.lock().unwrap().as_slice(),
+        &[agent_b, agent_a.clone()]
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn late_grants_need_a_confirmed_local_lease_for_both_commands_and_relays() {
+    for path in ["maintenance", "relay", "command"] {
+        for outcome in [
+            "confirmed",
+            "cancelled",
+            "released",
+            "unavailable",
+            "new_epoch",
+            "draining",
+            "expired",
+        ] {
+            let id = AgentId("agt_late".into());
+            let store = Arc::new(BlockingFirstAgentStore {
+                inner: Arc::new(MemoryOwnershipStore::at_fixed_time(1)),
+                blocked_agent: id.clone(),
+                entered: tokio::sync::Notify::new(),
+                release: tokio::sync::Notify::new(),
+            });
+            let manager = OwnershipCoordinator::register_with_policy(
+                store.clone(),
+                Member {
+                    instance_id: "owner".into(),
+                    protocol: PROTOCOL_VERSION,
+                    relay_address: "http://owner.invalid".into(),
+                    expires_at_ms: 30_000,
+                    draining: false,
+                    owned_agents: 0,
+                    max_owned_agents: 1,
+                },
+                false,
+                MaintenancePolicy::ContainFailures,
+            )
+            .await
+            .unwrap();
+            {
+                let first = manager.acquire(&id);
+                tokio::pin!(first);
+                assert!(futures_util::poll!(&mut first).is_pending());
+                store.entered.notified().await;
+                if outcome != "cancelled" {
+                    assert!(first.await.unwrap().is_none());
+                }
+            }
+            let write = manager.owned.lock().unwrap()[&id]
+                .acquisition
+                .clone()
+                .unwrap();
+            store.release.notify_one();
+            write
+                .join_until(Instant::now() + Duration::from_millis(50))
+                .await
+                .unwrap();
+            let granted = store.owner(&id).await.unwrap().unwrap();
+            assert_eq!(granted.token.epoch, 1);
+            assert!(manager.local(&id).await.is_none());
+            match outcome {
+                "released" | "new_epoch" => {
+                    store.inner.release(&granted.token).await.unwrap();
+                    if outcome == "new_epoch" {
+                        let next = store.inner.acquire(&id, "owner").await.unwrap().unwrap();
+                        assert!(next.token.epoch > granted.token.epoch);
+                    }
+                }
+                "unavailable" => store.inner.partition(true),
+                "draining" => manager.stop_admission(),
+                "expired" => {
+                    tokio::time::advance(Duration::from_secs(16)).await;
+                    *manager.member_deadline.lock().unwrap() =
+                        Instant::now() + Duration::from_secs(3);
+                }
+                _ => {}
+            }
+            let result = match path {
+                "maintenance" => {
+                    manager.poll_acquisitions().await.unwrap();
+                    Ok(manager.local(&id).await)
+                }
+                "relay" => manager.acquire_for_relay(&id).await,
+                _ => manager.acquire(&id).await,
+            };
+            if outcome == "confirmed" {
+                let local = result.unwrap().expect("confirmed late grant must publish");
+                assert_eq!(local.token, granted.token);
+                assert!(Arc::ptr_eq(&local, &manager.local(&id).await.unwrap()));
+                assert_eq!(
+                    store.owner(&id).await.unwrap().unwrap().token,
+                    granted.token
+                );
+            } else {
+                assert!(!matches!(result, Ok(Some(_))), "{outcome}");
+                assert!(manager.local(&id).await.is_none(), "{outcome}");
+            }
+        }
+    }
 }

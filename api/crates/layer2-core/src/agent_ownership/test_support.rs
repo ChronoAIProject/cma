@@ -18,6 +18,7 @@ pub(super) fn fixture_parent(id: &AgentId) -> SandboxId {
 #[derive(Default)]
 struct State {
     members: BTreeMap<String, Member>,
+    reconciliation_reads: usize,
     owners: BTreeMap<AgentId, (u64, Option<OwnershipLease>)>,
     parents: BTreeMap<AgentId, SandboxId>,
     failures: BTreeMap<AgentId, (OwnershipToken, OwnershipFailure)>,
@@ -44,6 +45,11 @@ impl Default for MemoryOwnershipStore {
 }
 
 impl MemoryOwnershipStore {
+    #[cfg(test)]
+    pub(crate) fn reconciliation_reads(&self) -> usize {
+        self.state.lock().unwrap().reconciliation_reads
+    }
+
     pub fn set_parent(&self, id: AgentId, parent: SandboxId) {
         self.state.lock().unwrap().parents.insert(id, parent);
     }
@@ -226,7 +232,8 @@ impl OwnershipStore for MemoryOwnershipStore {
     ) -> Result<Vec<ReconciliationOwner>, OwnershipError> {
         self.accessible()?;
         let now = self.now();
-        let state = self.state.lock().unwrap();
+        let mut state = self.state.lock().unwrap();
+        state.reconciliation_reads += 1;
         Ok(ids
             .iter()
             .filter_map(|id| {

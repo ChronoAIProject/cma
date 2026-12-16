@@ -296,16 +296,19 @@ async fn replicas_recover_one_completion_from_runtime_log_after_reopening() {
         before.work.observation.unwrap().delivery,
         AgentOperationDelivery::DispatchFenced
     );
-    layer2_core::sandbox::DurableAgentUpdateRecorder::new(std::sync::Arc::new(store.clone()))
-        .record_update(
-            &agent.id,
-            1,
-            &mut layer2_core::sandbox::AgentMessageAssembly::default(),
-            &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
-            layer2_core::now_rfc3339(),
-        )
-        .await
-        .unwrap();
+    super::with_legacy_command_rows(&store, id, async {
+        layer2_core::sandbox::DurableAgentUpdateRecorder::new(std::sync::Arc::new(store.clone()))
+            .record_update(
+                &agent.id,
+                1,
+                &mut layer2_core::sandbox::AgentMessageAssembly::default(),
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                layer2_core::now_rfc3339(),
+            )
+            .await
+            .unwrap();
+    })
+    .await;
     drop(store);
     let one = MongoSandboxStore::open(&client, &name).await.unwrap();
     let two = MongoSandboxStore::open(&client, &name).await.unwrap();

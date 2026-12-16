@@ -29,8 +29,10 @@ it('lets the owner type a draft immediately after clicking Stop', async () => {
     </>,
   );
 
-  await user.click(screen.getByRole('button', { name: /Stop.*response/ }));
   const field = screen.getByRole('textbox', { name: 'Message' });
+  const focus = vi.spyOn(field, 'focus');
+  await user.click(screen.getByRole('button', { name: /Stop.*response/ }));
+  expect(focus).toHaveBeenCalledWith({ preventScroll: true });
   expect(field).toHaveFocus();
   await user.keyboard('Next question');
   expect(field).toHaveValue('Next question');

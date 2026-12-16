@@ -20,8 +20,16 @@ mod agent_key_diagnostic_tests;
 mod budget_tests;
 #[path = "bearer_authorization_tests/capacity_diagnostic_tests.rs"]
 mod capacity_diagnostic_tests;
+#[path = "bearer_authorization_tests/cookie_read_tests.rs"]
+mod cookie_read_tests;
 #[path = "bearer_authorization_tests/epoch_tests.rs"]
 mod epoch_tests;
+#[path = "bearer_authorization_tests/inventory_admission_tests.rs"]
+mod inventory_admission_tests;
+#[path = "bearer_authorization_tests/polling_tests.rs"]
+mod polling_tests;
+#[path = "bearer_authorization_tests/submission_admission_tests.rs"]
+mod submission_admission_tests;
 
 struct Gate {
     release: Semaphore,
@@ -36,6 +44,7 @@ impl Default for Gate {
 }
 
 struct Control {
+    discovery_calls: AtomicUsize,
     userinfo_calls: AtomicUsize,
     introspection_calls: AtomicUsize,
     status: AtomicU16,
@@ -125,6 +134,7 @@ impl Fixture {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let control = Arc::new(Control {
+            discovery_calls: AtomicUsize::new(0),
             userinfo_calls: AtomicUsize::new(0),
             introspection_calls: AtomicUsize::new(0),
             status: AtomicU16::new(200),
@@ -135,7 +145,22 @@ impl Fixture {
             userinfo_body: RwLock::new(None),
             introspection_body: RwLock::new(None),
         });
+        let discovery = json!({
+            "authorization_endpoint":format!("{base}/authorize"),
+            "token_endpoint":format!("{base}/token"),
+            "userinfo_endpoint":format!("{base}/userinfo"),
+            "introspection_endpoint":format!("{base}/introspect"),
+        });
+        let metadata = serde_json::from_value(discovery.clone()).unwrap();
         let router = Router::new()
+            .route(
+                "/.well-known/openid-configuration",
+                get(move |State(control): State<Arc<Control>>| {
+                    control.discovery_calls.fetch_add(1, Ordering::SeqCst);
+                    let body = discovery.clone();
+                    async move { Json(body) }
+                }),
+            )
             .route("/userinfo", get(userinfo))
             .route("/introspect", post(introspection))
             .with_state(control.clone());
@@ -149,13 +174,6 @@ impl Fixture {
             },
             None,
         );
-        let metadata = serde_json::from_value(json!({
-            "authorization_endpoint":format!("{base}/authorize"),
-            "token_endpoint":format!("{base}/token"),
-            "userinfo_endpoint":format!("{base}/userinfo"),
-            "introspection_endpoint":format!("{base}/introspect"),
-        }))
-        .unwrap();
         *auth.metadata.write().await = Some(metadata);
         let metadata = auth.metadata().await.unwrap();
         Self {
@@ -221,8 +239,15 @@ impl Drop for Fixture {
     }
 }
 
+async fn delay_response() {
+    // Allow intermediate timers to fire and dispatch any unintended retries.
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_millis(900)).await;
+    tokio::time::resume();
+}
+
 #[tokio::test]
-async fn overlapping_public_reads_share_verification_and_later_revocation_is_fresh() {
+async fn overlapping_public_reads_share_slow_verification_and_later_revocation_is_fresh() {
     let f = Fixture::new().await;
     let gate = f.block().await;
     let requests: Vec<_> = (0..9)
@@ -235,6 +260,7 @@ async fn overlapping_public_reads_share_verification_and_later_revocation_is_fre
         .collect();
     f.arrived(1).await;
     f.callers("fixture-access", 9).await;
+    delay_response().await;
     gate.release.add_permits(9);
     for request in requests {
         let verified = request.await.unwrap().unwrap().unwrap();
@@ -267,6 +293,23 @@ async fn overlapping_public_reads_share_verification_and_later_revocation_is_fre
 }
 
 #[tokio::test]
+async fn slow_introspection_cannot_publish_evidence_after_revocation() {
+    let f = Fixture::new().await;
+    let gate = f.block().await;
+    let request = f.verify("fixture-access");
+    f.arrived(1).await;
+    delay_response().await;
+    f.auth.identity_store.invalidate_token("fixture-access");
+    gate.release.add_permits(1);
+    assert!(matches!(
+        request.await.unwrap(),
+        Err(ProviderVerificationError::Unavailable(_))
+    ));
+    assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+    assert_eq!(f.auth.identity_store.active_receipts(), 0);
+}
+
+#[tokio::test]
 async fn different_bearers_never_share_provider_evidence() {
     let f = Fixture::new().await;
     let gate = f.block().await;
@@ -290,6 +333,7 @@ async fn overlapping_failures_share_flight_but_only_throttle_backoff_survives_co
         f.arrived(1).await;
         let second = f.verify("fixture-access");
         f.callers("fixture-access", 2).await;
+        delay_response().await;
         gate.release.add_permits(9);
         for request in [first, second] {
             let result = request.await.unwrap();
@@ -391,6 +435,7 @@ async fn capacity_is_bounded_and_completed_flight_cannot_replace_new_pending_wor
     assert_eq!(flights.entries.lock().await.len(), MAX_VERIFICATION_FLIGHTS);
     let key = SecretDigest::identify("fixture", "0");
     assert!(retained[0]
+        .result
         .set(Err(ProviderVerificationError::Rejected(
             "fixture refusal".into(),
         )

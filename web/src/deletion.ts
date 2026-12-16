@@ -97,7 +97,7 @@ export async function observeDeletion(
     const retirementFailed = sandboxRetirementFailed(sandbox);
     const inProgress = sandbox.status === 'retiring' && !retirementFailed;
     const events =
-      accepted || complete || inProgress || retirementFailed
+      complete || inProgress || retirementFailed
         ? await readSandboxHistory(client, sandbox.id, signal, previous)
         : [];
     // Retirement publishes no public per-stage events; its stages settle together.
@@ -112,7 +112,7 @@ export async function observeDeletion(
       events,
       blocked: sandboxDeletionReason(sandbox),
       steps: [
-        step('Stop Agents', complete, accepted || inProgress),
+        step('Stop Agents', complete, inProgress),
         step('Remove Sandbox runtime', complete, false),
         step('Deletion confirmed', complete, complete),
       ],

@@ -1,8 +1,7 @@
 //! Scoped discovery and renewable custody for the numbered retirement grace sweep.
-use futures_util::TryStreamExt as _;
 use layer2_core::agent_ownership::{ScopedCursor, WorkScope};
 use layer2_core::sandbox::lifecycle::MajorOpKind;
-use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError, MAX_PAGE_SIZE};
+use layer2_core::sandbox::store::{SandboxStore, SandboxStoreError};
 use layer2_core::sandbox::{Sandbox, SandboxStatus};
 use layer2_core::SandboxId;
 use mongodb::bson::{doc, DateTime, Document};
@@ -15,7 +14,7 @@ use crate::store::{
     },
     sandbox_worker_store::purge_in_transaction,
     transaction_terminal::GuardedTerminal as _,
-    work_schema::admitted::SealedRetirement,
+    work_schema::admitted::{RetirementPage, SealedRetirement},
 };
 
 impl MongoSandboxStore {
@@ -25,20 +24,9 @@ impl MongoSandboxStore {
         after: Option<&ScopedCursor<SandboxId>>,
         limit: u16,
         now: &str,
-    ) -> Result<Vec<SealedRetirement>, SandboxStoreError> {
-        if limit == 0
-            || limit > MAX_PAGE_SIZE
-            || after.is_some_and(|cursor| !scope.accepts_cursor(cursor))
-        {
-            return Err(SandboxStoreError::InvalidPage);
-        }
-        if scope.buckets.is_empty() {
-            return Ok(Vec::new());
-        }
-        let mut filter = doc! {
-            "shard_id": {"$in": scope.buckets.iter().copied().map(i32::from).collect::<Vec<_>>()},
+    ) -> Result<RetirementPage, SandboxStoreError> {
+        let filter = doc! {
             "status": "retired",
-            "op_lease.op_kind": "retire_sandbox",
             "retirement_seal.receipt": {"$type": "object"},
             "purge_after": {"$type": "string", "$lte": now},
             "work_ready_at": {"$lte": now},
@@ -49,22 +37,13 @@ impl MongoSandboxStore {
             "ledger_maintenance": {"$exists": false},
             (super::super::sandbox_claims::FIELD): {"$exists": false},
         };
-        if let Some(cursor) = after {
-            filter.insert("_id", doc! {"$gt": cursor.after.as_str()});
-        }
-        self.sandboxes
-            .clone_with_type::<SealedRetirement>()
-            .find(crate::store::work_schema::query(
-                crate::store::sandbox_quarantine::exclude(filter),
-            ))
-            .projection(doc! {"_id": 1, "owner": 1, "shard_id": 1, "op_lease": 1})
-            .sort(doc! {"_id": 1})
-            .limit(i64::from(limit))
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))?
-            .try_collect()
-            .await
-            .map_err(|error| SandboxStoreError::Unavailable(error.to_string()))
+        self.retirement_page(
+            scope,
+            after,
+            limit,
+            crate::store::work_schema::query(filter),
+        )
+        .await
     }
 
     pub(crate) async fn purge_sandbox_with_outcome(

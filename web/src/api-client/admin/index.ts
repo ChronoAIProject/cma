@@ -1,4 +1,6 @@
 import { runtimeSwitches } from './runtime-switches.js';
+import * as sandboxQuotas from './sandbox-quotas.js';
+export type * from './sandbox-quotas.js';
 import { readEffectiveConfig, type EffectiveConfigService } from './effective-config.js';
 export type * from './effective-config.js';
 import { autoPausePreview, pauseIdleNow, pauseIdleNowRequest } from './auto-pause.js';
@@ -68,6 +70,7 @@ import {
   activityAction,
   activityChannel,
   activityPage,
+  activityRequest,
   activityRecord,
   activitySummary,
   adminPage,
@@ -169,6 +172,30 @@ export class Administration {
     options: warmPools.WarmPoolWriteOptions = {},
   ) {
     return warmPools.reconcileWarmPool(this.config, id, body, options);
+  }
+  sandboxOverview(options: OperationOptions = {}) {
+    return read(
+      this.config,
+      '/api/v1/admin/sandboxes/overview',
+      (value) => {
+        const result = object({
+          observed_at: text,
+          running: integer,
+          paused: integer,
+          transitioning: integer,
+          retiring: integer,
+          failed: integer,
+        })(value);
+        const { running, paused, transitioning, retiring, failed } = result;
+        if (
+          !Number.isFinite(Date.parse(result.observed_at)) ||
+          !Number.isSafeInteger(running + paused + transitioning + retiring + failed)
+        )
+          throw new ProtocolError('Invalid Sandbox overview');
+        return result;
+      },
+      { ...options, cache: 'no-store' },
+    );
   }
   listSandboxes(options: AdminSandboxListOptions = {}) {
     bound(options);
@@ -288,6 +315,15 @@ export class Administration {
   }
   readSettings(options: OperationOptions = {}) {
     return read(this.config, '/api/v1/admin/settings', storedPlatformSettings, options);
+  }
+  readOwnerSandboxQuota(owner: string, options: OperationOptions = {}) {
+    return sandboxQuotas.readOwnerSandboxQuota(this.config, owner, options);
+  }
+  changeOwnerSandboxQuota(
+    request: sandboxQuotas.ChangeOwnerSandboxQuota,
+    options: OperationOptions = {},
+  ) {
+    return sandboxQuotas.changeOwnerSandboxQuota(this.config, request, options);
   }
   readRuntimeSwitches(options: OperationOptions = {}) {
     return read(this.config, '/api/v1/admin/settings/runtime-switches', runtimeSwitches, {
@@ -445,6 +481,24 @@ export class Administration {
   }
   listActivity(options: ActivityListOptions = {}) {
     return this.activityPage(activityRecord, options, options.excludeSuccessfulReads === true);
+  }
+  listOwnerRequests(actor: string, options: PageOptions = {}) {
+    bound(options);
+    if (!actor.trim()) throw new ValidationError('owner is required');
+    const limit = options.limit ?? 50;
+    return read(
+      this.config,
+      query('/api/v1/admin/activity', { actor, view: 'requests', limit, cursor: options.cursor }),
+      (value) => {
+        const page = activityPage(activityRequest)(value);
+        if (page.items.length > limit || page.items.some((item) => item.actor !== actor))
+          throw new ProtocolError('request activity did not match the requested owner or limit');
+        if (page.next === '' || page.next === options.cursor)
+          throw new ProtocolError('request activity cursor did not advance');
+        return page;
+      },
+      { ...options, cache: 'no-store' },
+    );
   }
   private activityPage<T>(
     item: Parser<T>,

@@ -2,30 +2,13 @@ use std::sync::Arc;
 
 use layer2_core::sandbox::store::SandboxStore;
 
-use layer2_core::sandbox::{
-    lifecycle::MajorOpKind, RetainedRuntimeHydrator, RuntimeBinding, Sandbox, SandboxStatus,
-};
+use layer2_core::sandbox::{RetainedRuntimeHydrator, RuntimeBinding, Sandbox, SandboxStatus};
 use layer3_adapter::{
     AdapterError, RuntimeAdoptionRequest, RuntimeHandle, RuntimeInspection, RuntimeObservation,
     RuntimeStatus, RuntimeStatusRequest, SandboxAdapter, SandboxSpec,
 };
 
 use super::runtime_mapping::sandbox_spec;
-
-pub(crate) fn native_pause_teardown(sandbox: &Sandbox) -> bool {
-    sandbox.lifecycle.home.is_some()
-        && sandbox
-            .runtime
-            .as_ref()
-            .is_some_and(|binding| binding.runtime_id.starts_with("agent-sandbox:"))
-        && sandbox.operation_lease().is_some_and(|lease| {
-            matches!(
-                (sandbox.status, lease.op_kind),
-                (SandboxStatus::Pausing, MajorOpKind::PauseSandbox)
-                    | (SandboxStatus::Rotating, MajorOpKind::UpdateSandboxImage)
-            )
-        })
-}
 
 pub(crate) fn retained_runtime_request(
     sandbox: &Sandbox,

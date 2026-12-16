@@ -25,12 +25,18 @@ function replaceLocation(url: string) {
   window.dispatchEvent(new Event('cma:operations-tab'));
 }
 
-export function useOperationsTab() {
+export function useOperationsTab(activityOnly = false) {
   const href = useSyncExternalStore(subscribe, () => window.location.href);
   const url = new URL(href);
   const raw = url.searchParams.get('tab');
   const oldSettings = raw === 'warm_pools' || raw === 'effective_config';
-  const selected = oldSettings ? 'settings' : raw === 'usage' ? 'sandboxes' : (raw ?? 'sandboxes');
+  const selected = activityOnly
+    ? 'activity'
+    : oldSettings
+      ? 'settings'
+      : raw === 'usage'
+        ? 'sandboxes'
+        : (raw ?? 'sandboxes');
   const section = settingsSection(url);
   const item = settingsItem(url);
   const setSelected = useCallback((value: string) => {
@@ -47,8 +53,10 @@ export function useOperationsTab() {
   }, []);
   useEffect(() => {
     if (window.location.href !== href) return;
-    if (raw === 'usage') setSelected('sandboxes');
-    if (oldSettings) replaceLocation(settingsSectionHref(section));
-  }, [href, raw, oldSettings, section, setSelected]);
+    if (activityOnly) {
+      if (raw !== 'activity') setSelected('activity');
+    } else if (raw === 'usage') setSelected('sandboxes');
+    else if (oldSettings) replaceLocation(settingsSectionHref(section));
+  }, [activityOnly, href, raw, oldSettings, section, setSelected]);
   return [selected, setSelected, section, item] as const;
 }

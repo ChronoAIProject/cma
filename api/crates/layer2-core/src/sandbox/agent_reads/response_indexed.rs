@@ -391,6 +391,7 @@ impl AgentReadService {
             (Some(service), None, _) | (Some(service), Some(_), Some(_)) => service
                 .output_flight(agent, turn, mode.opening())
                 .await
+                .inspect_err(|_| Branch::Generation.record())
                 .map_err(log_store_error)?,
             _ => None,
         };
@@ -403,7 +404,8 @@ impl AgentReadService {
                 mode,
                 binding,
             )
-            .await?
+            .await
+            .inspect_err(|_| Branch::MemoOpen.record())?
             else {
                 return Ok(None);
             };
@@ -414,7 +416,9 @@ impl AgentReadService {
                 reader: Box::new(capture.source),
                 view,
             };
-            let result = operation(&mut observation).await?;
+            let result = operation(&mut observation)
+                .await
+                .inspect_err(|_| Branch::OutputRead.record())?;
             if let Some(commit) = commit {
                 commit(flight);
             }
@@ -423,6 +427,7 @@ impl AgentReadService {
         let Some(capture) = mode
             .open(store.as_ref(), agent, turn, binding)
             .await
+            .inspect_err(|_| Branch::DirectOpen.record())
             .map_err(capture_open_error)?
         else {
             return Ok(None);
@@ -433,6 +438,9 @@ impl AgentReadService {
             reader: capture.source,
             view,
         };
-        operation(&mut observation).await.map(Some)
+        operation(&mut observation)
+            .await
+            .inspect_err(|_| Branch::OutputRead.record())
+            .map(Some)
     }
 }

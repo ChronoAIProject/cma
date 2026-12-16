@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { renderWithQueryClient as render } from '../../test/query';
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
@@ -58,6 +58,7 @@ it.each([false, true])(
     }
     const actor = userEvent.setup();
     render(<Usage readSetting={read} />);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Resource usage' }));
     await screen.findByRole('region', { name: 'Allocated capacity now' });
     expect(api.series).not.toHaveBeenCalled();
     read.mockResolvedValue(true);
@@ -72,6 +73,7 @@ it.each([false, true])(
       expect(api.sandboxes).not.toHaveBeenCalled();
       expect(api.create).not.toHaveBeenCalled();
     }
+    fireEvent.click(screen.getByRole('tab', { name: 'Sandboxes' }));
     await actor.click(screen.getByRole('button', { name: 'Research Sandbox' }));
     const detail = screen.getByRole('region', { name: 'Sandbox usage details' });
     await waitFor(() => expect(within(detail).getAllByText('Measured chart')).toHaveLength(3));

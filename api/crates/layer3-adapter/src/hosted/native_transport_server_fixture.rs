@@ -261,6 +261,18 @@ pub(super) async fn serve_runtime(
             let mut content_type = "application/json";
             let body = if is_open_complete(&request) {
                 serde_json::to_string(&open_complete_receipt(&request)).unwrap()
+            } else if request.starts_with("POST /runtime/agents/agent-1/purge ") {
+                use crate::wire::v4::{PurgeAgentSlotReceipt, PurgeAgentSlotRequest};
+                let (_, body) = request.split_once("\r\n\r\n").unwrap();
+                let purge: PurgeAgentSlotRequest = serde_json::from_str(body).unwrap();
+                serde_json::to_string(&FencedReceipt::new(
+                    purge.authority_fence,
+                    PurgeAgentSlotReceipt {
+                        rt_op_id: purge.request.rt_op_id,
+                        slot: purge.request.slot,
+                    },
+                ))
+                .unwrap()
             } else if request.starts_with("POST /runtime/control ") {
                 if matches!(mode, Mode::WireError) {
                     serde_json::to_string(&ResponseFrame::Failure(crate::wire::WireFailure {
@@ -313,7 +325,21 @@ pub(super) async fn serve_runtime(
             } else if ownership_request {
                 use crate::owner_protocol::*;
                 let body = request.split_once("\r\n\r\n").unwrap().1;
-                if request.lines().next().unwrap().contains("/challenge ") {
+                if request.starts_with("POST /runtime/manager-ownership/challenge ") {
+                    serde_json::to_string(&SandboxOwnerChallenge {
+                        owner: serde_json::from_str(body).unwrap(),
+                        nonce: uuid::Uuid::new_v4().to_string(),
+                        valid_for_ms: SANDBOX_RECEIVER_LEASE_MS,
+                    })
+                    .unwrap()
+                } else if request.starts_with("POST /runtime/manager-ownership/confirm ") {
+                    let confirmation: SandboxOwnerConfirmation =
+                        serde_json::from_str(body).unwrap();
+                    serde_json::to_string(&SandboxOwnerAcknowledgement {
+                        owner: confirmation.owner,
+                    })
+                    .unwrap()
+                } else if request.lines().next().unwrap().contains("/challenge ") {
                     let _: TransportOwner = serde_json::from_str(body).unwrap();
                     serde_json::to_string(&OwnerChallenge {
                         protocol: OWNER_PROTOCOL_VERSION,

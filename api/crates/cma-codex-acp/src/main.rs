@@ -72,11 +72,20 @@ pub(crate) async fn run_stdio<R, W>(
             Ok(RpcMessage::Response { id, result, error }) => {
                 client.resolve_response(id, result, error).await;
             }
-            Ok(RpcMessage::Notification { method, params }) => {
+            Ok(RpcMessage::Notification { method, params }) if method == "session/cancel" => {
+                handle_cancel(&state, &params);
+            }
+            Ok(RpcMessage::Notification { method, params })
+                if method == "cma/codex/stop-exact-turn" =>
+            {
                 let st = Arc::clone(&state);
                 tokio::spawn(async move {
-                    dispatch_notification(&st, &method, &params).await;
+                    handle_stop_exact_turn(&st, &params).await;
                 });
+            }
+            Ok(RpcMessage::Notification { .. }) => {}
+            Ok(RpcMessage::Request { id, method, params }) if method == "session/prompt" => {
+                handle_prompt(Arc::clone(&state), id, params);
             }
             Ok(RpcMessage::Request { id, method, params }) => {
                 if method == "initialize" {
@@ -92,14 +101,6 @@ pub(crate) async fn run_stdio<R, W>(
     }
     state.flush_all_pending_persists().await;
     client.fail_all_pending("ACP stdin closed").await;
-}
-
-async fn dispatch_notification(state: &Arc<BridgeState>, method: &str, params: &Value) {
-    match method {
-        "session/cancel" => handle_cancel(state, params).await,
-        "cma/codex/stop-exact-turn" => handle_stop_exact_turn(state, params).await,
-        _ => {}
-    }
 }
 
 async fn dispatch_request(state: &Arc<BridgeState>, id: RpcId, method: &str, params: &Value) {
@@ -136,7 +137,6 @@ async fn dispatch_request(state: &Arc<BridgeState>, id: RpcId, method: &str, par
             .map(Some),
         "session/close" => state.handle_session_close(params).await.map(Some),
         "session/list" => state.handle_session_list(params).await.map(Some),
-        "session/prompt" => handle_prompt(state, &id, params).await,
         "session/set_model" => state.handle_set_model(params).await.map(Some),
         "session/set_config_option" => state.handle_set_config_option(params).await.map(Some),
         "session/set_mode" => state.handle_set_mode(params).await.map(Some),
@@ -153,6 +153,10 @@ async fn dispatch_request(state: &Arc<BridgeState>, id: RpcId, method: &str, par
         _ => Err(RpcError::method_not_found(method)),
     };
 
+    reply(state, id, outcome);
+}
+
+fn reply(state: &BridgeState, id: RpcId, outcome: Result<Option<Value>, RpcError>) {
     match outcome {
         Ok(Some(result)) => state.client.send_response(id, result),
         Ok(None) => {}

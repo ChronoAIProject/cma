@@ -31,6 +31,8 @@ async fn capture<F: std::future::Future>(future: F) -> (F::Output, Vec<Value>) {
         request_hash: "synthetic-capacity-request".into(),
         ..DiagnosticContext::default()
     };
+    // Include this subscriber when a parallel test first registers a shared callsite.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let result = context.scope(future).with_subscriber(subscriber).await;
     let text = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
     let events = text
@@ -44,6 +46,52 @@ async fn capture<F: std::future::Future>(future: F) -> (F::Output, Vec<Value>) {
 fn assert_refusal(result: Result<Option<RequestAuth>, StoreError>) {
     assert!(matches!(result, Err(StoreError::Unavailable(message))
         if message == "bearer authorization could not be verified"));
+}
+
+#[tokio::test]
+async fn invalidation_before_and_after_publication_preserves_local_failure_attribution() {
+    use layer2_core::dependency_diagnostics::{
+        capture as attribution, Dependency, Failure, Reason,
+    };
+
+    for published in [false, true] {
+        let f = Fixture::new().await;
+        let gate = f.block().await;
+        let auth = f.auth.clone();
+        let token = "fixture-access";
+        let pending = tokio::spawn(async move {
+            attribution(identity::request_for_bearer(&auth, token.into())).await
+        });
+        f.arrived(1).await;
+        // Hold the normal release point so a completed proof cannot yet be used.
+        let entries = f.auth.bearer_verifications.entries.lock().await;
+        if published {
+            let key = SecretDigest::identify("independent-bearer-verification", token);
+            let flight = entries[&key].upgrade().unwrap();
+            gate.release.add_permits(1);
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while !flight.result.initialized() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+            assert!(flight.result.get().unwrap().is_ok());
+        }
+        f.auth.identity_store.invalidate_token(token);
+        drop(entries);
+        if !published {
+            gate.release.add_permits(1);
+        }
+        let (result, failure) = pending.await.unwrap();
+        assert_refusal(result);
+        assert_eq!(
+            failure,
+            Some(Failure::new(Dependency::Local, Reason::AuthorityChanged))
+        );
+        assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
+    }
 }
 
 fn assert_admission(events: &[Value], reason: &str) {
@@ -66,7 +114,7 @@ fn assert_admission(events: &[Value], reason: &str) {
 }
 
 #[tokio::test]
-async fn sixty_fifth_subject_is_refused_without_provider_io_and_recovers_after_release() {
+async fn full_queue_refuses_without_provider_io_and_recovers_after_release() {
     let f = Fixture::new().await;
     f.control.token_subjects.store(true, Ordering::SeqCst);
     let token = "fixture-private-previously-verified";
@@ -89,7 +137,9 @@ async fn sixty_fifth_subject_is_refused_without_provider_io_and_recovers_after_r
     assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 65);
     assert_eq!(f.auth.verification_slots.available_permits(), 0);
+    let queued = f.auth.verification_waiters.acquire_many(64).await.unwrap();
     let (refused, events) = capture(identity::request_for_bearer(&f.auth, token.into())).await;
+    drop(queued);
     assert_refusal(refused);
     assert_eq!(f.control.userinfo_calls.load(Ordering::SeqCst), 0);
     assert_eq!(f.control.introspection_calls.load(Ordering::SeqCst), 65);

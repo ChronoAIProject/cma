@@ -20,8 +20,8 @@ pub(super) async fn adopted_starting_fixture(
     let (client, name) = database(suffix).await;
     let db = client.database(&name);
     segments::schema::migrate(&db).await.unwrap();
-    crate::store::migrations::agent_log_source_keys::prepare_for_test(&db).await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    crate::store::migrations::agent_log_source_keys::prepare_for_test(&db).await;
     let mut parent = crate::store::sandbox_maintenance::mongo_integration_tests::active_sandbox(
         "sbx_segment_startup",
     );
@@ -46,7 +46,7 @@ pub(super) async fn adopted_starting_fixture(
     (client, name, store, agent)
 }
 
-async fn adopt(store: &MongoSandboxStore, agent: &Agent, kind: AgentLogKind) -> Agent {
+pub(super) async fn adopt(store: &MongoSandboxStore, agent: &Agent, kind: AgentLogKind) -> Agent {
     let db = store.client.database(&store.agents.namespace().db);
     let mut session = store.client.start_session().await.unwrap();
     start_transaction(&mut session).await.unwrap();
@@ -91,78 +91,40 @@ async fn adopt(store: &MongoSandboxStore, agent: &Agent, kind: AgentLogKind) -> 
     agent
 }
 
-// The general worker fixture starts at its open event. Adoption additionally
-// requires the original Created row, so build this retained source through the
-// actual legacy append and worker publication boundaries.
 pub(super) async fn ready_source(store: &MongoSandboxStore, suffix: &str) -> Agent {
     crate::store::migrations::agent_log_source_keys::prepare_for_test(
         &store.client.database(&store.agents.namespace().db),
     )
     .await;
-    let (_, mut worktree, claimed) = claimed_agent_work_fixture(store, suffix).await;
-    store
-        .append_agent_log(
-            &claimed.id,
-            NOW.into(),
+    ready_conversation_fixture(store, suffix).await
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn segmented_source_contains_one_admission_and_one_numbered_open() {
+    let (client, name, store, agent) = fixture("segmented_open").await;
+    let logs = store.agent_log(&agent.id, 0, 10).await.unwrap();
+    assert_eq!(
+        logs.into_iter().map(|entry| entry.kind).collect::<Vec<_>>(),
+        [
             AgentLogKind::Created {
-                workspace_id: claimed.workspace_id.clone(),
-                worktree_id: claimed.creation_worktree_id().clone(),
+                workspace_id: agent.workspace_id.clone(),
+                worktree_id: agent.creation_worktree_id().clone(),
             },
-        )
-        .await
-        .unwrap();
-    let claimed = store.get_agent(&claimed.id).await.unwrap().unwrap();
-    let conversation_id = format!("retained-conversation-{suffix}");
-    let mut claimed = ready_publication_claim(claimed, &conversation_id);
-    // Preparing the runtime conversation changes semantic state before its
-    // publication. Advance the revision through the normal store boundary so
-    // the previous Created checkpoint is stale, never falsely current.
-    let expected_revision = claimed.revision;
-    claimed.revision += 1;
-    store
-        .save_agent(expected_revision, claimed.clone())
-        .await
-        .unwrap();
-    let fence = claimed.work.lease.as_ref().unwrap().fence;
-    let mut ready = claimed.clone();
-    ready.work.settle(NOW.into());
-    ready
-        .transition(AgentStatus::Ready, NOW.into(), None)
-        .unwrap();
-    let logs = vec![
-        AgentLogKind::ConversationOpened {
-            conversation_id,
-            runtime_generation: 1,
-        },
-        AgentLogKind::StatusChanged {
-            from: AgentStatus::Starting,
-            to: AgentStatus::Ready,
-        },
-    ];
-    ready.conversation.last_seq += logs.len() as u64;
-    let expected_worktree_revision = worktree.revision;
-    worktree.transition(WorktreeStatus::Ready).unwrap();
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed.revision,
-            holder: "worker".into(),
-            fence,
-            agent: ready.clone(),
-            worktree: Some(VersionedWorktree {
-                expected_revision: expected_worktree_revision,
-                worktree,
-            }),
-            appended_at: NOW.into(),
-            sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
-                agent_id: ready.id.clone(),
+            AgentLogKind::ConversationOpened {
+                conversation_id: agent.conversation.conversation_id.clone().unwrap(),
+                runtime_generation: 1,
+            },
+            AgentLogKind::StatusChanged {
                 from: AgentStatus::Starting,
                 to: AgentStatus::Ready,
-            }),
-            agent_logs: logs,
-        })
-        .await
-        .unwrap();
-    ready
+            },
+            AgentLogKind::ConversationGap { frames: 1 },
+        ]
+    );
+    assert!(agent.work.is_settled());
+    assert_eq!(agent.operation_fence(), 1);
+    client.database(&name).drop().await.unwrap();
 }
 
 async fn rows(store: &MongoSandboxStore, agent: &Agent) -> Vec<Document> {

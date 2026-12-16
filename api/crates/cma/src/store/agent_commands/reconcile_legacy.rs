@@ -88,6 +88,7 @@ pub(super) async fn read(
     agent: &layer2_core::sandbox::Agent,
     agent_row: &mongodb::bson::Document,
     command: &AdmittedAgentCommand,
+    publication: Option<&super::ConversationReceipt>,
     session: &mut ClientSession,
 ) -> Result<CommandEvidence, EvidenceError> {
     let agent_id = &agent.id;
@@ -96,30 +97,33 @@ pub(super) async fn read(
         .dispatch
         .as_ref()
         .ok_or(CommandLedgerError::Corrupt)?;
-    let suffix_length = agent
-        .conversation
-        .last_seq
-        .checked_sub(dispatch.operation_sequence)
-        .and_then(|value| value.checked_add(1));
+    // The fresh legacy publication has already proved its prefix in this transaction.
+    // A longer response still needs only the suffix after that same proven prefix.
+    let published =
+        publication.is_some_and(|receipt| receipt.segmented.is_none() && &receipt.agent == agent);
     let bounded = matches!(
         command.receipt.envelope.command,
         layer2_core::sandbox::agent_io::AgentCommand::Message { .. }
     ) && !command.receipt.envelope.is_first_message()
         && dispatch.operation_sequence.checked_add(1) == Some(dispatch.turn_sequence)
-        && suffix_length.is_some_and(|length| length <= 16)
-        && trusted_summary(
-            store,
-            agent,
-            agent_row,
-            ScanCaller::CommandReconciliation,
-            session,
-            false,
-        )
-        .await
-        .map_err(evidence_error)?
-        .is_some();
+        && dispatch.operation_sequence <= agent.conversation.last_seq
+        && (published
+            || trusted_summary(
+                store,
+                agent,
+                agent_row,
+                ScanCaller::CommandReconciliation,
+                session,
+                false,
+            )
+            .await
+            .map_err(evidence_error)?
+            .is_some());
     let mut fold = Fold::new(command, dispatch, bounded)?;
     if bounded {
+        use crate::store::{
+            cooperative_budget::CooperativeBudget, execution_sections::MonotonicClock,
+        };
         use futures_util::TryStreamExt;
         let mut observation =
             crate::store::mongo_read_telemetry::Read::find(store.agent_log.name());
@@ -130,10 +134,11 @@ pub(super) async fn read(
             .find(doc! { "agent_id": agent_id.as_str(),
             "seq": { "$gte": dispatch.operation_sequence as i64 } })
             .sort(doc! { "seq": 1 })
-            .limit(17)
+            .batch_size(crate::store::agent_log_integrity::COMMAND_SCAN_BATCH_SIZE)
             .session(&mut *session)
             .await?;
         let mut expected = dispatch.operation_sequence..=agent.conversation.last_seq;
+        let mut budget = CooperativeBudget::new(store.scan_cooperation, MonotonicClock);
         while let Some(raw) = rows.stream(&mut *session).try_next().await? {
             observation.document(raw.as_bytes().len());
             let row =
@@ -143,6 +148,7 @@ pub(super) async fn read(
                 return Err(EvidenceError::Block(Reason::MissingEvidence));
             }
             fold.observe(&entry);
+            budget.checkpoint().await;
         }
         observation.complete();
         if expected.next().is_some() {

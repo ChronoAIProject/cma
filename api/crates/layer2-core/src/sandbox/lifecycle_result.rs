@@ -11,6 +11,50 @@ pub use admission::SandboxLifecycleAdmission;
 pub const LIFECYCLE_RESULT_SECONDS: u64 = 90;
 
 impl super::SandboxService {
+    /// Resolve only the caller's own durable commands on this authorized page.
+    pub async fn inventory_command_results(
+        &self,
+        caller: &crate::Caller,
+        sandboxes: &[&Sandbox],
+    ) -> Result<
+        std::collections::BTreeMap<crate::SandboxId, SandboxLifecycleResult>,
+        super::SandboxServiceError,
+    > {
+        let commands: Vec<_> = sandboxes
+            .iter()
+            .copied()
+            .filter(|sandbox| {
+                sandbox.owner == caller.subject
+                    && SandboxLifecycleAdmission::uses_command_receipt(sandbox)
+            })
+            .collect();
+        if commands.is_empty() {
+            return Ok(Default::default());
+        }
+        let admissions = self
+            .store
+            .lifecycle_result_admissions(&commands)
+            .await
+            .map_err(|_| {
+                super::SandboxServiceError::Unavailable("lifecycle admission unavailable".into())
+            })?;
+        let now = SystemTime::now();
+        let can_retire = caller.require(crate::Capability::DeleteOwnSandbox).is_ok();
+        Ok(commands
+            .into_iter()
+            .filter_map(|sandbox| {
+                SandboxLifecycleResult::observe_with_admission(
+                    sandbox,
+                    None,
+                    admissions.get(&sandbox.id),
+                    now,
+                    can_retire,
+                )
+                .map(|result| (sandbox.id.clone(), result))
+            })
+            .collect())
+    }
+
     /// Rotations need no additional admission reads for the owner's inventory.
     pub fn rotation_lifecycle_result(
         &self,
@@ -39,7 +83,9 @@ impl super::SandboxService {
         if sandbox.owner != caller.subject {
             return Ok(None);
         }
-        let retirement = if sandbox.status == SandboxStatus::Retiring {
+        let retirement = if sandbox.status == SandboxStatus::Retiring
+            && !SandboxLifecycleAdmission::uses_command_receipt(sandbox)
+        {
             self.store
                 .retirement_admitted_at(&sandbox.id)
                 .await
@@ -133,7 +179,7 @@ impl SandboxLifecycleResult {
             let exhausted = sandbox.retirement_retry_exhausted();
             let lease = sandbox.in_flight_operation();
             let observation = if let Some(lease) = lease {
-                Self::from_lease(lease, now, exhausted)
+                Self::from_lease(lease, admission, now, exhausted)
             } else {
                 retirement_admitted_at.and_then(|at| {
                     Self::from_admission(format!("{}:retire:{at}", sandbox.id), at, now, exhausted)
@@ -165,14 +211,18 @@ impl SandboxLifecycleResult {
         } else {
             let parked = runtime_update_parked(sandbox);
             let mut result = if let Some(lease) = sandbox.in_flight_operation() {
-                match admission.filter(|proof| proof.operation_id == lease.op_id) {
-                    Some(proof) => {
-                        Self::from_admission(lease.op_id.clone(), &proof.requested_at, now, false)
-                    }
-                    None => Self::from_lease(lease, now, false),
-                }
+                Self::from_lease(lease, admission, now, false)
             } else if parked {
-                Self::from_lease(sandbox.operation_lease()?, now, true)
+                Self::from_lease(sandbox.operation_lease()?, None, now, true)
+            } else if sandbox.status == SandboxStatus::Paused {
+                let (fence, code) = sandbox.lifecycle.committed_revive_failure?;
+                let lease = sandbox.operation_lease()?;
+                if lease.op_fence != fence || sandbox.is_runtime_loss_revive(lease) {
+                    return None;
+                }
+                let mut result = Self::from_lease(lease, admission, now, true)?;
+                result.code = Some(code);
+                Some(result)
             } else if sandbox.status == SandboxStatus::Provisioning {
                 Self::from_admission(
                     format!("{}:create:{}", sandbox.id, sandbox.created_at),
@@ -269,7 +319,15 @@ impl SandboxLifecycleResult {
         })
     }
 
-    fn from_lease(lease: &ActiveOpLease, now: SystemTime, failed: bool) -> Option<Self> {
+    fn from_lease(
+        lease: &ActiveOpLease,
+        admission: Option<&SandboxLifecycleAdmission>,
+        now: SystemTime,
+        failed: bool,
+    ) -> Option<Self> {
+        if let Some(proof) = admission.filter(|proof| proof.operation_id == lease.op_id) {
+            return Self::from_admission(lease.op_id.clone(), &proof.requested_at, now, failed);
+        }
         // Takeover preserves the original hard deadline. Lease expiry only
         // measures how long the current worker holds custody.
         let started_at = crate::rfc3339_at(UNIX_EPOCH.checked_add(lease_started_at(lease)?)?);

@@ -75,14 +75,19 @@ async fn execution_fixture(
     (store, access, authority, agent)
 }
 
-async fn claim(store: &InMemorySandboxStore, agent: &Agent, actor: &str) -> AdmittedAgentCommand {
+async fn queue(
+    store: &InMemorySandboxStore,
+    agent: &Agent,
+    actor: &str,
+    key: &str,
+) -> AdmittedAgentCommand {
     let target = ResourceTarget::Agent {
         agent_id: agent.id.clone(),
     };
     let snapshot = store.resource_access_snapshot(&target).await.unwrap();
     let now = SystemTime::now();
     let command = AgentCommand::message("shared execution");
-    store
+    let reservation = store
         .reserve_command(CommandReservation {
             binding: None,
             envelope: AgentCommandEnvelope {
@@ -106,7 +111,7 @@ async fn claim(store: &InMemorySandboxStore, agent: &Agent, actor: &str) -> Admi
                 },
                 command,
             },
-            key_sha256: command_key_digest("execution").unwrap(),
+            key_sha256: command_key_digest(key).unwrap(),
             response_id: Some(AgentResponseId::generate()),
             admitted_at: crate::rfc3339_at(now),
             queue_deadline: crate::rfc3339_at(now + Duration::from_secs(300)),
@@ -119,6 +124,15 @@ async fn claim(store: &InMemorySandboxStore, agent: &Agent, actor: &str) -> Admi
         })
         .await
         .unwrap();
+    let CommandReservationResult::Created(command) = reservation else {
+        panic!("expected a new command");
+    };
+    *command
+}
+
+async fn claim(store: &InMemorySandboxStore, agent: &Agent, actor: &str) -> AdmittedAgentCommand {
+    queue(store, agent, actor, "execution").await;
+    let now = SystemTime::now();
     store
         .claim_next_command(CommandClaimRequest {
             agent_id: agent.id.clone(),
@@ -129,6 +143,67 @@ async fn claim(store: &InMemorySandboxStore, agent: &Agent, actor: &str) -> Admi
         .await
         .unwrap()
         .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn busy_lane_does_not_reauthorize_revival_of_an_active_parent() {
+    use crate::sandbox::agent_io::*;
+    struct Checked(CommandExecutionAuthorization, AtomicUsize);
+    #[async_trait]
+    impl AgentCommandExecution for Checked {
+        async fn check_queued(&self, _: &AdmittedAgentCommand) -> CommandReadiness {
+            unreachable!()
+        }
+        async fn check_queued_with_authority(
+            &self,
+            _: &AdmittedAgentCommand,
+        ) -> (CommandReadiness, Option<QueuedCommandAuthorization>) {
+            (
+                CommandReadiness::Ready,
+                Some(QueuedCommandAuthorization::Execute(self.0.clone())),
+            )
+        }
+        async fn prepare_queued(
+            &self,
+            _: &AdmittedAgentCommand,
+        ) -> Result<(), CommandPreparationError> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+        async fn execute(&self, _: &AdmittedAgentCommand) -> CommandAttempt {
+            panic!("the first command owns the lane")
+        }
+    }
+    let (store, access, _, agent) = execution_fixture(MAX_MEMBERSHIP_AGE).await;
+    let held = claim(&store, &agent, "owner").await;
+    let waiting = queue(&store, &agent, "owner", "queued").await;
+    let authority = access
+        .authorize_personal_command_execution(&context("owner").caller, &waiting.receipt.envelope)
+        .await
+        .unwrap();
+    let checked = Arc::new(Checked(authority, AtomicUsize::new(0)));
+    let worker = AgentCommandWorker::new(store.clone(), checked.clone(), "peer".into()).unwrap();
+    let delay = worker
+        .run_scheduled(&waiting.receipt.envelope.command_id)
+        .await
+        .unwrap();
+    assert!(!delay.is_zero());
+    assert_eq!(checked.1.load(Ordering::SeqCst), 0);
+    tokio::time::advance(MAX_MEMBERSHIP_AGE + Duration::from_secs(1)).await;
+    worker
+        .run_scheduled(&waiting.receipt.envelope.command_id)
+        .await
+        .unwrap();
+    assert_eq!(checked.1.load(Ordering::SeqCst), 1);
+    for command in [held, waiting] {
+        assert_eq!(
+            store
+                .get_command(&command.receipt.envelope.command_id)
+                .await
+                .unwrap(),
+            Some(command)
+        );
+    }
 }
 
 struct Runtime {
@@ -198,6 +273,14 @@ async fn shared_admin_executes_once_with_actual_actor_and_retained_owner() {
         .await
         .unwrap();
     assert_eq!(authorization.caller().subject, SubjectId::new("admin"));
+    let (observed, parent) = authorization
+        .readiness_target(&command.receipt.envelope)
+        .expect("ordinary input already read its target at authorization");
+    assert_eq!(observed, &agent);
+    assert_eq!(parent.id, agent.sandbox_id);
+    assert!(authorization
+        .interrupt_readiness_target(&command.receipt.envelope)
+        .is_none());
     let (runtime, sends) = runtime(store.clone(), None, 0);
     let operations = AgentOperationService::new(store.clone(), runtime);
     operations
@@ -350,7 +433,11 @@ async fn held_proof_expires_without_renewal_and_cannot_adopt_changed_command() {
     changed.command = AgentCommand::message("different effect");
     changed.request_fingerprint = changed.command.fingerprint().unwrap();
     assert!(authorization.fence().require_envelope(&changed).is_err());
+    assert!(authorization.readiness_target(&changed).is_none());
     tokio::time::sleep(Duration::from_millis(120)).await;
+    assert!(authorization
+        .readiness_target(&command.receipt.envelope)
+        .is_none());
     assert!(authorization.current_snapshot().await.is_err());
     let (runtime, sends) = runtime(store.clone(), None, 0);
     assert!(AgentOperationService::new(store.clone(), runtime)

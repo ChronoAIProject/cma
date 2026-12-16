@@ -51,6 +51,8 @@ pub(super) async fn capture<F: Future>(future: F) -> (F::Output, Vec<Value>) {
                     meta.name() != "organization_principal"
                 })),
         );
+    // Include this subscriber when a parallel test first registers a shared callsite.
+    let _other_dispatch = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let result = future.with_subscriber(subscriber).await;
     let json = log.text();
     let text = plain.text();

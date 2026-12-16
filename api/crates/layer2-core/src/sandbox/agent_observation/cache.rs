@@ -9,7 +9,7 @@ pub const MAX_PAGE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_PAGES: usize = 256;
 pub(in crate::sandbox) struct SourcePage {
     pub entries: Option<Arc<Vec<AgentLogEntry>>>,
-    // Retain serialization through the oversized visitor fallback as well.
+    // Retain serialization while the caller consumes a reusable page.
     _flight: Option<tokio::sync::OwnedMutexGuard<()>>,
 }
 #[derive(Default)]

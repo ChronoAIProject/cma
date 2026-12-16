@@ -140,14 +140,17 @@ impl PublicValueScanner for GitleaksScanner {
         if variables.is_empty() {
             return Ok(());
         }
-        let _slot = self
-            .slots
-            .try_acquire()
-            .map_err(|_| PublicValueScanError::Unavailable)?;
-        let input = ScanInput::new(variables)?;
-        tokio::time::timeout(self.timeout, self.inspect(&input))
-            .await
-            .map_err(|_| PublicValueScanError::Unavailable)?
+        tokio::time::timeout(self.timeout, async {
+            let _slot = self
+                .slots
+                .acquire()
+                .await
+                .map_err(|_| PublicValueScanError::Unavailable)?;
+            let input = ScanInput::new(variables)?;
+            self.inspect(&input).await
+        })
+        .await
+        .map_err(|_| PublicValueScanError::Unavailable)?
     }
 }
 

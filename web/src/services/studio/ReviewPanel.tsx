@@ -115,8 +115,12 @@ export function ReviewPanel({
         </dl>
       )}
       <div className="service-actions">
-        <Button onClick={() => onBack('connect')}>Edit connection</Button>
-        <Button onClick={() => onBack('agent')}>Edit Agent and replies</Button>
+        <Button variant="outline" size="sm" onClick={() => onBack('connect')}>
+          Edit connection
+        </Button>
+        <Button variant="outline" size="sm" onClick={() => onBack('agent')}>
+          Edit Agent and replies
+        </Button>
       </div>
     </>
   );

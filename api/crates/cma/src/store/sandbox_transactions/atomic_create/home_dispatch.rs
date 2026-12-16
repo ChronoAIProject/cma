@@ -16,6 +16,20 @@ pub(crate) enum HomeDispatch {
     Accepted(Box<layer3_adapter::HomeProvisionReceipt>),
 }
 
+pub(super) fn outstanding_debt(
+    ctx: &OperationContext,
+    request: &HomeVolumeRequest,
+) -> PendingIntent {
+    use crate::store::outbox_debts::{DispatchedHome, HomeReleaseTarget};
+    let original = DispatchedHome {
+        request: request.clone(),
+        operation_id: ctx.lease.op_id.clone(),
+        origin_fence: ctx.lease.originating_fence(),
+        runtime_generation: ctx.runtime_generation,
+    };
+    PendingIntent::HomeReleaseGroup(vec![HomeReleaseTarget::Dispatched(Box::new(original))])
+}
+
 impl MongoSandboxStore {
     pub(crate) async fn dispatch_cold_home(
         &self,
@@ -45,7 +59,10 @@ impl MongoSandboxStore {
         let unavailable = |e: mongodb::error::Error| SandboxStoreError::Unavailable(e.to_string());
         if self
             .sandboxes
-            .update_one(first, doc! {"$set":{HOME_DISPATCH:&single}})
+            .update_one(
+                first,
+                doc! {"$set":{HOME_DISPATCH:&single, HOME_SINGLE_SEND_ORIGIN:&single}},
+            )
             .await
             .map_err(unavailable)?
             .matched_count
@@ -79,6 +96,34 @@ impl MongoSandboxStore {
         })
     }
 
+    pub(crate) async fn expired_unbound_home(
+        &self,
+        ctx: &OperationContext,
+        request: &HomeVolumeRequest,
+    ) -> Result<bool, SandboxStoreError> {
+        if ctx.lease.op_kind != MajorOpKind::ProvisionSandbox || request.policy.is_native_vct() {
+            return Ok(false);
+        }
+        let marker = single_home_dispatch(cold_home_dispatch(ctx, request)?);
+        let authority =
+            sandbox_phase_filter("provisioning", ctx, OpExecPhase::FencingRollback, true)?;
+        let pending = doc! {
+            HOME_DISPATCH: &marker, HOME_SINGLE_SEND_ORIGIN: &marker,
+            HOME_ACK: {"$exists":false}, "op_create_provider_posts":{"$exists":false},
+            "record.runtime":mongodb::bson::Bson::Null,
+            "record.lifecycle.home.receipt":mongodb::bson::Bson::Null,
+            "$expr":{"$gte":[{"$toLong":"$$NOW"}, "$op_lease.deadline_at_ms"]},
+        };
+        Ok(self
+            .sandboxes
+            .find_one(doc! {"$and":[authority,pending]})
+            .projection(doc! {"_id":1})
+            .read_concern(mongodb::options::ReadConcern::majority())
+            .await
+            .map_err(|e| SandboxStoreError::Unavailable(e.to_string()))?
+            .is_some())
+    }
+
     /// A superseded worker may contribute evidence, but cannot publish its old Home.
     pub(crate) async fn retain_home_ack(
         &self,
@@ -89,8 +134,30 @@ impl MongoSandboxStore {
         let marker = single_home_dispatch(cold_home_dispatch(ctx, &ack.home().request)?);
         let fence = signed(ctx.lease.originating_fence(), "origin_fence")
             .map_err(SandboxStoreError::Corrupt)?;
-        let custody = doc! {"_id":ctx.sandbox_id.as_str(),"owner":owner, HOME_DISPATCH:marker,
+        // A fenced Create may still receive its sole POST reply after rollback.
+        // It must match the bound UID, or the original unbound request.
+        if !ack.matches_original(&ack.home().request, &ctx.lease.op_id)
+            || ack.home().request.sandbox_id != ctx.sandbox_id.as_str()
+        {
+            return Err(SandboxStoreError::Conflict);
+        }
+        let request = serialize_to_document(&ack.home().request)
+            .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
+        let bound = serialize_to_document(&ack.home().receipt)
+            .map_err(|e| SandboxStoreError::Corrupt(e.to_string()))?;
+        let custody = doc! {"_id":ctx.sandbox_id.as_str(),"owner":owner, HOME_DISPATCH:&marker,
         "$or":[{"status":"provisioning","op_lease.op_id": &ctx.lease.op_id}, {
+            "status":"failed", "record.status":"failed", "op_lease.op_kind":"provision_sandbox",
+            "op_lease.op_id":&ctx.lease.op_id, "op_lease.phase":"fencing_rollback",
+            HOME_SINGLE_SEND_ORIGIN:&marker, "record.lifecycle.home.request":request,
+            "record.lifecycle.home.receipt":{"$in":[bound, mongodb::bson::Bson::Null]},
+            "record.lifecycle.home.native_pool":mongodb::bson::Bson::Null,
+            "record.lifecycle.home.released":{"$ne":true},
+            "$expr":{"$and":[
+                {"$eq":["$op_terminal_result.op_fence","$op_lease.op_fence"]},
+                {"$eq":[{"$ifNull":["$op_lease.admitted_fence","$op_lease.op_fence"]},fence]}
+            ]}
+        }, {
             "status":"retiring","op_lease.op_kind":"retire_sandbox",
             "$expr":{"$gt":[{"$ifNull":["$op_lease.admitted_fence","$op_lease.op_fence"]},fence]}
         }]};
@@ -120,6 +187,39 @@ impl MongoSandboxStore {
         }
         Ok(TransitionOutcome::Superseded)
     }
+}
+
+/// Compute follows the majority-acknowledged Home bind. A late POST receipt may
+/// survive the lost executing lease, but cannot by itself advance that bind.
+pub(super) fn unbound_original(
+    row: &Document,
+    ctx: &OperationContext,
+) -> Result<Option<HomeDispatch>, SandboxStoreError> {
+    if !row.contains_key(HOME_SINGLE_SEND_ORIGIN) {
+        return Ok(None);
+    }
+    let raw = row
+        .get_document("record")
+        .and_then(|r| r.get_document("lifecycle"))
+        .and_then(|l| l.get_document("home"))
+        .map_err(|_| SandboxStoreError::Conflict)?;
+    let home: SandboxHome = mongodb::bson::deserialize_from_document(raw.clone())
+        .map_err(|error| SandboxStoreError::Corrupt(error.to_string()))?;
+    if home.released
+        || home.receipt.is_some()
+        || home.native_pool.is_some()
+        || home.request.policy.is_native_vct()
+    {
+        return Ok(None);
+    }
+    let plain = cold_home_dispatch(ctx, &home.request)?;
+    let expected = single_home_dispatch(plain.clone());
+    if row.get_document(HOME_DISPATCH).ok() != Some(&expected)
+        || row.get_document(HOME_SINGLE_SEND_ORIGIN).ok() != Some(&expected)
+    {
+        return Ok(None);
+    }
+    replay_dispatch(row, &plain, ctx, &home.request).map(Some)
 }
 
 fn replay_dispatch(

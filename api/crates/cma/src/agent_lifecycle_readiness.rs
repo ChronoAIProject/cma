@@ -30,12 +30,16 @@ pub(super) async fn observe(
     let workspace = workspace.map_err(workspace_error)?;
     if let Some(workspace) = &workspace {
         if workspace.status == WorkspaceStatus::Failed {
-            let detail = workspace
-                .failed
-                .as_ref()
-                .filter(|failure| failure.class.starts_with("repository_"))
-                .map(|failure| format!("{}: {}", failure.class, failure.detail))
-                .unwrap_or_else(|| "Workspace preparation failed. The task has not run.".into());
+            let detail = match workspace.failed.as_ref() {
+                Some(failure) if failure.class == "sandbox_create_timeout" => {
+                    "The sandbox took too long to start. Your task did not run. Please try again."
+                        .into()
+                }
+                Some(failure) if failure.class.starts_with("repository_") => {
+                    format!("{}: {}", failure.class, failure.detail)
+                }
+                _ => "Workspace preparation failed. The task has not run.".into(),
+            };
             return Err(AgentLifecycleProvisioningError::Conflict(detail));
         }
     }

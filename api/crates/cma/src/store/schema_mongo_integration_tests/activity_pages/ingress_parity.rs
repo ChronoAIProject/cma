@@ -185,6 +185,40 @@ async fn web_and_api_settings_requests_share_the_activity_cursor_contract() {
         assert_eq!(row["target"], json!({"kind":"resource","id":SETTINGS_PATH}));
         assert_eq!(row["outcome"]["status"], outcome);
         assert_eq!(row["http_status"], code);
+        assert!(row["duration_ms"].is_u64());
+        if index < 2 {
+            path = format!("{filter}&cursor={}", page["next"].as_str().unwrap());
+        } else {
+            assert!(page["next"].is_null());
+        }
+    }
+    let filter = format!("{ACTIVITY_PATH}?view=requests&actor={ACTOR}&action=update&limit=1");
+    let mut path = filter.clone();
+    for (index, (channel, code)) in [("api", 409), ("api", 200), ("web", 200)]
+        .into_iter()
+        .enumerate()
+    {
+        let (status, _, page) = request(&app, "GET", &path, true, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        let items = page["items"].as_array().unwrap();
+        assert_eq!(items.len(), 1);
+        let row = &items[0];
+        assert_eq!(row["actor"], ACTOR);
+        assert_eq!(row["method"], "PUT");
+        assert_eq!(row["route"], SETTINGS_PATH);
+        assert_eq!(row["channel"], channel);
+        assert_eq!(row["http_status"], code);
+        assert!(row["duration_ms"].is_u64());
+        assert!(row["recorded_at"].is_string());
+        for field in [
+            "target",
+            "detail",
+            "request_id",
+            "credential_kind",
+            "actor_name",
+        ] {
+            assert!(row.get(field).is_none(), "{row}");
+        }
         if index < 2 {
             path = format!("{filter}&cursor={}", page["next"].as_str().unwrap());
         } else {

@@ -187,8 +187,11 @@ async fn standing_status_read_is_causally_after_a_unique_primary_barrier() {
         times.lock().unwrap()[0]
     );
     assert_eq!(reads[0].get("lsid"), reads[1].get("lsid"));
+    let barrier_ms = reads[0].get_i32("maxTimeMS").unwrap();
+    let status_ms = reads[1].get_i32("maxTimeMS").unwrap();
+    assert!((1_000..=2_000).contains(&barrier_ms));
+    assert!((1..=barrier_ms).contains(&status_ms));
     for read in reads {
-        assert_eq!(read.get_i32("maxTimeMS").unwrap(), 750);
         assert!(!read.contains_key("txnNumber"));
     }
     db.drop().await.unwrap();

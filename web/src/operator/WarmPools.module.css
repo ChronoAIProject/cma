@@ -1,0 +1,247 @@
+.pools,
+.runtime,
+.disclosure form,
+.list,
+.note,
+.recovery {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.pools {
+  container-type: inline-size;
+}
+.pools > p,
+.runtime > p,
+.list > p,
+.disclosure form > p,
+.note p,
+.header h2,
+.header h3 {
+  margin: 0;
+}
+.header,
+.runtimeChoice,
+.rowActions,
+.choices label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.header {
+  justify-content: space-between;
+}
+.runtime {
+  padding-block: var(--space-4);
+  border-block-start: 1px solid var(--dsw-alias-border-l2);
+}
+.header h3,
+.disclosure summary {
+  font: var(--dsw-font-s-strong-14);
+}
+.disclosure summary {
+  padding-block: var(--space-2);
+  cursor: pointer;
+}
+.disclosure form,
+.list {
+  margin-block-start: var(--space-2);
+}
+.fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: var(--space-3);
+  max-width: 40rem;
+}
+.triggerPlacement {
+  min-width: 0;
+  max-width: 100%;
+}
+.compactLabel {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.details {
+  width: min(22rem, 100vw - 24px);
+  overflow-wrap: anywhere;
+  font: var(--dsw-font-xs-13);
+}
+.details code {
+  font-family: var(--ds-font-family-code);
+  font-size: 0.8125rem;
+  user-select: all;
+}
+.details > header {
+  margin-bottom: var(--space-2);
+}
+.diagnostics {
+  display: grid;
+  grid-template-columns: minmax(0, 32%) minmax(0, 1fr);
+  gap: var(--space-2);
+  margin: 0;
+}
+.diagnostics dt,
+.tag,
+.actionStatus,
+.note {
+  color: var(--dsw-alias-label-secondary);
+}
+.diagnostics dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.confirmation {
+  overflow-wrap: anywhere;
+}
+.choices {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3);
+  min-width: 0;
+  border: 1px solid var(--dsw-alias-border-l2);
+  border-radius: 8px;
+}
+.choices label {
+  cursor: pointer;
+}
+.choices legend,
+.tag,
+.actionStatus {
+  font: var(--dsw-font-xxs-12);
+}
+.size,
+.tag {
+  display: block;
+}
+.size {
+  font: var(--dsw-font-s-strong-14);
+}
+.rowActions {
+  justify-content: flex-end;
+}
+.target {
+  display: grid;
+  grid-template-columns: auto max-content;
+  align-items: center;
+  gap: var(--space-2);
+}
+.inputPlacement {
+  width: 5rem;
+}
+.target > span:not(:first-child) {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  max-width: 12rem;
+}
+.note,
+.recovery {
+  gap: var(--space-2);
+}
+.tablePlacement {
+  min-width: 0;
+}
+.runtime table th {
+  white-space: normal;
+  overflow-wrap: normal;
+  padding-inline: var(--space-2);
+}
+.runtime table td:not([colspan]) {
+  padding-inline: var(--space-2);
+}
+.runtime table td:first-child:not([colspan]) {
+  padding-inline-start: var(--space-3);
+  max-width: 16rem;
+}
+.runtime table td:last-child:not([colspan]) {
+  padding-inline-end: var(--space-3);
+}
+.fieldLabel {
+  display: none;
+}
+@container (max-width: 54rem) {
+  .runtime table,
+  .runtime tbody {
+    display: block;
+    min-width: 0;
+  }
+  .runtime thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .runtime tbody tr {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-2);
+    padding: var(--space-3);
+  }
+  .runtime tbody tr + tr[aria-label] {
+    border-block-start: 1px solid var(--dsw-alias-border-l2);
+  }
+  .runtime table tbody tr > td:not([colspan]),
+  .runtime table tbody tr > td[colspan] {
+    height: auto;
+    min-width: 0;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    text-align: start;
+  }
+  .runtime table tbody td:first-child:not([colspan]) {
+    grid-column: span 3;
+    max-width: none;
+  }
+  .runtime tbody td[colspan],
+  .runtime tbody td:last-child {
+    grid-column: 1 / -1;
+  }
+  .runtime tbody td:has(.target) {
+    grid-column: span 3;
+  }
+  .runtime tbody td:has(.target) + td {
+    grid-column: auto;
+    align-self: center;
+  }
+  .fieldLabel {
+    display: block;
+    color: var(--dsw-alias-label-secondary);
+    font: var(--dsw-font-xxs-12);
+  }
+  .target {
+    justify-content: start;
+  }
+}
+@container (max-width: 30rem) {
+  .runtime tbody tr {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .runtime table tbody td:first-child:not([colspan]),
+  .runtime tbody td:has(.target),
+  .runtime tbody td:has(.target) + td {
+    grid-column: 1 / -1;
+  }
+  .runtime tbody td:nth-child(2) {
+    grid-column: 1 / -1;
+  }
+}
+@container (min-width: 21rem) and (max-width: 30rem) {
+  .runtime tbody tr:has(.target) {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .runtime tbody tr:has(.target) > td:nth-child(n + 3):nth-child(-n + 6) {
+    grid-column: span 3;
+  }
+  .runtime tbody tr:has(.target) > td:has(.target) {
+    grid-column: span 4;
+  }
+  .runtime tbody tr:has(.target) > td:last-child {
+    grid-column: span 2;
+  }
+}

@@ -164,7 +164,8 @@ async fn ledger_hold_reattaches_the_same_retained_conversation() {
         conversation_id: ready.conversation.conversation_id.unwrap(),
         runtime_generation: ready.conversation.runtime_generation.unwrap(),
     };
-    assert_eq!(fixture.reconcile().await.unwrap(), 1);
+    assert!(h.registry.target_is_attached(&target));
+    assert_eq!(fixture.reconcile().await.unwrap(), 0);
     let authority = startup
         .coordinator
         .acquire_target(&AgentPlacementTarget {

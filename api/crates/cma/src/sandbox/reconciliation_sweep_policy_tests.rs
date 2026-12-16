@@ -20,10 +20,12 @@ impl PlatformSettingsStore for Settings {
             .ok_or_else(|| StoreError::Unavailable("fixture".into()))
     }
 
-    async fn replace(
+    async fn replace_audited(
         &self,
         _: u64,
         _: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         unreachable!("reconciliation only reads settings")
     }
@@ -349,13 +351,12 @@ async fn a_platform_stop_defers_managed_runtime_updates_so_no_paused_sandbox_is_
         let reconciler = reconciler.with_platform_spend(Arc::new(Platform(Some(stopped))));
         enable(&settings, now() - Duration::from_secs(1_800), 900);
         assert!(reconciler.run_due(now()).await.unwrap());
-        // One binding read per pass; the runtime-update phase reads every
-        // candidate once more, and would start a rotation (a runtime, even
-        // on a paused Sandbox) unless the stop defers it to after the lift.
+        // An unbound candidate needs no provider observation. Manual updates
+        // read each candidate only when the platform allows a runtime start.
         for index in 0..3 {
             let id = fixtures::sandbox(index).id.to_string();
             let reads = store.keys("get").iter().filter(|key| **key == id).count();
-            assert_eq!(reads, if stopped { 1 } else { 2 }, "{id} stopped={stopped}");
+            assert_eq!(reads, if stopped { 0 } else { 1 }, "{id} stopped={stopped}");
         }
         assert_eq!(store.keys("pause").len(), 3);
     }

@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Alert } from '../../ui/Alert';
 import { AsyncStatus } from '../../ui/AsyncStatus';
 import { Button } from '../../ui/Button';
+import actions from '../ServiceActions.module.css';
 import { recoverFocus } from '../../ui/plate';
 import { Presence } from '../../ui/Presence';
 import sizing from '../../ui/AutosizeTextarea.module.css';
@@ -263,7 +264,11 @@ function Composer({
       {!draft && canStart && !routes.length ? (
         <div>
           <p>No saved destinations. Add a NyxID route ID to this producer and save it.</p>
-          {onConfigureRoutes ? <Button onClick={onConfigureRoutes}>Configure routes</Button> : null}
+          {onConfigureRoutes ? (
+            <Button variant="outline" size="sm" onClick={onConfigureRoutes}>
+              Configure routes
+            </Button>
+          ) : null}
         </div>
       ) : null}
       {!receipt && !draft && canCompose ? (
@@ -320,9 +325,11 @@ function Composer({
           disabled={pending}
         />
       ) : null}
-      <div className="channel-form-actions">
+      <div className={actions.formActions}>
         {!receipt && (draft || canCompose) ? (
           <Button
+            variant={draft ? 'outline' : 'primary'}
+            size="sm"
             disabled={!writable || pending || !!journal.error || (!draft && !canReview)}
             onClick={() => void act('prepare')}
           >
@@ -331,6 +338,8 @@ function Composer({
         ) : null}
         {status?.send ? (
           <Button
+            variant="primary"
+            size="sm"
             disabled={!writable || pending || !!journal.error || !enabled || mediaUnavailable}
             onClick={() => void act('send')}
           >
@@ -338,17 +347,29 @@ function Composer({
           </Button>
         ) : null}
         {status?.cancel ? (
-          <Button disabled={pending || !!journal.error} onClick={() => void act('cancel')}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={pending || !!journal.error}
+            onClick={() => void act('cancel')}
+          >
             Cancel
           </Button>
         ) : null}
         {status?.check ? (
-          <Button aria-disabled={pending} onClick={() => void act('read')}>
+          <Button
+            variant="outline"
+            size="sm"
+            aria-disabled={pending}
+            onClick={() => void act('read')}
+          >
             Check delivery status
           </Button>
         ) : null}
         {canSeparate ? (
           <Button
+            variant="outline"
+            size="sm"
             disabled={pending || !!journal.error || !acknowledged}
             onClick={() => {
               if (acknowledged && journal.archive()) resetComposer();
@@ -358,7 +379,12 @@ function Composer({
           </Button>
         ) : null}
         {status?.newMessage ? (
-          <Button disabled={pending || !!journal.error} onClick={startNewMessage}>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={pending || !!journal.error}
+            onClick={startNewMessage}
+          >
             {canCompose || openComposer ? 'New message' : 'Dismiss receipt'}
           </Button>
         ) : null}

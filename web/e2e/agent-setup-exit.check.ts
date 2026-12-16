@@ -52,9 +52,10 @@ for (const scenario of [
     expect(await initialRead).toMatchObject({ id: boundary.agent.id, status: scenario.initial });
     const toolbarStatus = page.locator('.agent-toolbar__status');
     await expect(toolbarStatus.getByText(scenario.before, { exact: true })).toBeVisible();
-    await expect(toolbarStatus.locator('[data-sandbox-status="active"]')).toHaveText(
-      'Sandbox · Live',
-    );
+    const sandbox = toolbarStatus.getByRole('link', { name: 'Sandbox · Running', exact: true });
+    await expect(sandbox).toHaveText('Sandbox · Running');
+    await expect(sandbox).toHaveAttribute('data-sandbox-status', 'active');
+    await expect(sandbox).toHaveAttribute('href', `/sandboxes/${boundary.sandbox.id}`);
     const taskRow = page
       .locator(`[data-node-id="agent:${boundary.agent.id}"]`)
       .filter({ visible: true });

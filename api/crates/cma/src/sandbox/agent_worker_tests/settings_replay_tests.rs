@@ -6,6 +6,112 @@ use layer2_core::{Authorization, Caller, Capability};
 use mongodb::bson::{doc, Document};
 use mongodb::Client;
 
+#[tokio::test]
+#[ignore = "requires a disposable MongoDB replica set"]
+async fn pending_settings_recover_after_lost_reply_and_accept_the_next_message() {
+    let mut fixture = Fixture::new(test_client().await).await;
+    install_mongo_worker(&mut fixture);
+    let harness = &fixture.harness;
+    let admitted = harness.admit("settings-lost-reply", Vec::new()).await;
+    assert_eq!(
+        fixture.run_startup(&admitted.id).await,
+        ScheduleOutcome::Completed
+    );
+    let ready = harness.stored(&admitted.id).await;
+    let target = Harness::target(&ready);
+    let authority = fixture.authority(&ready).await;
+    let caller = Caller::new(
+        ready.owner.clone(),
+        Authorization::new([Capability::UseOwnSandboxes]),
+    );
+    let desired = AgentSettings {
+        model: "gpt-6".into(),
+        reasoning_effort: ThinkingEffort::XHigh,
+        permission_mode: PermissionLevel::Guarded,
+        system_prompt: None,
+    };
+    let service = AgentOperationService::new(harness.store.clone(), harness.registry.clone());
+    let interrupted = ConversationInputSender::spawn(1, |input| async move {
+        assert!(matches!(input, ConversationInput::Configure { .. }));
+        Err(AdapterError::Unavailable("confirmation lost".into()))
+    });
+    let (_updates, receive) = mpsc::channel(1);
+    authority
+        .run(async {
+            let witness = harness
+                .store
+                .read_runtime_attachment(&authority.token, None)
+                .await
+                .unwrap()
+                .unwrap();
+            harness
+                .registry
+                .attach_verified_runtime(
+                    &witness,
+                    interrupted.clone(),
+                    receive,
+                    harness.updates.clone(),
+                )
+                .unwrap();
+            let result = service
+                .update_settings(&caller, &ready.id, desired.clone())
+                .await;
+            assert!(
+                matches!(
+                    result,
+                    Err(layer2_core::sandbox::AgentOperationError::DeliveryAmbiguous { .. })
+                ),
+                "{result:?}"
+            );
+        })
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while harness.registry.published_attachment(&target).is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("interrupted settings writer remains published");
+    let pending = harness.stored(&ready.id).await;
+    assert!(pending.settings_pending());
+    assert_eq!(pending.settings(), desired);
+    assert_eq!(fixture.reconcile_connections().await, 1);
+    let recovered = harness.stored(&ready.id).await;
+    assert_eq!(Harness::target(&recovered), target);
+    assert_eq!(recovered.settings(), desired);
+    assert!(!recovered.settings_pending());
+    assert_eq!(
+        recovered.conversation.last_seq,
+        pending.conversation.last_seq + 1
+    );
+    assert_eq!(fixture.reconcile_connections().await, 0);
+    assert_eq!(harness.stored(&ready.id).await, recovered);
+    authority
+        .run(async {
+            let runtime = AgentRuntimeTarget {
+                agent_id: target.agent_id.clone(),
+                conversation_id: target.conversation_id.clone(),
+                runtime_generation: target.runtime_generation,
+            };
+            assert_eq!(
+                harness
+                    .registry
+                    .reconnect_settings_writer(&runtime, &interrupted)
+                    .await,
+                Err(AgentRuntimeError::StaleGeneration),
+            );
+            assert!(harness.registry.resolve(&target).is_some());
+            service
+                .send_message(&caller, &ready.id, "after recovery".into())
+                .await
+                .unwrap();
+        })
+        .await
+        .unwrap();
+    fixture.database.drop().await.unwrap();
+}
+
 pub(super) async fn exercise_settings_replay() {
     let mut fixture = Fixture::new(test_client().await).await;
     install_mongo_worker(&mut fixture);

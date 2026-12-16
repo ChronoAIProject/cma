@@ -1,12 +1,17 @@
-use super::super::{heartbeat_retry::TransientEpisode, RenewalBatch};
+use super::super::{
+    heartbeat_retry::{TransientEpisode, FINAL_HEARTBEAT_WINDOW, HEARTBEAT_RETRY_BUDGET},
+    RenewalBatch, DEFAULT_LEASE_MS,
+};
 use super::heartbeat::RenewalHeartbeat;
 use super::renewal::renewal_obsolete;
 use super::*;
 use futures_util::stream::FuturesUnordered;
 
+#[derive(PartialEq, Eq)]
 enum BatchOutcome {
     Settled,
     PartialMatchAborted,
+    Unconfirmed,
 }
 
 impl OwnershipCoordinator {
@@ -17,9 +22,25 @@ impl OwnershipCoordinator {
         episode: Option<TransientEpisode>,
     ) -> Result<(), OwnershipError> {
         let mut owners = Vec::with_capacity(owned.len());
-        let mut until = heartbeat
-            .member_deadline
-            .min(Instant::now() + Duration::from_millis(STORE_DEADLINE_MS));
+        let member_until = if self.contains_failures() {
+            heartbeat.member_deadline - HEARTBEAT_RETRY_BUDGET
+        } else {
+            heartbeat.member_deadline
+        };
+        let now = Instant::now();
+        let store_until = now + Duration::from_millis(STORE_DEADLINE_MS);
+        let mut until = member_until.min(store_until);
+        // Check every token on every heartbeat, but leave half the lease for
+        // a fenced renewal. A delayed or recovered heartbeat renews immediately.
+        let renew_by = now + Duration::from_millis(DEFAULT_LEASE_MS / 2);
+        let mut observe_only = self.contains_failures()
+            && episode.is_none()
+            && heartbeat.member_deadline >= store_until + FINAL_HEARTBEAT_WINDOW
+            && self.store.supports_batch_observation()
+            && heartbeat.membership.members.iter().any(|member| {
+                member.instance_id == self.instance_id
+                    && member.max_owned_agents as usize >= owned.len()
+            });
         for owner in owned {
             if self.contains_failures() {
                 if let Some(error) = owner
@@ -39,6 +60,7 @@ impl OwnershipCoordinator {
             {
                 owners.push(owner);
                 until = until.min(owner_until);
+                observe_only &= owner_until > renew_by;
             }
         }
 
@@ -53,65 +75,88 @@ impl OwnershipCoordinator {
                     heartbeat.membership.now_ms,
                     episode,
                 );
-                let ordinary = self.renew_batch_with_reconciliation(owners, until, heartbeat);
+                let ordinary = self.maintain_batch(owners, until, heartbeat, false);
                 tokio::try_join!(observed, ordinary)?;
                 return Ok(());
             }
         }
 
-        self.renew_batch_with_reconciliation(owners, until, heartbeat)
+        self.maintain_batch(owners, until, heartbeat, observe_only)
             .await
     }
 
-    async fn renew_batch_with_reconciliation(
+    async fn maintain_batch(
         &self,
         owners: Vec<&Arc<Authority>>,
         until: Instant,
         heartbeat: &RenewalHeartbeat,
+        observe_only: bool,
     ) -> Result<(), OwnershipError> {
         if owners.is_empty() {
             return Ok(());
         }
-        match self.renew_batch(&owners, until, heartbeat).await? {
-            BatchOutcome::Settled => return Ok(()),
-            BatchOutcome::PartialMatchAborted => (),
+        let unconfirmed = if observe_only {
+            false
+        } else {
+            match self.renew_batch(&owners, until, heartbeat).await? {
+                BatchOutcome::Settled => return Ok(()),
+                BatchOutcome::PartialMatchAborted => false,
+                BatchOutcome::Unconfirmed => true,
+            }
+        };
+        if Instant::now() >= until {
+            return self.cancel_unconfirmed(&owners, "renewal_call_timeout");
         }
 
         let tokens: Vec<_> = owners.iter().map(|owner| owner.token.clone()).collect();
         let observed =
             match tokio::time::timeout_at(until, self.store.observe_renewal_batch(&tokens)).await {
-                Ok(Ok(observed)) => observed,
+                Ok(Ok(observed)) if Instant::now() < until => observed,
                 Ok(Err(error)) if !matches!(error, OwnershipError::Unavailable(_)) => {
                     return Err(error)
                 }
                 _ => {
-                    return self
-                        .cancel_unconfirmed(&owners, "renewal_partial_readback_unavailable");
+                    return self.cancel_unconfirmed(&owners, "renewal_readback_unavailable");
                 }
             };
         let by_agent: BTreeMap<_, _> = observed
             .iter()
-            .map(|lease| (&lease.token.agent_id, &lease.token))
+            .map(|lease| (&lease.token.agent_id, lease))
             .collect();
         let mut survivors = Vec::new();
         let mut retry_until = until;
         for owner in owners {
-            if by_agent.get(&owner.token.agent_id) != Some(&&owner.token) {
-                self.contain_unavailable_renewal(owner, "renewal_partial_stale")?;
+            let observed_until = by_agent
+                .get(&owner.token.agent_id)
+                .filter(|lease| lease.token == owner.token)
+                .and_then(|lease| heartbeat.lease_deadline(lease).ok());
+            if observed_until.is_none() {
+                self.contain_unavailable_renewal(owner, "renewal_readback_stale")?;
             } else if let Some(deadline) =
                 self.live_renewal_deadline(owner, "owner_dispatch_deadline")?
             {
-                survivors.push(owner);
-                retry_until = retry_until.min(deadline);
+                if unconfirmed {
+                    // A read can confirm the existing grant, never extend it or
+                    // authorize another write after an ambiguous acknowledgement.
+                    if observed_until < Some(deadline) {
+                        self.contain_unavailable_renewal(owner, "renewal_readback_stale")?;
+                    }
+                } else if !observe_only {
+                    survivors.push(owner);
+                    retry_until = retry_until.min(deadline);
+                }
             }
         }
-        if !survivors.is_empty()
-            && matches!(
-                self.renew_batch(&survivors, retry_until, heartbeat).await?,
-                BatchOutcome::PartialMatchAborted
-            )
-        {
-            self.cancel_unconfirmed(&survivors, "renewal_partial_match_repeated")?;
+        if !survivors.is_empty() {
+            match self.renew_batch(&survivors, retry_until, heartbeat).await? {
+                BatchOutcome::Settled => {}
+                BatchOutcome::PartialMatchAborted => {
+                    self.cancel_unconfirmed(&survivors, "renewal_partial_match_repeated")?
+                }
+                BatchOutcome::Unconfirmed => {
+                    self.cancel_unconfirmed(&survivors, "renewal_store_unavailable")?
+                }
+            }
         }
         Ok(())
     }
@@ -128,7 +173,7 @@ impl OwnershipCoordinator {
             return Ok(BatchOutcome::Settled);
         }
         let tokens: Vec<_> = owners.iter().map(|owner| owner.token.clone()).collect();
-        let call = tokio::time::timeout_at(until, self.store.renew_batch(&tokens));
+        let call = tokio::time::timeout_at(until, self.store.renew_batch_until(&tokens, until));
         tokio::pin!(call);
         let mut revocations: FuturesUnordered<_> = owners
             .iter()
@@ -182,6 +227,13 @@ impl OwnershipCoordinator {
             Ok(Err(error)) if !matches!(error, OwnershipError::Unavailable(_)) => {
                 Err(self.maintenance_error("owner_batch_store", None, error))
             }
+            Ok(Err(OwnershipError::Unavailable(_)))
+                if self.contains_failures()
+                    && self.store.supports_batch_observation()
+                    && Instant::now() < until =>
+            {
+                Ok(BatchOutcome::Unconfirmed)
+            }
             failure => {
                 let reason = if failure.is_err() {
                     "renewal_call_timeout"
@@ -229,12 +281,9 @@ impl OwnershipCoordinator {
         for owner in owners {
             let lease = by_agent.get(&owner.token.agent_id).ok_or_else(invalid)?;
             require_same_token(&owner.token, lease).map_err(|_| invalid())?;
-            deadline(
-                heartbeat.started,
-                heartbeat.membership.now_ms,
-                lease.expires_at_ms,
-            )
-            .map_err(|error| self.maintenance_error("owner_store_deadline", Some(owner), error))?;
+            heartbeat.lease_deadline(lease).map_err(|error| {
+                self.maintenance_error("owner_store_deadline", Some(owner), error)
+            })?;
         }
         for owner in owners {
             self.apply_renewal(

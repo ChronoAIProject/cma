@@ -19,6 +19,61 @@ include!("base_credential_expiry_cases.rs");
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn an_expiring_create_lease_preserves_the_original_send_right_for_renewal() {
+    use layer3_adapter::create_allocation::{AllocationPost, AllocationResource, AllocationSend};
+    use layer3_adapter::HomeVolumeScope;
+
+    let harness = Harness::new(Vec::new(), 0, Duration::ZERO).await;
+    let (database, store) = open_numbered_create_fixture().await;
+    let ctx = admit_numbered_create(&store, harness.create().await).await;
+    assert_eq!(
+        store
+            .begin_journaled_cold_create_allocation(&ctx)
+            .await
+            .unwrap(),
+        cma_am_mongo_primitives::guarded::TransitionOutcome::Applied
+    );
+    let (allocation, journal) = store.create_allocation_journal(&ctx).unwrap();
+    let post = AllocationPost {
+        allocation,
+        scope: HomeVolumeScope::from_authority("fixture-provider", &["synthetic-scope"]).unwrap(),
+        namespace: "synthetic-tests".into(),
+        resource: AllocationResource::Claim,
+        name: "original-claim".into(),
+        request_digest: "a".repeat(64),
+    };
+    let rows = database.collection::<mongodb::bson::Document>("sandboxes");
+    let set_remaining = async |ms: i64| {
+        let updated = rows
+            .update_one(
+                doc! {"_id":ctx.sandbox_id.as_str()},
+                vec![doc! {"$set": {"op_lease.lease_until_ms": {
+                    "$add": [{"$toLong":"$$NOW"}, ms]
+                }}}],
+            )
+            .await
+            .unwrap();
+        assert_eq!(updated.matched_count, 1);
+    };
+    set_remaining(200).await;
+    assert!(matches!(
+        journal.begin_post(&post).await,
+        Err(layer3_adapter::AdapterError::Unavailable(_))
+    ));
+    set_remaining(5_000).await;
+    assert_eq!(
+        journal.begin_post(&post).await.unwrap(),
+        AllocationSend::Send
+    );
+    assert_eq!(
+        journal.begin_post(&post).await.unwrap(),
+        AllocationSend::Observe(None)
+    );
+    database.drop().await.unwrap();
+}
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
 async fn create_allocation_journal_closes_late_provider_posts_across_mongo_reopen() {
     use crate::sandbox::worker::fenced_timeout::{Confirmed, RollbackCause, TimeoutPersistence};
     use layer2_core::sandbox::lifecycle::OpExecPhase;

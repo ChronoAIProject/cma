@@ -1,5 +1,68 @@
 use super::*;
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn live_message_publishes_checkpoint_and_lease_in_one_agent_write() {
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use std::sync::{Arc, Mutex};
+    let uri = std::env::var("CHRONO_TEST_MONGODB_URI").unwrap();
+    let mut options = mongodb::options::ClientOptions::parse(uri).await.unwrap();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = Arc::clone(&calls);
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            let name = &event.command_name;
+            if matches!(name.as_str(), "find" | "update")
+                && event.command.get_str(name).ok() == Some("agents")
+            {
+                observed.lock().unwrap().push(name.clone());
+            }
+        }
+    }));
+    let client = mongodb::Client::with_options(options).unwrap();
+    let name = format!("cma_checkpoint_cas_{}", uuid::Uuid::new_v4().simple());
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let current = working(&store, "sbx_checkpoint_cas").await;
+    let prior = partial(&current, "prior text");
+    store
+        .commit_agent_message_update(current.clone(), None, prior.clone(), None)
+        .await
+        .unwrap();
+    let mutation = update(&current, "prior text and final text");
+    let next = boundary(&mutation);
+    calls.lock().unwrap().clear();
+    let publish = || {
+        store.commit_agent_message_update(
+            current.clone(),
+            Some(prior.clone()),
+            next.clone(),
+            Some(mutation.clone()),
+        )
+    };
+    assert_eq!(publish().await.unwrap(), next.outcome);
+    let actual = calls.lock().unwrap().clone();
+    let row = store
+        .agents
+        .find_one(doc! {"_id": current.id.as_str()})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(checkpoint::read(&row).unwrap(), Some(next.clone()));
+    let lease = row.get_document(checkpoint::LEASE_FIELD).unwrap();
+    assert_eq!(lease.get_str("update_id").unwrap(), next.update_id);
+    assert_eq!(
+        lease.get("lease"),
+        Some(row.get("op_lease").unwrap_or(&mongodb::bson::Bson::Null))
+    );
+    assert_eq!(publish().await.unwrap(), next.outcome);
+    assert_eq!(
+        store.get_agent(&current.id).await.unwrap(),
+        Some(mutation.agent)
+    );
+    client.database(&name).drop().await.unwrap();
+    assert_eq!(actual, ["find", "update"]);
+}
+
 #[test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 fn metadata_only_command_counts_match_real_quiet_and_text_transactions() {

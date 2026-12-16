@@ -23,6 +23,8 @@ use layer2_core::{
 use serde_json::Value;
 use tower::ServiceExt;
 
+mod download;
+
 const START: u64 = 3;
 
 struct PersonalAuthority;

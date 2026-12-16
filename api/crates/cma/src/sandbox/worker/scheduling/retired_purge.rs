@@ -2,7 +2,7 @@ use super::{placement_accepts, SandboxWorker};
 use crate::agent_manager::shard_router::DispatchRouting;
 use crate::sandbox::worker::WORK_BATCH_SIZE;
 use crate::store::account_erasure::PurgeOutcome;
-use layer2_core::agent_ownership::{ScopedCandidate, ScopedCursor, WorkScope};
+use layer2_core::agent_ownership::{ScopedCandidate, WorkScope};
 use layer2_core::rfc3339_at;
 use layer2_core::sandbox::store::{
     ClaimedWork, SandboxStoreError, SandboxWorkerStore, WorkAuthority, WORK_LEASE_SECONDS,
@@ -25,17 +25,11 @@ impl SandboxWorker {
         let rows = {
             let mut cursor = retirements.purge_cursor.lock().await;
             let after = cursor.as_ref().filter(|after| scope.accepts_cursor(after));
-            let rows = store
+            let page = store
                 .due_retired_purges(scope, after, WORK_BATCH_SIZE, &at)
                 .await?;
-            *cursor = rows
-                .last()
-                .filter(|_| rows.len() == usize::from(WORK_BATCH_SIZE))
-                .map(|row| ScopedCursor {
-                    placement_revision: scope.placement_revision,
-                    after: row.sandbox_id.clone(),
-                });
-            rows
+            *cursor = page.next;
+            page.rows
         };
         let mut purged = 0;
         let mut first_error = None;

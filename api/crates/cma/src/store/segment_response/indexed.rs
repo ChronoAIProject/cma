@@ -2,6 +2,7 @@
 use super::*;
 use crate::store::agent_log_integrity::TransactionLogError;
 use crate::store::agent_log_segments::{capture, projection, read_format};
+use layer2_core::dependency_diagnostics::response_integrity::Branch;
 use layer2_core::sandbox::{
     agent_output_index::{AgentOutputChange, AgentToolOutputState},
     store::indexed::{
@@ -58,6 +59,13 @@ pub(super) async fn open<'a>(
     }
     let advanced = !advance::same_output_head(agent, &snapshot_agent);
     if advanced && !advance::may_have_advanced(agent, &snapshot_agent, turn) {
+        if snapshot_agent.revision < agent.revision
+            || snapshot_agent.conversation.last_seq < agent.conversation.last_seq
+        {
+            Branch::HeadRegressed.record();
+        } else {
+            Branch::HeadIncompatible.record();
+        }
         advance::check(
             agent,
             &snapshot_agent,
@@ -105,7 +113,11 @@ pub(super) async fn open<'a>(
     if advanced {
         let sequences: Vec<_> =
             (agent.conversation.last_seq + 1..=snapshot_agent.conversation.last_seq).collect();
-        let rows = reader.source_points(&sequences).await?;
+        // Use one snapshot and prove the entire bounded interval before release.
+        let mut rows = Vec::with_capacity(sequences.len());
+        for page in sequences.chunks(OUTPUT_PAGE_POINTS) {
+            rows.extend(reader.source_points(page).await?);
+        }
         if let Some(open_bytes) = reader
             .metadata
             .index
@@ -115,11 +127,14 @@ pub(super) async fn open<'a>(
             .map(|text| text.open_bytes as usize)
         {
             if reader.open_message().await?.len() != open_bytes {
-                return Err(corrupt());
+                return Err(checkpoint_error());
             }
         }
         let proven = advance::classify(agent, &snapshot_agent, turn, &rows)
             == SandboxStoreError::CaptureAdvanced;
+        if !proven {
+            Branch::AdvanceUnproved.record();
+        }
         advance::check(
             agent,
             &snapshot_agent,
@@ -179,10 +194,14 @@ impl AgentOutputReader for Reader<'_> {
     async fn open_message(&mut self) -> Result<String, SandboxStoreError> {
         let checkpoint: layer2_core::sandbox::store::AgentMessageCheckpoint =
             mongodb::bson::deserialize_from_bson(
-                self.message_checkpoint.clone().ok_or_else(corrupt)?,
+                self.message_checkpoint
+                    .clone()
+                    .ok_or_else(checkpoint_error)?,
             )
-            .map_err(|_| corrupt())?;
-        checkpoint.validate()?;
+            .map_err(|_| checkpoint_error())?;
+        checkpoint
+            .validate()
+            .inspect_err(|_| Branch::Checkpoint.record())?;
         if checkpoint.after_seq != self.metadata.through
             || checkpoint.active_turn != self.metadata.active_turn
             || Some(checkpoint.runtime_generation) != self.metadata.runtime_generation
@@ -192,13 +211,13 @@ impl AgentOutputReader for Reader<'_> {
                 .as_ref()
                 .is_none_or(|turn| turn.facts.conversation_id != checkpoint.native_conversation_id)
         {
-            return Err(corrupt());
+            return Err(checkpoint_error());
         }
         checkpoint
             .assembly
             .published_text()
             .map(str::to_owned)
-            .ok_or_else(corrupt)
+            .ok_or_else(checkpoint_error)
     }
     async fn source_page(
         &mut self,
@@ -224,7 +243,15 @@ impl AgentOutputReader for Reader<'_> {
     }
 }
 
+#[track_caller]
+fn checkpoint_error() -> SandboxStoreError {
+    Branch::Checkpoint.record();
+    corrupt()
+}
+
+#[track_caller]
 fn corrupt() -> SandboxStoreError {
+    Branch::Index.record();
     SandboxStoreError::Corrupt("indexed Agent output evidence is inconsistent".into())
 }
 fn driver(error: mongodb::error::Error) -> SandboxStoreError {

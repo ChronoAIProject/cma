@@ -20,36 +20,12 @@ use crate::sandbox::home_native::INITIAL_CREATE_ASSIGNMENT;
 use crate::sandbox::provision_pool_v2::ProvisionPoolV2Error;
 use crate::store::MongoSandboxStore;
 
-pub(in crate::sandbox) struct HomeTxnBarrier(Option<tokio::sync::watch::Sender<bool>>);
-
-impl HomeTxnBarrier {
-    pub(in crate::sandbox) fn pair() -> (Self, tokio::sync::watch::Receiver<bool>) {
-        let (tx, rx) = tokio::sync::watch::channel(false);
-        (Self(Some(tx)), rx)
-    }
-
-    fn release(mut self) {
-        if let Some(tx) = self.0.take() {
-            let _ = tx.send(true);
-        }
-    }
-}
-
-impl Drop for HomeTxnBarrier {
-    fn drop(&mut self) {
-        if let Some(tx) = self.0.take() {
-            let _ = tx.send(true);
-        }
-    }
-}
-
 impl SandboxWorker {
     pub(in crate::sandbox) async fn bind_cold_runtime(
         &self,
         store: &MongoSandboxStore,
         ctx: &OperationContext,
         parent: Sandbox,
-        home_txn_barrier: HomeTxnBarrier,
     ) -> Result<Option<Sandbox>, PhaseBError> {
         if parent.runtime.is_some() {
             return Ok(None);
@@ -101,28 +77,14 @@ impl SandboxWorker {
             return layer3_adapter::create_allocation::with_allocation_dispatch(
                 allocation,
                 journal,
-                Box::pin(self.bind_dispatched_cold_runtime(
-                    store,
-                    ctx,
-                    parent,
-                    true,
-                    reservation,
-                    home_txn_barrier,
-                )),
+                Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, true, reservation)),
             )
             .await
             .map(Some);
         }
-        Box::pin(self.bind_dispatched_cold_runtime(
-            store,
-            ctx,
-            parent,
-            false,
-            reservation,
-            home_txn_barrier,
-        ))
-        .await
-        .map(Some)
+        Box::pin(self.bind_dispatched_cold_runtime(store, ctx, parent, false, reservation))
+            .await
+            .map(Some)
     }
 
     async fn bind_dispatched_cold_runtime(
@@ -132,7 +94,6 @@ impl SandboxWorker {
         mut parent: Sandbox,
         journaled: bool,
         reservation: Option<(RuntimeProvisionRequest, bool)>,
-        home_txn_barrier: HomeTxnBarrier,
     ) -> Result<Sandbox, PhaseBError> {
         let started = Instant::now();
         let defer_execution_save = parent.lifecycle.home.is_none();
@@ -326,9 +287,6 @@ impl SandboxWorker {
                 save_progress(store, ctx, &mut parent, release).await?;
             }
         }
-        // Release credential minting once Home Txn-1/Txn-2/save_progress complete so
-        // `reserve_issued_credential` never contends on `sandboxes[_id]` with Txn-1/Txn-2.
-        home_txn_barrier.release();
         while !home_bound {
             if let Some(home) = parent.lifecycle.home.as_deref().filter(|home| {
                 home.native_pool.is_none() && home.receipt.is_none() && !home.released

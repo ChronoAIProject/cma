@@ -27,6 +27,7 @@ use crate::store::{MongoSandboxCredentialStore, MongoSandboxStore};
 
 pub(in crate::store) const CREATE_PUBLICATION_AT: &str = "op_create_publication_at";
 const ALLOCATION_DISPATCH: &str = "op_create_allocation_dispatch";
+pub(in crate::store) const HOME_SINGLE_SEND_ORIGIN: &str = "op_create_home_single_send_origin";
 pub(in crate::store) const HOME_DISPATCH: &str = "op_create_home_dispatch";
 const HOME_ACK: &str = "op_create_home_ack";
 const INVALID_CREATE_AUTHORITY: &str = "invalid initial Sandbox create authority";
@@ -305,7 +306,7 @@ pub(in crate::store) async fn record_create_rollback_debts(
         .lifecycle
         .home
         .as_deref()
-        .map(rollback_home)
+        .map(|home| rollback_home(home, ctx))
         .transpose()?
         .flatten();
     let writer = store.outbox_debts();
@@ -325,7 +326,10 @@ pub(in crate::store) async fn record_create_rollback_debts(
     Ok(())
 }
 
-fn rollback_home(home: &SandboxHome) -> Result<Option<PendingIntent>, ApplyError> {
+fn rollback_home(
+    home: &SandboxHome,
+    ctx: &OperationContext,
+) -> Result<Option<PendingIntent>, ApplyError> {
     if home.released {
         return Ok(None);
     }
@@ -349,6 +353,9 @@ fn rollback_home(home: &SandboxHome) -> Result<Option<PendingIntent>, ApplyError
                 receipt: Some(receipt.clone()),
             },
         ))));
+    }
+    if home.native_pool.is_none() && ctx.lease.op_kind == MajorOpKind::ProvisionSandbox {
+        return Ok(Some(home_dispatch::outstanding_debt(ctx, &home.request)));
     }
     let native = home.native_pool.as_ref().ok_or_else(|| {
         ApplyError::Domain(SandboxStoreError::Corrupt(

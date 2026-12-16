@@ -1,10 +1,11 @@
 //! Bounded, process-local receipt state; durable checkpoint version 1 stays unchanged.
 use std::time::Duration;
 
-use layer3_adapter::RuntimeOutputSource;
+use layer3_adapter::{ConversationUpdate, RuntimeOutputSource, SessionUpdate, ToolCallId};
 use tokio::time::Instant;
 
 use crate::sandbox::{AgentConversationError, AgentMessageAssembly};
+use crate::AgentId;
 
 /// Immutable rollout policy injected by the application, never read from the environment here.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -33,8 +34,10 @@ impl AgentOutputCoalescePolicy {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct QuietOutputBuffer {
     pub sources: Vec<RuntimeOutputSource>,
+    pub agent_id: AgentId,
     pub generation: u64,
     pub deadline: Instant,
+    max_frames: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,7 +46,69 @@ pub(crate) struct OutputState {
     committed_at: Option<Instant>,
 }
 
+fn progress(update: &ConversationUpdate) -> Option<(&ToolCallId, &RuntimeOutputSource)> {
+    let delivery = update.delivery();
+    let ConversationUpdate::Said(SessionUpdate::ToolCallUpdate(tool)) = delivery.effect? else {
+        return None;
+    };
+    let fields = &tool.fields;
+    (fields.status.is_none()
+        && fields.title.is_none()
+        && fields.content.is_none()
+        && fields.raw_output.is_none()
+        && fields.raw_input.is_none())
+    .then_some((&tool.tool_call_id, &delivery.receipt?.source))
+}
+
 impl AgentMessageAssembly {
+    /// Only fold a progress receipt when a queued successor carries the same
+    /// prompt evidence. The caller must record that successor before any ACK.
+    pub fn retain_queued_progress(
+        &mut self,
+        generation: u64,
+        update: &ConversationUpdate,
+        following: &ConversationUpdate,
+    ) -> bool {
+        if self.pending_update.is_some() || !self.content.is_empty() {
+            return false;
+        }
+        let Some(buffer) = self
+            .output_state
+            .as_mut()
+            .and_then(|state| state.buffer.as_mut())
+        else {
+            return false;
+        };
+        let (Some((call, source)), Some((next_call, next))) =
+            (progress(update), progress(following))
+        else {
+            return false;
+        };
+        let contiguous = |a: &RuntimeOutputSource, b: &RuntimeOutputSource| {
+            b.native_conversation_id == a.native_conversation_id
+                && b.stream_id == a.stream_id
+                && a.cursor.checked_add(1) == Some(b.cursor)
+                && b.payload_sha256.len() == 64
+                && b.payload_sha256
+                    .bytes()
+                    .all(|byte| byte.is_ascii_hexdigit())
+        };
+        if generation != buffer.generation
+            || Instant::now() >= buffer.deadline
+            || buffer.sources.len() + 1 >= buffer.max_frames
+            || call != next_call
+            || !buffer
+                .sources
+                .last()
+                .is_some_and(|previous| contiguous(previous, source))
+            || !contiguous(source, next)
+        {
+            return false;
+        }
+        buffer.sources.push(source.clone());
+        true
+    }
+
     pub fn output_flush_deadline(&self) -> Option<Instant> {
         self.output_state
             .as_ref()?
@@ -64,6 +129,7 @@ impl AgentMessageAssembly {
     pub(super) fn retain_quiet(
         &mut self,
         previous: &mut Self,
+        agent_id: &AgentId,
         source: &RuntimeOutputSource,
         generation: u64,
         policy: AgentOutputCoalescePolicy,
@@ -89,11 +155,52 @@ impl AgentMessageAssembly {
         });
         let buffer = state.buffer.get_or_insert_with(|| QuietOutputBuffer {
             sources: Vec::new(),
+            agent_id: agent_id.clone(),
             generation,
             deadline,
+            max_frames: policy.max_frames,
         });
         buffer.sources.push(source.clone());
         self.output_state = Some(state);
+        true
+    }
+
+    // Empty receipts have no effect to fold, publish or ACK. Validate the
+    // contiguous prefix locally and re-read the Agent at the durable boundary.
+    pub(super) fn extend_quiet(
+        &mut self,
+        id: &AgentId,
+        generation: u64,
+        source: &RuntimeOutputSource,
+        policy: AgentOutputCoalescePolicy,
+    ) -> bool {
+        let Some(buffer) = self
+            .output_state
+            .as_deref_mut()
+            .and_then(|state| state.buffer.as_mut())
+        else {
+            return false;
+        };
+        if buffer.agent_id != *id
+            || buffer.generation != generation
+            || buffer.sources.len() >= policy.max_frames - 1
+            || Instant::now() >= buffer.deadline
+        {
+            return false;
+        }
+        let last = buffer.sources.last().expect("quiet buffers are nonempty");
+        if !matches!(
+            super::output::output_position_replayed(
+                source,
+                Some(&last.native_conversation_id),
+                Some(last),
+                || false
+            ),
+            Ok(false)
+        ) {
+            return false;
+        }
+        buffer.sources.push(source.clone());
         true
     }
 
@@ -169,7 +276,12 @@ pub(super) fn replay_state(
             .map(|replay| (replay, false));
     }
     let last = buffer.sources.last().expect("quiet buffers are nonempty");
-    let replay = super::output::output_position_replayed(source, current, Some(last), || false)?;
+    let replay = super::output::output_position_replayed(
+        source,
+        current.conversation.conversation_id.as_deref(),
+        Some(last),
+        || false,
+    )?;
     if replay && !buffer.sources.iter().any(|position| position == source) {
         return Err(AgentConversationError::Corrupt(
             "buffered output receipt hash conflict".into(),

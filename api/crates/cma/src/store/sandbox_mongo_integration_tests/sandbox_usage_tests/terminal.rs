@@ -1,5 +1,6 @@
 use super::*;
 use futures_util::TryStreamExt;
+use layer2_core::sandbox::lifecycle::{ActiveOpLease, MajorOpKind};
 use layer2_core::sandbox::{SandboxHome, TypedFailure};
 use layer2_core::sandbox_usage::{Allocation, UsageEventKind};
 use layer3_adapter::{HomeVolumePolicy, HomeVolumeReceipt};
@@ -157,13 +158,32 @@ async fn terminal_failure_stops_compute_retains_disk_and_does_not_release_quota(
         .enable_agent_ownership("fixture-retirement".into())
         .await
         .unwrap();
-    parent = store
-        .admit_operator_retirement(&parent, TWO_MINUTES)
-        .await
-        .unwrap();
+    // This metering fixture has no issuance record for its managed key.
+    // A rejected retirement cannot change custody or close the disk meter.
+    assert!(matches!(
+        store.admit_operator_retirement(&parent, TWO_MINUTES).await,
+        Err(SandboxStoreError::Corrupt(_))
+    ));
+    assert_eq!(store.get_sandbox(&parent.id).await.unwrap(), Some(stored));
+    assert_eq!(store.usage(&parent.id).await.unwrap(), Some(checkpoint));
+
+    // Supply the next metering edge directly, as for Retired below.
+    let expected = parent.revision;
+    let lease = ActiveOpLease::successor(
+        parent.operation_lease(),
+        "usage-retire".into(),
+        MajorOpKind::RetireSandbox,
+        "usage-worker".into(),
+        mongodb::bson::DateTime::parse_rfc3339_str(TWO_MINUTES)
+            .unwrap()
+            .timestamp_millis(),
+    )
+    .unwrap();
+    parent.begin_retirement(TWO_MINUTES.into(), lease).unwrap();
+    store.save_sandbox(expected, parent.clone()).await.unwrap();
     assert_eq!(
         parent.in_flight_operation().unwrap().op_kind,
-        layer2_core::sandbox::lifecycle::MajorOpKind::RetireSandbox
+        MajorOpKind::RetireSandbox
     );
     store
         .checkpoint_usage_one(parent.id.as_str(), THREE_MINUTES)

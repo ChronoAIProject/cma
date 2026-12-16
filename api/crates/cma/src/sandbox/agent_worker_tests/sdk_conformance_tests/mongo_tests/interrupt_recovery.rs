@@ -2,11 +2,59 @@
 //! production RecoveryReconnect installed on AgentWorker and loss handler.
 use super::super::cancellation_tests::submit_cancel;
 use super::*;
+use crate::sandbox::agent_worker::support::effects::ScopedAgentOperations;
+use crate::sandbox::live_agents::OnDemandAttachments;
 use crate::store::agent_capacity_recovery::RecoveryService;
-use layer2_core::agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION};
+use layer2_core::agent_ownership::{Member, OwnershipCoordinator, WorkScope, PROTOCOL_VERSION};
 use layer2_core::ids::AgentCommandId;
 use layer2_core::resource_access::ResourceAccessService;
 use layer2_core::sandbox::store::AgentLogPublicationIdentity;
+
+struct Recovery {
+    coordinator: Arc<OwnershipCoordinator>,
+    demand: Arc<OnDemandAttachments>,
+}
+
+impl Recovery {
+    async fn assert_pending(&self, harness: &Harness<MongoSandboxStore>, working: &Agent) {
+        use layer2_core::sandbox::store::AgentConnectionRecoveryCandidate;
+        let current = harness.stored(&working.id).await;
+        assert_eq!(&current, working);
+        assert!(self.demand.is_requested(&working.id));
+        assert!(!harness
+            .registry
+            .target_is_attached(&Harness::target(working)));
+        let candidate = AgentConnectionRecoveryCandidate::from_agent(&current).unwrap();
+        assert!(candidate.recovery_eligible && candidate.active_work);
+    }
+
+    async fn reattach(&self, harness: &Harness<MongoSandboxStore>, working: &Agent) {
+        let buckets = [layer2_core::sandbox_shard_id(working.sandbox_id.as_str())];
+        let scope = WorkScope {
+            member_instance_id: &self.coordinator.instance_id,
+            protocol: PROTOCOL_VERSION,
+            buckets: &buckets,
+            placement_revision: 1,
+        };
+        let count = harness
+            .worker
+            .reconcile_connections_in(SystemTime::now(), &scope)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        assert!(!self.demand.is_requested(&working.id));
+        let attached = harness.stored(&working.id).await;
+        assert_eq!(attached.status, AgentStatus::Working);
+        assert_eq!(
+            attached.conversation.active_turn,
+            working.conversation.active_turn
+        );
+        assert!(attached.work.is_settled());
+        assert!(harness
+            .registry
+            .target_is_attached(&Harness::target(working)));
+    }
+}
 
 fn ownership_member(id: &str) -> Member {
     Member {
@@ -27,7 +75,7 @@ async fn setup_working_segmented(
     probe: Arc<runtime_tests::RuntimeProbe>,
 ) -> (
     Harness<MongoSandboxStore>,
-    Arc<OwnershipCoordinator>,
+    Recovery,
     Agent,
     Router,
     Arc<AgentCommandWorker>,
@@ -49,13 +97,20 @@ async fn setup_working_segmented(
     )
     .await
     .unwrap();
-    let mut harness =
-        Harness::with_store(store.clone(), Arc::new(EmptyAgentSkillResolver), 1).await;
+    let mut harness = Harness::with_store_services_home(
+        store.clone(),
+        Arc::new(EmptyAgentSkillResolver),
+        1,
+        None,
+        true,
+    )
+    .await;
     harness.now = SystemTime::now();
     // Fresh registry so AgentWorker installs its DurableAgentConnectionLossHandler
     // wired to production RecoveryReconnect (OnceLock is set once per registry).
     harness.registry = Arc::new(LiveAgentRegistry::default());
     harness.registry.install_ownership(coordinator.clone());
+    let demand = Arc::new(OnDemandAttachments::new(Arc::default()));
     harness.worker = AgentWorker::new(
         AgentWorkerDependencies {
             store: harness.store.clone(),
@@ -65,9 +120,21 @@ async fn setup_working_segmented(
             updates: harness.updates.clone(),
             operations: AgentOperationService::new(harness.store.clone(), harness.registry.clone()),
         },
-        AgentWorkerConfig::new("interrupt-agent-worker", DEPLOYMENT_ID)
+        AgentWorkerConfig::new(&coordinator.instance_id, DEPLOYMENT_ID)
+            .with_lazy_idle_attachments(demand.clone())
             .with_ownership(Some(coordinator.clone())),
     );
+    harness
+        .worker
+        .install_scoped_operations(
+            ScopedAgentOperations {
+                controls: harness.worker.mongo_controls(store.clone()),
+                connections: harness.worker.scoped_connections(store.clone()),
+            },
+            store.scoped_agent_startup_writes().unwrap(),
+            layer3_adapter::codex::CodexConfig::default(),
+        )
+        .unwrap();
     let authority = Arc::new(super::super::v2_tests::Authority(
         harness.workspace.owner.clone(),
     ));
@@ -76,8 +143,11 @@ async fn setup_working_segmented(
     let _commands = harness.worker.clone().capacity_recovery_commands(recovery);
 
     let admitted = harness.admit(key, vec![]).await;
-    let owner = coordinator.acquire(&admitted.id).await.unwrap().unwrap();
-    let ready = owner.run(harness.drive_ready(&admitted.id)).await.unwrap();
+    let ready = harness.drive_ready(&admitted.id).await;
+    let owner = coordinator
+        .local(&admitted.id)
+        .await
+        .expect("startup owns the attached receiver");
     crate::store::skill_result_test_support::enable_segments(&harness.store, &ready).await;
     owner
         .run(harness.store.append_agent_log_keyed(
@@ -124,7 +194,19 @@ async fn setup_working_segmented(
             .target_is_attached(&Harness::target(&working)),
         "receiver must be missing before Interrupt runs"
     );
-    (harness, coordinator, working, router, worker, source, turn)
+    assert!(!demand.is_requested(&working.id));
+    (
+        harness,
+        Recovery {
+            coordinator,
+            demand,
+        },
+        working,
+        router,
+        worker,
+        source,
+        turn,
+    )
 }
 
 async fn submit_cancel_control(
@@ -167,14 +249,13 @@ async fn segmented_interrupt_recovers_missing_receiver_and_cancels_exact_target_
     let name = format!("cma_4938_recover_{}", AgentId::generate());
     let result = std::panic::AssertUnwindSafe(async {
         let probe = runtime_tests::RuntimeProbe::interruptible();
-        let (harness, _coordinator, working, router, worker, source, turn) =
+        let (harness, recovery, working, router, worker, source, turn) =
             setup_working_segmented(&client, &name, "4938-recover", probe.clone()).await;
         let source_id = &source.receipt.envelope.command_id;
         let response_id = source.receipt.response_id.as_ref().unwrap();
         let control_id = submit_cancel_control(&router, &working, response_id, turn).await;
 
-        // First worker attempt sees missing receiver and schedules PublishConnection
-        // on the ordinary segmented-log Agent instead of permanently deferring.
+        // An unresolved command wakes reconciliation without rewriting the Agent.
         let delay = worker.run_scheduled(&control_id).await.unwrap();
         assert!(delay >= Duration::from_millis(500) && delay <= Duration::from_secs(1));
         let pending_control = harness
@@ -186,28 +267,14 @@ async fn segmented_interrupt_recovers_missing_receiver_and_cancels_exact_target_
         assert_eq!(pending_control.status, AgentResponseStatus::Queued);
         assert!(pending_control.work.dispatch.is_none());
         assert!(pending_control.work.lease.is_none());
-        let recovering = harness.stored(&working.id).await;
-        assert_eq!(recovering.status, AgentStatus::Working);
-        assert_eq!(recovering.conversation.active_turn, Some(turn));
-        assert!(recovering.revision > working.revision);
-        assert!(
-            !layer2_core::sandbox::store::AgentConnectionRecoveryCandidate::from_agent(&recovering)
-                .unwrap()
-                .recovery_eligible
-        );
+        recovery.assert_pending(&harness, &working).await;
         assert_eq!(
             probe.inputs().len(),
             1,
             "Cancel must not dispatch before reattach"
         );
 
-        // Receiver returns before queue_deadline via PublishConnection.
-        harness.run(&working.id, SystemTime::now()).await;
-        let attached = harness.stored(&working.id).await;
-        assert!(attached.work.is_settled());
-        assert!(harness
-            .registry
-            .target_is_attached(&Harness::target(&attached)));
+        recovery.reattach(&harness, &working).await;
 
         // Re-running Interrupt revalidates the exact target turn and sends Cancel.
         worker.run_scheduled(&control_id).await.unwrap();
@@ -217,7 +284,8 @@ async fn segmented_interrupt_recovers_missing_receiver_and_cancels_exact_target_
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(delivered.status, AgentResponseStatus::Completed);
+        // Transport delivery alone cannot complete the targeted Interrupt.
+        assert_eq!(delivered.status, AgentResponseStatus::InProgress);
         assert_eq!(
             delivered.work.dispatch.as_ref().map(|d| d.turn_sequence),
             Some(turn)
@@ -242,10 +310,30 @@ async fn segmented_interrupt_recovers_missing_receiver_and_cancels_exact_target_
         })
         .await
         .expect("runtime confirms cancellation");
+        let completed = harness
+            .store
+            .get_command(&control_id)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(completed.status, AgentResponseStatus::Completed);
+        assert_eq!(completed.work.dispatch, delivered.work.dispatch);
+        assert!(completed.work.lease.is_none());
+        assert_eq!(probe.inputs().len(), 2);
         worker.run_scheduled(source_id).await.unwrap();
         let done_agent = harness.stored(&working.id).await;
         assert_eq!(done_agent.status, AgentStatus::Ready);
         assert_eq!(done_agent.conversation.active_turn, None);
+        let logs = harness.store.agent_log(&working.id, 0, 100).await.unwrap();
+        assert_eq!(
+            logs.iter()
+                .filter(|entry| entry.kind
+                    == AgentLogKind::TurnInterrupted {
+                        turn_sequence: turn
+                    })
+                .count(),
+            1
+        );
         crate::store::skill_result_test_support::assert_format(&harness.store, &working.id, true)
             .await;
     })
@@ -265,25 +353,14 @@ async fn segmented_interrupt_revalidates_target_turn_when_receiver_returns_after
     let name = format!("cma_4938_turn_changed_{}", AgentId::generate());
     let result = std::panic::AssertUnwindSafe(async {
         let probe = runtime_tests::RuntimeProbe::gated();
-        let (harness, coordinator, working, router, worker, source, turn_1) =
+        let (harness, recovery, working, router, worker, source, turn_1) =
             setup_working_segmented(&client, &name, "4938-turn-change", probe.clone()).await;
         let response_id = source.receipt.response_id.as_ref().unwrap();
         let control_id = submit_cancel_control(&router, &working, response_id, turn_1).await;
 
-        // First attempt schedules PublishConnection while receiver is missing.
         worker.run_scheduled(&control_id).await.unwrap();
-        let recovering = harness.stored(&working.id).await;
-        assert!(recovering.revision > working.revision);
-        assert!(
-            !layer2_core::sandbox::store::AgentConnectionRecoveryCandidate::from_agent(&recovering)
-                .unwrap()
-                .recovery_eligible
-        );
-        // Receiver returns before deadline.
-        harness.run(&working.id, SystemTime::now()).await;
-        assert!(harness
-            .registry
-            .target_is_attached(&Harness::target(&harness.stored(&working.id).await)));
+        recovery.assert_pending(&harness, &working).await;
+        recovery.reattach(&harness, &working).await;
 
         // Turn 1 completes and a new Turn 2 starts before Interrupt dispatches.
         probe.release_reply();
@@ -310,7 +387,7 @@ async fn segmented_interrupt_revalidates_target_turn_when_receiver_returns_after
             harness.workspace.owner.clone(),
             Authorization::new([Capability::UseOwnSandboxes]),
         );
-        let owner = coordinator.acquire(&working.id).await.unwrap().unwrap();
+        let owner = recovery.coordinator.local(&working.id).await.unwrap();
         let outcome = owner
             .run(
                 AgentOperationService::new(harness.store.clone(), harness.registry.clone())
@@ -381,23 +458,14 @@ async fn segmented_interrupt_exposes_queue_timeout_and_pending_recovery_when_rec
     let name = format!("cma_4938_deadline_{}", AgentId::generate());
     let result = std::panic::AssertUnwindSafe(async {
         let probe = runtime_tests::RuntimeProbe::interruptible();
-        let (harness, _coordinator, working, router, worker, source, turn) =
+        let (harness, recovery, working, router, worker, source, turn) =
             setup_working_segmented(&client, &name, "4938-deadline", probe.clone()).await;
         let response_id = source.receipt.response_id.as_ref().unwrap();
         let control_id = submit_cancel_control(&router, &working, response_id, turn).await;
 
-        // First attempt schedules PublishConnection on the segmented Agent.
         let delay = worker.run_scheduled(&control_id).await.unwrap();
         assert!(delay >= Duration::from_millis(500) && delay <= Duration::from_secs(1));
-        let recovering = harness.stored(&working.id).await;
-        assert!(recovering.revision > working.revision);
-        assert!(
-            !layer2_core::sandbox::store::AgentConnectionRecoveryCandidate::from_agent(&recovering)
-                .unwrap()
-                .recovery_eligible
-        );
-        assert_eq!(recovering.status, AgentStatus::Working);
-        assert_eq!(recovering.conversation.active_turn, Some(turn));
+        recovery.assert_pending(&harness, &working).await;
 
         // Simulate receiver remaining absent through the command's queue_deadline.
         let expired_admitted = rfc3339_at(SystemTime::now() - Duration::from_secs(10));
@@ -410,6 +478,7 @@ async fn segmented_interrupt_exposes_queue_timeout_and_pending_recovery_when_rec
                 doc! {"$set": {
                     "queue_deadline": &expired_deadline,
                     "record.queue_deadline": &expired_deadline,
+                    "turn_cancel.deadline": &expired_deadline,
                     "record.receipt.admitted_at": &expired_admitted,
                 }},
             )
@@ -444,31 +513,14 @@ async fn segmented_interrupt_exposes_queue_timeout_and_pending_recovery_when_rec
         assert!(cmd_view["turn_sequence"].is_null());
         assert!(cmd_view["delivery"].is_null());
 
-        // Target response and Agent remain live with pending PublishConnection recovery
-        // and ZERO fabricated terminal turn transition.
+        // The target remains live and eligible for reconnection after command expiry.
         let resp_view: Value =
             serde_json::from_str(&read(&router, &format!("/api/v2/responses/{response_id}")).await)
                 .unwrap();
         assert_eq!(resp_view["status"], "in_progress");
         assert!(resp_view["incomplete_details"].is_null());
 
-        let after_agent = harness.stored(&working.id).await;
-        assert_eq!(after_agent.status, AgentStatus::Working);
-        assert_eq!(after_agent.conversation.active_turn, Some(turn));
-        assert_eq!(after_agent.revision, recovering.revision);
-        assert!(
-            !layer2_core::sandbox::store::AgentConnectionRecoveryCandidate::from_agent(
-                &after_agent
-            )
-            .unwrap()
-            .recovery_eligible
-        );
-        assert!(harness
-            .store
-            .due_agent_work(&layer2_core::now_rfc3339(), 32)
-            .await
-            .unwrap()
-            .contains(&working.id));
+        recovery.assert_pending(&harness, &working).await;
         assert_eq!(
             probe.inputs().len(),
             1,

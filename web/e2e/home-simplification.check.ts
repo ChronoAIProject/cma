@@ -333,6 +333,7 @@ for (const theme of ['dark', 'light']) {
         await page.evaluate(() => document.fonts.ready);
         await expect(stage.locator('.conversation-empty__message')).toBeInViewport({ ratio: 1 });
         await expect(composer).toBeInViewport({ ratio: 1 });
+        expect(await composer.evaluate((field) => field.scrollHeight - field.clientHeight)).toBe(0);
         if (width === 720) {
           await expect(panel).toBeInViewport({ ratio: 1 });
           await expect(poster).toBeInViewport({ ratio: 1 });

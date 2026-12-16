@@ -1,0 +1,87 @@
+.overview {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: grid;
+  gap: 12px;
+  padding-block: 12px;
+  border-block-end: 1px solid var(--dsw-alias-border-l2);
+  background: var(--dsw-alias-bg-layer-1);
+}
+.heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 16px;
+}
+.heading h2 {
+  font: var(--dsw-font-l-20);
+}
+.asOf,
+.period,
+.totals dt {
+  font: var(--dsw-font-xs-13);
+  color: var(--dsw-alias-label-secondary);
+}
+.asOf {
+  flex: 1 1 auto;
+}
+.totals {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px 0;
+}
+.totals > div {
+  display: grid;
+  gap: 2px;
+  padding-inline: 16px 8px;
+  border-inline-start: 1px solid var(--dsw-alias-border-l2);
+  overflow-wrap: anywhere;
+}
+.totals > div:first-child {
+  border: 0;
+  padding-inline-start: 0;
+}
+.totals dd {
+  margin: 0;
+  font: var(--dsw-font-l-20);
+  font-variant-numeric: tabular-nums;
+}
+.totals > div:first-child dd {
+  color: var(--dsw-alias-state-success-primary);
+  font-weight: 600;
+}
+@container (max-width: 689px) {
+  .overview {
+    gap: 8px;
+    padding-block: 8px;
+  }
+  .heading h2,
+  .totals dd {
+    font: var(--dsw-font-base-strong-16);
+  }
+  .asOf {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .totals {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .totals > div {
+    grid-column: span 2;
+    padding-inline: 8px 4px;
+  }
+  .totals > div:nth-child(-n + 2) {
+    grid-column: span 3;
+  }
+  .totals > div:nth-child(3) {
+    border: 0;
+    padding-inline-start: 0;
+  }
+}
+@media (max-height: 640px) {
+  .overview {
+    position: static;
+  }
+}

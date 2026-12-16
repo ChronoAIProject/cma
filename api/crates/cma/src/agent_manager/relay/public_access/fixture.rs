@@ -94,6 +94,8 @@ pub(in crate::agent_manager::relay) fn context(subject: &str) -> CallerContext {
 pub(in crate::agent_manager::relay) struct CountedStore {
     pub inner: test_support::MemoryOwnershipStore,
     pub calls: AtomicUsize,
+    pub owner_read: Option<Arc<tokio::sync::Notify>>,
+    pub history_barrier: Option<Arc<tokio::sync::Barrier>>,
 }
 impl CountedStore {
     fn touched(&self) {
@@ -124,11 +126,20 @@ impl OwnershipStore for CountedStore {
     }
     async fn owner(&self, id: &AgentId) -> Result<Option<OwnershipLease>, OwnershipError> {
         self.touched();
-        self.inner.owner(id).await
+        let owner = self.inner.owner(id).await?;
+        if let Some(observed) = &self.owner_read {
+            observed.notify_one();
+        }
+        Ok(owner)
     }
     async fn has_owner_history(&self, id: &AgentId) -> Result<bool, OwnershipError> {
         self.touched();
-        self.inner.has_owner_history(id).await
+        let history = self.inner.has_owner_history(id).await?;
+        if let Some(barrier) = &self.history_barrier {
+            barrier.wait().await;
+            barrier.wait().await;
+        }
+        Ok(history)
     }
     async fn acquire(
         &self,
@@ -160,6 +171,28 @@ pub(in crate::agent_manager::relay) async fn router_with_policy(
     f: &Fixture,
     policy: Arc<dyn PublicAuthorization>,
 ) -> (axum::Router, Arc<CountedStore>) {
+    let (relay, store) = relay_with_policy(f, policy).await;
+    async fn denied() -> StatusCode {
+        panic!("denied public caller reached effect handler")
+    }
+    let router = relay.routes(
+        axum::Router::new()
+            .route(
+                "/api/v1/agents/{agent}/{*operation}",
+                axum::routing::any(denied),
+            )
+            .route(
+                "/api/v1/agents/{id}/files/content",
+                axum::routing::get(denied),
+            ),
+    );
+    (router, store)
+}
+
+pub(in crate::agent_manager::relay) async fn relay_with_policy(
+    f: &Fixture,
+    policy: Arc<dyn PublicAuthorization>,
+) -> (Arc<super::super::Relay>, Arc<CountedStore>) {
     let store = Arc::new(CountedStore::default());
     let coordinator = OwnershipCoordinator::register(
         store.clone(),
@@ -184,19 +217,5 @@ pub(in crate::agent_manager::relay) async fn router_with_policy(
     .unwrap();
     relay.enable_settings_owner_routing();
     assert!(relay.public_access.set(policy).is_ok());
-    async fn denied() -> StatusCode {
-        panic!("denied public caller reached effect handler")
-    }
-    let router = relay.routes(
-        axum::Router::new()
-            .route(
-                "/api/v1/agents/{agent}/{*operation}",
-                axum::routing::any(denied),
-            )
-            .route(
-                "/api/v1/agents/{id}/files/content",
-                axum::routing::get(denied),
-            ),
-    );
-    (router, store)
+    (relay, store)
 }

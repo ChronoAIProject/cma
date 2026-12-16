@@ -40,5 +40,6 @@ pub(crate) fn public_page(page: &ActivityPage) -> ActivityPage {
         retention_days: page.retention_days,
         limit: page.limit,
         has_more: page.has_more,
+        history_available: page.history_available,
     }
 }

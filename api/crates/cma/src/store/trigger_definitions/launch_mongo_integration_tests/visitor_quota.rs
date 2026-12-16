@@ -20,7 +20,6 @@ async fn visitor_admission_is_atomic_across_replicas_and_replays_after_restart()
         crate::store::MongoPlatformSettingsStore::open(&seed.client, &seed.database)
             .await
             .unwrap();
-    use layer2_core::PlatformSettingsStore;
     let mut settings = layer2_core::PlatformSettings::default();
     settings.limits.visitor_max_launches_per_day = 1;
     settings_store.replace(0, &settings).await.unwrap();

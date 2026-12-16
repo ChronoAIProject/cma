@@ -229,8 +229,26 @@ pub(super) fn read_sandbox(document: &Document) -> Result<Sandbox, SandboxStoreE
             "retained Sandbox is quarantined".into(),
         ));
     }
-    let mut sandbox: Sandbox =
+    let sandbox: Sandbox =
         super::work_schema::read(document).map_err(SandboxStoreError::Corrupt)?;
+    validate_sandbox_record(document, sandbox)
+}
+
+pub(super) fn read_list_sandbox(document: &mut Document) -> Result<Sandbox, SandboxStoreError> {
+    // The historical retirement seal requires the original, unmodified BSON.
+    if document.contains_key("channel_retirement_finalization")
+        || super::sandbox_quarantine::contains(document)
+    {
+        return read_sandbox(document);
+    }
+    let sandbox = super::work_schema::take_record(document).map_err(SandboxStoreError::Corrupt)?;
+    validate_sandbox_record(document, sandbox)
+}
+
+fn validate_sandbox_record(
+    document: &Document,
+    mut sandbox: Sandbox,
+) -> Result<Sandbox, SandboxStoreError> {
     hydrate_sandbox_operation(&mut sandbox, document)?;
     sandbox.validate().map_err(|error| {
         SandboxStoreError::Corrupt(format!("stored sandbox is invalid: {error}"))

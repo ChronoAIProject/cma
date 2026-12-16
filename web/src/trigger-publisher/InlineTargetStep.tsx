@@ -22,6 +22,7 @@ export function InlineTargetStep({
   readonly onChange: (value: SetStateAction<TriggerContent>) => void;
 }) {
   const target = value.target.inline as TriggerInlineTarget;
+  const desktop = target.machine_included === true;
   const model = target.agent.model ?? '';
   const modelError = errors['target.inline.agent.model'];
   const updateTarget = (next: SetStateAction<TriggerInlineTarget>) =>
@@ -49,6 +50,42 @@ export function InlineTargetStep({
           {errors['target.inline.image']}
         </p>
       )}
+      <div className="trigger-field">
+        <FormField
+          layout="checkbox"
+          className="trigger-checkbox"
+          label="Include a shared desktop"
+          revision={Number(desktop)}
+          state={fieldState(Number(desktop))}
+          describedBy="trigger-desktop-description"
+          groupErrorId={
+            errors['target.inline.machine_included'] ? 'trigger-command-error' : undefined
+          }
+        >
+          {(binding) => (
+            <input
+              {...binding}
+              type="checkbox"
+              checked={desktop}
+              disabled={disabled || target.image !== undefined}
+              onChange={(event) => {
+                const checked = event.currentTarget.checked;
+                updateTarget((current) => {
+                  const next = { ...current };
+                  if (checked) next.machine_included = true;
+                  else delete next.machine_included;
+                  return next;
+                });
+              }}
+            />
+          )}
+        </FormField>
+        <p id="trigger-desktop-description" className="trigger-caption">
+          {target.image
+            ? 'This Trigger uses a fixed image. A shared desktop requires a managed environment.'
+            : 'Each visitor and their Agent can use the same Linux desktop and Chromium browser.'}
+        </p>
+      </div>
       <FormField
         id="trigger-inline-model"
         label="Model"

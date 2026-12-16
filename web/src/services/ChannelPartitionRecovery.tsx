@@ -6,6 +6,7 @@ import { usePartitionRead } from '../data/services/partitions';
 import { partitionResetStorageKey, writeChannelRecord } from '../state/channels';
 import { Alert } from '../ui/Alert';
 import { Button } from '../ui/Button';
+import actions from './ServiceActions.module.css';
 import { InlineConfirm } from '../ui/InlineConfirm';
 import { Picker } from '../ui/Picker';
 import { TextField } from './studio/FieldControls';
@@ -277,7 +278,7 @@ export function ChannelPartitionRecovery({
   return (
     <details ref={details} className="channel-activity__details">
       <summary ref={summary}>Partition recovery</summary>
-      <div className="channel-partition-recovery">
+      <div className={`channel-partition-recovery ${actions.actionGrid}`}>
         <div className="channel-value-field">
           <label htmlFor={`${id}-consumer`}>Consumer</label>
           <Picker
@@ -289,7 +290,7 @@ export function ChannelPartitionRecovery({
             onChange={(value) => edit({ ...target, consumer: value })}
           />
         </div>
-        <div className="service-form">
+        <div className={`service-form ${actions.actionGrid}`}>
           <TextField
             label="Exact partition key"
             value={target.key}
@@ -303,6 +304,8 @@ export function ChannelPartitionRecovery({
         </div>
         <div>
           <Button
+            variant="outline"
+            size="sm"
             ref={inspectButton}
             disabled={!partition.enabled || !consumer || !validPartitionKey(target.key)}
             aria-disabled={busy || undefined}

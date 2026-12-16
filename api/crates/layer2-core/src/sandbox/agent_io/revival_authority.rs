@@ -10,7 +10,9 @@ use crate::resource_access::{
 };
 use crate::{now_rfc3339, seconds_from_rfc3339, Caller};
 
-use super::{AdmittedAgentCommand, AgentCommand, CommandExecutionAuthorization};
+use super::{
+    AdmittedAgentCommand, AgentCommand, CommandExecutionAuthorization, QueuedCommandAuthorization,
+};
 
 /// Permission to revive the actual parent of exactly one pending command.
 /// Agent interaction and Sandbox management are independently authorized. The
@@ -31,6 +33,58 @@ impl std::fmt::Debug for CommandRevivalAuthorization {
 }
 
 impl ResourceAccessService {
+    /// Use the authenticated caller for both checks while the credential is
+    /// present. The returned proof contains no credential or renewable grant.
+    pub async fn authorize_queued_command(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        command: &AdmittedAgentCommand,
+    ) -> Result<QueuedCommandAuthorization, ResourceAccessError> {
+        let envelope = &command.receipt.envelope;
+        let execution = self
+            .authorize_command_execution(context, credential, envelope)
+            .await?;
+        let Some((agent, parent)) = execution.readiness_target(envelope) else {
+            return Ok(QueuedCommandAuthorization::Execute(execution));
+        };
+        if !matches!(envelope.command, AgentCommand::Message { .. })
+            || envelope.has_startup_command_authority()
+            || agent.status != crate::sandbox::AgentStatus::Paused
+            || parent.status != crate::sandbox::SandboxStatus::Paused
+            || command.predates_owner_restart(agent)
+            || agent.requested_stop_reason.is_some()
+            || execution.fence().binding_authority().is_some()
+        {
+            return Ok(QueuedCommandAuthorization::Execute(execution));
+        }
+        let deadline = revival_deadline(command)?;
+        let parent = self
+            .authorize_revival_parent(context, credential, parent.id.clone())
+            .await?;
+        finish(execution, parent, command, deadline)
+            .await
+            .map(QueuedCommandAuthorization::Revive)
+    }
+
+    async fn authorize_revival_parent(
+        &self,
+        context: &CallerContext,
+        credential: &str,
+        sandbox_id: crate::SandboxId,
+    ) -> Result<AuthorizedResource, ResourceAccessError> {
+        self.authorize(
+            context,
+            Some(credential),
+            &ResourceTarget::Sandbox { sandbox_id },
+            ResourceCapability::ManageSandbox,
+            AccessPurpose::Mutation {
+                started_at: SystemTime::now(),
+            },
+        )
+        .await
+    }
+
     pub async fn authorize_command_revival(
         &self,
         context: &CallerContext,
@@ -61,18 +115,8 @@ impl ResourceAccessService {
                 binding: Some(binding.clone()),
             }
         } else {
-            self.authorize(
-                context,
-                Some(credential),
-                &ResourceTarget::Sandbox {
-                    sandbox_id: snapshot.lineage.sandbox.id,
-                },
-                ResourceCapability::ManageSandbox,
-                AccessPurpose::Mutation {
-                    started_at: SystemTime::now(),
-                },
-            )
-            .await?
+            self.authorize_revival_parent(context, credential, snapshot.lineage.sandbox.id)
+                .await?
         };
         finish(execution, parent, command, deadline).await
     }

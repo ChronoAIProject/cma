@@ -379,6 +379,15 @@ impl AgentWorkState {
         Ok(())
     }
 
+    /// A retained receiver may have accepted work before operation leases existed.
+    /// Leave room for the next work fence in signed durable storage.
+    pub fn control_fence(&self, successor: u64) -> Option<u64> {
+        let fence = successor
+            .max(self.operation_fence.checked_add(1)?)
+            .max(self.next_fence);
+        (self.next_fence != 0 && fence < i64::MAX as u64).then_some(fence)
+    }
+
     fn assign_lease(
         &mut self,
         holder: String,

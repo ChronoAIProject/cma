@@ -34,6 +34,72 @@ async fn wait_for_request(fixture: &Fixture, prefix: &str) {
 }
 
 #[tokio::test]
+async fn acknowledged_sandbox_control_keeps_the_warm_connection_for_renewal() {
+    use crate::owner_protocol::{
+        SandboxOwnerConfirmation, SandboxTransportOwner, OWNER_PROTOCOL_VERSION,
+    };
+    let fixture = fixture().await;
+    let owner = SandboxTransportOwner {
+        protocol: OWNER_PROTOCOL_VERSION,
+        runtime: crate::wire::v4::RuntimeIdentity {
+            sandbox_id: "sandbox-one".into(),
+            generation: 1,
+            home_identity: "a".repeat(43),
+            boot_id: "boot-one".into(),
+        },
+        instance_id: "member-one".into(),
+        epoch: 7,
+    };
+    let confirm = || async {
+        let challenge = fixture
+            .transport
+            .challenge_sandbox_owner(&handle(), &owner)
+            .await
+            .unwrap();
+        fixture
+            .transport
+            .confirm_sandbox_owner(
+                &handle(),
+                &SandboxOwnerConfirmation {
+                    owner: owner.clone(),
+                    nonce: challenge.nonce,
+                },
+            )
+            .await
+            .unwrap()
+    };
+    let acknowledgement = confirm().await;
+    assert_eq!(fixture.state.opened.load(Ordering::SeqCst), 1);
+    fixture.state.hold_response.store(true, Ordering::SeqCst);
+    let control = tokio::spawn({
+        let transport = fixture.transport.clone();
+        async move {
+            crate::hosted::with_acknowledged_sandbox_owner(
+                &handle(),
+                &acknowledgement,
+                transport.exchange(&handle(), RequestFrame::Resources),
+            )
+            .await
+        }
+    });
+    wait_for_request(&fixture, "POST /runtime/control ").await;
+    let before = fixture.state.opened.load(Ordering::SeqCst);
+    let renewed = confirm().await;
+    let after = fixture.state.opened.load(Ordering::SeqCst);
+    assert!(!control.is_finished());
+    fixture.state.hold_response.store(false, Ordering::SeqCst);
+    control.await.unwrap().unwrap();
+    fixture.transport.retire(&handle()).await.unwrap();
+    fixture.drained().await;
+    assert_eq!(renewed.owner, owner);
+    assert_eq!(
+        (before, after),
+        (2, 2),
+        "renewal should reuse the acknowledged connection"
+    );
+}
+
+#[tokio::test]
 async fn long_native_control_does_not_starve_periodic_receiver_negotiation() {
     let fixture = fixture().await;
     let endpoint = fixture.endpoint().await;

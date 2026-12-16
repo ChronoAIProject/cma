@@ -143,6 +143,10 @@ impl HeartbeatError {
     }
 }
 
+/// An unpolled renewal of the exact token, owned independently of the receiver waiter.
+pub type ChallengeRenewal =
+    futures_util::future::BoxFuture<'static, Result<Option<OwnershipLease>, OwnershipError>>;
+
 /// The production adapter uses majority writes and transaction fences. A released
 /// owner row retains its epoch forever; acquisition must never reset that counter.
 #[async_trait::async_trait]
@@ -166,6 +170,32 @@ pub trait OwnershipStore: Send + Sync {
         instance_id: &str,
         until: tokio::time::Instant,
     ) -> Result<Membership, HeartbeatError>;
+    /// Pair the server clock in the returned membership with a conservative
+    /// local start of its read. Stores that read after writing can narrow it.
+    async fn heartbeat_sample_until(
+        &self,
+        instance_id: &str,
+        until: tokio::time::Instant,
+    ) -> Result<(tokio::time::Instant, Membership), HeartbeatError> {
+        let started = tokio::time::Instant::now();
+        let membership = self.heartbeat_until(instance_id, until).await?;
+        Ok((started, membership))
+    }
+    /// Only a store that can separate a settled write from its readback may
+    /// use the remaining lease to finish reading. Other stores keep the earlier cutoff.
+    async fn heartbeat_with_readback(
+        &self,
+        instance_id: &str,
+        write_until: tokio::time::Instant,
+        _read_until: tokio::time::Instant,
+    ) -> Result<(tokio::time::Instant, Membership), HeartbeatError> {
+        tokio::time::timeout_at(
+            write_until,
+            self.heartbeat_sample_until(instance_id, write_until),
+        )
+        .await
+        .map_err(|_| HeartbeatError::Deadline)?
+    }
     async fn membership(&self) -> Result<Membership, OwnershipError>;
     /// Confirm that the exact single-use member ID has expired or is absent.
     async fn member_expiry_confirmed(&self, _instance_id: &str) -> Result<bool, OwnershipError> {
@@ -226,6 +256,23 @@ pub trait OwnershipStore: Send + Sync {
         ))
     }
     async fn renew(&self, token: &OwnershipToken) -> Result<OwnershipLease, OwnershipError>;
+    /// Return None only when local admission failed before any renewal attempt.
+    /// A possibly issued write must still return Unavailable to fence cleanup.
+    async fn renew_for_custody(
+        &self,
+        token: &OwnershipToken,
+    ) -> Result<Option<OwnershipLease>, OwnershipError> {
+        self.renew(token).await.map(Some)
+    }
+    /// Stores that recognize a confirmed write conflict can use the original receiver
+    /// window. Other stores retain their ordinary renewal and cancellation semantics.
+    fn challenge_renewal(
+        self: std::sync::Arc<Self>,
+        _token: &OwnershipToken,
+        _until: tokio::time::Instant,
+    ) -> Option<ChallengeRenewal> {
+        None
+    }
     fn supports_batch_renewal(&self) -> bool {
         false
     }
@@ -237,7 +284,19 @@ pub trait OwnershipStore: Send + Sync {
             "batch renewal is unsupported".into(),
         ))
     }
-    /// Observe the surviving exact tokens after a positively aborted renewal.
+    /// Pass the coordinator's absolute cutoff to stores that schedule admission.
+    async fn renew_batch_until(
+        &self,
+        tokens: &[OwnershipToken],
+        _until: tokio::time::Instant,
+    ) -> Result<RenewalBatch, OwnershipError> {
+        self.renew_batch(tokens).await
+    }
+    /// Can check the entire live set without issuing a renewal transaction.
+    fn supports_batch_observation(&self) -> bool {
+        false
+    }
+    /// Observe live exact tokens without extending any lease.
     async fn observe_renewal_batch(
         &self,
         _tokens: &[OwnershipToken],

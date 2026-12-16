@@ -3,7 +3,13 @@ use std::time::Duration;
 use tokio::time::Instant;
 
 // Reserve time for both the MongoDB command and its response margin.
-const FINAL_HEARTBEAT_WINDOW: Duration = Duration::from_millis(500);
+pub(super) const FINAL_HEARTBEAT_WINDOW: Duration = Duration::from_millis(500);
+const FIRST_RETRY_SPACING: Duration = Duration::from_millis(250);
+// A batch and the next heartbeat run serially. Leave two usable attempts
+// plus their spacing so a late timer wake cannot force the final latch.
+pub(super) const HEARTBEAT_RETRY_BUDGET: Duration = FINAL_HEARTBEAT_WINDOW
+    .saturating_mul(2)
+    .saturating_add(FIRST_RETRY_SPACING);
 
 pub(super) struct RetryState {
     generation: u64,
@@ -47,24 +53,51 @@ impl Episode {
             return None;
         }
         let full = now + Duration::from_millis(STORE_DEADLINE_MS);
-        if full > self.confirmed_until {
+        // Do not cancel a pending write just to reserve an extra cleanup
+        // margin. Cancellation itself pins the writer until its session settles.
+        let remaining = self.confirmed_until - now;
+        if self.failures == 0
+            && full + FINAL_HEARTBEAT_WINDOW > self.confirmed_until
+            && remaining >= 2 * FINAL_HEARTBEAT_WINDOW
+        {
+            // Short-lease retries share the store call budget independently
+            // of the normal heartbeat cadence.
+            let reserve = (remaining / 2).min(Duration::from_millis(STORE_DEADLINE_MS / 2));
+            return Some(self.confirmed_until - reserve);
+        }
+        // Keep the whole call budget, but a quick refusal can still leave a
+        // spaced retry. Latch only when such a retry can no longer fit.
+        if remaining < self.next_spacing() + FINAL_HEARTBEAT_WINDOW {
             self.final_attempted = true;
         }
         Some(full.min(self.confirmed_until))
     }
 
+    fn next_spacing(&self) -> Duration {
+        match self.failures {
+            0 => FIRST_RETRY_SPACING,
+            1 => Duration::from_millis(500),
+            _ => Duration::from_millis(1_000),
+        }
+    }
+
     pub(super) fn unavailable(&mut self, now: Instant) -> Instant {
+        let spacing = self.next_spacing();
         self.failures = self.failures.saturating_add(1);
         if self.final_attempted {
             return self.confirmed_until;
         }
-        let spacing = Duration::from_millis(match self.failures {
-            1 => 250,
-            2 => 500,
-            _ => 1_000,
-        });
         let final_window = self.confirmed_until - FINAL_HEARTBEAT_WINDOW;
-        (now + spacing).min(final_window).max(now)
+        // Count a slow first call toward the spacing when only the final
+        // attempt fits. It stays latched and bounded by the old lease.
+        let from = if self.failures == 1
+            && now + Duration::from_millis(STORE_DEADLINE_MS) > self.confirmed_until
+        {
+            self.started
+        } else {
+            now
+        };
+        (from + spacing).min(final_window).max(now)
     }
 }
 
@@ -97,15 +130,34 @@ impl RetryState {
         Ok(self.episode.as_mut().unwrap())
     }
 
-    pub(super) fn confirmed(&mut self, now: Instant) {
+    pub(super) fn confirmed(&mut self, started: Instant, until: Instant) {
         self.episode = None;
-        self.next_at = now + Duration::from_millis(HEARTBEAT_INTERVAL_MS);
+        // A short receipt must not spend the batch's reserved retry window
+        // waiting for the next normal tick. Bound the rate of short renewals.
+        let interval = until
+            .saturating_duration_since(started)
+            .saturating_sub(HEARTBEAT_RETRY_BUDGET)
+            .clamp(
+                FIRST_RETRY_SPACING,
+                Duration::from_millis(HEARTBEAT_INTERVAL_MS),
+            );
+        self.next_at = (started + interval).min(until);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn confirmed_short_lease_preserves_retry_room_without_hot_looping() {
+        let mut state = RetryState::new();
+        let started = Instant::now();
+        for (ttl_ms, wake_ms) in [(15_000, 3_000), (3_600, 2_350), (1_000, 250), (100, 100)] {
+            state.confirmed(started, started + Duration::from_millis(ttl_ms));
+            assert_eq!(state.next_at, started + Duration::from_millis(wake_ms));
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn instantaneous_failures_have_spacing_and_one_persisted_final_attempt() {
@@ -145,13 +197,14 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn backoff_preserves_the_final_write_window() {
-        for (remaining_ms, wait_ms) in [(650, 150), (400, 0)] {
+        for (remaining_ms, wait_ms, reserve_ms) in [(650, 150, 650), (400, 0, 1000)] {
             let mut retry = RetryState::new();
             let now = Instant::now();
             let until = now + Duration::from_millis(remaining_ms);
             let episode = retry.begin(until).unwrap();
             let prior_attempt = now - Duration::from_millis(STORE_DEADLINE_MS);
-            assert_eq!(episode.attempt_until(prior_attempt), Some(now));
+            let cutoff = until - Duration::from_millis(reserve_ms);
+            assert_eq!(episode.attempt_until(prior_attempt), Some(cutoff));
 
             let final_attempt = episode.unavailable(now);
             assert_eq!(final_attempt, now + Duration::from_millis(wait_ms));

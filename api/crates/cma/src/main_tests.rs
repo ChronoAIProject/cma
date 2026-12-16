@@ -179,10 +179,12 @@ impl PlatformSettingsStore for MutableSettings {
         Ok(self.0.lock().unwrap().clone())
     }
 
-    async fn replace(
+    async fn replace_audited(
         &self,
         expected_revision: u64,
         settings: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         let mut stored = self.0.lock().unwrap();
         if stored.revision != expected_revision {
@@ -493,3 +495,48 @@ async fn unknown_rest_paths_keep_problem_and_profile_headers() {
 
 #[path = "main_tests/launch_subject.rs"]
 mod launch_subject;
+
+#[tokio::test]
+async fn only_allowed_origins_can_read_negotiated_receipt_headers() {
+    let app = with_cors(
+        Router::new().route(
+            "/receipt",
+            axum::routing::post(|| async {
+                (
+                    StatusCode::NO_CONTENT,
+                    [("preference-applied", "return=minimal")],
+                )
+            }),
+        ),
+        vec![HeaderValue::from_static("https://console.example")],
+    );
+    for (origin, allowed) in [
+        ("https://console.example", true),
+        ("https://other.example", false),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method(Method::POST)
+                    .uri("/receipt")
+                    .header(header::ORIGIN, origin)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let exposed = response
+            .headers()
+            .get(header::ACCESS_CONTROL_EXPOSE_HEADERS)
+            .map(|v| v.to_str().unwrap())
+            .unwrap_or_default();
+        for name in [
+            "x-cma-command-id",
+            "x-cma-response-id",
+            "preference-applied",
+        ] {
+            assert_eq!(exposed.split(", ").any(|v| v == name), allowed);
+        }
+    }
+}

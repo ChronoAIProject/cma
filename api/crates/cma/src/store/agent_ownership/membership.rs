@@ -3,14 +3,23 @@ use crate::store::member_write_diagnostics::MemberWrite;
 use crate::store::transaction_terminal::{
     with_member_permit, with_member_permit_until_settled, AdmittedTransaction,
 };
-use layer2_core::agent_ownership::STORE_DEADLINE_MS;
+use layer2_core::agent_ownership::{HEARTBEAT_INTERVAL_MS, STORE_DEADLINE_MS};
 use mongodb::bson::Bson;
 use mongodb::error::{Error, ErrorKind, WriteConcernError, WriteFailure};
 use mongodb::options::{ReadConcern, ReadPreference};
 use std::time::Duration;
 use tokio::time::{timeout_at, Instant};
 
+mod heartbeat_diagnostics;
+use heartbeat_diagnostics::HeartbeatAttempt;
+
 const HEARTBEAT_RESPONSE_MARGIN: Duration = Duration::from_millis(250);
+
+enum HeartbeatWrite {
+    Miss,
+    Applied,
+    Readback(i64),
+}
 
 impl MongoAgentOwnership {
     pub(super) async fn server_now(&self) -> Result<i64, OwnershipError> {
@@ -31,20 +40,46 @@ impl MongoAgentOwnership {
     }
 
     pub(super) async fn current_membership(&self) -> Result<Membership, OwnershipError> {
-        let now_ms = self.server_now().await?;
-        let rows: Vec<Document> = self
+        self.read_membership(None).await
+    }
+
+    async fn read_membership(
+        &self,
+        proof: Option<(&mut ClientSession, Duration)>,
+    ) -> Result<Membership, OwnershipError> {
+        let query = self
             .members
             .find(doc! {"$expr": {"$gt": ["$expires_at", "$$NOW"]}})
+            .projection(doc! {"_id": 0, "member": "$$ROOT", "server_now": "$$NOW"})
             .hint(mongodb::options::Hint::Name("_id_".into()))
             .read_concern(ReadConcern::majority())
-            .selection_criteria(ReadPreference::Primary.into())
-            .await
-            .map_err(unavailable)?
-            .try_collect()
-            .await
-            .map_err(unavailable)?;
+            .selection_criteria(ReadPreference::Primary.into());
+        let rows: Vec<Document> = match proof {
+            Some((session, remaining)) => {
+                query
+                    .max_time(remaining)
+                    .session(&mut *session)
+                    .await
+                    .map_err(unavailable)?
+                    .stream(session)
+                    .try_collect()
+                    .await
+            }
+            None => query.await.map_err(unavailable)?.try_collect().await,
+        }
+        .map_err(unavailable)?;
+        // Use the same server clock as the live-member predicate. An empty
+        // view has no projected timestamp and still needs a store clock.
+        let now_ms = match rows.first() {
+            Some(row) => row
+                .get_datetime("server_now")
+                .map_err(invalid)?
+                .timestamp_millis(),
+            None => self.server_now().await?,
+        };
         let mut members = Vec::with_capacity(rows.len());
         for row in &rows {
+            let row = row.get_document("member").map_err(invalid)?;
             match member_from(row) {
                 Ok(member) => members.push(member),
                 Err(OwnershipError::Invalid(_)) if self.startup_document_containment => {
@@ -213,10 +248,11 @@ impl MongoAgentOwnership {
                 .admit_member_writes(&[member.instance_id.as_str()], deadline, "register")
                 .await
                 .map_err(unavailable)?;
-            let mut session = timeout_at(deadline, self.client.start_session())
+            let session = timeout_at(deadline, self.client.start_session())
                 .await
                 .map_err(unavailable)?
                 .map_err(unavailable)?;
+            let mut session = crate::store::transaction_terminal::GuardedSession::from(session);
             let admission =
                 (!permits.is_empty()).then(|| AdmittedTransaction::with_permits(permits, &session));
             let step = with_member_permit(admission, async {
@@ -268,135 +304,250 @@ impl MongoAgentOwnership {
         instance_id: &str,
     ) -> Result<Membership, OwnershipError> {
         let (filter, change) = membership_update(instance_id, true);
-        let operation = "drain";
-        let deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
-        let mut attempt = 0usize;
-        let updated = loop {
-            if timeout_at(deadline, crate::store::contention::backoff(attempt))
-                .await
-                .is_err()
-                || Instant::now() >= deadline
-            {
-                return Err(unavailable("member drain timed out"));
-            }
-            let permit = self
-                .admit_member_write(instance_id, deadline, operation)
-                .await
-                .map_err(unavailable)?;
-            let mut session = timeout_at(deadline, self.client.start_session())
-                .await
-                .map_err(unavailable)?
-                .map_err(unavailable)?;
-            let result = with_member_permit(
-                permit.map(|permit| AdmittedTransaction::new(permit, &session)),
-                async {
-                    let trace =
-                        MemberWrite::start(operation, instance_id, None, None, Some(session.id()));
-                    trace
-                        .observe(
-                            self.members
-                                .update_one(filter.clone(), change.clone())
-                                .session(&mut session),
-                        )
-                        .await
-                },
-            )
-            .await;
-            match result {
-                Ok(updated) => break updated,
-                Err(error) if crate::store::driver_code(&error) == Some(112) => attempt += 1,
-                Err(error) => return Err(unavailable(error)),
-            }
-        };
-        if updated.matched_count != 1 {
+        if !self
+            .close_member(instance_id, filter, change.into(), "drain")
+            .await?
+        {
             self.validate_member_expiry(instance_id).await?;
             return Err(OwnershipError::Stale);
         }
         self.membership().await
     }
 
+    // Serialize a rare withdrawal with every owned Agent. Normal effects
+    // already write their exact owner, so they need not lock the heartbeat.
+    async fn close_member(
+        &self,
+        instance: &str,
+        filter: Document,
+        change: mongodb::options::UpdateModifications,
+        operation: &'static str,
+    ) -> Result<bool, OwnershipError> {
+        use crate::store::transaction_terminal::GuardedTerminal as _;
+        let deadline = Instant::now() + Duration::from_millis(STORE_DEADLINE_MS);
+        let mut attempt = 0;
+        loop {
+            if timeout_at(deadline, crate::store::contention::backoff(attempt))
+                .await
+                .is_err()
+                || Instant::now() >= deadline
+            {
+                return Err(unavailable("member withdrawal timed out"));
+            }
+            let permit = self
+                .admit_member_write(instance, deadline, operation)
+                .await
+                .map_err(unavailable)?;
+            let session = timeout_at(deadline, self.client.start_session())
+                .await
+                .map_err(unavailable)?
+                .map_err(unavailable)?;
+            let mut session = crate::store::transaction_terminal::GuardedSession::from(session);
+            let admission = permit.map(|p| AdmittedTransaction::new(p, &session));
+            let result = with_member_permit(admission, async {
+                start_transaction(&mut session).await?;
+                let staged = async {
+                    self.open_with_read(instance, &mut session).await?;
+                    let trace =
+                        MemberWrite::start(operation, instance, None, None, Some(session.id()));
+                    let closed = trace
+                        .observe(
+                            self.members
+                                .update_one(filter.clone(), change.clone())
+                                .session(&mut session),
+                        )
+                        .await?;
+                    if closed.matched_count == 0 {
+                        return Ok::<_, Error>(false);
+                    }
+                    self.owners
+                        .update_many(
+                            doc! {"instance_id": instance},
+                            doc! {"$inc": {"effect_revision": 1_i64}},
+                        )
+                        .session(&mut session)
+                        .await?;
+                    Ok(true)
+                }
+                .await;
+                match staged {
+                    Ok(true) => Ok(Some(commit_transaction(&mut session).await)),
+                    Ok(false) => {
+                        session.abort_guarded().await?;
+                        Ok(None)
+                    }
+                    Err(error) => {
+                        let _ = session.abort_guarded().await;
+                        Err(error)
+                    }
+                }
+            })
+            .await;
+            match result {
+                Ok(None) => return Ok(false),
+                Ok(Some(CommitOutcome::Committed)) => return Ok(true),
+                Ok(Some(CommitOutcome::Retry(_))) => attempt += 1,
+                Err(error) if known_aborted(&error) => attempt += 1,
+                Err(error)
+                | Ok(Some(CommitOutcome::Failed(error) | CommitOutcome::Unknown(error))) => {
+                    return Err(unavailable(error))
+                }
+            }
+        }
+    }
+
     pub(super) async fn bounded_heartbeat(
         &self,
         instance_id: &str,
+        write_until: Instant,
+        read_until: Instant,
+    ) -> Result<(Instant, Membership), HeartbeatError> {
+        let mut attempt = HeartbeatAttempt::new(write_until);
+        let result = timeout_at(read_until, async {
+            let (write, mut session) = timeout_at(
+                write_until,
+                self.write_heartbeat(instance_id, write_until, &mut attempt),
+            )
+            .await
+            .map_err(|_| HeartbeatError::Deadline)??;
+            if Instant::now() >= write_until {
+                return Err(HeartbeatError::Deadline);
+            }
+            // The write is settled. Confirm its result without issuing a new
+            // write merely because the reserved retry window began.
+            attempt.readback_deadline(read_until);
+            match write {
+                HeartbeatWrite::Readback(expiry) => {
+                    attempt.enter("write_concern_read");
+                    let sample = self.heartbeat_read(read_until, Some(&mut session)).await?;
+                    verify_renewal(&sample, instance_id, expiry)?;
+                    Ok(sample)
+                }
+                HeartbeatWrite::Miss => {
+                    attempt.enter("validate_expiry");
+                    self.validate_member_expiry(instance_id).await?;
+                    Err(OwnershipError::Stale.into())
+                }
+                HeartbeatWrite::Applied => {
+                    attempt.enter("membership_read");
+                    self.heartbeat_read(read_until, None).await
+                }
+            }
+        })
+        .await
+        .unwrap_or(Err(HeartbeatError::Deadline))
+        .and_then(|sample| {
+            (Instant::now() < read_until)
+                .then_some(sample)
+                .ok_or(HeartbeatError::Deadline)
+        });
+        attempt.finish(result.as_ref().err());
+        result
+    }
+
+    async fn write_heartbeat(
+        &self,
+        instance_id: &str,
         until: Instant,
-    ) -> Result<Membership, HeartbeatError> {
+        attempt: &mut HeartbeatAttempt,
+    ) -> Result<
+        (
+            HeartbeatWrite,
+            crate::store::transaction_terminal::GuardedSession,
+        ),
+        HeartbeatError,
+    > {
         if until <= Instant::now() {
             return Err(HeartbeatError::Deadline);
         }
-        let membership = timeout_at(until, async {
-            let permit = self
-                .admit_member_write(instance_id, until, "heartbeat")
-                .await
-                .map_err(|_| HeartbeatError::Deadline)?;
-            let mut session = self.client.start_session().await.map_err(unavailable)?;
-            let max_time_ms =
-                heartbeat_max_time_ms(until.saturating_duration_since(Instant::now()))
-                    .ok_or(HeartbeatError::Deadline)?;
-            let (filter, change) = membership_update(instance_id, false);
-            // Use one command without automatic retry so a code 50 reply settles
-            // this attempt. A retry could mask an earlier ambiguous write.
-            let command = doc! {
-                "findAndModify": self.members.name(),
-                "query": filter,
-                "update": change,
-                "fields": {"_id": 1_i32},
-                "upsert": false,
-                "maxTimeMS": max_time_ms,
-                "writeConcern": {"w": "majority"},
-            };
-            let matched = with_member_permit_until_settled(
-                permit.map(|permit| AdmittedTransaction::new(permit, &session)),
-                async {
-                    let trace = MemberWrite::start(
-                        "heartbeat",
-                        instance_id,
-                        None,
-                        None,
-                        Some(session.id()),
-                    );
-                    trace
-                        .observe_match(
-                            async {
-                                let reply = self
-                                    .database
-                                    .run_command(command)
-                                    .session(&mut session)
-                                    .await?;
-                                heartbeat_reply(reply, instance_id)
-                            },
-                            |matched| u64::from(*matched),
-                        )
-                        .await
-                },
-                |result| match result {
-                    Ok(_) => true,
-                    Err(error) => {
-                        matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == 50)
-                    }
-                },
-            )
+        attempt.enter("member_admission");
+        let permit = self
+            .admit_member_write(instance_id, until, "heartbeat")
             .await
-            .map_err(|error| {
-                if matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == 50) {
-                    HeartbeatError::Deadline
-                } else {
-                    unavailable(error).into()
+            .map_err(|_| HeartbeatError::Deadline)?;
+        attempt.enter("start_session");
+        let session = self.client.start_session().await.map_err(unavailable)?;
+        let mut session = crate::store::transaction_terminal::GuardedSession::from(session);
+        attempt.enter("write_budget");
+        let max_time_ms = heartbeat_max_time_ms(until.saturating_duration_since(Instant::now()))
+            .ok_or(HeartbeatError::Deadline)?;
+        let (filter, change) = membership_update(instance_id, false);
+        // Use one command without automatic retry so a code 50 reply settles
+        // this attempt. A retry could mask an earlier ambiguous write.
+        let command = doc! {
+            "findAndModify": self.members.name(),
+            "query": filter,
+            "update": change,
+            "new": true,
+            "fields": {"_id": 1_i32, "expires_at": 1_i32},
+            "upsert": false,
+            "maxTimeMS": max_time_ms,
+            "writeConcern": {"w": "majority"},
+        };
+        attempt.enter("write");
+        let write = with_member_permit_until_settled(
+            permit.map(|permit| AdmittedTransaction::new(permit, &session)),
+            async {
+                let trace =
+                    MemberWrite::start("heartbeat", instance_id, None, None, Some(session.id()));
+                trace
+                    .observe_match(
+                        async {
+                            let reply = self
+                                .database
+                                .run_command(command)
+                                .session(&mut session)
+                                .await?;
+                            if let Some(expiry) = unconfirmed_expiry(&reply, instance_id) {
+                                return Ok(HeartbeatWrite::Readback(expiry));
+                            }
+                            heartbeat_reply(reply, instance_id)
+                        },
+                        |write| u64::from(!matches!(write, HeartbeatWrite::Miss)),
+                    )
+                    .await
+            },
+            |result| match result {
+                Ok(_) => true,
+                Err(error) => {
+                    matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == 50)
                 }
-            })?;
-            if !matched {
-                // A failed predicate never repairs a malformed stored expiry.
-                // Inspect the exact row within the original confirmation budget.
-                self.validate_member_expiry(instance_id).await?;
-                return Err(OwnershipError::Stale.into());
-            }
-            self.membership().await.map_err(HeartbeatError::from)
-        })
+            },
+        )
         .await
-        .map_err(|_| HeartbeatError::Deadline)??;
-        if Instant::now() >= until {
+        .map_err(|error| {
+            attempt.driver_code = crate::store::driver_code(&error);
+            if matches!(error.kind.as_ref(), ErrorKind::Command(reply) if reply.code == 50) {
+                HeartbeatError::Deadline
+            } else {
+                unavailable(error).into()
+            }
+        })?;
+        Ok((write, session))
+    }
+
+    async fn heartbeat_read(
+        &self,
+        until: Instant,
+        session: Option<&mut ClientSession>,
+    ) -> Result<(Instant, Membership), HeartbeatError> {
+        let started = Instant::now();
+        // A server clock sampled late in a stalled read can consume the
+        // next tick's owner budget. Let the coordinator retry the full
+        // heartbeat under its existing lease instead of aging that sample.
+        let cutoff = until.min(started + Duration::from_millis(HEARTBEAT_INTERVAL_MS));
+        let remaining = cutoff.saturating_duration_since(started);
+        if remaining.as_millis() == 0 {
             return Err(HeartbeatError::Deadline);
         }
-        Ok(membership)
+        let proof = session.map(|session| (session, remaining));
+        let membership = timeout_at(cutoff, self.read_membership(proof))
+            .await
+            .map_err(|_| HeartbeatError::Deadline)??;
+        if Instant::now() >= cutoff {
+            return Err(HeartbeatError::Deadline);
+        }
+        Ok((started, membership))
     }
 
     async fn validate_member_expiry(&self, instance_id: &str) -> Result<(), OwnershipError> {
@@ -459,7 +610,43 @@ fn heartbeat_max_time_ms(remaining: Duration) -> Option<i64> {
     i64::try_from(millis).ok().filter(|&millis| millis > 0)
 }
 
-fn heartbeat_reply(reply: Document, instance_id: &str) -> mongodb::error::Result<bool> {
+// Only a matched post-image with an operation timestamp can be verified by
+// a causal majority read on this session. Never resubmit the write.
+fn unconfirmed_expiry(reply: &Document, instance_id: &str) -> Option<i64> {
+    let concern = reply.get_document("writeConcernError").ok()?;
+    let value = reply.get_document("value").ok()?;
+    reply.get_timestamp("operationTime").ok()?;
+    if concern.get_i32("code").ok()? != 50
+        || reply.contains_key("errorLabels")
+        || value.get_str("_id").ok()? != instance_id
+    {
+        return None;
+    }
+    Some(value.get_datetime("expires_at").ok()?.timestamp_millis())
+}
+
+fn verify_renewal(
+    (started, view): &(Instant, Membership),
+    instance_id: &str,
+    expiry: i64,
+) -> Result<(), HeartbeatError> {
+    let member = view
+        .members
+        .iter()
+        .find(|row| row.instance_id == instance_id)
+        .ok_or(OwnershipError::Stale)?;
+    if member.draining || !member.is_live(view.now_ms) {
+        return Err(OwnershipError::Stale.into());
+    }
+    if member.expires_at_ms != expiry
+        || expiry.saturating_sub(view.now_ms) <= started.elapsed().as_millis() as i64
+    {
+        return Err(HeartbeatError::Deadline);
+    }
+    Ok(())
+}
+
+fn heartbeat_reply(reply: Document, instance_id: &str) -> mongodb::error::Result<HeartbeatWrite> {
     if reply.contains_key("writeConcernError") {
         let concern: WriteConcernError = mongodb::bson::deserialize_from_document(
             reply.get_document("writeConcernError")?.clone(),
@@ -467,10 +654,43 @@ fn heartbeat_reply(reply: Document, instance_id: &str) -> mongodb::error::Result
         return Err(ErrorKind::Write(WriteFailure::WriteConcernError(concern)).into());
     }
     match reply.get("value") {
-        Some(Bson::Null) => Ok(false),
-        Some(Bson::Document(member)) if member.get_str("_id").ok() == Some(instance_id) => Ok(true),
+        Some(Bson::Null) => Ok(HeartbeatWrite::Miss),
+        Some(Bson::Document(member)) if member.get_str("_id").ok() == Some(instance_id) => {
+            Ok(HeartbeatWrite::Applied)
+        }
         _ => Err(Error::custom("unexpected membership heartbeat reply")),
     }
+}
+
+#[cfg(test)]
+#[test]
+fn heartbeat_readback_requires_the_exact_live_post_image() {
+    let mut sample = (
+        Instant::now(),
+        Membership {
+            now_ms: 10,
+            members: vec![Member {
+                instance_id: "local".into(),
+                protocol: PROTOCOL_VERSION,
+                relay_address: "http://example.test:8080".into(),
+                draining: false,
+                expires_at_ms: 2010,
+                owned_agents: 0,
+                max_owned_agents: 1,
+            }],
+        },
+    );
+    verify_renewal(&sample, "local", 2010).unwrap();
+    assert!(verify_renewal(&sample, "local", 2011).is_err());
+    assert!(verify_renewal(&sample, "peer", 2010).is_err());
+    sample.1.members[0].draining = true;
+    assert!(verify_renewal(&sample, "local", 2010).is_err());
+    sample.1.members[0].draining = false;
+    sample.0 -= Duration::from_millis(2000);
+    assert!(verify_renewal(&sample, "local", 2010).is_err());
+    sample.0 = Instant::now();
+    sample.1.now_ms = 2010;
+    assert!(verify_renewal(&sample, "local", 2010).is_err());
 }
 
 #[cfg(test)]

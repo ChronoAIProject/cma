@@ -1,4 +1,5 @@
 //! Shared management clients, process-local state, and result types.
+use crate::record_locks::{RecordGuard, RecordLocks};
 use crate::{
     auth::{CreatorAuthState, CreatorAuthenticator},
     providers::{BindingResponse, ProviderClient, ProviderError},
@@ -12,11 +13,12 @@ use cmaeg_core::{
     ValidationError,
 };
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     fmt,
     sync::{Arc, OnceLock},
 };
-use tokio::sync::Mutex;
+mod create_cache;
+pub(crate) use create_cache::{CachedResponse, CreateCache};
 #[derive(Clone)]
 pub struct ManagementState {
     pub sender_stop: Arc<crate::tools::SenderStopCoordinator>,
@@ -74,15 +76,8 @@ pub struct ManagementState {
     /// Receives every record head management writes or deletes; a no-op
     /// unless the console is on.
     pub index: Arc<dyn super::observer::ChannelIndexObserver>,
-    mutations: Arc<[Mutex<()>; 64]>,
-    pub(crate) idempotency: Arc<Mutex<BTreeMap<(String, String), CachedResponse>>>,
-}
-
-#[derive(Debug, Clone)]
-pub(crate) struct CachedResponse {
-    pub expires_at: std::time::Instant,
-    pub body: serde_json::Value,
-    pub fingerprint: String,
+    mutations: Arc<RecordLocks>,
+    pub(crate) idempotency: Arc<CreateCache>,
 }
 
 impl ManagementState {
@@ -243,18 +238,13 @@ impl ManagementState {
             channel_update_receipts_enabled: false,
             outbound_relay: None,
             index,
-            idempotency: Arc::new(Mutex::new(BTreeMap::new())),
-            mutations: Arc::new(std::array::from_fn(|_| Mutex::new(()))),
+            idempotency: Arc::default(),
+            mutations: Arc::default(),
         }
     }
 
-    pub(crate) async fn mutation_guard(&self, key: &str) -> tokio::sync::MutexGuard<'_, ()> {
-        use std::hash::{Hash, Hasher};
-        let mut hash = std::collections::hash_map::DefaultHasher::new();
-        key.hash(&mut hash);
-        self.mutations[hash.finish() as usize % self.mutations.len()]
-            .lock()
-            .await
+    pub(crate) async fn mutation_guard(&self, key: &str) -> RecordGuard<'_> {
+        self.mutations.lock(key).await
     }
 }
 

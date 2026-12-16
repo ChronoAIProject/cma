@@ -100,7 +100,7 @@ test('the slot fixture reopens the exact conversation recorded in the retained A
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('v4 slot qualification refuses failed preparation and mismatched retained restart receipts', async () => {
+test('v4 slot qualification verifies preparation, isolated stop and retained restart receipts', async () => {
   const provenance = { originating_fence: 3, workspace_id: 'workspace-fixture', runtime: {
     sandbox_id: 'sandbox-fixture', generation: 1, home_identity: 'a'.repeat(43), boot_id: 'b'.repeat(32),
   } };
@@ -119,9 +119,30 @@ test('v4 slot qualification refuses failed preparation and mismatched retained r
     ['restart_agent', { agent: { ...reopened, cwd: resources.worktree_path, home: resources.home, launch } }, { reopened }],
   ];
   const complete = ['slot-prepare-retains-identity', 'slot-restart-retains-conversation'];
-  for (const fault of [null, 'prepare-refused', 'prepare-mismatch', 'prepare-missing-stream', 'prepare-invalid-stream', 'prepare-nil-stream', 'prepare-extra-field', 'restart-refused', 'restart-mismatch']) {
+  for (const fault of [null, 'prepare-refused', 'prepare-mismatch', 'prepare-missing-stream', 'prepare-invalid-stream',
+    'prepare-nil-stream', 'prepare-extra-field', 'ordinary-session', 'slot-cgroup', 'missing-start',
+    'orphan-survived', 'unreadable-stat', 'restart-refused', 'restart-mismatch', 'pid-reused', 'zombie']) {
     const checks = [];
     const opIds = new Set();
+    const writerReads = [0, 0];
+    const read = (path, encoding) => {
+      assert.equal(encoding, 'utf8');
+      const stopped = opIds.size === 2;
+      assert.ok(opIds.size === 1 || stopped);
+      if (path === '/home/cma/ci-writer') return String(++writerReads[Number(stopped)]);
+      if (path === '/home/cma/ci-slot-orphan') return '24\n';
+      if (path === '/proc/1/cgroup') return '0::/\n';
+      if (path === '/proc/24/cgroup') return fault === 'slot-cgroup' ? '0::/slot\n' : '0::/\n';
+      assert.equal(path, '/proc/24/stat');
+      if (stopped && fault === 'unreadable-stat') throw Object.assign(new Error('denied'), { code: 'EACCES' });
+      if (stopped && !['orphan-survived', 'pid-reused', 'zombie'].includes(fault))
+        throw Object.assign(new Error('gone'), { code: 'ENOENT' });
+      const session = fault === 'ordinary-session' ? 12 : 24;
+      const state = stopped && fault === 'zombie' ? 'Z' : 'S';
+      const start = stopped && fault === 'pid-reused' ? '9007199254740993' : '9007199254740992';
+      const prefix = [`24 (name ) with spaces) ${state} 4 24 ${session}`, ...Array(15).fill(0)];
+      return fault === 'missing-start' ? prefix.join(' ') : [...prefix, start, 0].join(' ');
+    };
     const issue = async (path, { t, d }) => {
       assert.equal(path, '/runtime/control');
       const [tag, payload, receipt] = commands[opIds.size];
@@ -142,11 +163,18 @@ test('v4 slot qualification refuses failed preparation and mismatched retained r
       if (t === 'restart_agent' && fault === 'restart-mismatch') response.d.receipt.reopened.conversation_id = 'new-conversation';
       return response;
     };
-    const run = qualifySlotControls(issue, provenance, plan, { resources, conversation_id }, credential, value => checks.push(value));
-    if (fault === null) await assert.doesNotReject(run, 'valid prepare receipt with an output stream must qualify');
+    const run = qualifySlotControls(issue, provenance, plan, { resources, conversation_id }, credential,
+      value => checks.push(value), read);
+    const success = [null, 'pid-reused', 'zombie'].includes(fault);
+    if (success) await assert.doesNotReject(run, 'a closed slot with an advancing independent writer must qualify');
+    else if (fault === 'unreadable-stat') await assert.rejects(run, { code: 'EACCES' });
     else await assert.rejects(run, fault.endsWith('refused') ? / refused$/ : { code: 'ERR_ASSERTION' });
-    assert.equal(opIds.size, fault?.startsWith('prepare') ? 1 : 3);
-    assert.deepEqual(checks, complete.slice(0, fault === null ? 2 : fault.startsWith('prepare') ? 0 : 1));
+    const prepared = !fault?.startsWith('prepare');
+    const stopped = prepared && !['ordinary-session', 'slot-cgroup', 'missing-start'].includes(fault);
+    const restarted = stopped && !['orphan-survived', 'unreadable-stat'].includes(fault);
+    assert.equal(opIds.size, restarted ? 3 : stopped ? 2 : 1);
+    assert.deepEqual(checks, complete.slice(0, success ? 2 : prepared ? 1 : 0));
+    assert.deepEqual(writerReads, [prepared ? 2 : 0, restarted ? 2 : 0]);
   }
 });
 

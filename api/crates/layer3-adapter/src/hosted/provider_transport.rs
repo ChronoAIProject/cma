@@ -102,27 +102,18 @@ struct AttachmentReceipt {
     stream: Arc<std::sync::OnceLock<uuid::Uuid>>,
 }
 
-#[derive(Default)]
-struct AttachmentOrder {
-    // Retained through Purge so a delayed reply cannot republish that slot.
-    accepted: Option<(u64, u64)>,
-    accepted_fence: u64,
-    invalidated_link: Option<u64>,
-    issued: BTreeMap<(u64, String, String), IssuedAttachmentOrder>,
-    forgotten_through: Option<u64>,
-}
+#[path = "provider_link_registration.rs"]
+mod link_registration;
+use link_registration::VerifiedAttachment;
 
-struct IssuedAttachmentOrder {
-    sequence: u64,
-    retried: bool,
-    active: std::sync::Weak<()>,
-    invalidates_link: bool,
-}
+#[path = "provider_attachment_order.rs"]
+mod attachment_order;
+use attachment_order::{AttachmentDomain, AttachmentOperation, AttachmentOrder, LinkAuthority};
 
 #[derive(Clone)]
 struct ActiveLink {
     id: u64,
-    authority_fence: Option<u64>,
+    authority: Option<LinkAuthority>,
     bridge: Arc<Bridge>,
     reader: tokio::task::AbortHandle,
     relay: tokio::task::AbortHandle,
@@ -254,78 +245,8 @@ impl ProviderHostedControlTransport {
         opened: OpenedBridge,
         ownership: Option<ownership::ReceiverLease>,
     ) -> crate::Result<ConversationChannel> {
-        self.register_link_with_fence(key, epochs, opened, ownership.map(Arc::new), None)
+        self.register_link_with_fence(key, epochs, opened, ownership.map(Arc::new), None, None)
             .await
-    }
-
-    async fn register_link_with_fence(
-        &self,
-        key: (RuntimeHandle, AgentSlot),
-        epochs: (u64, u64),
-        opened: OpenedBridge,
-        ownership: Option<Arc<ownership::ReceiverLease>>,
-        authority_fence: Option<u64>,
-    ) -> crate::Result<ConversationChannel> {
-        let OpenedBridge {
-            channel,
-            bridge,
-            reader,
-            relay,
-        } = opened;
-        let reader_abort = reader.abort_handle();
-        let relay_abort = relay.abort_handle();
-        let (id, replaced) = {
-            let mut state = self.state.lock().await;
-            let current = (
-                state.runtime_epochs.get(&key.0).copied().unwrap_or(0),
-                state.slot_epochs.get(&key).copied().unwrap_or(0),
-            );
-            if current != epochs {
-                drop(state);
-                bridge.retire().await;
-                reader_abort.abort();
-                relay_abort.abort();
-                return Err(AdapterError::Unavailable(
-                    "agent link was closed or retired while opening".into(),
-                ));
-            }
-            state.next_link_id = state.next_link_id.wrapping_add(1).max(1);
-            let id = state.next_link_id;
-            if let Some(order) = state.attachment_order.get_mut(&key) {
-                order.clear_invalidated_link();
-            }
-            let replaced = state.links.insert(
-                key.clone(),
-                ActiveLink {
-                    id,
-                    authority_fence,
-                    bridge: Arc::clone(&bridge),
-                    reader: reader_abort,
-                    relay: relay_abort,
-                    _ownership: ownership,
-                },
-            );
-            (id, replaced)
-        };
-        if let Some(replaced) = replaced {
-            replaced.stop().await;
-        }
-
-        let state = Arc::clone(&self.state);
-        tokio::spawn(async move {
-            let _ = reader.await;
-            relay.abort();
-            let _ = relay.await;
-            bridge.retire().await;
-            let mut state = state.lock().await;
-            if state.links.get(&key).is_some_and(|active| active.id == id) {
-                if let Some(order) = state.attachment_order.get_mut(&key) {
-                    order.clear_invalidated_link();
-                }
-                state.links.remove(&key);
-            }
-        });
-        Ok(channel)
     }
 
     async fn mutation_close_stamp(
@@ -334,10 +255,13 @@ impl ProviderHostedControlTransport {
         originating_fence: u64,
     ) -> Option<LinkStamp> {
         let state = self.state.lock().await;
-        let fence = state.links.get(key)?.authority_fence?;
+        let authority = state.links.get(key)?.authority?;
+        if authority.receipt_domain != Some(AttachmentDomain::Agent) {
+            return None;
+        }
         // Only a strictly older link is a proven target. A receipt replay
         // carries renewed authority and cannot identify a same-fence link.
-        (fence < originating_fence).then(|| state.link_stamp(key))
+        (authority.fence < originating_fence).then(|| state.link_stamp(key))
     }
 
     async fn close_link_at(&self, key: (RuntimeHandle, AgentSlot), stamp: LinkStamp) {

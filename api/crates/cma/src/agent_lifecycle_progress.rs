@@ -246,7 +246,7 @@ impl InlineAgentLifecycle {
     }
 }
 
-fn preparation_diagnostic(
+pub(crate) fn preparation_diagnostic(
     agent: &Agent,
     entry: &AgentLogEntry,
     operation_updated_ms: i64,

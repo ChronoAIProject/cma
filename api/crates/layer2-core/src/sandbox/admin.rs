@@ -122,6 +122,7 @@ pub struct SandboxAdminView {
 
 #[async_trait]
 pub trait SandboxAdminStore: Send + Sync {
+    async fn sandbox_overview(&self) -> Result<SandboxOverview, SandboxStoreError>;
     async fn list_admin_sandboxes(
         &self,
         query: &SandboxAdminQuery,
@@ -259,6 +260,8 @@ pub enum OperatorError {
 
 mod always_on;
 mod errors;
+mod overview;
+pub use overview::SandboxOverview;
 mod reviewed_retirement;
 
 pub struct SandboxOperatorService {

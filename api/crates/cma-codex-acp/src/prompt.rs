@@ -32,6 +32,7 @@ pub enum TurnResolution {
 }
 
 struct ActivePrompt {
+    request_id: RpcId,
     session_id: String,
     turn_id: Option<String>,
     can_seal: bool,
@@ -81,6 +82,10 @@ impl PromptManager {
                 if let Some(tid) = fence.get("threadId").and_then(Value::as_str) {
                     let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(active) = guard.get_mut(tid) {
+                        if active.turn_id.as_deref() != fence.get("turnId").and_then(Value::as_str)
+                        {
+                            return;
+                        }
                         if let Some(tx) = active.completion.take() {
                             let _ = tx.send(TurnResolution::AdministrativeStop(fence));
                         }
@@ -172,21 +177,23 @@ impl PromptManager {
         for event in active.buffer.bind(session_id, turn_id) {
             Self::deliver_event(client, active, &event);
         }
-        active.cancelled
+        active.cancelled && active.completion.is_some()
     }
 
     pub fn mark_cancelled(&self, session_id: &str) -> Option<String> {
         let mut guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
         let active = guard.get_mut(session_id)?;
+        if active.cancelled || active.completion.is_none() {
+            return None;
+        }
         active.cancelled = true;
-        active.buffer.cancel_pending();
         active.turn_id.clone()
     }
 
     pub fn stop_target_for(&self, session_id: &str) -> Option<String> {
         let guard = self.active.lock().unwrap_or_else(|e| e.into_inner());
         let active = guard.get(session_id)?;
-        (active.can_seal && !active.cancelled)
+        (active.can_seal && active.completion.is_some())
             .then(|| active.turn_id.clone())
             .flatten()
     }
@@ -204,19 +211,76 @@ impl PromptManager {
     }
 }
 
-pub async fn handle_prompt(
+/// Reserve the session before scheduling setup. A following cancel can arrive
+/// before model configuration, skill discovery or the native turn id.
+pub fn handle_prompt(state: Arc<BridgeState>, id: RpcId, params: Value) {
+    let Some(session_id) = params.get("sessionId").and_then(Value::as_str) else {
+        state.client.send_error(
+            id,
+            RpcError::invalid_params("session/prompt requires sessionId"),
+        );
+        return;
+    };
+    let session_id = session_id.to_owned();
+    let (tx, rx) = oneshot::channel();
+    {
+        let mut active = state
+            .prompts
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if active.contains_key(&session_id) {
+            state.client.send_error(
+                id,
+                RpcError::invalid_request("A prompt is already active on this session"),
+            );
+            return;
+        }
+        active.insert(
+            session_id.clone(),
+            ActivePrompt {
+                request_id: id.clone(),
+                session_id: session_id.clone(),
+                turn_id: None,
+                can_seal: false,
+                cancelled: false,
+                projection_failed: false,
+                last_error: None,
+                buffer: PromptOutputBuffer::new(),
+                projection: TurnProjectionState::default(),
+                completion: Some(tx),
+            },
+        );
+    }
+    tokio::spawn(async move {
+        let result = run_prompt(&state, &id, &params, &session_id, rx).await;
+        let mut active = state
+            .prompts
+            .active
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        if active
+            .get(&session_id)
+            .is_some_and(|entry| entry.request_id == id)
+        {
+            active.remove(&session_id);
+        }
+        drop(active);
+        crate::reply(&state, id, result);
+    });
+}
+
+async fn run_prompt(
     state: &Arc<BridgeState>,
     request_id: &RpcId,
     params: &Value,
+    session_id: &str,
+    rx: oneshot::Receiver<TurnResolution>,
 ) -> Result<Option<Value>, RpcError> {
     if state.auth.is_warm() {
         return Err(RpcError::auth_required());
     }
     state.open_completion.prompt_starting();
-    let session_id = params
-        .get("sessionId")
-        .and_then(Value::as_str)
-        .ok_or_else(|| RpcError::invalid_params("session/prompt requires sessionId"))?;
     let blocks = params
         .get("prompt")
         .and_then(Value::as_array)
@@ -278,34 +342,6 @@ pub async fn handle_prompt(
         SlashAction::NotACommand => (blocks.clone(), None),
     };
 
-    let (tx, rx) = oneshot::channel();
-    {
-        let mut active = state
-            .prompts
-            .active
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
-        if active.contains_key(session_id) {
-            return Err(RpcError::invalid_request(
-                "A prompt is already active on this session",
-            ));
-        }
-        active.insert(
-            session_id.to_owned(),
-            ActivePrompt {
-                session_id: session_id.to_owned(),
-                turn_id: None,
-                can_seal: false,
-                cancelled: false,
-                projection_failed: false,
-                last_error: None,
-                buffer: PromptOutputBuffer::new(),
-                projection: TurnProjectionState::default(),
-                completion: Some(tx),
-            },
-        );
-    }
-
     let dispatch_key = request_id.as_str().map(str::to_owned);
     let mut bound_turn_id: Option<String> = None;
     let turn_result = async {
@@ -349,35 +385,32 @@ pub async fn handle_prompt(
             .prompts
             .bind_turn(&state.client, session_id, &turn_id, collab_mode != "plan")
         {
-            let _ = codex
-                .send_request(
-                    "turn/interrupt",
-                    json!({ "threadId": session_id, "turnId": turn_id }),
-                )
-                .await;
+            codex.interrupt_turn(session_id, &turn_id);
         }
         rx.await
             .map_err(|_| RpcError::internal_error("Turn ended without completion"))
     }
     .await;
 
-    let (overflowed, proj_failed, cancelled, last_error) = {
+    let (overflowed, proj_failed, last_error) = {
         let mut active = state
             .prompts
             .active
             .lock()
             .unwrap_or_else(|e| e.into_inner());
-        match active.remove(session_id) {
-            Some(mut entry) => {
+        match active
+            .get_mut(session_id)
+            .filter(|entry| &entry.request_id == request_id)
+        {
+            Some(entry) => {
                 entry.buffer.close();
                 (
                     entry.buffer.has_lost_output(),
                     entry.projection_failed,
-                    entry.cancelled,
-                    entry.last_error,
+                    entry.last_error.take(),
                 )
             }
-            None => (false, false, false, None),
+            None => (false, false, None),
         }
     };
     if let Some(tid) = bound_turn_id.as_deref() {
@@ -386,7 +419,7 @@ pub async fn handle_prompt(
 
     match turn_result? {
         TurnResolution::AdministrativeStop(fence) => {
-            if !overflowed && !proj_failed && !cancelled {
+            if !overflowed && !proj_failed {
                 let _ = state
                     .client
                     .send_notification("cma/codex/turn-stop-fence", fence);

@@ -1,6 +1,6 @@
 //! Classify scheduler text at the provider boundary before recording diagnostics.
 
-pub(super) fn report(message: &str) {
+pub(in crate::agent_sandbox) fn classes(message: &str) -> Vec<&'static str> {
     let mut reported = Vec::new();
     let summary = message
         .split_once(". preemption:")
@@ -18,9 +18,9 @@ pub(super) fn report(message: &str) {
             classify(reason.trim_end_matches('.')).filter(|class| !reported.contains(class))
         {
             reported.push(class);
-            tracing::warn!(parent: None, scheduler_class = class, "Native Claim placement deferred");
         }
     }
+    reported
 }
 
 fn classify(reason: &str) -> Option<&'static str> {

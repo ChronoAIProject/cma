@@ -226,7 +226,7 @@ impl ProviderHostedControlTransport {
         };
         let class = class.effective();
         let exchange = async {
-            // Acquire unified 16-session slot first, then request permit without
+            // Acquire a shared physical slot first, then request permit without
             // holding either resource while waiting for the other.
             let (session, permit) = loop {
                 let session = self.acquire_ephemeral_session(endpoint, class).await?;

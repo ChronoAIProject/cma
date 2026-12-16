@@ -1,5 +1,4 @@
 use super::*;
-use layer2_core::resource_access::ResourceLineage;
 use mongodb::ClientSession;
 
 pub(in crate::store) async fn capture(
@@ -11,64 +10,6 @@ pub(in crate::store) async fn capture(
     omitted: &mut Vec<AgentProvenanceOmission>,
 ) -> Result<Vec<ResourceAccessSnapshot>, ReadError> {
     capture_sources(store, agents, session, extra, consume, Some(omitted)).await
-}
-
-/// MongoDB transactions cannot run the batched union pipeline. Check the same
-/// exact source records in the existing personal selection transaction.
-pub(in crate::store) async fn transaction_omission(
-    store: &MongoSandboxStore,
-    agent: Agent,
-    session: &mut ClientSession,
-) -> Result<AgentProvenanceOmission, ReadError> {
-    let invalid = || ResourceAccessStoreError::Corrupt;
-    let sandbox_id = agent.sandbox_id.as_str();
-    if store
-        .sandboxes
-        .find_one(doc! {"_id":sandbox_id})
-        .projection(doc! {"_id":1})
-        .session(&mut *session)
-        .await?
-        .is_some()
-        || store
-            .resource_policies
-            .find_one(doc! {"_id":sandbox_id})
-            .projection(doc! {"_id":1})
-            .session(&mut *session)
-            .await?
-            .is_some()
-        || store
-            .resource_shares
-            .find_one(doc! {"sandbox_id":sandbox_id, "revoked":false, "$or":[
-                {"selector_kind":"sandbox", "selector_id":sandbox_id},
-                {"selector_kind":"agent", "selector_id":agent.id.as_str()},
-            ]})
-            .projection(doc! {"_id":1})
-            .session(&mut *session)
-            .await?
-            .is_some()
-    {
-        return Err(invalid().into());
-    }
-    let tree = store
-        .worktrees
-        .find_one(doc! {"_id":agent.worktree_id.as_str()})
-        .session(&mut *session)
-        .await?
-        .ok_or_else(invalid)?;
-    let workspace = store
-        .workspaces
-        .find_one(doc! {"_id":agent.workspace_id.as_str()})
-        .session(session)
-        .await?
-        .ok_or_else(invalid)?;
-    let worktree = crate::store::worktrees::read_worktree(&tree).map_err(|_| invalid())?;
-    let workspace = crate::store::workspaces::read_workspace(&workspace).map_err(|_| invalid())?;
-    ResourceLineage::validate_agent_parent_records(&agent, &workspace, &worktree)?;
-    Ok(AgentProvenanceOmission {
-        agent,
-        workspace,
-        worktree,
-    })
 }
 
 pub(in crate::store) async fn revalidate(

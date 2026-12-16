@@ -1,18 +1,28 @@
-//! Unified 16-session pooled and ephemeral admission built on `PhysicalSessionGate`.
+//! Unified pooled and ephemeral admission built on `PhysicalSessionGate`.
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
+/// Minimum session headroom preserved for Continuity/Control (e.g. Ownership)
+/// across every ordinary native HTTP admission (both pooled and ephemeral),
+/// even when configured `native_http_session_reserve` is 0.
 #[cfg(test)]
-pub(in crate::hosted::provider_transport) use super::gate::OWNERSHIP_SESSION_RESERVE_FLOOR;
-pub(in crate::hosted::provider_transport) use super::gate::{
-    effective_session_reserve, PhysicalSessionGate, PhysicalSlot,
-};
+pub(in crate::hosted::provider_transport) const OWNERSHIP_SESSION_RESERVE_FLOOR: usize =
+    crate::agent_sandbox::RuntimeCapacityConfig::OWNERSHIP_SESSION_RESERVE_FLOOR;
+
+#[cfg(test)]
+pub(in crate::hosted::provider_transport) fn effective_session_reserve(
+    configured_reserve: usize,
+) -> usize {
+    crate::agent_sandbox::RuntimeCapacityConfig::effective_session_reserve(configured_reserve)
+}
+
 use super::gate::{EphemeralAttempt, PooledAllocation, PooledReuseAttempt, RetryState};
+pub(in crate::hosted::provider_transport) use super::gate::{PhysicalSessionGate, PhysicalSlot};
 use super::telemetry::{Gauge, Refusal};
 use super::{
     busy_slot, cancel_incarnation, identity, retired, state_matches_endpoint, AdapterError,
     NativeHttpLane, NativeHttpSlot, ProviderHostedControlTransport, RuntimeDiscovery,
-    RuntimeEndpoint, RuntimeWorkloadClass, TransportState, MAX_HTTP_SESSIONS,
+    RuntimeEndpoint, RuntimeWorkloadClass, TransportState,
 };
 
 pub(in crate::hosted::provider_transport) struct NotifyOnDrop(
@@ -156,7 +166,7 @@ async fn evict_idle_from_other_pools(
 }
 
 /// RAII occupancy for one live unpooled ephemeral native HTTP stream inside
-/// the unified `MAX_HTTP_SESSIONS` (16) ceiling.
+/// the shared physical session ceiling.
 /// Field drop order releases telemetry (`Busy` before `Slots`), then drops the
 /// `PhysicalSlot` (decrementing occupancy and waking waiters last).
 pub(in crate::hosted::provider_transport) struct EphemeralSessionGuard {
@@ -203,7 +213,6 @@ impl ProviderHostedControlTransport {
         let expected = endpoint.native_identity().ok_or_else(retired)?;
         let key = (handle.clone(), lane);
         let class = class.effective();
-        let configured_reserve = self.runtime_capacity.config().native_http_session_reserve;
         self.native_sessions.register_pool(&self.state);
         let wake = self.native_sessions.wake_handle();
         loop {
@@ -268,11 +277,10 @@ impl ProviderHostedControlTransport {
                 .get(&key)
                 .filter(|slot| slot.identity == *expected && slot.binding == *binding)
             {
-                Some(existing) => Some(self.native_sessions.try_admit_reused_pooled(
-                    existing,
-                    class,
-                    configured_reserve,
-                )),
+                Some(existing) => Some(
+                    self.native_sessions
+                        .try_admit_reused_pooled(existing, class),
+                ),
                 None => state.native_http.iter().find_map(|(other_key, sibling)| {
                     let (runtime, other) = other_key;
                     (runtime == handle
@@ -284,11 +292,7 @@ impl ProviderHostedControlTransport {
                         && sibling.has_idle_live_connection())
                     .then(|| {
                         stolen_key = Some(other_key.clone());
-                        self.native_sessions.try_admit_reused_pooled(
-                            sibling,
-                            class,
-                            configured_reserve,
-                        )
+                        self.native_sessions.try_admit_reused_pooled(sibling, class)
                     })
                 }),
             };
@@ -329,7 +333,6 @@ impl ProviderHostedControlTransport {
             }
             let allocation = self.native_sessions.try_admit_and_allocate_pooled(
                 class,
-                configured_reserve,
                 |physical, in_pool, checked_out| {
                     NativeHttpSlot::new(
                         lane,
@@ -369,7 +372,7 @@ impl ProviderHostedControlTransport {
                 evict_idle_from_other_pools(&self.native_sessions, &self.state).await
             };
             if reclaimed {
-                if self.native_sessions.allocated_count() >= MAX_HTTP_SESSIONS {
+                if self.native_sessions.allocated_count() >= self.native_sessions.limit {
                     notified.await;
                 }
                 continue;
@@ -391,16 +394,15 @@ impl ProviderHostedControlTransport {
         }
     }
 
-    /// Wait for and claim one slot in the unified 16-session ceiling for an
+    /// Wait for and claim one slot in the shared physical pool for an
     /// unpooled ephemeral stream, preserving Ownership/Continuity headroom and
-    /// evicting idle pooled slots only as needed to stay strictly `<= 16`.
+    /// evicting idle pooled slots only as needed to stay within the configured ceiling.
     pub(in crate::hosted::provider_transport) async fn acquire_ephemeral_session(
         &self,
         endpoint: &RuntimeEndpoint,
         class: RuntimeWorkloadClass,
     ) -> crate::Result<EphemeralSessionGuard> {
         let class = class.effective();
-        let configured_reserve = self.runtime_capacity.config().native_http_session_reserve;
         self.native_sessions.register_pool(&self.state);
         let wake = self.native_sessions.wake_handle();
         loop {
@@ -413,10 +415,7 @@ impl ProviderHostedControlTransport {
                 if !state_matches_endpoint(&state, endpoint) {
                     return Err(retired());
                 }
-                match self
-                    .native_sessions
-                    .try_acquire_ephemeral(class, configured_reserve)
-                {
+                match self.native_sessions.try_acquire_ephemeral(class) {
                     EphemeralAttempt::Acquired(physical, exiting) => {
                         let telemetry = self.pool_telemetry(&mut state);
                         let slot_guard = telemetry.guard(Gauge::Slots);
@@ -437,7 +436,8 @@ impl ProviderHostedControlTransport {
                         } else {
                             evict_idle_from_other_pools(&self.native_sessions, &self.state).await
                         };
-                        if evicted_any && self.native_sessions.allocated_count() < MAX_HTTP_SESSIONS
+                        if evicted_any
+                            && self.native_sessions.allocated_count() < self.native_sessions.limit
                         {
                             continue;
                         }

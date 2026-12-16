@@ -6,10 +6,13 @@ use layer2_core::{
     sandbox::{
         store::SandboxLimitClass, FixedSandboxCredentialPrerequisite, SandboxPolicy, SandboxService,
     },
-    Authorization, Caller, Capability, PlatformSettings, PlatformSettingsStore,
+    Authorization, Caller, Capability, PlatformSettings,
 };
 
+use super::owner_replicas::routed_store;
 use super::*;
+#[path = "owner_quota_mongo_tests.rs"]
+mod owner_quota_mongo_tests;
 use crate::auth::registration::RegistrationCapacity;
 use crate::store::{
     registration_capacity::MongoRegistrationCapacityStore, MongoPlatformSettingsStore,
@@ -42,13 +45,11 @@ async fn concurrent_public_owners_share_two_homes_and_exact_origin_replays() {
     let peer = Client::with_uri_str(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
         .await
         .unwrap();
-    let primary = MongoSandboxStore::open(&client, &name)
+    let primary = routed_store(&client, &name)
         .await
-        .unwrap()
         .with_public_owner_sandbox_limit(NonZeroU16::new(2));
-    let secondary = MongoSandboxStore::open(&peer, &name)
+    let secondary = routed_store(&peer, &name)
         .await
-        .unwrap()
         .with_public_owner_sandbox_limit(NonZeroU16::new(2));
     register(&client, &name, "public").await;
     let barrier = Arc::new(tokio::sync::Barrier::new(6));
@@ -111,9 +112,8 @@ async fn concurrent_public_owners_share_two_homes_and_exact_origin_replays() {
         (2, 2, 0)
     );
 
-    let restarted = MongoSandboxStore::open(&peer, &name)
+    let restarted = routed_store(&peer, &name)
         .await
-        .unwrap()
         .with_public_owner_sandbox_limit(NonZeroU16::new(2));
     for (request, sandbox) in accepted {
         assert_eq!(
@@ -157,7 +157,7 @@ async fn concurrent_public_owners_share_two_homes_and_exact_origin_replays() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI disposable replica set"]
 async fn public_owner_override_preserves_unrelated_quotas_and_respects_live_settings() {
     let (client, name) = database("public_owner_override").await;
-    let off = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let off = routed_store(&client, &name).await;
     let on = off
         .clone()
         .with_public_owner_sandbox_limit(NonZeroU16::new(3));

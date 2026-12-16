@@ -28,7 +28,7 @@ impl RetainedHomes {
             volume_id: home.request.volume_id.clone(),
             request_sha256: home.request.computed_sha256(),
             storage_reference: format!("fixture-{}", home.request.volume_id.replace('_', "-")),
-            storage_generation: "original-generation".into(),
+            storage_generation: format!("generation-{id}"),
             native_authority: None,
         })
         .unwrap();
@@ -161,7 +161,7 @@ impl HomeVolumeStore for RetainedHomes {
 
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
-async fn stale_inventory_is_refetched_before_declaring_a_bound_runtime_missing() {
+async fn stale_inventory_cannot_override_an_exact_bound_runtime_status() {
     let fixture = MongoReconciliation::open().await;
     let harness = &fixture.harness;
     let (active, now) = fixture.active().await;
@@ -171,12 +171,14 @@ async fn stale_inventory_is_refetched_before_declaring_a_bound_runtime_missing()
         CodexAdapter::with_backend(backend, CodexSandboxSpec::default())
             .with_home_volumes(fixture.homes.clone()),
     );
+    let before = harness.backend.requests().await;
     fixture
         .reconciler(adapter.clone())
         .initialize(now)
         .await
         .unwrap();
-    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+    assert_only_bound_status_reads(&harness.backend, &before, &[&active]).await;
     assert_eq!(fixture.stored(&active.id).await, active);
     adapter
         .resources(&RuntimeHandle(active.runtime.unwrap().runtime_id))
@@ -245,11 +247,9 @@ async fn bound_runtime_with_conflicting_sandbox_identity_is_not_adopted_or_recla
     let other = harness.adapter.provision(&spec).await.unwrap();
     active.runtime.as_mut().unwrap().runtime_id = other.0.clone();
     fixture.seed(&active).await;
-    assert!(fixture
-        .reconciler(fixture.adapter(&pinned_runtime_image()))
-        .initialize(now)
-        .await
-        .is_err());
+    let reconciler = fixture.reconciler(fixture.adapter(&pinned_runtime_image()));
+    reconciler.initialize(now).await.unwrap();
+    assert!(reconciler.binding_is_held(&active.id));
     assert_eq!(fixture.stored(&active.id).await, active);
     assert!(harness.backend.snapshot(&other).await.is_ok());
     fixture.close().await;

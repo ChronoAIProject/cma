@@ -367,7 +367,7 @@ pub(crate) fn delete(
     })
 }
 
-fn check_scope(
+pub(crate) fn check_scope(
     config: &RuntimeConfig,
     owner: bool,
     provider_paths: &[String],

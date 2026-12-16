@@ -58,7 +58,11 @@ mod retirement_format;
 mod shutdown;
 pub(crate) use shutdown::ShutdownSignal;
 mod skills;
+#[cfg(target_os = "linux")]
+mod slot_custodian;
 mod snapshot_export;
+#[cfg(unix)]
+mod startup_term;
 mod supervisor;
 mod tool_proxy;
 mod upstream;
@@ -148,24 +152,41 @@ fn try_run_sync_command(arguments: &[std::ffi::OsString]) -> Option<Result<(), S
     if arguments.len() == 1 && arguments[0] == "--assign-runtime" {
         return Some(pool_bootstrap::assign_from_stdio());
     }
+    // Before any runtime thread exists: the custodian reaps synchronously.
+    #[cfg(target_os = "linux")]
+    if arguments.len() == 1 && arguments[0] == slot_custodian::COMMAND {
+        std::process::exit(slot_custodian::run_command());
+    }
     None
 }
 
 fn main() {
+    #[cfg(unix)]
+    let inherited_term = startup_term::install().unwrap_or_else(|error| exit_with_error(error));
     let arguments: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let waiting = publication_qualification::requested(&arguments)
+        || (arguments.len() == 1 && arguments[0] == "--wait-for-assignment");
+    #[cfg(unix)]
+    if !waiting && !arguments.is_empty() {
+        startup_term::restore_for_command(&inherited_term)
+            .unwrap_or_else(|error| exit_with_error(error));
+    } else if startup_term::received() {
+        return;
+    }
     if let Some(result) = try_run_sync_command(&arguments) {
         result.unwrap_or_else(|error| exit_with_error(error));
         return;
     }
-    // Initialize machine-id and bind the bootstrap socket before Tokio/tracing
-    // so kubelet's first readiness probe succeeds immediately.
-    let waiting = publication_qualification::requested(&arguments)
-        || (arguments.len() == 1 && arguments[0] == "--wait-for-assignment");
+    // Bind before tracing and Tokio so the assignment socket is ready promptly.
     let (preinit_done, prebound) = if waiting {
         prebind_for_assignment().unwrap_or_else(|error| exit_with_error(error))
     } else {
         (false, None)
     };
+    #[cfg(unix)]
+    if (waiting || arguments.is_empty()) && startup_term::received() {
+        return;
+    }
     init_tracing();
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -318,10 +339,8 @@ async fn run_arguments_with_prebound(
     }
     require_serving_contract(layer3_adapter::RUNTIME_CONTRACT_VERSION)
         .map_err(|error| error.diagnostic())?;
-    // Register PID 1 SIGTERM/SIGINT disposition once before any startup I/O so
-    // retirement during initialization, assignment handoff, or Supervisor::start
-    // never drops SIGTERM and stalls for kubelet's 30s terminationGracePeriodSeconds.
-    let mut shutdown = ShutdownSignal::install();
+    let mut shutdown = ShutdownSignal::install()
+        .map_err(|error| format!("install termination notification: {error}"))?;
     let standalone = if waiting {
         None
     } else {

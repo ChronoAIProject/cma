@@ -17,6 +17,12 @@ use super::sandboxes::{
     sandbox_indexes, sandbox_replacement_fields,
 };
 
+impl super::MongoSandboxStore {
+    pub(crate) fn physical_slot_filter_for_test(owner: &SubjectId) -> mongodb::bson::Document {
+        super::sandboxes::capacity::owner_physical_slots(owner.as_str())
+    }
+}
+
 const NOW: &str = "2026-09-05T00:00:00Z";
 
 fn sandbox(origin: SandboxOrigin) -> Sandbox {

@@ -16,13 +16,13 @@ mod terminal_overflow_tests;
 mod terminal_tests;
 mod terminal_transaction_tests;
 
-struct ScopedControl {
+pub(in crate::store) struct ScopedControl {
     authority: Arc<Authority>,
     candidate: ScopedCandidate<AgentId>,
 }
 
 impl ScopedControl {
-    fn new(agent: &Agent) -> Self {
+    pub(in crate::store) fn new(agent: &Agent) -> Self {
         Self {
             authority: Authority::new(
                 OwnershipToken {
@@ -42,7 +42,7 @@ impl ScopedControl {
         }
     }
 
-    async fn claim(
+    pub(in crate::store) async fn claim(
         &self,
         store: &MongoSandboxStore,
         now: SystemTime,
@@ -135,7 +135,7 @@ fn control_provenance(
     }
 }
 
-async fn settle_stop(
+pub(in crate::store) async fn settle_stop(
     store: &MongoSandboxStore,
     control: &ScopedControl,
     claim: &(Agent, Sandbox, Workspace, Worktree, ActiveOpLease),
@@ -227,10 +227,6 @@ async fn deletion_byte_ceiling_accepts_exactly_and_refuses_one_over() {
 pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Option<bool>) {
     use cma_am_mongo_primitives::guarded::TransitionOutcome;
     use layer2_core::sandbox::lifecycle::MajorOpKind;
-    use layer3_adapter::wire::v4::{
-        PurgeAgentSlotPayload, PurgeAgentSlotReceipt, PurgeAgentSlotRequest,
-        PurgeAgentSlotResponse, WorktreeTarget,
-    };
 
     let (client, name) = database(if bytes {
         "capacity_bytes"
@@ -277,7 +273,18 @@ pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Opt
     let mut stopped = store.get_agent(&agent.id).await.unwrap().unwrap();
     assert_eq!(stopped.status, AgentStatus::Stopped);
     assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
-    assert_eq!(stopped.conversation, agent.conversation);
+    let mut expected = agent.conversation.clone();
+    expected.last_seq += 1;
+    assert_eq!(stopped.conversation, expected);
+    let tail = store.agent_log(&agent.id, original_head, 2).await.unwrap();
+    assert_eq!(tail.len(), 1);
+    assert_eq!(tail[0].seq, expected.last_seq);
+    assert_eq!(
+        tail[0].kind,
+        AgentLogKind::Stopped {
+            reason: "owner".into(),
+        }
+    );
     assert_eq!(
         store
             .read_owner_stop_acknowledgement(&stopped)
@@ -319,60 +326,9 @@ pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Opt
         })
         .await
         .unwrap();
-    let (deleting, parent, workspace, tree, lease) = control.claim(&store, SystemTime::now()).await;
-    let terminal_at = layer2_core::now_rfc3339();
-    assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
-    let effect_key = lease
-        .effect_keys(deleting.id.as_str())
-        .supervisor_operation_key("purge_agent_slot")
-        .to_string();
-    let slot = layer3_adapter::AgentSlot::new(deleting.id.as_str());
-    let request = PurgeAgentSlotRequest::new_v4(
-        lease.op_fence,
-        PurgeAgentSlotPayload {
-            rt_op_id: effect_key.clone(),
-            slot: slot.clone(),
-            worktree: Some(WorktreeTarget {
-                workspace: workspace.name.clone(),
-                name: tree.name.clone(),
-            }),
-        },
-        control_provenance(&parent, &workspace, &lease),
-    );
-    let response = |fence| {
-        PurgeAgentSlotResponse::new(
-            fence,
-            PurgeAgentSlotReceipt {
-                rt_op_id: effect_key.clone(),
-                slot: slot.clone(),
-            },
-        )
-    };
-    let wrong = response(lease.op_fence + 1);
-    assert_eq!(
-        control
-            .authority
-            .run(store.finish_active_agent_delete(
-                &deleting,
-                &lease,
-                &request,
-                &wrong,
-                &terminal_at
-            ))
-            .await
-            .unwrap(),
-        Err(SandboxStoreError::Conflict)
-    );
-    assert_eq!(
-        store.get_agent(&deleting.id).await.unwrap().as_ref(),
-        Some(&deleting)
-    );
-    let exact = response(lease.op_fence);
-    let result = control
-        .authority
-        .run(store.finish_active_agent_delete(&deleting, &lease, &request, &exact, &terminal_at))
-        .await
-        .unwrap();
+    let deletion = control.claim(&store, SystemTime::now()).await;
+    let result = settle_delete(&store, &control, &deletion).await;
+    let (deleting, _, _, tree, _) = deletion;
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert_eq!(
         fingerprint(&reopened, &agent.id, original_head).await,
@@ -439,4 +395,64 @@ pub(in crate::store) async fn verify_full_log_cleanup(bytes: bool, boundary: Opt
             .is_empty());
     }
     client.database(&name).drop().await.unwrap();
+}
+
+pub(in crate::store) async fn settle_delete(
+    store: &MongoSandboxStore,
+    control: &ScopedControl,
+    claim: &(Agent, Sandbox, Workspace, Worktree, ActiveOpLease),
+) -> Result<cma_am_mongo_primitives::guarded::TransitionOutcome, SandboxStoreError> {
+    use layer3_adapter::wire::v4::{
+        PurgeAgentSlotPayload, PurgeAgentSlotReceipt, PurgeAgentSlotRequest,
+        PurgeAgentSlotResponse, WorktreeTarget,
+    };
+
+    let (deleting, parent, workspace, tree, lease) = claim;
+    let terminal_at = layer2_core::now_rfc3339();
+    assert_eq!(lease.op_kind, MajorOpKind::DeleteAgent);
+    let effect_key = lease
+        .effect_keys(deleting.id.as_str())
+        .supervisor_operation_key("purge_agent_slot")
+        .to_string();
+    let slot = layer3_adapter::AgentSlot::new(deleting.id.as_str());
+    let request = PurgeAgentSlotRequest::new_v4(
+        lease.op_fence,
+        PurgeAgentSlotPayload {
+            rt_op_id: effect_key.clone(),
+            slot: slot.clone(),
+            worktree: Some(WorktreeTarget {
+                workspace: workspace.name.clone(),
+                name: tree.name.clone(),
+            }),
+        },
+        control_provenance(parent, workspace, lease),
+    );
+    let response = |fence| {
+        PurgeAgentSlotResponse::new(
+            fence,
+            PurgeAgentSlotReceipt {
+                rt_op_id: effect_key.clone(),
+                slot: slot.clone(),
+            },
+        )
+    };
+    let wrong = response(lease.op_fence + 1);
+    assert_eq!(
+        control
+            .authority
+            .run(store.finish_active_agent_delete(deleting, lease, &request, &wrong, &terminal_at))
+            .await
+            .unwrap(),
+        Err(SandboxStoreError::Conflict)
+    );
+    assert_eq!(
+        store.get_agent(&deleting.id).await.unwrap().as_ref(),
+        Some(deleting)
+    );
+    let exact = response(lease.op_fence);
+    control
+        .authority
+        .run(store.finish_active_agent_delete(deleting, lease, &request, &exact, &terminal_at))
+        .await
+        .unwrap()
 }

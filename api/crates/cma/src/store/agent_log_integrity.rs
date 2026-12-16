@@ -24,6 +24,9 @@ pub(super) const DELETE_RESERVE_BYTES: usize = 512 * 1024;
 const STOP_AGENT_LOG_ENTRIES: u64 = NORMAL_AGENT_LOG_ENTRIES + STOP_RESERVE_ENTRIES;
 pub(super) const STOP_AGENT_LOG_BYTES: usize = NORMAL_AGENT_LOG_BYTES + STOP_RESERVE_BYTES;
 const PHYSICAL_AGENT_LOG_ENTRIES: u64 = STOP_AGENT_LOG_ENTRIES + DELETE_RESERVE_ENTRIES;
+// The entire bounded range plus an unexpected row fits in a single count
+// window. MongoDB still splits large responses at its wire byte limit.
+pub(super) const COMMAND_SCAN_BATCH_SIZE: u32 = (PHYSICAL_AGENT_LOG_ENTRIES + 1) as u32;
 pub(super) const PHYSICAL_AGENT_LOG_BYTES: usize = STOP_AGENT_LOG_BYTES + DELETE_RESERVE_BYTES;
 const MAX_AGENT_LOG_DOCUMENT_BYTES: usize = 16 * 1024 * 1024;
 pub(super) const INTEGRITY_FIELD: &str = "agent_log_integrity_v1";
@@ -101,7 +104,8 @@ pub(super) use metadata::parse_integrity;
 use metadata::{hash_raw, history_identity, LogIntegrity};
 pub(super) use proof::{quarantine_row, trusted_summary, trusted_summary_and_tail_at_head};
 pub(super) use scan::{
-    scan_collection, scan_complete_log_with_policy, IntegrityFailurePolicy, ScanOptions,
+    publication_summary, scan_collection, scan_complete_log_with_policy, IntegrityFailurePolicy,
+    ScanOptions,
 };
 pub(super) use scan::{
     scan_complete_log_with_session, scan_complete_log_with_snapshot_policy,

@@ -12,6 +12,47 @@ use layer2_core::agent_ownership::{
 use layer2_core::sandbox::store::{AgentLogPublicationIdentity, AgentRestartDispatch};
 use layer3_adapter::{AgentOpenRequest, AgentProcessAction};
 
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
+async fn control_claim_reuses_the_agent_read_with_the_server_clock() {
+    use mongodb::event::{command::CommandEvent, EventHandler};
+    use mongodb::options::ClientOptions;
+    use std::sync::{Arc, Mutex};
+
+    let (client, name) = database("control_claim_reads").await;
+    crate::store::MongoOperationStore::open_for_test(&client, &name)
+        .await
+        .unwrap();
+    let store = MongoSandboxStore::open(&client, &name).await.unwrap();
+    let (agent, source) = stopped_agent(&store).await;
+    store
+        .schedule_agent_restart(request(&agent, &source, "claim", [1; 32]))
+        .await
+        .unwrap();
+    let reads = Arc::new(Mutex::new(Vec::new()));
+    let captured = reads.clone();
+    let mut options = ClientOptions::parse(std::env::var("CHRONO_TEST_MONGODB_URI").unwrap())
+        .await
+        .unwrap();
+    options.command_event_handler = Some(EventHandler::callback(move |event| {
+        if let CommandEvent::Started(event) = event {
+            let op = event.command_name;
+            if matches!(op.as_str(), "find" | "aggregate")
+                && matches!(event.command.get_bool("autocommit"), Ok(false))
+                && matches!(event.command.get_str(&op), Ok("agents"))
+            {
+                captured.lock().unwrap().push(op);
+            }
+        }
+    }));
+    let monitored = Client::with_options(options).unwrap();
+    let replica = MongoSandboxStore::open(&monitored, &name).await.unwrap();
+    reads.lock().unwrap().clear();
+    claim_restart(&replica, &agent, "worker", 1, SystemTime::now()).await;
+    assert_eq!(reads.lock().unwrap().as_slice(), ["aggregate"]);
+    client.database(&name).drop().await.unwrap();
+}
+
 pub(super) async fn claim_restart(
     store: &MongoSandboxStore,
     agent: &Agent,

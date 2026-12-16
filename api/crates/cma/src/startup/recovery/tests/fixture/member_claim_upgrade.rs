@@ -109,3 +109,65 @@ async fn member_claim_indexes(db: &Database) -> Vec<IndexModel> {
         })
         .collect()
 }
+
+#[tokio::test]
+#[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a disposable replica set"]
+async fn pickup_index_prepares_on_existing_startup_receipt() {
+    let fixture = Box::pin(Fixture::start_with_schema(0, false, false)).await;
+    let commands = fixture.db.collection::<Document>("agent_commands");
+    commands
+        .drop_index("agent_command_pending_interrupt")
+        .await
+        .unwrap();
+    let ledger = fixture.db.collection::<Document>(atomic_lifecycle::LEDGER);
+    let id = doc! {"_id":format!("completed:{}", startup_schema::ID)};
+    let receipt = ledger.find_one(id.clone()).await.unwrap().unwrap();
+    assert_eq!(receipt.get_str("checksum").unwrap(), PRE_CAND13_CHECKSUM);
+    let attempt_id = doc! {"_id": receipt.get_str("attempt").unwrap()};
+    let attempt = ledger.find_one(attempt_id.clone()).await.unwrap().unwrap();
+
+    for expected in ["prepared", "already_completed"] {
+        let outcome = Box::pin(startup_schema::apply_fixture(
+            &fixture.migration_db,
+            true,
+            false,
+        ))
+        .await
+        .unwrap();
+        assert_eq!(outcome["outcome"], expected);
+        assert_eq!(
+            ledger.find_one(id.clone()).await.unwrap(),
+            Some(receipt.clone())
+        );
+        assert_eq!(
+            ledger.find_one(attempt_id.clone()).await.unwrap(),
+            Some(attempt.clone())
+        );
+        let indexes: Vec<_> = commands
+            .list_indexes()
+            .await
+            .unwrap()
+            .try_collect()
+            .await
+            .unwrap();
+        let index = indexes
+            .iter()
+            .find(|index| {
+                index
+                    .options
+                    .as_ref()
+                    .and_then(|options| options.name.as_deref())
+                    == Some("agent_command_pending_interrupt")
+            })
+            .unwrap();
+        assert!(index
+            .keys
+            .iter()
+            .eq(doc! {"queue_deadline":1,"_id":1,"agent_id":1}.iter()));
+        assert_eq!(
+            index.options.as_ref().unwrap().partial_filter_expression,
+            Some(doc! {"status":"queued","record.receipt.envelope.command.type":"interrupt"})
+        );
+    }
+    fixture.cleanup().await;
+}

@@ -9,7 +9,7 @@ use axum::{
     Json,
 };
 use layer2_core::trigger_domain::{
-    PlacementId, PublicTrigger, PublicTriggerId, TriggerAvailability,
+    Placement, PlacementId, PublicTrigger, PublicTriggerId, TriggerAvailability,
 };
 use serde::Serialize;
 use utoipa::ToSchema;
@@ -31,13 +31,26 @@ pub(super) async fn open(
     Path((public_id, placement_id)): Path<(String, String)>,
     headers: HeaderMap,
 ) -> Response {
-    let (mut response, value) = match navigation(&state, &public_id, &placement_id).await {
-        Ok(trigger) => {
-            let deliberate = header_is(&headers, "sec-fetch-user", "?1")
-                && header_is(&headers, "sec-fetch-mode", "navigate")
-                && header_is(&headers, "sec-fetch-dest", "document")
-                && !headers.contains_key("purpose")
-                && !headers.contains_key("sec-purpose");
+    let deliberate =
+        header_is(&headers, "sec-fetch-user", "?1") && navigation_headers(&headers, "document");
+    redirect(&state, &public_id, &placement_id, deliberate).await
+}
+
+pub(super) fn navigation_headers(headers: &HeaderMap, destination: &str) -> bool {
+    header_is(headers, "sec-fetch-mode", "navigate")
+        && header_is(headers, "sec-fetch-dest", destination)
+        && !headers.contains_key("purpose")
+        && !headers.contains_key("sec-purpose")
+}
+
+pub(super) async fn redirect(
+    state: &TriggerAssetsState,
+    public_id: &str,
+    placement_id: &str,
+    deliberate: bool,
+) -> Response {
+    let (mut response, value) = match navigation(state, public_id, placement_id).await {
+        Ok((trigger, _)) => {
             let value = if deliberate && !trigger.revision.content.consent.always_review {
                 format!("{}.{placement_id}", now_seconds())
             } else {
@@ -50,18 +63,18 @@ pub(super) async fn open(
         }
         Err(status) => (status.into_response(), String::new()),
     };
-    if public_id.starts_with("pub_") && is_embed_identifier(&public_id) {
-        set_cookie(&state, &mut response, &public_id, &value);
+    if public_id.starts_with("pub_") && is_embed_identifier(public_id) {
+        set_cookie(state, &mut response, public_id, &value);
     }
     private_headers(&mut response);
     response
 }
 
-async fn navigation(
+pub(super) async fn navigation(
     state: &TriggerAssetsState,
     public_id: &str,
     placement_id: &str,
-) -> Result<PublicTrigger, StatusCode> {
+) -> Result<(PublicTrigger, Placement), StatusCode> {
     if !valid_ids(public_id, placement_id) {
         return Err(StatusCode::NOT_FOUND);
     }
@@ -75,7 +88,7 @@ async fn navigation(
     if !matches!(state.standing.erasing(&trigger.owner).await, Ok(false)) {
         return Err(StatusCode::NOT_FOUND);
     }
-    state
+    let placement = state
         .triggers
         .placement(
             &trigger.trigger_id,
@@ -86,7 +99,7 @@ async fn navigation(
         .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
         .filter(|placement| placement.retired_at.is_none())
         .ok_or(StatusCode::NOT_FOUND)?;
-    Ok(trigger)
+    Ok((trigger, placement))
 }
 
 #[utoipa::path(post, path = "/api/v1/triggers/public/{public_id}/entry-intent", tag = "triggers", params(("public_id" = String, Path)), responses((status = 200, body = TriggerEntryIntentView), (status = 403)), security(()))]
@@ -138,7 +151,7 @@ fn valid_ids(public_id: &str, placement_id: &str) -> bool {
         && is_embed_identifier(placement_id)
 }
 
-fn header_is(headers: &HeaderMap, name: &str, expected: &str) -> bool {
+pub(super) fn header_is(headers: &HeaderMap, name: &str, expected: &str) -> bool {
     let mut values = headers.get_all(name).iter();
     values.next().is_some_and(|value| value == expected) && values.next().is_none()
 }
@@ -176,7 +189,7 @@ fn set_cookie(state: &TriggerAssetsState, response: &mut Response, public_id: &s
     );
 }
 
-fn private_headers(response: &mut Response) {
+pub(super) fn private_headers(response: &mut Response) {
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-store"),

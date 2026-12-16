@@ -3,9 +3,13 @@ use super::corrupt;
 use crate::store::agent_ownership::active_member;
 use layer2_core::{
     agent_ownership::{ScopedCursor, WorkScope},
+    sandbox::SandboxStoreError,
+};
+#[cfg(test)]
+use layer2_core::{
     sandbox::{
         store::{Page, PageRequest},
-        Sandbox, SandboxStoreError,
+        Sandbox,
     },
     SandboxId,
 };
@@ -13,6 +17,7 @@ use mongodb::{
     bson::{doc, Bson, Document},
     Collection,
 };
+#[cfg(test)]
 use std::collections::BTreeMap;
 
 const STARTUP_CURSOR: &str = "startup_binding_cursor";
@@ -119,12 +124,14 @@ fn mongo_unavailable(error: mongodb::error::Error) -> SandboxStoreError {
     SandboxStoreError::Unavailable(error.to_string())
 }
 
-#[derive(Default)]
+#[cfg(test)]
+#[derive(Clone, Default)]
 pub(super) struct Authority {
     pub(super) request: PageRequest,
     pub(super) items: BTreeMap<SandboxId, Sandbox>,
 }
 
+#[cfg(test)]
 impl Authority {
     pub(super) fn accept(&mut self, page: Page<Sandbox>) -> Result<bool, SandboxStoreError> {
         let mut previous = self.request.cursor.as_deref();
@@ -331,6 +338,7 @@ pub(super) mod binding_fixture {
             .await
             .unwrap();
         assert_eq!(outcome.modified_count, 1);
+        current.hydrate_operation_lease(Some(current_lease.clone()));
         let observation = BindingObservation {
             sandbox: &old,
             lease: Some(&old_lease),
@@ -458,6 +466,11 @@ pub(super) mod binding_fixture {
         assert!(futures_util::FutureExt::now_or_never(wake.notified()).is_some());
         let row = store.get_sandbox(&current.id).await.unwrap().unwrap();
         assert_eq!(row.lifecycle.home, current.lifecycle.home);
+        if ambiguous {
+            observation()
+                .check_unchanged(&publisher, &scope, &row, &name)
+                .await;
+        }
         let runtime = row.runtime.unwrap();
         assert_eq!(runtime.boot_id, Some(current_boot.boot_id));
         assert_eq!(

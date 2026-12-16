@@ -204,22 +204,28 @@ impl MongoSandboxStore {
                 _ => None,
             };
             let queue_ms = waiting.elapsed().as_millis() as u64;
-            let mut session = timeout_at(until, self.client.start_session())
+            let session = timeout_at(until, self.client.start_session())
                 .await
                 .map_err(|_| SandboxStoreError::Conflict)?
                 .map_err(unavailable)?;
+            let mut session = crate::store::transaction_terminal::GuardedSession::from(session);
             let guard = AdmittedTransaction::with_permit(permit, &session);
-            let attempt = join_cleanup(with_member_permit_until_settled(
-                Some(guard),
-                Box::pin(run_attempt(
-                    &mut session,
-                    until,
-                    authority.as_deref(),
-                    &context,
-                    &body,
-                )),
-                Attempt::settled,
-            ))
+            let attempt = join_cleanup(async {
+                let result = with_member_permit_until_settled(
+                    Some(guard),
+                    Box::pin(run_attempt(
+                        &mut session,
+                        until,
+                        authority.as_deref(),
+                        &context,
+                        &body,
+                    )),
+                    Attempt::settled,
+                )
+                .await;
+                drop(session);
+                result
+            })
             .await;
             let (disposition, driver_error) = match &attempt {
                 Attempt::Finished(Ok(Completion::Committed(_))) => ("committed", None),

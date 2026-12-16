@@ -131,14 +131,20 @@ export class RedesignDeletionFixture {
     await page.goto('/agent-manager');
     await page
       .getByRole('list', { name: 'Current notifications' })
-      .getByRole('button', { name: 'View status', exact: true })
+      .getByRole('button', { name: 'Deletion status', exact: true })
       .click();
     await page.clock.runFor(250);
     await page
-      .getByRole('button', { name: 'View Sandbox deletion status (1)', exact: true })
+      .getByRole('button', { name: 'View deletion status for Sandbox 1', exact: true })
       .click();
     await page.clock.runFor(250);
-    const dialog = page.getByRole('dialog', { name: 'Deleting Sandbox', exact: true });
+    const dialog = page.getByRole('dialog', {
+      name:
+        this.boundary.sandbox.status === 'retiring'
+          ? 'Deleting Sandbox'
+          : 'Sandbox deletion status',
+      exact: true,
+    });
     await expect(dialog).toBeVisible();
     return dialog;
   }

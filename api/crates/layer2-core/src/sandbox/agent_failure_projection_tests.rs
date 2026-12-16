@@ -1,6 +1,7 @@
 use super::*;
 
 const CLASSES: &[&str] = &[
+    "provider_turn_failed",
     "upstream_timeout",
     "upstream_unavailable",
     "upstream_rate_limited",

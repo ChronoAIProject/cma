@@ -32,10 +32,12 @@ impl PlatformSettingsStore for ConflictingSettings {
         })
     }
 
-    async fn replace(
+    async fn replace_audited(
         &self,
         expected: u64,
         _: &PlatformSettings,
+        _: &layer2_core::PlatformSettingChanges,
+        _: &layer2_core::ActivityRecord,
     ) -> Result<StoredPlatformSettings, StoreError> {
         Err(StoreError::RevisionConflict {
             expected,

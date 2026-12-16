@@ -155,9 +155,11 @@ async fn prove(count: usize) {
             Arc::new(MongoRequestLimits::open(&database).await.unwrap()),
         );
         let effects = effects.clone();
+        // File reads visit a live owner. Environment descriptors are
+        // authorized and served locally even when another replica owns it.
         let routes = Router::new()
             .route(
-                "/api/v1/agents/{agent}/environment",
+                "/api/v1/agents/{id}/files/tree",
                 get(move || {
                     let effects = effects.clone();
                     async move {
@@ -210,7 +212,7 @@ async fn prove(count: usize) {
     let started = tokio::time::Instant::now();
     let response = client_http
         .get(format!(
-            "{}/api/v1/agents/{}/environment",
+            "{}/api/v1/agents/{}/files/tree",
             managers[source].1, agent.id
         ))
         .send()
@@ -221,7 +223,7 @@ async fn prove(count: usize) {
     assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
     for (_, address) in &managers {
         let response = client_http
-            .get(format!("{address}/api/v1/agents/{}/environment", agent.id))
+            .get(format!("{address}/api/v1/agents/{}/files/tree", agent.id))
             .send()
             .await
             .unwrap();

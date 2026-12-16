@@ -409,15 +409,46 @@ async fn inventory_list_routes_capture_opening_standing_and_enforce_deletion_gat
     };
     let app = Router::new()
         .route("/api/v1/sandboxes", get(verify_opening.clone()))
-        .route("/api/v1/agents", get(verify_opening))
+        .route("/api/v1/agents", get(verify_opening.clone()))
+        .route(
+            "/api/v1/agents/{id}/transcript",
+            get(verify_opening.clone()),
+        )
+        .route(
+            "/api/v2/agents/{agent_id}/responses/{response_id}/controls",
+            get(verify_opening.clone()),
+        )
+        .route(
+            "/api/v2/responses/{response_id}",
+            get(verify_opening.clone()),
+        )
+        .route(
+            "/api/v2/responses/{response_id}/events",
+            get(verify_opening.clone()),
+        )
+        .route(
+            "/api/v2/responses/{response_id}/output",
+            get(verify_opening.clone()),
+        )
+        .route(
+            "/api/v2/agents/{agent_id}/queued-inputs",
+            get(verify_opening),
+        )
         .layer(axum::middleware::from_fn_with_state(
             auth,
             super::super::middleware::attach_subject,
         ));
-    for (index, path) in ["/api/v1/sandboxes", "/api/v1/agents"]
-        .into_iter()
-        .enumerate()
-    {
+    let routes = [
+        "/api/v1/sandboxes",
+        "/api/v1/agents",
+        "/api/v1/agents/example/transcript",
+        "/api/v2/agents/example/responses/example/controls",
+        "/api/v2/responses/example",
+        "/api/v2/responses/example/events",
+        "/api/v2/responses/example/output",
+        "/api/v2/agents/example/queued-inputs",
+    ];
+    for (index, path) in routes.into_iter().enumerate() {
         let response = app
             .clone()
             .oneshot(Request::get(path).body(Body::empty()).unwrap())
@@ -428,7 +459,7 @@ async fn inventory_list_routes_capture_opening_standing_and_enforce_deletion_gat
     }
 
     source.failed.store(true, Ordering::SeqCst);
-    for path in ["/api/v1/sandboxes", "/api/v1/agents"] {
+    for path in routes {
         let response = app
             .clone()
             .oneshot(Request::get(path).body(Body::empty()).unwrap())
@@ -440,7 +471,7 @@ async fn inventory_list_routes_capture_opening_standing_and_enforce_deletion_gat
 
     source.failed.store(false, Ordering::SeqCst);
     gate.insert_local(&subject_hash(&subject));
-    for path in ["/api/v1/sandboxes", "/api/v1/agents"] {
+    for path in routes {
         let response = app
             .clone()
             .oneshot(Request::get(path).body(Body::empty()).unwrap())

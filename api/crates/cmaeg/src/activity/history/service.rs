@@ -21,7 +21,7 @@ impl ActivityHistory {
             config,
         }
     }
-    pub(super) fn reader(&self) -> Result<&dyn ActivityHistoryRepository, Error> {
+    pub(in crate::activity) fn reader(&self) -> Result<&dyn ActivityHistoryRepository, Error> {
         if !self.config.enabled {
             return Err(Error::Disabled);
         }

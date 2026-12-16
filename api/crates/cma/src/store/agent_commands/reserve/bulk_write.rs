@@ -1,4 +1,4 @@
-//! Collapse reservation writes across distinct collections into one ordered
+//! Collapse command writes across distinct collections into one ordered
 //! MongoDB 8.0 `bulkWrite` RTT with clean sequential fallback on older servers.
 use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservation};
 use mongodb::bson::{doc, Document};
@@ -21,16 +21,22 @@ const COMMAND_NOT_FOUND: i32 = 59;
 
 pub(super) enum OrderWrite {
     Update { previous_order: i64, order: i64 },
-    Insert,
+    Insert { order: i64 },
+}
+
+pub(super) struct CommandInsert {
+    pub(super) audit: Option<Document>,
+    pub(super) command: Document,
 }
 
 pub(super) struct ReservationWrites<'a> {
     pub(super) agent_id: &'a str,
     pub(super) agent_fence: Document,
     pub(super) parent_fence: Option<Document>,
+    pub(super) response_fence: Option<&'a Document>,
     pub(super) order_write: OrderWrite,
-    pub(super) audit_doc: Option<Document>,
-    pub(super) command_doc: Document,
+    pub(super) first: CommandInsert,
+    pub(super) replacement: Option<CommandInsert>,
     pub(super) direct_claim_doc: Option<Document>,
     pub(super) request: &'a CommandReservation,
     pub(super) agent_revision: u64,
@@ -51,7 +57,7 @@ pub(super) async fn commit_writes(
     let operation_claim = if writes.direct_claim_doc.is_some() {
         None
     } else {
-        OperationClaimWrite::from_reservation(&writes.request.key_sha256, &writes.command_doc)?
+        OperationClaimWrite::from_reservation(&writes.request.key_sha256, &writes.first.command)?
     };
     if let Some(op_claim) = &operation_claim {
         op_claim.completion().clear_sealed();
@@ -62,15 +68,8 @@ pub(super) async fn commit_writes(
         || operation_claim
             .as_ref()
             .is_some_and(OperationClaimWrite::is_insert);
-    match store
-        .client
-        .bulk_write(models)
-        .ordered(true)
-        .verbose_results()
-        .session(&mut *session)
-        .await
-    {
-        Ok(verbose) => {
+    match try_ordered_writes(store, models, session).await {
+        Ok(Some(verbose)) => {
             let op_sealed = verify_verbose(
                 &verbose,
                 &fenced_updates,
@@ -84,7 +83,7 @@ pub(super) async fn commit_writes(
             }
             Ok(())
         }
-        Err(error) if is_bulk_write_unsupported(&error) => {
+        Ok(None) => {
             let op_sealed =
                 apply_sequential(store, writes, operation_claim.as_ref(), session).await?;
             if let Some(op_claim) = operation_claim.as_ref().filter(|_| op_sealed) {
@@ -102,6 +101,26 @@ pub(super) async fn commit_writes(
     }
 }
 
+/// Only an unsupported command allows sequential fallback in this transaction.
+pub(in crate::store::agent_commands) async fn try_ordered_writes(
+    store: &MongoSandboxStore,
+    models: Vec<WriteModel>,
+    session: &mut ClientSession,
+) -> Result<Option<VerboseBulkWriteResult>, Error> {
+    match store
+        .client
+        .bulk_write(models)
+        .ordered(true)
+        .verbose_results()
+        .session(session)
+        .await
+    {
+        Ok(result) => Ok(Some(result)),
+        Err(error) if is_bulk_write_unsupported(&error) => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
 fn build_models(
     store: &MongoSandboxStore,
     writes: &ReservationWrites<'_>,
@@ -112,9 +131,10 @@ fn build_models(
     Vec<usize>,
     Option<usize>,
 ) {
-    let mut models = Vec::with_capacity(6);
-    let mut fenced_updates = Vec::with_capacity(3);
-    let mut insert_indices = Vec::with_capacity(3);
+    let mut models = Vec::with_capacity(9);
+    let mut fenced_updates = Vec::with_capacity(4);
+    let mut insert_indices = Vec::with_capacity(5);
+    let admitted = 1 + i64::from(writes.replacement.is_some());
 
     fenced_updates.push(FencedUpdate {
         index: models.len(),
@@ -124,7 +144,7 @@ fn build_models(
         UpdateOneModel::builder()
             .namespace(store.agents.namespace())
             .filter(writes.agent_fence.clone())
-            .update(doc! { "$inc": { "agent_command_admission_fence": 1_i64 } })
+            .update(doc! { "$inc": { "agent_command_admission_fence": admitted } })
             .build()
             .into(),
     );
@@ -139,6 +159,23 @@ fn build_models(
                 .namespace(store.sandboxes.namespace())
                 .filter(parent_fence.clone())
                 .update(doc! { "$inc": { "agent_command_admission_fence": 1_i64 } })
+                .build()
+                .into(),
+        );
+    }
+
+    // Lock the source only after all admission reads, together with the
+    // resource fences. A missed update aborts the entire reservation.
+    if let Some(filter) = writes.response_fence {
+        fenced_updates.push(FencedUpdate {
+            index: models.len(),
+            condition: "response_fence",
+        });
+        models.push(
+            UpdateOneModel::builder()
+                .namespace(store.agent_commands.namespace())
+                .filter(filter.clone())
+                .update(doc! {"$inc": {"explicit_control_admission_fence": 1_i64}})
                 .build()
                 .into(),
         );
@@ -162,7 +199,7 @@ fn build_models(
                     .into(),
             );
         }
-        OrderWrite::Insert => {
+        OrderWrite::Insert { order } => {
             insert_indices.push(models.len());
             models.push(
                 InsertOneModel::builder()
@@ -170,7 +207,7 @@ fn build_models(
                     .document(doc! {
                         "_id": writes.agent_id,
                         "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                        "last_order": 1_i64,
+                        "last_order": order,
                     })
                     .build()
                     .into(),
@@ -178,25 +215,26 @@ fn build_models(
         }
     }
 
-    if let Some(audit_doc) = &writes.audit_doc {
+    for insert in std::iter::once(&writes.first).chain(&writes.replacement) {
+        if let Some(audit) = &insert.audit {
+            insert_indices.push(models.len());
+            models.push(
+                InsertOneModel::builder()
+                    .namespace(store.command_authorization_audits.namespace())
+                    .document(audit.clone())
+                    .build()
+                    .into(),
+            );
+        }
         insert_indices.push(models.len());
         models.push(
             InsertOneModel::builder()
-                .namespace(store.command_authorization_audits.namespace())
-                .document(audit_doc.clone())
+                .namespace(store.agent_commands.namespace())
+                .document(insert.command.clone())
                 .build()
                 .into(),
         );
     }
-
-    insert_indices.push(models.len());
-    models.push(
-        InsertOneModel::builder()
-            .namespace(store.agent_commands.namespace())
-            .document(writes.command_doc.clone())
-            .build()
-            .into(),
-    );
 
     let op_claim_index = if let Some(claim_doc) = &writes.direct_claim_doc {
         let index = models.len();
@@ -366,11 +404,12 @@ async fn apply_sequential(
     operation_claim: Option<&OperationClaimWrite>,
     session: &mut ClientSession,
 ) -> Result<bool, ApplyError> {
+    let admitted = 1 + i64::from(writes.replacement.is_some());
     let result = store
         .agents
         .update_one(
             writes.agent_fence,
-            doc! { "$inc": { "agent_command_admission_fence": 1_i64 } },
+            doc! { "$inc": { "agent_command_admission_fence": admitted } },
         )
         .session(&mut *session)
         .await;
@@ -398,6 +437,23 @@ async fn apply_sequential(
             writes.parent_revision,
         )?;
     }
+    if let Some(filter) = writes.response_fence {
+        let result = store
+            .agent_commands
+            .update_one(
+                filter.clone(),
+                doc! {"$inc": {"explicit_control_admission_fence": 1_i64}},
+            )
+            .session(&mut *session)
+            .await;
+        require_admission_fence(
+            result,
+            "response_fence",
+            writes.request,
+            writes.agent_revision,
+            writes.parent_revision,
+        )?;
+    }
     match writes.order_write {
         OrderWrite::Update {
             previous_order,
@@ -419,30 +475,32 @@ async fn apply_sequential(
                 writes.parent_revision,
             )?;
         }
-        OrderWrite::Insert => {
+        OrderWrite::Insert { order } => {
             store
                 .agent_command_orders
                 .insert_one(doc! {
                     "_id": writes.agent_id,
                     "document_schema_version": DOCUMENT_SCHEMA_VERSION,
-                    "last_order": 1_i64,
+                    "last_order": order,
                 })
                 .session(&mut *session)
                 .await?;
         }
     }
-    if let Some(audit_doc) = writes.audit_doc {
+    for insert in std::iter::once(writes.first).chain(writes.replacement) {
+        if let Some(audit) = insert.audit {
+            store
+                .command_authorization_audits
+                .insert_one(audit)
+                .session(&mut *session)
+                .await?;
+        }
         store
-            .command_authorization_audits
-            .insert_one(audit_doc)
+            .agent_commands
+            .insert_one(insert.command)
             .session(&mut *session)
             .await?;
     }
-    store
-        .agent_commands
-        .insert_one(writes.command_doc)
-        .session(&mut *session)
-        .await?;
     if let Some(claim_doc) = writes.direct_claim_doc {
         let collection = store
             .client

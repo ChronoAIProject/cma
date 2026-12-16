@@ -9,6 +9,7 @@ mod fixtures;
 mod provider;
 
 const RETRY_AFTER: Duration = Duration::from_secs(2);
+const LONG_BACKOFF: Duration = Duration::from_secs(4);
 const DELAY: Duration = Duration::from_millis(100);
 
 // Keep HTTP and request deadlines on real time; advance only idle cache clocks.
@@ -42,6 +43,7 @@ enum Fault {
     Hung,
     Truncated,
     RateLimited,
+    LongBackoff,
     Delayed,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -451,3 +451,51 @@ async fn queued_edit_leaves_generic_conflicts_and_ambiguous_replies_for_explicit
         assert_eq!(edits.requests.lock().unwrap().len(), 2);
     }
 }
+
+#[tokio::test]
+async fn queued_withdrawal_survives_foreground_output_at_the_same_command_revision() {
+    let (store, authority) = observation_fixture(Progress::ConversationOutput, Some(1)).await;
+    let access = Arc::new(ResourceAccessService::new(store.clone(), authority.clone()));
+    let commands = AgentCommandService::new(store.clone(), access.clone(), authority.clone());
+    let owner = context("owner");
+    let source = commands
+        .admit(
+            &owner,
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            submission("queued"),
+        )
+        .await
+        .unwrap();
+    let authority = Arc::new(ProgressingAuthority {
+        inner: authority,
+        store: store.clone(),
+        progress: Progress::ConversationOutput,
+        calls: AtomicUsize::new(0),
+    });
+    let service = AgentCommandService::new(store, access, authority);
+    let request = QueuedCancellationSubmission {
+        agent_id: AgentId("agent".into()),
+        target: QueuedCancellationTarget {
+            response_id: source.receipt.response_id.unwrap(),
+            source_command_id: source.receipt.command_id,
+            expected_command_revision: 1,
+        },
+        idempotency_key: "withdraw".into(),
+    };
+    let cancel = || {
+        service.cancel_queued_response(
+            &owner,
+            "selected-credential",
+            CommandSubmissionSource::Api,
+            request.clone(),
+        )
+    };
+    let receipt = cancel()
+        .await
+        .expect("foreground output must not prevent withdrawal of the unchanged queued message");
+    assert_eq!(receipt.target, request.target);
+    assert_eq!(receipt.response.status, AgentResponseStatus::Cancelled);
+    assert_eq!(receipt.response.turn_sequence, None);
+    assert_eq!(cancel().await.unwrap(), receipt);
+}

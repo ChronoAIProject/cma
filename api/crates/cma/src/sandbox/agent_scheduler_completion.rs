@@ -15,7 +15,7 @@ pub(super) trait AgentScheduleWork: Send + Sync {
         now: SystemTime,
         limit: u16,
         scope: &WorkScope<'_>,
-    ) -> Result<Vec<Candidate>, SandboxStoreError>;
+    ) -> Result<(Vec<Candidate>, bool), SandboxStoreError>;
     async fn workspace_wait_retry_superseded(&self, _id: &AgentId, _revision: u64) -> bool {
         false
     }
@@ -54,12 +54,12 @@ impl AgentScheduleWork for AgentWorker {
         now: SystemTime,
         limit: u16,
         scope: &WorkScope<'_>,
-    ) -> Result<Vec<Candidate>, SandboxStoreError> {
+    ) -> Result<(Vec<Candidate>, bool), SandboxStoreError> {
         let result = layer2_core::diagnostic_context::DiagnosticContext::background("scheduler")
-            .scope(self.due_work_in(now, limit, scope))
+            .scope(self.due_page_in(now, limit, scope))
             .await;
         let outcome = match &result {
-            Ok(rows) => {
+            Ok((rows, _)) => {
                 metrics::counter!("cma_worker_discovery_rows_total", "worker" => "agent")
                     .increment(rows.len() as u64);
                 "ok"
@@ -241,9 +241,12 @@ impl ScheduledWork {
                     }
                 }
             }
-            Ok((_, Ok(TaskOutput::Due(candidates)))) => {
+            Ok((_, Ok(TaskOutput::Due(candidates, more)))) => {
                 let Some(scope) = scope else { return };
                 if !metadata.as_ref().is_some_and(|task| matches!(task.kind, TaskKind::Due(revision) if revision == scope.placement_revision)) { return; }
+                if let Some(wake) = admitted.filter(|_| more) {
+                    wake.notify_one();
+                }
                 self.enqueued_at = Instant::now();
                 self.queued_discovery_id = metadata.as_ref().map(|task| task.attempt.id());
                 self.queued.clear();

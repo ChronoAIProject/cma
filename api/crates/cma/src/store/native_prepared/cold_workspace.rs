@@ -25,42 +25,57 @@ impl MongoSandboxStore {
         stored: &Document,
         parent: &Sandbox,
         at: &str,
-    ) -> Result<(), ApplyError> {
+    ) -> Result<Option<SandboxEventKind>, ApplyError> {
         let SandboxOrigin::Lifecycle { operation_id } = &parent.origin else {
-            return Ok(());
+            return Ok(None);
         };
         let seed = super::AdmittedColdWorkspace::read(stored).map_err(ApplyError::Domain)?;
+        let reservation = doc! {"$or": [
+            {"_id": seed.id.as_str()},
+            {"sandbox_id": parent.id.as_str(), "origin_type": "sandbox_profile", "origin_index": 0_i64},
+        ]};
         let Some(row) = scope
-            .find_one(&self.workspaces, doc! {"_id": seed.id.as_str()})
+            .find_one(&self.workspaces, reservation)
             .await
             .map_err(ApplyError::Driver)?
         else {
-            return Ok(());
+            startup_failure::fail_bootstrap(self, scope, parent, None, operation_id, at).await?;
+            return Ok(None);
         };
         let mut reserved = read_workspace(&row).map_err(ApplyError::Domain)?;
-        if reserved.owner != parent.owner
+        if reserved.id != seed.id
+            || reserved.owner != parent.owner
+            || !reserved.origin_matches_sandbox_profile(parent)
             || reserved.sandbox_id != parent.id
             || reserved.origin != (WorkspaceOrigin::SandboxProfile { index: 0 })
             || reserved.profile != seed.profile
         {
             return Err(conflict());
         }
-        let filter = reservation_filter(&reserved, &row)?;
-        startup_failure::fail_bootstrap(self, scope, parent, &reserved, operation_id, at).await?;
+        let filter = reservation_filter(&reserved, &row, Some(parent))?;
+        startup_failure::fail_bootstrap(self, scope, parent, Some(&reserved), operation_id, at)
+            .await?;
         let failure = parent.failure.as_ref().ok_or_else(conflict)?.clone();
         reserved.work.reset_schedule(at.into());
         reserved
-            .transition(WorkspaceStatus::Failed, at.into(), Some(failure))
+            .transition(WorkspaceStatus::Failed, at.into(), Some(failure.clone()))
             .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))?;
         let fields = workspace_replacement_fields(&reserved).map_err(ApplyError::Domain)?;
         let result = scope
-            .update_one(&self.workspaces, filter, doc! {"$set": fields})
+            .update_one(
+                &self.workspaces,
+                filter,
+                doc! {"$set": fields, "$unset":{"workspace_operation_claim":""}},
+            )
             .await
             .map_err(ApplyError::Driver)?;
         if result.matched_count != 1 {
             return Err(conflict());
         }
-        Ok(())
+        Ok(Some(SandboxEventKind::WorkspaceFailed {
+            workspace_id: reserved.id,
+            failure,
+        }))
     }
 
     pub(crate) async fn publish_cold_workspace(
@@ -138,7 +153,7 @@ impl MongoSandboxStore {
         {
             return Err(conflict());
         }
-        let filter = reservation_filter(&reserved, row)?;
+        let filter = reservation_filter(&reserved, row, None)?;
 
         // The early Agent reservation can already have advanced the Workspace's
         // worktree allocator. Keep that aggregate and apply the Bootstrap result.
@@ -156,7 +171,10 @@ impl MongoSandboxStore {
         // Retain the numbered fence for the next Workspace operation.
         let result = self
             .workspaces
-            .update_one(filter, doc! {"$set": fields})
+            .update_one(
+                filter,
+                doc! {"$set": fields, "$unset":{"workspace_operation_claim":""}},
+            )
             .session(session)
             .await
             .map_err(ApplyError::Driver)?;
@@ -167,8 +185,12 @@ impl MongoSandboxStore {
     }
 }
 
-fn reservation_filter(reserved: &Workspace, row: &Document) -> Result<Document, ApplyError> {
-    if !reserved.is_unclaimed_initial_prepare()
+fn reservation_filter(
+    reserved: &Workspace,
+    row: &Document,
+    rollback: Option<&Sandbox>,
+) -> Result<Document, ApplyError> {
+    if !reserved.is_initial_preparation()
         || reserved.work.prepare_observations.is_some()
         || reserved.ready_at.is_some()
         || reserved.failed.is_some()
@@ -184,27 +206,80 @@ fn reservation_filter(reserved: &Workspace, row: &Document) -> Result<Document, 
             }
         },
     )?;
-    let lease = commit::lease_bson(&initial_lease).map_err(ApplyError::Domain)?;
-    if row.get("op_lease") != Some(&lease) {
-        return Err(conflict());
-    }
+    let (fence, mut custody) = if reserved.is_unclaimed_initial_prepare() {
+        let lease = commit::lease_bson(&initial_lease).map_err(ApplyError::Domain)?;
+        if row.get("op_lease") != Some(&lease) {
+            return Err(conflict());
+        }
+        (
+            initial_lease.op_fence,
+            doc! {
+                "op_lease": lease, "workspace_operation_claim": {"$exists": false},
+            },
+        )
+    } else {
+        // Older workers could claim the parent's reservation during rollback.
+        // Initialization must pin its target before dispatch. Retain the last
+        // numbered fence and retire only the expired, undispatched claim.
+        let last = reserved.work.last_fence().ok_or_else(conflict)?;
+        let (phase, holder) = match &reserved.work.lease {
+            Some(work)
+                if reserved.work.attempts == 0
+                    && reserved.work.execution.is_none()
+                    && last == work.fence =>
+            {
+                ("executing", work.holder.as_str())
+            }
+            // A retry releases the scheduling lease but keeps the operation
+            // claim and execution settings. Only its fenced parent may
+            // fail it, and only before any effect target was pinned.
+            None if reserved.work.attempts > 0
+                && reserved.work.execution.is_some()
+                && rollback
+                    .is_some_and(|parent| parent.work.execution == reserved.work.execution) =>
+            {
+                let holder = row
+                    .get_document("op_lease")
+                    .and_then(|lease| lease.get_str("owner_member"))
+                    .map_err(|_| conflict())?;
+                ("fencing_rollback", holder)
+            }
+            _ => return Err(conflict()),
+        };
+        if holder.is_empty() {
+            return Err(conflict());
+        }
+        let work_fence = signed(last, "Workspace work fence")
+            .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
+        (
+            reserved.work.next_fence,
+            doc! {
+                "op_lease.op_id": &initial_lease.op_id,
+                "op_lease.admitted_fence": 1_i64,
+                "op_lease.deadline_at_ms": initial_lease.deadline_at_ms,
+                "op_lease.phase": phase,
+                "op_lease.owner_member": holder,
+                "workspace_operation_claim.work_fence": work_fence,
+                "$expr": {"$and": [
+                    commit::operation_binding_matches(),
+                    {"$lte": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                ]},
+            },
+        )
+    };
+
     let revision = signed(reserved.revision, "Workspace revision")
         .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error)))?;
     let schema_version = row.get("document_schema_version").ok_or_else(conflict)?;
-    lifecycle_admission_filter(
-        reserved.id.as_str(),
-        Some(initial_lease.op_fence),
-        "preparing",
-        doc! {
-            "document_schema_version": schema_version.clone(),
-            "revision": revision, "op_lease": lease,
-            "channel_reuse_cleanup_execution": {"$exists": false},
-            "owned_workspace_cleanup_admission_v1": {"$exists": false},
-            "workspace_operation_claim": {"$exists": false},
-            "workspace_effect_target": {"$exists": false},
-        },
-    )
-    .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
+    custody.extend(doc! {
+        "document_schema_version": schema_version.clone(),
+        "revision": revision,
+        "channel_reuse_cleanup_execution": {"$exists": false},
+        "owned_workspace_cleanup_admission_v1": {"$exists": false},
+        "workspace_effect_target": {"$exists": false},
+    });
+    lifecycle_admission_filter(reserved.id.as_str(), Some(fence), "preparing", custody)
+        .map_err(|error| ApplyError::Domain(SandboxStoreError::Corrupt(error.to_string())))
 }
 
 fn conflict() -> ApplyError {

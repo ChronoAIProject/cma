@@ -4,7 +4,8 @@ use super::super::{Agent, AgentLogEntry, AgentLogKind, AgentStatus};
 #[path = "conversation_capture_tests.rs"]
 mod tests;
 
-const MAX_OUTPUT_ADVANCE_ENTRIES: usize = 32;
+// A single valid publication can span several indexed point reads.
+const MAX_OUTPUT_ADVANCE_ENTRIES: usize = crate::sandbox::store::MAX_AGENT_LOG_BATCH_SIZE;
 const MAX_OUTPUT_ADVANCE_REVISIONS: u64 = 64;
 
 fn same_incarnation_lineage(before: &Agent, after: &Agent) -> bool {
@@ -38,6 +39,17 @@ impl Agent {
                 && after.conversation.last_seq == self.conversation.last_seq
                 && after.conversation.active_turn == self.conversation.active_turn
                 && after.validate_conversation().is_ok())
+    }
+
+    /// A transcript can render the authorized prefix from a later committed
+    /// snapshot of the same conversation. Log-only appends can keep the
+    /// aggregate revision unchanged.
+    pub fn can_read_transcript_prefix(&self, current: &Agent) -> bool {
+        self.has_same_output_head(current)
+            || (current.conversation.last_seq > self.conversation.last_seq
+                && current.revision >= self.revision
+                && same_incarnation_lineage(self, current)
+                && current.validate_conversation().is_ok())
     }
 
     /// Bounded pre-check before reading the newly committed durable log rows

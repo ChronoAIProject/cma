@@ -109,11 +109,20 @@ impl HomeRelease {
         current: &(dyn Fn() -> bool + Send + Sync),
     ) -> Result<HomeReleaseFinality, HomeReleaseFailure> {
         let (original, attachment) = match &target {
-            HomeReleaseTarget::Dispatched(home) => {
+            HomeReleaseTarget::Confirmed(home)
+                if home
+                    .receipt
+                    .as_ref()
+                    .is_some_and(|r| r.native_authority.is_some()) =>
+            {
+                let (cleanup, attachment) = confirmed(&debt.sandbox_id, home)?;
+                (cleanup, Some(attachment))
+            }
+            HomeReleaseTarget::Dispatched(_) | HomeReleaseTarget::Confirmed(_) => {
                 let storage = self.adapter.home_volumes().ok_or_else(proof_unavailable)?;
                 let receipt = self
                     .authority
-                    .release_dispatched(debt, home, storage, current)
+                    .release_dispatched(debt, &target, storage, current)
                     .await?;
                 return Ok(HomeReleaseFinality {
                     target,
@@ -121,10 +130,6 @@ impl HomeRelease {
                     dispatched: Some(Box::new(receipt)),
                     observed: None,
                 });
-            }
-            HomeReleaseTarget::Confirmed(home) => {
-                let (cleanup, attachment) = confirmed(&debt.sandbox_id, home)?;
-                (cleanup, Some(attachment))
             }
             HomeReleaseTarget::Reservation(cleanup) => (cleanup.as_ref().clone(), None),
         };
@@ -365,7 +370,10 @@ async fn clean_and_confirm(
     require_current(current)?;
     // The provider re-observes the exact Claim, Sandbox and all owned Pods
     // before checking controller-owned PVC finality, including PVC 404.
-    pools.cleanup(durable).await.map_err(provider_failure)?;
+    pools
+        .cleanup_permanent_home(durable)
+        .await
+        .map_err(provider_failure)?;
     require_current(current)?;
     if let Some(attachment) = attachment {
         storage

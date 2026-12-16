@@ -137,7 +137,7 @@ pub(super) fn retained_output(headers: &axum::http::HeaderMap) -> bool {
     preference(headers, "cma-retained-output")
 }
 
-pub(super) fn preference(headers: &axum::http::HeaderMap, requested: &str) -> bool {
+pub(crate) fn preference(headers: &axum::http::HeaderMap, requested: &str) -> bool {
     headers.get_all("prefer").iter().any(|value| {
         value.to_str().is_ok_and(|value| {
             value

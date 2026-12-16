@@ -7,6 +7,7 @@ import {
   type ScalarDefinition,
   type StartupLimits,
 } from './scalarSettings';
+import { Checkbox } from '../ui/Checkbox';
 import { IdleThresholdFields, NumberField } from './SettingsFields';
 
 function toggle(
@@ -15,17 +16,7 @@ function toggle(
   disabled: boolean,
   onChange: (value: boolean) => void,
 ) {
-  return (
-    <label className="operator-switch">
-      <input
-        type="checkbox"
-        checked={checked}
-        disabled={disabled}
-        onChange={(event) => onChange(event.target.checked)}
-      />
-      {label}
-    </label>
-  );
+  return <Checkbox label={label} checked={checked} disabled={disabled} onChange={onChange} />;
 }
 
 export interface SettingEditor {

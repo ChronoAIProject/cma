@@ -18,7 +18,13 @@ pub(super) struct HeldRestartReply {
 pub(super) struct ControlFixtureBackend {
     pub(super) inner: InMemoryHostedBackend,
     pub(super) hold: Mutex<Option<HeldRestartReply>>,
+    pub(super) inspection: Arc<Mutex<Option<HeldInspection>>>,
     pub(super) refuse_open: bool,
+}
+
+pub(super) struct HeldInspection {
+    pub(super) observed: oneshot::Sender<()>,
+    pub(super) release: oneshot::Receiver<()>,
 }
 
 #[async_trait::async_trait]
@@ -35,6 +41,11 @@ impl HostedBackend for ControlFixtureBackend {
         handle: &RuntimeHandle,
         request: &ProviderSandboxRequest,
     ) -> layer3_adapter::Result<Option<layer3_adapter::RuntimeObservation>> {
+        let inspection = self.inspection.lock().unwrap().take();
+        if let Some(inspection) = inspection {
+            inspection.observed.send(()).unwrap();
+            inspection.release.await.unwrap();
+        }
         self.inner.adopt(handle, request).await
     }
 

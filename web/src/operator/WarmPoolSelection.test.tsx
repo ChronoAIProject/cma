@@ -57,7 +57,7 @@ it('offers each known runtime independently and hides create when the inventory 
   await userEvent.click(screen.getByText('Configure a warm pool'));
   await userEvent.click(
     within(screen.getByLabelText('CPU (millicores)').closest('form')!).getByRole('button', {
-      name: /Runtime/i,
+      name: 'Runtime',
     }),
   );
   expect(screen.queryByRole('option', { name: 'Standard runtime' })).toBeNull();
@@ -103,7 +103,8 @@ it('names the enabled pool before replacing it and shows the actual disable rece
   const cpu = screen.getByLabelText('CPU (millicores)');
   fireEvent.change(cpu, { target: { value: '3000' } });
   const form = within(cpu.closest('form')!);
-  const confirm = form.getByRole('button', { name: /Create pool and disable resized/ });
+  const confirm = form.getByRole('button', { name: 'Create and replace pool' });
+  expect(form.getByText(/Creating this pool disables the current pool resized/)).toBeVisible();
   expect(form.getByText(/2000 millicores \/ 4096 MiB.*target 3.*Ready 0/i)).toBeVisible();
   expect(client.admin.configureWarmPool).not.toHaveBeenCalled();
   await user.click(confirm);
@@ -142,7 +143,7 @@ it('selects the runtime on Create when both slots are empty and reads the new de
   render(<WarmPools client={client} />);
   await user.click(await screen.findByText('Configure a warm pool'));
   const create = screen.getByRole('button', { name: 'Save pool target' }).closest('form')!;
-  await user.click(within(create).getByRole('button', { name: /Runtime/i }));
+  await user.click(within(create).getByRole('button', { name: 'Runtime' }));
   await user.click(screen.getByRole('option', { name: 'Shared desktop runtime' }));
   const form = within(screen.getByRole('button', { name: 'Save pool target' }).closest('form')!);
   fireEvent.change(form.getByLabelText('CPU (millicores)'), { target: { value: '3000' } });
@@ -196,7 +197,7 @@ it('keeps the latest selection when a retried replacement returns an earlier rec
   render(<WarmPools client={client} />);
   await user.click(await screen.findByText('Configure a warm pool'));
   fireEvent.change(screen.getByLabelText('CPU (millicores)'), { target: { value: '3000' } });
-  await user.click(screen.getByRole('button', { name: 'Create pool and disable resized' }));
+  await user.click(screen.getByRole('button', { name: 'Create and replace pool' }));
   await user.click(await screen.findByRole('button', { name: 'Retry same request' }));
   expect(await screen.findByText('New Agents use 4000 millicores / 4096 MiB.')).toBeVisible();
   expect(screen.getByText('Pool target saved for first-replacement.')).toBeVisible();
@@ -215,11 +216,11 @@ it('keeps a reselected Machine definition out of disabled history', async () => 
   await user.click(await screen.findByText('Configure a warm pool'));
   await user.click(
     within(screen.getByLabelText('CPU (millicores)').closest('form')!).getByRole('button', {
-      name: /Runtime/i,
+      name: 'Runtime',
     }),
   );
   await user.click(screen.getByRole('option', { name: 'Shared desktop runtime' }));
-  await user.click(screen.getByRole('button', { name: 'Configure pool desktop' }));
+  await user.click(screen.getByRole('button', { name: 'Configure pool' }));
   await waitFor(() => expect(client.admin.listWarmPools).toHaveBeenCalledTimes(2));
   const machine = within(screen.getByRole('region', { name: 'Shared desktop runtime' }));
   expect(await machine.findByText('Pool target saved for desktop.')).toBeVisible();

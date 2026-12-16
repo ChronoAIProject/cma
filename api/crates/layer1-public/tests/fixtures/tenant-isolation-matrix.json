@@ -15,6 +15,7 @@
   {"operation":"DELETE /api/v1/workspaces/{id}","positive":"workspace-live-agent-removal","negative":"workspace-live-agent-conflict-denied","proof":"probe"},
   {"operation":"GET /api/v1/admin/runtime-inventory","positive":"admin-runtime-inventory","negative":"admin-runtime-inventory-denied","proof":"operator"},
   {"operation":"GET /api/v1/admin/sandboxes","positive":"admin-sandbox-list","negative":"admin-sandbox-list-denied","proof":"operator"},
+  {"operation":"GET /api/v1/admin/sandboxes/overview","positive":"admin-sandbox-overview-200","negative":"admin-sandbox-overview-403","proof":"operator"},
   {"operation":"GET /api/v1/admin/sandboxes/{id}","positive":"admin-sandbox-read","negative":"admin-sandbox-read-denied","proof":"operator"},
   {"operation":"GET /api/v1/admin/sandboxes/{id}/events","positive":"admin-sandbox-events","negative":"admin-sandbox-events-denied","proof":"operator"},
   {"operation":"GET /api/v1/admin/usage","positive":"usage-admin-summary-success","negative":"usage-admin-summary-forbidden","proof":"operator"},

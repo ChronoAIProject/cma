@@ -13,6 +13,8 @@ use mongodb::bson::{doc, Document};
 use std::time::Duration;
 #[path = "typed_fence/fixture.rs"]
 mod fixture;
+#[path = "typed_fence/late_stop.rs"]
+mod late_stop;
 #[path = "typed_fence/pair.rs"]
 mod pair;
 #[path = "typed_fence/scenarios.rs"]

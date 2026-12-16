@@ -4,7 +4,10 @@ use crate::{
     sandbox::{CredentialIssuance, IssuanceIdentity, IssuanceState},
     store::{
         durability::majority_collection,
-        outbox_debts::{CredentialTarget, CREDENTIAL_ISSUANCE_AUTHORITY as AUTHORITY},
+        outbox_debts::{
+            CredentialTarget, OutboxDebtStore, WriterError,
+            CREDENTIAL_ISSUANCE_AUTHORITY as AUTHORITY,
+        },
         sandbox_credentials::{self, SANDBOX_CREDENTIALS, SANDBOX_CREDENTIAL_REVOCATIONS},
         sandbox_mongo::MongoSandboxStore,
         sandbox_transactions::{
@@ -121,17 +124,33 @@ pub(in crate::store) async fn qualify(
         );
     }
 
-    let unsettled = majority_collection::<Document>(db, OUTBOX_DEBTS)
-        .find_one(doc! {
+    let mut candidates = majority_collection::<Document>(db, OUTBOX_DEBTS)
+        .find(doc! {
             "sandbox_id": sandbox.id.as_str(),
             "$or": [{"owner_id": {"$ne": sandbox.owner.as_str()}}, {"status": {"$ne": "settled"}}],
         })
-        .projection(doc! {"_id": 1})
         .session(&mut *session)
         .await
         .map_err(ApplyError::Driver)?;
-    if unsettled.is_some() {
-        return Ok(Blocked);
+    while let Some(debt) = candidates
+        .next(&mut *session)
+        .await
+        .transpose()
+        .map_err(ApplyError::Driver)?
+    {
+        // The pool retains its settled prepared-claim receipt for adoption replay.
+        if !OutboxDebtStore::prepared_adoption_matches(&debt) {
+            return Ok(Blocked);
+        }
+        match store
+            .outbox_debts()
+            .reference_settled(session, &debt, None)
+            .await
+        {
+            Ok(true) => {}
+            Err(WriterError::Mongo(error)) => return Err(ApplyError::Driver(error)),
+            Ok(false) | Err(_) => return Ok(Blocked),
+        }
     }
     let Some(keys) = row.get(SUPPLEMENT_KEYS) else {
         return Ok(Ready);

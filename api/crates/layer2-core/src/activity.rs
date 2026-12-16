@@ -193,6 +193,9 @@ pub struct ActivityQuery {
     pub recorded_before: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exclude_successful_reads: bool,
+    /// Require one identified actor and request metadata before pagination.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub requests_only: bool,
     pub limit: u32,
     pub cursor: Option<String>,
 }
@@ -207,6 +210,7 @@ impl Default for ActivityQuery {
             recorded_from: None,
             recorded_before: None,
             exclude_successful_reads: false,
+            requests_only: false,
             limit: DEFAULT_ACTIVITY_LIMIT,
             cursor: None,
         }
@@ -215,6 +219,19 @@ impl Default for ActivityQuery {
 
 impl ActivityQuery {
     pub fn validate(&self) -> Result<(), crate::CoreError> {
+        if self.requests_only
+            && self.actor.as_ref().is_none_or(|subject| {
+                let actor = subject.as_str();
+                actor.is_empty()
+                    || actor.len() > 256
+                    || actor.trim() != actor
+                    || actor.chars().any(char::is_control)
+            })
+        {
+            return Err(crate::CoreError::InvalidRequest(
+                "request history requires one exact actor".into(),
+            ));
+        }
         if !(1..=MAX_ACTIVITY_LIMIT).contains(&self.limit) {
             return Err(crate::CoreError::InvalidRequest(format!(
                 "activity limit must be between 1 and {MAX_ACTIVITY_LIMIT}"

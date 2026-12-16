@@ -104,7 +104,7 @@ describe('Usage custom range sequential entry', () => {
     expect(from).toHaveValue(fromLocal);
     expect(to).toHaveValue(toLocal);
 
-    await user.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+    expect(screen.queryByRole('button', { name: 'Apply usage filters' })).toBeNull();
     await waitFor(() =>
       expect(usageMetrics.create).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -119,7 +119,7 @@ describe('Usage custom range sequential entry', () => {
     expect(new URLSearchParams(window.location.search).get('range')).toBe('custom');
   });
 
-  it('preserves From across pending report polling in Operations Sandboxes & Usage before entering To and applying', async () => {
+  it('preserves From across Operations polling and submits once after entering To', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     vi.setSystemTime(new Date('2026-11-30T00:00:00.000Z'));
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
@@ -178,7 +178,8 @@ describe('Usage custom range sequential entry', () => {
     expect(from).toHaveValue(fromLocal);
     expect(to).toHaveValue(toLocal);
 
-    await user.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+    expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(1);
+    await act(async () => vi.advanceTimersByTimeAsync(350));
     await waitFor(() =>
       expect(client.adminUsageMetrics.create).toHaveBeenLastCalledWith(
         expect.objectContaining({
@@ -188,6 +189,7 @@ describe('Usage custom range sequential entry', () => {
         expect.anything(),
       ),
     );
+    expect(client.adminUsageMetrics.create).toHaveBeenCalledTimes(2);
     expect(from).toHaveValue(fromLocal);
     expect(to).toHaveValue(toLocal);
   });
@@ -227,7 +229,7 @@ describe('Usage custom range sequential entry', () => {
       expect(from).toHaveValue('2026-11-29T01:00');
       expect(to).toHaveValue('2026-11-29T02:00');
 
-      await user.click(screen.getByRole('button', { name: 'Apply usage filters' }));
+      await waitFor(() => expect(view.onApply).toHaveBeenCalledOnce());
       expect(view.onApply).toHaveBeenCalledExactlyOnceWith(
         expect.objectContaining({
           range: 'custom',
@@ -253,7 +255,6 @@ describe('Usage custom range sequential entry', () => {
       expect(to).toHaveValue('2020-01-04T08:00');
 
       // Reversed range is rejected without clearing either entered endpoint.
-      await user.click(screen.getByRole('button', { name: 'Apply usage filters' }));
       expect(screen.getByRole('alert')).toHaveTextContent(rangeError);
       expect(from).toHaveValue('2020-01-05T08:00');
       expect(to).toHaveValue('2020-01-04T08:00');
@@ -261,8 +262,8 @@ describe('Usage custom range sequential entry', () => {
 
       // Over-30-day range is also rejected without clearing either endpoint.
       fireEvent.change(to, { target: { value: '2020-03-05T08:00' } });
-      await user.click(screen.getByRole('button', { name: 'Apply usage filters' }));
       expect(screen.getByRole('alert')).toHaveTextContent(rangeError);
+      expect(view.onApply).not.toHaveBeenCalled();
       expect(from).toHaveValue('2020-01-05T08:00');
       expect(to).toHaveValue('2020-03-05T08:00');
 

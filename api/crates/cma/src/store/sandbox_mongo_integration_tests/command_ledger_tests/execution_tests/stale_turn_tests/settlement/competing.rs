@@ -7,6 +7,7 @@ pub(super) enum Race {
     Canonical,
     Checkpoint,
     Interrupt,
+    ConfirmedStop,
     Successor,
     Oversize,
     Predecessor,
@@ -200,7 +201,7 @@ impl Competition<'_> {
                         turn_sequence: agent.conversation.active_turn.unwrap(),
                     },
                     observed_agent_revision: agent.revision,
-                    allow_cancel_output_advance: false,
+                    revision_policy: Default::default(),
                     agent_created_at: agent.created_at.clone(),
                     retry_deadline: None,
                 })
@@ -288,7 +289,9 @@ impl Competition<'_> {
                 AgentResponseStatus::Completed,
                 Some(TurnStopReason::EndTurn),
             ),
-            Race::Checkpoint | Race::Oversize | Race::Predecessor => unreachable!(),
+            Race::Checkpoint | Race::Oversize | Race::Predecessor | Race::ConfirmedStop => {
+                unreachable!()
+            }
         };
         if let Some(stop_reason) = stop_reason {
             assert!(after_refusal.is_empty());

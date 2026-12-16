@@ -68,11 +68,15 @@ impl AgentCommandWorker {
                 .entry(id.to_string())
                 .or_insert_with(|| ScheduledAgentCommand {
                     id,
+                    interrupt: false,
+                    pending_interrupt: None,
                     turn_wait_agent: None,
                     dispatched: false,
                     reconcile_current: false,
+                    streaming_progress: false,
                 });
             item.reconcile_current = false;
+            item.streaming_progress = false;
         }
         let mut examined = items
             .into_iter()

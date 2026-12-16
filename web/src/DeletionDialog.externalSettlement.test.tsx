@@ -119,7 +119,9 @@ async function open(f: ReturnType<typeof fixture>, initial = f.request) {
     );
     await act(() => vi.advanceTimersByTimeAsync(0));
   }
-  expect(screen.getByRole('dialog')).toHaveAccessibleName(`Deleting ${f.target}`);
+  expect(screen.getByRole('dialog')).toHaveAccessibleName(
+    initial.accepted && f.target === 'Sandbox' ? 'Sandbox deletion status' : `Deleting ${f.target}`,
+  );
 }
 
 it('control: dialog-owned terminal read displays Done with no Stop/Delete writes', async () => {

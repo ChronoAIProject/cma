@@ -21,8 +21,12 @@ it.each(['Alex Chen', 'Morgan Park', null])(
     render(
       <Operations client={client} capabilities={['read_all_sandboxes', 'control_any_sandbox']} />,
     );
-    await user.click(await screen.findByRole('button', { name: 'Retire Research Sandbox' }));
-    const dialog = screen.getByRole('dialog');
+    await user.click(await screen.findByRole('button', { name: 'Details for Research Sandbox' }));
+    const popover = await screen.findByRole('dialog', {
+      name: 'Sandbox details for Research Sandbox',
+    });
+    await user.click(within(popover).getByRole('button', { name: 'Retire Research Sandbox' }));
+    const dialog = screen.getByRole('dialog', { name: /Retire/ });
     expect(dialog).toHaveTextContent(`Owner: ${display_name ?? 'Name unavailable'}`);
     expect(dialog).toHaveTextContent(metricRow.sandbox_id);
     expect(dialog).not.toHaveTextContent('private-owner');

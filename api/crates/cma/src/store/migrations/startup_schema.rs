@@ -407,6 +407,7 @@ pub(crate) async fn apply_fixture(db: &Database, native: bool, predecessor: bool
     let preparation = Preparation::from_lookup(&mut |key| {
         Ok(match key {
             "CHRONO_SANDBOX_PROVIDER" if native => Some("agent-sandbox".into()),
+            "CHRONO_WARM_POOL_V2_ENABLED" => Some("true".into()),
             "CHRONO_DEPLOYMENT_ID" => Some("fixture".into()),
             _ => None,
         })

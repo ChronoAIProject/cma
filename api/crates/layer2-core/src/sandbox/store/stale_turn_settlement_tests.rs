@@ -266,6 +266,60 @@ fn control_operation(
 }
 
 #[test]
+fn requested_stop_binds_the_receipt_to_one_confirmed_interrupt() {
+    let mut base = fixture(AgentOwner::Person {
+        subject: SubjectId::new("org-owner-subject"),
+    });
+    let target =
+        StaleTurnSettlement::target(&base.snapshot, &base.parent, &base.command, &base.owner)
+            .unwrap();
+    let seal = StaleTurnSeal {
+        version: SEAL_VERSION,
+        prompt_id: target.prompt().as_str().to_owned(),
+        target,
+        stop_receipt_id: "verified-stop".into(),
+        output: SealedOutput::Empty {
+            stream_id: "66666666-6666-4666-8666-666666666666".into(),
+        },
+    };
+    let mut prepare = |id: &str, state| {
+        base.snapshot.agent.conversation.operation = Some(control_operation(
+            13,
+            11,
+            1,
+            AgentOperationIntent::Interrupt,
+            state,
+        ));
+        StaleTurnSettlement::prepare_with_stop(
+            base.snapshot.clone(),
+            base.parent.clone(),
+            base.command.clone(),
+            base.owner.clone(),
+            seal.clone(),
+            NOW.into(),
+            Some(AgentCommandId(id.into())),
+        )
+    };
+    for state in [
+        AgentOperationDelivery::DispatchFenced,
+        AgentOperationDelivery::PreWriteFailed,
+        AgentOperationDelivery::RuntimeLost,
+        AgentOperationDelivery::RecoveryRequired,
+    ] {
+        assert!(prepare("stop-one", state).is_err());
+    }
+    let first = prepare("stop-one", AgentOperationDelivery::WriteConfirmed).unwrap();
+    let second = prepare("stop-two", AgentOperationDelivery::WriteConfirmed).unwrap();
+    assert_ne!(first.proof_sha256(), second.proof_sha256());
+    assert_eq!(first.mutation().agent.status, AgentStatus::Ready);
+    assert_eq!(first.mutation().agent.conversation.active_turn, None);
+    assert!(first
+        .mutation()
+        .agent_logs
+        .contains(&crate::sandbox::AgentLogKind::TurnInterrupted { turn_sequence: 11 }));
+}
+
+#[test]
 fn completed_turn_controls_do_not_block_stale_turn_recovery() {
     let base = fixture(AgentOwner::Person {
         subject: SubjectId::new("org-owner-subject"),
@@ -440,4 +494,247 @@ fn organization_owner_is_supported_for_stale_turn_recovery() {
         ),
         Err(SandboxStoreError::Conflict)
     );
+}
+
+#[test]
+fn a_refused_unwritten_prompt_releases_the_lane_without_execution_evidence() {
+    let mut base = fixture(AgentOwner::Person {
+        subject: SubjectId::new("org-owner-subject"),
+    });
+    let source = layer3_adapter::RuntimeOutputSource {
+        stream_id: "66666666-6666-4666-8666-666666666666".into(),
+        native_conversation_id: CONVERSATION.into(),
+        payload_sha256: "1".repeat(64),
+        cursor: 12,
+    };
+    base.snapshot.checkpoint.as_mut().unwrap().output = Some(source.clone());
+    let target =
+        StaleTurnSettlement::target(&base.snapshot, &base.parent, &base.command, &base.owner)
+            .unwrap();
+    let seal = StaleTurnSeal {
+        version: layer3_adapter::stale_turn::UNWRITTEN_VERSION,
+        prompt_id: target.prompt().as_str().into(),
+        target,
+        stop_receipt_id: "c".repeat(64),
+        output: SealedOutput::Through { source },
+    };
+    let prepare = |snapshot, command| {
+        StaleTurnSettlement::prepare(
+            snapshot,
+            base.parent.clone(),
+            command,
+            base.owner.clone(),
+            seal.clone(),
+            NOW.into(),
+        )
+    };
+    assert!(prepare(base.snapshot.clone(), base.command.clone()).is_err());
+    let op = base.snapshot.agent.conversation.operation.as_mut().unwrap();
+    op.state = AgentOperationDelivery::DispatchFenced;
+    op.write_confirmed_at = None;
+    assert!(prepare(base.snapshot.clone(), base.command.clone()).is_err());
+    base.command.work.dispatch.as_mut().unwrap().delivery = AgentOperationDelivery::DispatchFenced;
+    let mut changed = base.snapshot.clone();
+    changed
+        .checkpoint
+        .as_mut()
+        .unwrap()
+        .output
+        .as_mut()
+        .unwrap()
+        .cursor += 1;
+    assert!(prepare(changed, base.command.clone()).is_err());
+    let proof = prepare(base.snapshot, base.command).unwrap();
+    let agent = &proof.mutation().agent;
+    let op = agent.conversation.operation.as_ref().unwrap();
+    assert_eq!(agent.status, AgentStatus::Ready);
+    assert!(agent.conversation.active_turn.is_none());
+    assert_eq!(op.state, AgentOperationDelivery::PreWriteFailed);
+    assert!(op.execution_observed_at.is_none());
+    assert!(!op.blocks_dispatch());
+    assert!(matches!(
+        &proof.mutation().agent_logs[..],
+        [
+            crate::sandbox::AgentLogKind::OperationDeliveryChanged {
+                state: AgentOperationDelivery::PreWriteFailed,
+                ..
+            },
+            crate::sandbox::AgentLogKind::TurnFailed { .. },
+            crate::sandbox::AgentLogKind::StatusChanged { .. },
+        ]
+    ));
+}
+
+#[test]
+fn only_the_sealed_original_prompt_can_release_its_unacknowledged_dispatch() {
+    let mut base = fixture(AgentOwner::Person {
+        subject: SubjectId::new("org-owner-subject"),
+    });
+    let operation = base.snapshot.agent.conversation.operation.as_mut().unwrap();
+    operation.state = AgentOperationDelivery::DispatchFenced;
+    operation.write_confirmed_at = None;
+    operation.validate().unwrap();
+    base.command.work.dispatch.as_mut().unwrap().delivery = AgentOperationDelivery::DispatchFenced;
+
+    let target =
+        StaleTurnSettlement::target(&base.snapshot, &base.parent, &base.command, &base.owner)
+            .expect(
+                "an unacknowledged original dispatch must be eligible for exact producer proof",
+            );
+    let seal = StaleTurnSeal {
+        version: SEAL_VERSION,
+        prompt_id: target.prompt().as_str().to_owned(),
+        target,
+        stop_receipt_id: "original-stop".into(),
+        output: SealedOutput::Empty {
+            stream_id: "66666666-6666-4666-8666-666666666666".into(),
+        },
+    };
+    let prepare = |snapshot, seal| {
+        StaleTurnSettlement::prepare(
+            snapshot,
+            base.parent.clone(),
+            base.command.clone(),
+            base.owner.clone(),
+            seal,
+            NOW.into(),
+        )
+    };
+    let mut wrong = seal.clone();
+    wrong.target.writer_epoch += 1;
+    assert!(matches!(
+        prepare(base.snapshot.clone(), wrong),
+        Err(SandboxStoreError::Conflict)
+    ));
+    let mut wrong = seal.clone();
+    wrong.target.turn_sequence += 1;
+    wrong.prompt_id = wrong.target.prompt().as_str().into();
+    assert!(matches!(
+        prepare(base.snapshot.clone(), wrong),
+        Err(SandboxStoreError::Conflict)
+    ));
+    let mut undrained = base.snapshot.clone();
+    undrained
+        .checkpoint
+        .as_mut()
+        .unwrap()
+        .assembly
+        .content
+        .push_str("pending output");
+    assert!(matches!(
+        prepare(undrained, seal.clone()),
+        Err(SandboxStoreError::Conflict)
+    ));
+    let mut replaced = base.snapshot.clone();
+    replaced
+        .agent
+        .conversation
+        .operation
+        .as_mut()
+        .unwrap()
+        .sequence += 2;
+    assert!(matches!(
+        prepare(replaced, seal.clone()),
+        Err(SandboxStoreError::Conflict)
+    ));
+
+    let proof = prepare(base.snapshot.clone(), seal.clone()).unwrap();
+    let settled = &proof.mutation().agent;
+    assert_eq!(settled.status, AgentStatus::Ready);
+    assert_eq!(settled.conversation.active_turn, None);
+    let operation = settled.conversation.operation.as_ref().unwrap();
+    assert_eq!(operation.sequence, seal.target.operation_sequence);
+    assert_eq!(operation.state, AgentOperationDelivery::ExecutionObserved);
+    assert!(!operation.blocks_dispatch());
+    assert!(matches!(
+        &proof.mutation().agent_logs[..],
+        [crate::sandbox::AgentLogKind::OperationDeliveryChanged { .. },
+         crate::sandbox::AgentLogKind::TurnFailed { turn_sequence, failure },
+         crate::sandbox::AgentLogKind::StatusChanged { .. }]
+        if *turn_sequence == seal.target.turn_sequence && failure.class == AGENT_TURN_NO_PROGRESS
+    ));
+    verify_sealed_command(&base, &proof);
+
+    let finished = AgentMessageSnapshot {
+        agent: settled.clone(),
+        checkpoint: Some(proof.checkpoint().clone()),
+    };
+    assert!(matches!(
+        prepare(finished, seal),
+        Err(SandboxStoreError::Conflict)
+    ));
+}
+
+fn verify_sealed_command(base: &Fixture, proof: &StaleTurnSettlement) {
+    use crate::sandbox::{
+        agent_io::{command_ready_for_claim, CommandEvidence, CommandLane},
+        AgentLogKind::*,
+    };
+
+    let mut command = base.command.clone();
+    let envelope = &command.receipt.envelope;
+    let mut evidence = CommandEvidence::from_trusted_message_prefix(&command).unwrap();
+    let before = [
+        OperationDeliveryChanged {
+            operation_sequence: 10,
+            operation: AgentOperationKind::SendMessage,
+            state: AgentOperationDelivery::DispatchFenced,
+        },
+        TurnStarted {
+            turn_sequence: 11,
+            model: None,
+            origin_key: Some(format!("command:{}", envelope.command_id)),
+        },
+        OwnerMessage {
+            content: "hello".into(),
+        },
+        StatusChanged {
+            from: AgentStatus::Ready,
+            to: AgentStatus::Working,
+        },
+        ModeChanged {
+            mode: "default".into(),
+        },
+    ];
+    for (index, kind) in before.into_iter().enumerate() {
+        evidence
+            .observe(&AgentLogEntry {
+                agent_id: envelope.agent_id.clone(),
+                seq: 10 + index as u64,
+                appended_at: NOW.into(),
+                kind,
+            })
+            .unwrap();
+    }
+    assert_eq!(
+        evidence
+            .verified_status(&command, &base.snapshot.agent)
+            .unwrap(),
+        AgentResponseStatus::InProgress
+    );
+    for entry in &proof.checkpoint().outcome.appended {
+        evidence.observe(entry).unwrap();
+    }
+    let settled = &proof.mutation().agent;
+    assert!(evidence
+        .apply(&mut command, &mut CommandLane::default(), settled)
+        .unwrap());
+    assert_eq!(command.status, AgentResponseStatus::Failed);
+    assert_eq!(command.receipt, base.command.receipt);
+    assert_eq!(command.work.dispatch, base.command.work.dispatch);
+    assert_eq!(
+        command.work.observation.as_ref().unwrap().delivery,
+        AgentOperationDelivery::ExecutionObserved
+    );
+
+    let mut next = command;
+    next.receipt.envelope.command_id = AgentCommandId("cmd_next".into());
+    next.status = AgentResponseStatus::Queued;
+    next.work = CommandWorkState::default();
+    assert!(!command_ready_for_claim(
+        &next,
+        Some(&base.snapshot.agent),
+        NOW
+    ));
+    assert!(command_ready_for_claim(&next, Some(settled), NOW));
 }

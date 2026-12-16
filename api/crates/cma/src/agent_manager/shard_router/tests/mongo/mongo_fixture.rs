@@ -67,6 +67,14 @@ impl Fixture {
         let observed = self.take_commands(collection);
         let count = observed.len();
         assert!(!observed.is_empty(), "{lane} did not query {collection}");
+        if lane == "Sandbox" {
+            for page in observed.chunks(2) {
+                assert_eq!(page.len(), 2);
+                assert_eq!(page[0].get_str("distinct").unwrap(), collection);
+                assert_eq!(page[0].get_str("key").unwrap(), "op_lease.owner_member");
+                assert_eq!(page[1].get_str("find").unwrap(), collection);
+            }
+        }
         for query in observed {
             match discovery_predicates(&query) {
                 Ok(predicates) => {

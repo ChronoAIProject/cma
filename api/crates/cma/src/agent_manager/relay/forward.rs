@@ -88,8 +88,9 @@ fn prepare(
     if let Some(diagnostic) = diagnostic {
         diagnostic.correlate_hop(headers[PROOF].as_bytes());
     }
-    let write_tag = (relay.authentication.file_write_handoff_enabled()
-        && file_write::eligible(request.uri().path(), request.method(), body))
+    let write_tag = (http::settings_patch(request.uri().path(), request.method())
+        || (relay.authentication.file_write_handoff_enabled()
+            && file_write::eligible(request.uri().path(), request.method(), body)))
     .then(|| {
         relay
             .authentication

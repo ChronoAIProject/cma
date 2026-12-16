@@ -226,7 +226,14 @@ async fn writer_caller_natural_checkpoint_adopts_and_replays_exactly() {
         next.outcome
     );
     assert_eq!(version(&store, &current).await, 2);
-    let after = snapshot_raw(&store).await;
+    let mut after = snapshot_raw(&store).await;
+    // Replay fences the Agent row without publishing another event.
+    let agents = after.get_mut("agents").unwrap();
+    assert_eq!(agents.len(), 1);
+    agents[0].append(
+        mongodb::bson::raw::cstr!("agent_message_replay_fence"),
+        1_i64,
+    );
     let reopened = MongoSandboxStore::open(&client, &name).await.unwrap();
     assert_eq!(
         reopened
@@ -378,11 +385,7 @@ async fn writer_caller_reserved_command_naturally_adopts_then_publishes_and_sett
         .await
         .unwrap()
         .with_segment_adoption_enabled(true);
-    let ready = super::super::worker_discovery::finish_legacy_connection(
-        &store,
-        super::super::retained_assessment::ready_source(&store, "caller_command").await,
-    )
-    .await;
+    let ready = super::super::retained_assessment::ready_source(&store, "caller_command").await;
     for (_, index) in agent_log_active_proofs::inspect(&database).await.unwrap() {
         agent_log_active_proofs::create(&database, index)
             .await

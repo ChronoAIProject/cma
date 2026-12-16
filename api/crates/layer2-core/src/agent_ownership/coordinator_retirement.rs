@@ -192,6 +192,12 @@ impl OwnershipCoordinator {
             }
         }
         state.settlement = Some(settlement);
+        drop(owned);
+        // A failed receiver can leave a running Turn with no new input to
+        // trigger discovery. Only the first confirmed release can wake it.
+        if settlement == Settlement::Released && authority.receiver_cancelled() && self.is_ready() {
+            self.notify_ownership_change(&authority.token.agent_id);
+        }
     }
 }
 

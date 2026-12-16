@@ -64,7 +64,7 @@ function verify(workflow, suite) {
   assert.match(evidence.uses, /^actions\/upload-artifact@/);
   assert.equal(evidence.with.path, evidencePath);
   for (const contract of [
-    /testMatch:\s*\[\s*'new-agent-request\.check\.ts',\s*'task-draft-ownership\.check\.ts',\s*'task-templates\.check\.ts',\s*'public-journeys\.check\.ts',\s*'trigger-publisher-fields\.check\.ts',\s*'trigger-mobile-picker\.check\.ts',\s*'trigger-source-review\.check\.ts',\s*'home-simplification\.check\.ts',\s*'preparation-simplification\.check\.ts',\s*'preparation-route-transition\.check\.ts',\s*'preparation-timeline\.check\.ts',\s*'workspace-agent-creation\.check\.ts',\s*'repository-ref-guidance\.check\.ts',?\s*\]/,
+    /testMatch:\s*\[\s*'new-agent-request\.check\.ts',\s*'task-draft-ownership\.check\.ts',\s*'task-templates\.check\.ts',\s*'public-journeys\.check\.ts',\s*'trigger-publisher-fields\.check\.ts',\s*'trigger-mobile-picker\.check\.ts',\s*'trigger-source-review\.check\.ts',\s*'home-simplification\.check\.ts',\s*'preparation-simplification\.check\.ts',\s*'preparation-geometry\.check\.ts',\s*'agent-opening-toolbar\.check\.ts',\s*'contextual-preparation-draft\.check\.ts',\s*'preparation-route-transition\.check\.ts',\s*'preparation-timeline\.check\.ts',\s*'workspace-agent-creation\.check\.ts',\s*'repository-ref-guidance\.check\.ts',?\s*\]/,
     /projects: browserProjects\(\)/,
     /workers: 1/,
     /retries: 0/,
@@ -135,6 +135,9 @@ for (const file of [
   "trigger-source-review.check.ts",
   "home-simplification.check.ts",
   "preparation-simplification.check.ts",
+  "preparation-geometry.check.ts",
+  "agent-opening-toolbar.check.ts",
+  "contextual-preparation-draft.check.ts",
   "preparation-route-transition.check.ts",
   "preparation-timeline.check.ts",
   "workspace-agent-creation.check.ts",

@@ -418,15 +418,14 @@ pub(super) fn reserve(
                 && command.status == AgentResponseStatus::Queued
         })
         .count();
-    if waiting >= usize::from(request.queue_capacity) {
-        return Err(CommandLedgerError::QueueFull);
-    }
-    if let Some(expected) =
-        crate::sandbox::agent_io::AnswerContext::from_command(&request.envelope.command)?
+    request.require_queue_capacity(waiting as u64)?;
+    if let Some((turn, expected_answer)) =
+        crate::sandbox::agent_io::admission_predecessor(&request.envelope.command)?
     {
+        let cursor = expected_answer.map_or(turn, |a| a.answer_sequence);
         if state.agent_commands.values().any(|command| {
             command.receipt.envelope.agent_id == agent.id
-                && command.receipt.event_cursor >= expected.answer_sequence
+                && command.receipt.event_cursor >= cursor
                 && matches!(
                     command.receipt.envelope.command,
                     crate::sandbox::agent_io::AgentCommand::Message { .. }
@@ -434,15 +433,23 @@ pub(super) fn reserve(
         }) {
             return Err(CommandLedgerError::NotAdmissible);
         }
-        let answer = crate::sandbox::agent_io::answer_context_for_log(
-            agent,
-            state
-                .agent_logs
-                .get(&agent.id)
-                .map(Vec::as_slice)
-                .unwrap_or_default(),
-        )?;
-        crate::sandbox::agent_io::require_answer_context(request, agent, waiting as u64, answer)?;
+        let entries = state
+            .agent_logs
+            .get(&agent.id)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let matches_history = match expected_answer {
+            Some(expected) => {
+                crate::sandbox::agent_io::answer_context_for_log(agent, entries)? == Some(expected)
+            }
+            None => crate::sandbox::agent_reads_fold::fold_agent_log(agent, entries)
+                .map_err(|_| CommandLedgerError::Corrupt)?
+                .transcript
+                .turns
+                .last()
+                .is_some_and(|latest| latest.turn_sequence == turn),
+        };
+        crate::sandbox::agent_io::require_idle_predecessor(agent, waiting as u64, matches_history)?;
     }
     if state
         .agent_commands

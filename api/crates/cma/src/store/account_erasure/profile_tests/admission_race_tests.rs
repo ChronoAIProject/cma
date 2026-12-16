@@ -13,7 +13,7 @@ async fn catalogue_sandbox_admission_cannot_commit_a_profile_erased_after_resolu
     let seed = seeded("erasure_admission_fence").await;
     let source = seed.client.database(&seed.database);
     let (observed, independent, notice, release) =
-        super::race_tests::intercepted("update", "sandbox_admissions").await;
+        super::race_tests::intercepted("findAndModify", "sandbox_admissions").await;
     for name in [
         "agent_profiles",
         "workspace_profiles",

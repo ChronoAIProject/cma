@@ -149,6 +149,18 @@ impl AgentReadService {
         id: &AgentId,
         request: &AgentTranscriptPageRequest,
     ) -> Result<AgentTranscriptPage, AgentReadError> {
+        self.transcript_page_authorized_with_opening(context, credential, id, request, None)
+            .await
+    }
+
+    pub async fn transcript_page_authorized_with_opening(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        id: &AgentId,
+        request: &AgentTranscriptPageRequest,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<AgentTranscriptPage, AgentReadError> {
         request.validate()?;
         let held = self
             .authorized_detail_projection(
@@ -157,6 +169,7 @@ impl AgentReadService {
                 id,
                 ResourceCapability::ViewHistory,
                 crate::RuntimeCapability::Conversation,
+                opening,
             )
             .await?;
         let agent = held
@@ -183,7 +196,7 @@ impl AgentReadService {
     ) -> Result<AgentTranscriptPage, AgentReadError> {
         if request
             .through
-            .is_some_and(|seq| seq != agent.conversation.last_seq)
+            .is_some_and(|seq| seq > agent.conversation.last_seq)
         {
             return Err(AgentReadError::Unavailable(
                 "transcript source changed".into(),
@@ -197,7 +210,12 @@ impl AgentReadService {
         {
             return Ok(page);
         }
-        let transcript = self.read_transcript(agent).await?;
+        let transcript = match request.through {
+            Some(through) if through < agent.conversation.last_seq => {
+                self.read_legacy_transcript(agent, through).await?
+            }
+            _ => self.read_transcript(agent).await?,
+        };
         transcript.into_page(request)
     }
 }

@@ -165,7 +165,9 @@ describe('warm pool disclosure accessible names', () => {
     await user.click(within(standardSection).getByText('Retained previous templates (1)'));
     await user.click(within(desktopSection).getByText('Retained previous templates (1)'));
 
-    const summaries = Array.from(container.querySelectorAll('summary'));
+    const summaries = Array.from(
+      container.querySelectorAll<HTMLElement>('summary, button[aria-haspopup="dialog"]'),
+    );
     expect(summaries.length).toBeGreaterThan(16);
 
     const names = summaries.map(accessibleSummaryName);

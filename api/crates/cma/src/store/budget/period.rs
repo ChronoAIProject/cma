@@ -293,7 +293,7 @@ async fn require_open_read(
 }
 
 /// Reuse the same settings snapshot while preserving spend refusal precedence.
-async fn require_snapshot_spend_open(
+pub(super) async fn require_snapshot_spend_open(
     settings: &Collection<Document>,
     rows: &Collection<Document>,
     snapshot: &PolicySnapshot,

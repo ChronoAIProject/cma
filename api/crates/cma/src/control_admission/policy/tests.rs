@@ -116,6 +116,75 @@ async fn quota_failure_refuses_and_releases_local_capacity() {
     assert!(policy.admit("caller", "agent", Class::Stop).await.is_ok());
 }
 
+fn fill(policy: &Policy, class: Class) -> Vec<StagePermit> {
+    let slots = match class {
+        Class::Stop => policy.config.stop_credits,
+        Class::Delete => policy.config.delete_credits,
+    };
+    (0..slots)
+        .map(|i| {
+            let id = format!("active-{i}");
+            policy.resources().try_stage(&id, &id, class, 1).unwrap()
+        })
+        .collect()
+}
+
+#[tokio::test(start_paused = true)]
+async fn short_lifecycle_burst_waits_in_order_without_charging_cancelled_or_duplicate_callers() {
+    for class in [Class::Stop, Class::Delete] {
+        let (policy, store, _) = fixture(true, 7);
+        let mut held = fill(&policy, class);
+        let mut cancelled = policy.admit("one", "a", class);
+        let mut first = policy.admit("two", "b", class);
+        assert!(futures_util::poll!(&mut cancelled).is_pending());
+        assert!(futures_util::poll!(&mut first).is_pending());
+        for (caller, target) in [("one", "other"), ("other", "a")] {
+            assert!(matches!(
+                policy.admit(caller, target, class).await,
+                Err(Refusal::Caller(_))
+            ));
+        }
+        drop(cancelled);
+        let mut next = policy.admit("one", "a", class);
+        assert!(futures_util::poll!(&mut next).is_pending());
+        assert_eq!(store.calls.load(Ordering::SeqCst), 0);
+        let start = tokio::time::Instant::now();
+        tokio::time::advance(Duration::from_millis(25)).await;
+        drop(held.pop());
+        assert!(futures_util::poll!(&mut next).is_pending());
+        let permit = first.await.unwrap().unwrap();
+        assert_eq!(start.elapsed(), Duration::from_millis(25));
+        assert!(futures_util::poll!(&mut next).is_pending());
+        drop(permit);
+        drop(next.await.unwrap().unwrap());
+        assert_eq!(store.calls.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn sustained_saturation_expires_without_charging_or_leaking_waiter_state() {
+    let (policy, store, _) = fixture(true, 3);
+    let held = fill(&policy, Class::Stop);
+    let mut waiting = policy.admit("waiting", "target", Class::Stop);
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    assert!(matches!(
+        policy.admit("extra", "other", Class::Stop).await,
+        Err(Refusal::Capacity)
+    ));
+    let start = tokio::time::Instant::now();
+    assert!(matches!(waiting.await, Err(Refusal::Capacity)));
+    assert_eq!(start.elapsed(), Duration::from_secs(2));
+    assert_eq!(store.calls.load(Ordering::SeqCst), 0);
+    drop(held);
+    drop(
+        policy
+            .admit("waiting", "target", Class::Stop)
+            .await
+            .unwrap()
+            .unwrap(),
+    );
+}
+
 struct DelayedStore {
     started: tokio::sync::Notify,
     finish: tokio::sync::Semaphore,
@@ -128,6 +197,44 @@ impl SharedControlRate for DelayedStore {
         self.finish.acquire().await.unwrap().forget();
         Ok(None)
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn waiting_and_quota_io_share_the_original_deadline() {
+    let store = Arc::new(DelayedStore {
+        started: tokio::sync::Notify::new(),
+        finish: tokio::sync::Semaphore::new(0),
+    });
+    let policy = Policy::new(
+        ControlAdmissionConfig {
+            enabled: true,
+            ..Default::default()
+        },
+        store.clone(),
+        Arc::new(SystemClock),
+    );
+    let mut held = fill(&policy, Class::Stop);
+    let mut waiting = policy.admit("caller", "agent", Class::Stop);
+    let start = tokio::time::Instant::now();
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    tokio::time::advance(Duration::from_millis(1500)).await;
+    drop(held.pop());
+    assert!(futures_util::poll!(&mut waiting).is_pending());
+    store.started.notified().await;
+    assert!(matches!(waiting.await, Err(Refusal::Unavailable)));
+    assert_eq!(start.elapsed(), Duration::from_secs(2));
+    assert!(matches!(
+        policy
+            .resources()
+            .try_stage("other", "other", Class::Stop, 1),
+        Err(Refusal::Capacity)
+    ));
+    store.finish.add_permits(1);
+    tokio::task::yield_now().await;
+    assert!(policy
+        .resources()
+        .try_stage("other", "other", Class::Stop, 1)
+        .is_ok());
 }
 
 #[tokio::test(start_paused = true)]

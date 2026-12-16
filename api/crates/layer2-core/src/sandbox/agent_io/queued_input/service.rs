@@ -57,8 +57,7 @@ impl AgentCommandService {
                 text: submission.text.clone(),
                 cancellation: QueuedCancellationReservation {
                     target: submission.target.clone(),
-                    observed_agent_revision: agent.revision,
-                    agent_created_at: agent.created_at.clone(),
+                    observed_agent: agent.clone().into(),
                     command: command.clone(),
                 },
             };
@@ -174,6 +173,7 @@ impl AgentCommandService {
         context: &CallerContext,
         credential: Option<&str>,
         agent_id: &crate::AgentId,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
     ) -> Result<Vec<QueuedInputView>, CommandAdmissionError> {
         if !context.validate_principal() || context.actor.ordinary_subject().is_none() {
             return Err(CommandLedgerError::NotFound.into());
@@ -182,13 +182,16 @@ impl AgentCommandService {
             agent_id: agent_id.clone(),
         };
         let capability = ResourceCapability::OperateAgent;
-        let authorized = super::super::admission_service::bounded(self.access.authorize(
-            context,
-            credential,
-            &target,
-            capability,
-            AccessPurpose::Read,
-        ))
+        let authorized = super::super::admission_service::bounded(
+            self.access.authorize_for_purpose_with_opening_standing(
+                context,
+                credential,
+                &target,
+                capability,
+                AccessPurpose::Read,
+                opening,
+            ),
+        )
         .await??;
         let result = self
             .with_authority_bound(

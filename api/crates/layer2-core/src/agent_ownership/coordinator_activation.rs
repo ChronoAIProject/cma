@@ -56,8 +56,9 @@ impl OwnershipCoordinator {
             acquired_wake: std::sync::OnceLock::new(),
             pause_lookup: std::sync::OnceLock::new(),
             cancelled_cursor: AtomicUsize::new(0),
+            handoff_cursor: AtomicUsize::new(0),
             // Already passed: nothing is ready until registration sets it.
-            member_deadline: std::sync::Mutex::new(Instant::now()),
+            member_deadline: Arc::new(std::sync::Mutex::new(Instant::now())),
             membership_updates: watch::channel(MembershipUpdate::Unavailable {
                 sequence: 0,
                 routing_generation: 0,
@@ -137,6 +138,8 @@ pub(super) mod membership_test_support {
 
     pub(in crate::agent_ownership) struct SampleStore {
         initial: Membership,
+        pub heartbeat_read_started: std::sync::Mutex<Option<Instant>>,
+        pub next_view: std::sync::Mutex<Option<(std::time::Duration, Membership)>>,
         replies: std::sync::Mutex<
             std::collections::VecDeque<tokio::sync::oneshot::Receiver<Membership>>,
         >,
@@ -147,6 +150,8 @@ pub(super) mod membership_test_support {
         pub fn new(initial: Membership) -> Arc<Self> {
             Arc::new(Self {
                 initial,
+                heartbeat_read_started: std::sync::Mutex::default(),
+                next_view: std::sync::Mutex::default(),
                 replies: std::sync::Mutex::default(),
                 started: tokio::sync::Semaphore::new(0),
             })
@@ -190,7 +195,23 @@ pub(super) mod membership_test_support {
                 .map_err(HeartbeatError::from)
         }
 
+        async fn heartbeat_sample_until(
+            &self,
+            id: &str,
+            until: Instant,
+        ) -> Result<(Instant, Membership), HeartbeatError> {
+            let started = Instant::now();
+            let membership = self.heartbeat_until(id, until).await?;
+            let sampled = self.heartbeat_read_started.lock().unwrap().take();
+            Ok((sampled.unwrap_or(started), membership))
+        }
+
         async fn membership(&self) -> Result<Membership, OwnershipError> {
+            let next = self.next_view.lock().unwrap().take();
+            if let Some((delay, view)) = next {
+                tokio::time::sleep(delay).await;
+                return Ok(view);
+            }
             Ok(self.initial.clone())
         }
 

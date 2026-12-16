@@ -107,7 +107,10 @@ async function fixture(page: Page, baseURL: string) {
 async function select(page: Page, range: '7' | '30') {
   await page.getByRole('button', { name: 'Usage time range' }).click();
   await page.getByRole('option', { name: `Last ${range} days`, exact: true }).click();
-  await page.getByRole('button', { name: 'Apply usage filters' }).click();
+  await expect(page.locator('.usage-metrics')).toHaveAttribute(
+    'data-usage-requested-range',
+    `${range}d`,
+  );
 }
 async function complete(page: Page, range: string) {
   const dashboard = page.locator('.usage-metrics');
@@ -115,7 +118,9 @@ async function complete(page: Page, range: string) {
   await expect(dashboard).toHaveAttribute('data-usage-state', 'committed');
   await expect(page.getByRole('button', { name: /^Fixture Sandbox / })).toHaveCount(50);
   await expect(page.getByText(/^Fixture Owner /)).toHaveCount(50);
+  await page.getByRole('tab', { name: 'Resource usage', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Allocation comparison chart' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Sandboxes', exact: true }).click();
   await page.evaluate(
     () =>
       new Promise<void>((resolve) =>
@@ -142,9 +147,9 @@ test('LOCAL compiled range switching uses labelled previews and the warmed immut
   await expect(page.locator('.usage-metrics')).toHaveAttribute('data-usage-state', 'preview');
   await expect(page.getByText(/not last 30 days/)).toBeVisible();
   await expect(page.locator('.usage-report')).not.toContainText('selected period');
-  await expect(page.locator('.usage-report')).toContainText(
-    'Capacity reserved over the report period.',
-  );
+  await page.getByRole('tab', { name: 'Resource usage', exact: true }).click();
+  await expect(page.getByRole('region', { name: 'Allocated resource-hours' })).toBeVisible();
+  await page.getByRole('tab', { name: 'Sandboxes', exact: true }).click();
   await expect(page.getByText(/completion estimate is not available/)).toBeVisible();
   await expect(page.locator('.usage-loading')).toHaveCount(0);
   await page.screenshot({ path: info.outputPath('range-preview.png'), fullPage: true });
@@ -166,7 +171,11 @@ test('LOCAL compiled seven-day failure automatically recovers after Retry-After'
   state.sevenFailures = 1;
   await page.goto('/operations?tab=sandboxes&range=7d');
   await expect(page.getByText('Retrying usage automatically…', { exact: true })).toBeVisible();
-  await expect(page.getByRole('alert').filter({ hasText: /\S/ })).toHaveCount(0);
+  // The global Notifications live region exists even when no error was announced.
+  const notifications = page.getByRole('region', { name: 'Notifications', exact: true });
+  await expect(notifications.getByRole('alert')).toBeEmpty();
+  await expect(page.getByRole('alert')).toHaveText(['']);
+  await expect(page.locator('.usage-metrics').getByRole('alert')).toHaveCount(0);
   await complete(page, '7d');
   const reads = calls.filter((row) => row.route === 'view' && row.window === '7d');
   expect(reads).toHaveLength(2);

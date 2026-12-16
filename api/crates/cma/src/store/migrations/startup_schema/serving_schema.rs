@@ -51,6 +51,12 @@ pub(super) async fn load(db: &Database) -> Result<Plan> {
             .await
             .map_err(|_| "declare Agent lifecycle member claim index")?;
             schema::startup_indexes(
+                &db.collection::<Document>(crate::store::sandbox_mongo::AGENT_COMMANDS),
+                [crate::store::agent_commands::pending_interrupt_index()],
+            )
+            .await
+            .map_err(|_| "declare pending Agent interrupt index")?;
+            schema::startup_indexes(
                 &db.collection::<Document>(account_deletions::DRAIN_EVIDENCE),
                 [IndexModel::builder()
                     .keys(doc! { "published": 1 })

@@ -1,7 +1,7 @@
 //! The steady-owner #2779 reproduction through the public file router.
 use super::*;
 use crate::store::{agent_ownership::MongoAgentOwnership, MongoSandboxStore};
-use l3::hosted::HostedControlTransport;
+use l3::hosted::HostedBackend;
 use l3::wire::RequestFrame;
 use l3::SandboxAdapter;
 use layer2_core::{
@@ -23,6 +23,7 @@ use std::{sync::atomic::Ordering::SeqCst, time::Instant};
 mod backend;
 mod conditional_edits;
 mod home;
+mod renewal_contention;
 mod runtime;
 use backend::FileBackend;
 use runtime::{Challenge, Runtime, HANDLE};
@@ -103,6 +104,21 @@ struct Steady {
 
 impl Steady {
     async fn bind(uri: &str, runtime: &Runtime, conditional_write_retry: bool) -> Self {
+        Self::bind_with_policy(
+            uri,
+            runtime,
+            conditional_write_retry,
+            MaintenancePolicy::Legacy,
+        )
+        .await
+    }
+
+    async fn bind_with_policy(
+        uri: &str,
+        runtime: &Runtime,
+        conditional_write_retry: bool,
+        policy: MaintenancePolicy,
+    ) -> Self {
         let admin = Client::with_uri_str(uri).await.unwrap();
         let name = format!("cma_file_steady_{}", uuid::Uuid::new_v4().simple());
         let db = admin.database(&name);
@@ -111,7 +127,18 @@ impl Steady {
         let address = format!("http://{}", listener.local_addr().unwrap());
         let client = Client::with_uri_str(uri).await.unwrap();
         let store = Arc::new(MongoSandboxStore::open(&client, &name).await.unwrap());
-        let ownership = Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap());
+        let ownership = if policy == MaintenancePolicy::ContainFailures {
+            store
+                .as_ref()
+                .clone()
+                .enable_agent_ownership_with_admission("steady-owner".into(), true)
+                .await
+                .unwrap()
+                .agent_ownership
+                .unwrap()
+        } else {
+            Arc::new(MongoAgentOwnership::open(&client, &name).await.unwrap())
+        };
         let coordinator = OwnershipCoordinator::prepare_with_policy_options(
             ownership,
             Member {
@@ -124,7 +151,7 @@ impl Steady {
                 max_owned_agents: 16,
             },
             false,
-            MaintenancePolicy::Legacy,
+            policy,
             true,
         );
         coordinator.activate().await.unwrap();
@@ -147,7 +174,7 @@ impl Steady {
         let access = Arc::new(ResourceAccessService::new(store.clone(), auth.clone()));
         let files = Arc::new(
             l3::codex::CodexAdapter::with_backend(
-                FileBackend(runtime.transport.clone()),
+                runtime.backend.clone(),
                 l3::codex::CodexSandboxSpec::default(),
             )
             .with_home_volumes(Arc::new(backend::Home(attachment.clone()))),
@@ -434,7 +461,7 @@ async fn owner_file_reads_renegotiate_once_and_keep_receiver_fences() {
     script(&runtime, [Challenge::Refuse]);
     let handle = l3::RuntimeHandle::new(HANDLE);
     let result = authority
-        .run(runtime.transport.exchange(&handle, RequestFrame::Resources))
+        .run(runtime.backend.exchange(&handle, RequestFrame::Resources))
         .await;
     assert!(result.is_err());
     assert!(authority.receiver_cancelled());

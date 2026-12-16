@@ -1,5 +1,6 @@
 //! Service composition for durable routed admission and execution.
 mod lifecycle;
+use crate::startup::Refusal;
 pub(crate) use lifecycle::Worker;
 
 use crate::{
@@ -70,9 +71,10 @@ pub(crate) async fn compose(
             .providers
             .supports_binding_preparation(&cmaeg_core::ids::ProviderSlug::new("cma_codex")?)
     {
-        return Err(
-            "binding preparation requires exact configured CMA management authority".into(),
-        );
+        return Err(Refusal::reason(
+            "binding preparation requires exact configured CMA management authority",
+        )
+        .into());
     }
     let mut plans = PlanStore::new((*state.records).clone(), state.master_keys.clone());
     if config.routing.provider_start_measurement_enabled {
@@ -119,9 +121,10 @@ pub(crate) async fn compose(
     let authority: Arc<dyn Authority> = Arc::new(state.resolver.clone());
     let media_ready = state.records.media_continuations_ready().await;
     if config.routing.media_continuations_enabled && (!media_ready || deps.media.is_none()) {
-        return Err(
-            "media continuations require the optional Mongo index and enabled media service".into(),
-        );
+        return Err(Refusal::reason(
+            "media continuations require the optional Mongo index and enabled media service",
+        )
+        .into());
     }
     // This concrete continuation adapter is implemented only by CMA Responses v2.
     state.custom_existing_agent_media_providers =
@@ -135,10 +138,9 @@ pub(crate) async fn compose(
     let coordinator = DeliveryCoordinator::new(deps.delivery).with_custom_stream(deps.custom);
     let mut media_effects: Option<Arc<dyn crate::replicas::effects::EffectExecutor>> = None;
     let media_scheduler = if media_ready {
-        let media = deps
-            .media
-            .clone()
-            .ok_or("existing media continuation reader requires enabled media service")?;
+        let media = deps.media.clone().ok_or_else(|| {
+            Refusal::reason("existing media continuation reader requires enabled media service")
+        })?;
         let index = MediaWorkIndex::new(journal.clone(), plans.clone());
         let store = MediaObligationStore(journal.clone());
         let media_delivery = Arc::new(MediaDelivery {

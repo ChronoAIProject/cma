@@ -1,6 +1,6 @@
 //! Reserve the exact lifecycle hierarchy before runtime preparation completes.
 use super::*;
-use layer2_core::sandbox::lifecycle::MajorOpKind;
+use layer2_core::sandbox::lifecycle::{MajorOpKind, OpExecPhase};
 use layer2_core::sandbox::{Agent, SandboxOrigin, WorkspaceOrigin, WorkspaceServiceError};
 use layer2_core::WorkspaceId;
 
@@ -69,16 +69,25 @@ impl InlineAgentLifecycle {
             Err(WorkspaceServiceError::SandboxNotReady) => {
                 // The provisioning worker may have admitted the same origin
                 // and activated its parent after our initial read.
-                if cold_create
-                    && self
+                if cold_create {
+                    let current = self
                         .sandbox
                         .read(caller, sandbox_id)
                         .await
-                        .map_err(sandbox_error)?
-                        .status
-                        != SandboxStatus::Active
-                {
-                    return Err(workspace_error(WorkspaceServiceError::SandboxNotReady));
+                        .map_err(sandbox_error)?;
+                    // A fenced Create no longer admits children, but the provider
+                    // has not proved rollback. Leave terminal publication to it.
+                    if current.status == SandboxStatus::Provisioning
+                        && current.operation_lease().is_some_and(|lease| {
+                            lease.op_kind == MajorOpKind::ProvisionSandbox
+                                && lease.phase == OpExecPhase::FencingRollback
+                        })
+                    {
+                        return Err(AgentLifecycleProvisioningError::Unavailable);
+                    }
+                    if current.status != SandboxStatus::Active {
+                        return Err(workspace_error(WorkspaceServiceError::SandboxNotReady));
+                    }
                 }
                 self.recorded_bootstrap_workspace(caller, sandbox_id, workspace_profile)
                     .await?

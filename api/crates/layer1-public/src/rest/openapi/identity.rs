@@ -7,6 +7,7 @@ pub(super) fn anonymous_path(path: &str) -> bool {
             | "/api/v1/agui/capabilities"
             | "/api/v1/triggers/public/{public_id}"
             | "/api/v1/triggers/public/{public_id}/badge.svg"
+            | "/api/v1/triggers/public/{public_id}/button/{placement_id}"
             | "/api/v1/triggers/public/{public_id}/open/{placement_id}"
             | "/api/v1/triggers/public/{public_id}/entry-intent"
     )
