@@ -17,6 +17,7 @@ for (const [width, theme] of [
     const local = await preparationFixture(page, baseURL!);
     await page.goto('/agent-manager');
     const task = page.getByRole('textbox', { name: 'Your task' });
+    const composer = page.locator('.task-home__composer');
     const draft = page.getByRole('textbox', { name: 'Follow-up message' });
     const height = (field: typeof task) =>
       field.evaluate((node) => node.getBoundingClientRect().height);
@@ -24,8 +25,37 @@ for (const [width, theme] of [
     const longText = 'One line of a synthetic draft.\n'.repeat(30);
 
     await expect.poll(() => height(task)).toBe(minHeight);
-    await task.fill(longText);
-    await expect.poll(() => height(task)).toBe(240);
+    const resting = await composer.evaluate((node) => {
+      const style = getComputedStyle(node);
+      return { border: style.borderColor, shadow: style.boxShadow };
+    });
+    await task.fill(
+      'Review the sample.\nWrite a draft.\nCheck the wording.\nFinish by proofreading',
+    );
+    const fourLines = await task.evaluate((node) => {
+      const style = getComputedStyle(node);
+      const textEnd = Number.parseFloat(style.paddingTop) + 4 * Number.parseFloat(style.lineHeight);
+      return { inset: node.clientHeight - textEnd, fits: node.scrollHeight === node.clientHeight };
+    });
+    expect(fourLines.inset).toBeGreaterThanOrEqual(12);
+    expect(fourLines.fits).toBe(true);
+    await task.fill(Array.from({ length: 30 }, (_, i) => `Draft line ${i + 1}`).join('\n'));
+    await expect.poll(() => height(task)).toBe(360);
+    expect(
+      await task.evaluate((node) => {
+        node.scrollTop = node.scrollHeight;
+        return node.scrollTop;
+      }),
+    ).toBeGreaterThan(0);
+    await expect(task).toHaveCSS('padding-bottom', '12px');
+    await expect(composer).toHaveCSS('border-color', resting.border);
+    await expect(composer).toHaveCSS('outline-style', 'none');
+    await expect(composer).not.toHaveCSS('box-shadow', resting.shadow);
+    await page.emulateMedia({ forcedColors: 'active' });
+    await expect(composer).toHaveCSS('outline-style', 'solid');
+    await expect(composer).toHaveCSS('outline-width', '2px');
+    await expect(composer).toHaveCSS('outline-offset', '2px');
+    await page.emulateMedia({ forcedColors: 'none' });
     await task.fill('Start a sample task.');
     await expect.poll(() => height(task)).toBe(minHeight);
     await page.getByRole('button', { name: 'Start task', exact: true }).click();

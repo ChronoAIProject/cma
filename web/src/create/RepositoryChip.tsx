@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import { Button } from '../ui/Button';
+import { Tooltip } from '../ui/Tooltip';
 import {
   IconBranchOutline16,
   IconCloseOutline16,
@@ -7,6 +8,7 @@ import {
   IconRepositoryOutline16,
 } from '../ui/icons';
 import { RepositoryDialog } from './RepositoryDialog';
+import styles from './TaskComposer.module.css';
 
 export function RepositoryChip({
   url,
@@ -23,6 +25,7 @@ export function RepositoryChip({
 }) {
   const [editing, setEditing] = useState(false);
   const reasonId = useId();
+  const refId = `${reasonId}-ref`;
   const triggerId = `${reasonId}-trigger`;
   const focusTrigger = () =>
     requestAnimationFrame(() => document.getElementById(triggerId)?.focus());
@@ -30,23 +33,35 @@ export function RepositoryChip({
     .replace(/^https:\/\/github\.com\//, '')
     .replace(/\/$/, '')
     .replace(/\.git$/, '');
+  const ref = reference || 'default';
   return (
     <>
       {url || reference ? (
-        <div className="task-home__repo">
-          <Button
-            id={triggerId}
-            placement="task-home__repo-name"
-            icon={<IconGithub16 />}
-            disabled={Boolean(unavailableReason)}
-            aria-describedby={unavailableReason ? reasonId : undefined}
-            onClick={() => setEditing(true)}
+        <div className={`task-home__repo ${styles.repo}`}>
+          <Tooltip
+            className={styles.tooltip!}
+            disabledTrigger={Boolean(unavailableReason)}
+            hoverable
+            trigger={
+              <Button
+                id={triggerId}
+                placement={`task-home__repo-name ${styles.repoButton}`}
+                icon={<IconGithub16 />}
+                disabled={Boolean(unavailableReason)}
+                aria-describedby={unavailableReason ? `${refId} ${reasonId}` : refId}
+                onClick={() => setEditing(true)}
+              >
+                <span className={styles.repoName}>{name || 'Repository'}</span>
+              </Button>
+            }
           >
-            <span title={url}>{name || 'Repository'}</span>
-          </Button>
-          <span className="task-home__ref" title={reference || 'default'}>
+            {name || 'Repository'} · {ref}
+          </Tooltip>
+          <span className={`task-home__ref ${styles.ref}`}>
             <IconBranchOutline16 />
-            {reference || 'default'}
+            <span id={refId} className={styles.refName}>
+              {ref}
+            </span>
           </span>
           <Button
             placement="task-home__remove"

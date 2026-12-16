@@ -1,0 +1,82 @@
+textarea.field {
+  --textarea-max-height: 40vh;
+}
+
+@supports (height: 40dvh) {
+  textarea.field {
+    --textarea-max-height: 40dvh;
+  }
+}
+
+.composer:has(.field:focus-visible) {
+  box-shadow: var(--dsw-specific-task-focus-ring);
+}
+
+.submit {
+  display: flex;
+  flex: none;
+  align-items: center;
+  max-inline-size: 100%;
+  margin-inline-start: auto;
+  gap: var(--space-2);
+}
+
+.repoName,
+.refName {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.repoName {
+  max-inline-size: 120px;
+}
+
+.refName {
+  max-inline-size: 56px;
+}
+
+.tooltip {
+  z-index: 100;
+  max-inline-size: min(320px, calc(100vw - 24px));
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--dsw-alias-tooltip-bg);
+  color: var(--dsw-alias-label-primary-inverted);
+  font: var(--dsw-font-xs-13);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 600px) {
+  .model {
+    order: -1;
+    flex-basis: 100%;
+    margin-inline-start: var(--space-2);
+  }
+
+  div.toolbar,
+  div.repo,
+  button.repoButton,
+  span.ref {
+    gap: var(--space-1);
+  }
+
+  div.repo {
+    padding-inline-start: var(--space-1);
+  }
+
+  .repoName {
+    max-inline-size: 48px;
+  }
+
+  .refName {
+    max-inline-size: 32px;
+  }
+}
+
+@media (forced-colors: active) {
+  .composer:has(.field:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}

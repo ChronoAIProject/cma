@@ -155,7 +155,11 @@ for (const { theme, narrow, templates } of [
         await expect(preview).toHaveText(
           'Build a one-page website for synthetic project. Deliver a standalone index.html file that I can download and open directly in my browser.',
         );
-      await expect(page.getByText(/↵ to run/)).toBeVisible();
+      await expect(page.getByText(/↵ to run/)).toHaveCount(0);
+      await expect(preview).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+Enter$/);
+      await start.hover();
+      await expect(page.getByRole('tooltip')).toHaveText(/^Start task \((?:⌘|Ctrl) ↵\)$/);
+      await preview.hover();
       await expect(preview).not.toHaveAttribute('aria-live');
       expect(
         await preview.evaluate(

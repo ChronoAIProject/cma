@@ -23,8 +23,7 @@
   font-size: 16px;
   line-height: 24px;
 }
-.task-home__model,
-.task-home__shortcut {
+.task-home__model {
   color: var(--dsw-specific-task-weak);
   font: 12.5px/20px var(--ds-font-family-code);
 }
@@ -35,11 +34,6 @@
   background: var(--dsw-alias-bg-layer-1);
   box-shadow: var(--dsw-shadow-lv1), var(--dsw-shadow-lv3);
 }
-.task-home__composer:focus-within {
-  border-color: var(--dsw-alias-brand-primary);
-  outline: 2px solid var(--dsw-alias-brand-primary);
-  outline-offset: 2px;
-}
 .task-home__toolbar,
 .task-home__footer,
 .task-home__repo {
@@ -49,7 +43,7 @@
   gap: var(--space-2);
 }
 .task-home__footer {
-  justify-content: flex-end;
+  justify-content: flex-start;
 }
 .task-home__model {
   margin-inline-end: auto;
@@ -74,7 +68,7 @@
   display: block;
   width: 100%;
   border: 0;
-  padding: var(--space-4) 0 0;
+  padding: var(--space-4) 0 var(--space-3);
   color: var(--dsw-specific-task-primary);
   font: 16px/26px var(--dsw-font-family);
   background: transparent;
@@ -291,6 +285,7 @@
 }
 .task-home__repo {
   min-width: 0;
+  flex-wrap: nowrap;
   box-shadow: inset 0 0 0 1px var(--dsw-specific-task-border);
   border-radius: 999px;
   padding-left: 8px;
@@ -299,13 +294,6 @@
   gap: 8px;
   padding: 0;
   min-width: 0;
-}
-.task-home__repo-name > span:last-child,
-.task-home__ref {
-  max-width: 160px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .task-home__ref {
   display: inline-flex;
@@ -360,8 +348,7 @@
   .task-home[data-overview] .task-home__tool {
     padding-inline: 8px;
   }
-  .task-home[data-overview] .task-home__tool[aria-haspopup='menu'] > :not(:first-child),
-  .task-home[data-overview] .task-home__shortcut {
+  .task-home[data-overview] .task-home__tool[aria-haspopup='menu'] > :not(:first-child) {
     display: none;
   }
   .task-home[data-overview] .task-home__send {
@@ -455,18 +442,7 @@
   color: var(--dsw-alias-label-secondary);
 }
 @media (max-width: 600px) {
-  .task-home__repository-slot[data-has-repository] {
-    display: flex;
-    flex-wrap: wrap;
-    min-width: 0;
-    flex-basis: 100%;
-  }
   .task-template-panel {
     padding: var(--space-3);
-  }
-}
-@media (forced-colors: active) {
-  .task-home__composer:focus-within {
-    outline-color: Highlight;
   }
 }

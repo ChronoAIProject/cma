@@ -161,13 +161,11 @@ for (const theme of ['light', 'dark']) {
         const repo = await composer.getByRole('button', { name: 'Add git repo' }).boundingBox();
         const model = await composer.getByText('Default model', { exact: true }).boundingBox();
         const start = await composer.getByRole('button', { name: 'Start task' }).boundingBox();
-        expect((await composer.boundingBox())!.height).toBe(136);
         expect(repo!.y).toBe(cloud!.y);
         expect(start!.y).toBe(cloud!.y);
         expect(start!.width).toBe(44);
         expect(start!.height).toBe(44);
-        expect(model!.y).toBeGreaterThanOrEqual(start!.y);
-        expect(model!.y + model!.height).toBeLessThanOrEqual(start!.y + start!.height);
+        expect(start!.y - (model!.y + model!.height)).toBe(8);
         await expect(composer.getByRole('textbox', { name: 'Your task' })).toHaveAttribute(
           'aria-keyshortcuts',
           /^(Meta|Control)\+Enter$/,
