@@ -16,7 +16,7 @@ fn retire_fixture(sandbox: &mut layer2_core::sandbox::Sandbox) {
     sandbox.begin_retirement(NOW.into(), lease).unwrap();
 }
 
-async fn routed_store(client: &Client, name: &str) -> MongoSandboxStore {
+pub(in crate::store) async fn routed_store(client: &Client, name: &str) -> MongoSandboxStore {
     use crate::store::default_profiles::DefaultProfileSpec;
     use layer2_core::profiles::{ProfileCapacityBounds, ThinkingEffort};
 
