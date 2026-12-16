@@ -408,7 +408,9 @@ for (const width of [1440, 390]) {
         });
 
       await expect(title).toHaveAttribute('title', name);
-      const header = preview.locator('header').filter({ has: title });
+      const header = preview.locator('header').filter({
+        has: page.getByRole('heading', { name, exact: true }),
+      });
       await expect(header.getByText('Document revision 1')).toBeVisible();
       await expect(header.getByText('.md', { exact: true })).toBeInViewport();
       await expect(
