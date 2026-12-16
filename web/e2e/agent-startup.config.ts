@@ -11,6 +11,7 @@ export default defineConfig({
   testDir: '.',
   testMatch: [
     'agent-startup.check.ts',
+    'pre-script-startup.check.ts',
     'thinking-timeline.check.ts',
     'connection-return.check.ts',
     'reply-media.check.ts',

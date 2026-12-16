@@ -55,7 +55,7 @@ describe('pre-script startup', () => {
   it('includes the brand before React runs and reveals recovery on an entry load error', async () => {
     const { document, entry, recovery, fire } = await openDocument();
     expect(document.documentElement.hasAttribute('data-cma-startup')).toBe(true);
-    expect(document.querySelector('#root #cma-startup .shell-loading__brand img')).not.toBeNull();
+    expect(document.querySelector('#root + #cma-startup .shell-loading__brand img')).not.toBeNull();
     expect(recovery.hidden).toBe(true);
 
     document.querySelector('.shell-loading__brand img')?.dispatchEvent(fire('error'));
@@ -66,11 +66,13 @@ describe('pre-script startup', () => {
     expect(recovery.querySelector('a')?.getAttribute('href')).toBe('/');
   });
 
-  it('ignores errors after the entry has finished loading', async () => {
-    const { entry, recovery, fire } = await openDocument();
+  it('shows recovery for the application import after the entry has loaded', async () => {
+    const { document, entry, recovery, fire } = await openDocument();
     entry.dispatchEvent(fire('load'));
     entry.dispatchEvent(fire('error'));
     expect(recovery.hidden).toBe(true);
+    document.dispatchEvent(fire('cma:application-load-failed'));
+    expect(recovery.hidden).toBe(false);
   });
 
   it.each(['/agent-manager', '/auth/callback', '/?return=1', '/#how'])(
@@ -78,6 +80,7 @@ describe('pre-script startup', () => {
     async (path) => {
       const { document, entry, recovery, fire } = await openDocument(path);
       entry.dispatchEvent(fire('error'));
+      document.dispatchEvent(fire('cma:application-load-failed'));
       expect(document.documentElement.hasAttribute('data-cma-startup')).toBe(false);
       expect(recovery.hidden).toBe(true);
     },
