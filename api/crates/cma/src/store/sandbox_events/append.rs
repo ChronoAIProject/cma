@@ -54,9 +54,9 @@ pub(in crate::store) async fn append_and_meter(
     };
     match metering {
         Metering::Retirement(_, limits) => {
-            crate::store::sandbox_usage::retirement::record(
+            Box::pin(crate::store::sandbox_usage::retirement::record(
                 store, session, &document, &event, revision, limits,
-            )
+            ))
             .await?;
         }
         Metering::AccessGrant => {
