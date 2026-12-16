@@ -75,6 +75,10 @@ for (const outcome of [
     const checking = confirm.getByText('Checking your sign-in...', { exact: true });
     const deletions: string[] = [];
     const late = outcome === 'late receipt' || outcome === 'late receipt after sign-out';
+    const theme = info.project.use.colorScheme;
+    if (theme === 'light' || theme === 'dark') {
+      await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+    }
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await fixture.route(page, baseURL!);
     let renewTarget = false;
@@ -84,7 +88,10 @@ for (const outcome of [
         resourceStarted.release();
         await releaseResource.ready;
         return outcome === 'resource refused'
-          ? route.fulfill({ status: 403, json: { code: 'forbidden' } })
+          ? route.fulfill({
+              status: 403,
+              json: { code: 'forbidden', detail: 'Synthetic access withdrawn.' },
+            })
           : route.fallback();
       }
       const key = route.request().headers()['idempotency-key'];
@@ -140,8 +147,10 @@ for (const outcome of [
         await expect(submit).toBeDisabled();
         await expect(acknowledge).toBeChecked();
         expect(deletions).toEqual([]);
-        if (outcome === 'held')
+        if (outcome === 'held') {
+          await submit.scrollIntoViewIfNeeded();
           await page.screenshot({ path: info.outputPath('checking-sign-in.png') });
+        }
       } else
         await expect(page.getByText('Checking your sign-in...', { exact: true })).toBeVisible();
       renewTarget = outcome === 'held' || outcome === 'resource refused';
