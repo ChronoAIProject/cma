@@ -193,7 +193,8 @@ for (const { theme, narrow, templates } of [
       await (theme === 'dark' ? preview : first).press(
         theme === 'dark' ? 'Meta+Enter' : 'Control+Enter',
       );
-      await expect(page.getByRole('button', { name: 'Recover original task' })).toBeVisible();
+      const recover = page.getByRole('button', { name: 'Recover original task' });
+      await expect(recover).toBeEnabled();
       expect(writes).toHaveLength(1);
       expect(writes[0]!.body).toEqual({
         name: 'New task',
