@@ -1,9 +1,10 @@
 import type { ResolvedConfig } from '../config.js';
 import type { DocumentAccessOptions } from '../documents.js';
-import { ProtocolError } from '../errors.js';
+import { ApiError, ProtocolError } from '../errors.js';
 import { deliverableResource as resource, type DeliverableResource } from './delivery-resource.js';
 import { taskAcceptance } from '../task-acceptance.js';
 import {
+  errorFromResponse,
   readBytes,
   requestResponse,
   throwIfSignalAborted,
@@ -372,6 +373,12 @@ export function downloadAnswerDeliverable(
       signal,
       requestId,
       expectedStatus: 200,
+      async decodeFailure(response, signal) {
+        const error = await errorFromResponse(response, signal);
+        if (error instanceof ApiError) return error;
+        if (response.status !== 503) throw error;
+        return new ApiError(503, 'Deliverable download is temporarily unavailable.');
+      },
     });
     const mediaType = response.headers.get('content-type')?.split(';')[0]?.trim().toLowerCase();
     if (!downloadMediaMatches(selected.reference, mediaType)) {

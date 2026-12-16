@@ -394,6 +394,7 @@ for (const width of [1440, 390]) {
           headingY: start.getBoundingClientRect().top,
           previewOverflow: panel.scrollWidth - panel.clientWidth,
           bodyOverflow: body.scrollWidth - body.clientWidth,
+          pageOverflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
         };
       });
       await info.attach('preview geometry', {
@@ -430,7 +431,7 @@ for (const width of [1440, 390]) {
       ).toBeVisible();
       await expect(preview.getByText('Ready to download', { exact: true })).toHaveCount(0);
       expect(top).toBeLessThan(100);
-      expect(geometry).toMatchObject({ previewOverflow: 0, bodyOverflow: 0 });
+      expect(geometry).toMatchObject({ previewOverflow: 0, bodyOverflow: 0, pageOverflow: 0 });
       expect(geometry.headerHeight).toBeLessThanOrEqual(49);
       for (const text of [inline, link]) {
         const rendered = preview.getByText(text, { exact: true });
@@ -453,6 +454,12 @@ for (const width of [1440, 390]) {
       expect(
         await tableScroll.evaluate((element) => element.scrollWidth > element.clientWidth),
       ).toBe(true);
+      await tableScroll.focus();
+      await expect(tableScroll).toBeFocused();
+      await page.keyboard.press('ArrowRight');
+      await expect
+        .poll(() => tableScroll.evaluate((element) => element.scrollLeft))
+        .toBeGreaterThan(0);
       await expect(preview.getByRole('heading', { name: '审核结束' })).not.toBeInViewport();
       await preview.getByRole('heading', { name: '审核结束' }).scrollIntoViewIfNeeded();
       await expect(preview.getByRole('heading', { name: '审核结束' })).toBeInViewport();

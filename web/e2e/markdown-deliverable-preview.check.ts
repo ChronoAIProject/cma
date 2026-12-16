@@ -36,6 +36,7 @@ async function openMarkdown(page: Page, baseURL: string) {
   const opener = page.getByRole('button', { name: `Preview ${name}`, exact: true });
   await expect(opener).toBeVisible();
   await opener.focus();
+  const openerBox = await opener.boundingBox();
   await opener.press('Enter');
   const preview = page.getByRole('complementary', { name: 'Deliverable preview' });
   const heading = preview.getByRole('heading', { name: documentHeading });
@@ -48,6 +49,7 @@ async function openMarkdown(page: Page, baseURL: string) {
     preview,
     body: preview.getByRole('region', { name: 'Preview content', exact: true }),
     opener,
+    openerBox,
     draft,
   };
 }
@@ -66,7 +68,7 @@ for (const { width, height } of [
       }, info) => {
         await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
         await page.emulateMedia({ reducedMotion: 'reduce' });
-        const { boundary, close, download, heading, preview, body, opener, draft } =
+        const { boundary, close, download, heading, preview, body, opener, openerBox, draft } =
           await openMarkdown(page, baseURL!);
         await page.evaluate(() => document.fonts.ready.then(() => undefined));
         const captureFolder = process.env.CMA_MARKDOWN_PREVIEW_CAPTURES;
@@ -165,6 +167,7 @@ for (const { width, height } of [
         await page.keyboard.press('Escape');
         await expect(preview).toHaveCount(0);
         await expect(opener).toBeFocused();
+        expect(await opener.boundingBox()).toEqual(openerBox);
         await expect(draft).toHaveValue('Keep this unsent draft');
         expect(boundary.unexpected).toEqual([]);
       });
@@ -193,7 +196,10 @@ for (const outcome of [
     await page.route(deliveryPath, (route) =>
       outcome.status === 200
         ? route.fulfill({ contentType: 'application/octet-stream', body: 'invalid' })
-        : route.fulfill({ status: outcome.status, json: { code: outcome.code } }),
+        : route.fulfill({
+            status: outcome.status,
+            json: { code: outcome.code, detail: 'The selected delivery is unavailable.' },
+          }),
     );
     let saved = 0;
     page.on('download', () => {
