@@ -462,9 +462,6 @@ function AgentApp({
                 ) {
                   setRequest(undefined);
                   router.navigate({ kind: 'home' });
-                  requestAnimationFrame(() =>
-                    focusTarget(document.querySelector<HTMLTextAreaElement>('.task-home textarea')),
-                  );
                 } else setRequest({ owner: state.user.id, value });
               }
         }

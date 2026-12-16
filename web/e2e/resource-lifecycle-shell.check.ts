@@ -79,17 +79,20 @@ for (const width of [1440, 390]) {
     await navigation(page, true);
     const sidebar = page.getByRole('complementary', { name: 'Application navigation' });
     await expect(sidebar.getByRole('link', { name: 'CMA home' })).toBeVisible();
-    await expect(sidebar.getByRole('button', { name: 'New agent', exact: true })).toBeVisible();
+    const newAgent = sidebar.getByRole('button', { name: 'New agent', exact: true });
+    await expect(newAgent).toBeVisible();
     const services = sidebar.getByRole('navigation', { name: 'Services' });
     await expect(services.getByRole('link', { name: 'Event Gateway' })).toBeVisible();
-    const geometry = await sidebar.evaluate((element) => {
+    const geometry = await newAgent.evaluate((button) => {
+      const element = button.closest('aside');
+      if (!element) throw new Error('New agent is outside the application sidebar');
       const rect = (selector: string) => element.querySelector(selector)!.getBoundingClientRect();
       const head = rect('.sidebar__head'),
         navigation = rect('.sidebar__navigation'),
         services = rect('.sidebar__services'),
         account = rect('.sidebar__account'),
         actions = rect('.sidebar__actions'),
-        create = rect('.sidebar__new'),
+        create = button.getBoundingClientRect(),
         toggle = rect('.sidebar__toggle'),
         bounds = element.getBoundingClientRect();
       return {

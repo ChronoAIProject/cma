@@ -27,7 +27,7 @@ for (const width of [390, 1600]) {
       await page.clock.pauseAt(time);
       await page.goto('/agent-manager');
 
-      const alert = page.getByRole('alert');
+      const alert = page.getByRole('alert').and(page.locator('main'));
       await expect(alert).toMatchAriaSnapshot(`
         - alert:
           - /children: equal

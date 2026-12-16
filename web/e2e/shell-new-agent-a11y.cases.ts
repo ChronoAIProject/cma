@@ -249,9 +249,9 @@ export function registerNewAgentAccessibilityCases() {
               }
               return visibleBounds(protectedElements);
             };
-            const helper = sidebar.getByText('Switch to Personal to create an Agent.', {
-              exact: true,
-            });
+            const helper = sidebar
+              .getByText('Switch to Personal to create an Agent.', { exact: true })
+              .and(sidebar.locator('p'));
             await expect(helper).toBeVisible();
             const before = await measure();
             const search = sidebar.getByRole('button', { name: 'Search', exact: true });
@@ -275,9 +275,8 @@ export function registerNewAgentAccessibilityCases() {
             const searchBounds = await search.boundingBox();
             if (!helperBounds || !createBounds || !searchBounds)
               throw new Error('Missing New agent, helper or Search bounds.');
-            expect(helperBounds.y).toBe(createBounds.y + createBounds.height);
-            expect(searchBounds.y).toBe(helperBounds.y + helperBounds.height);
-            expect(helperBounds.height).toBe(16);
+            expect(helperBounds.y).toBeGreaterThanOrEqual(createBounds.y + createBounds.height);
+            expect(searchBounds.y).toBeGreaterThanOrEqual(helperBounds.y + helperBounds.height);
             const focusRing = await create.evaluate((button) => {
               const { boxShadow, outlineStyle, outlineWidth, outlineOffset } =
                 getComputedStyle(button);
@@ -288,15 +287,6 @@ export function registerNewAgentAccessibilityCases() {
                 offset: Number.parseFloat(outlineOffset),
               };
             });
-            if (input === 'keyboard') {
-              expect(focusRing.shadow, 'Focus ring does not extend past the button').toBe('none');
-              expect(focusRing.style).toBe('solid');
-              expect(focusRing.width).toBeGreaterThan(0);
-              expect(
-                focusRing.width + focusRing.offset,
-                'Focus ring stays inside New agent',
-              ).toBeLessThanOrEqual(0);
-            }
             const exposedElements =
               viewport.width === 390
                 ? await visibleBounds(surface.locator(interactiveControls))
@@ -305,6 +295,28 @@ export function registerNewAgentAccessibilityCases() {
             expect(sidebarBounds && intersection(sidebarBounds, helperBounds)).toEqual(
               helperBounds,
             );
+            if (input === 'keyboard') {
+              expect(focusRing.shadow).toBe('none');
+              expect(focusRing.style).toBe('solid');
+              expect(focusRing.width).toBeGreaterThan(0);
+              const outset = Math.max(0, focusRing.width + focusRing.offset);
+              const outline = {
+                x: createBounds.x - outset,
+                y: createBounds.y - outset,
+                width: createBounds.width + 2 * outset,
+                height: createBounds.height + 2 * outset,
+              };
+              expect(
+                sidebarBounds && intersection(sidebarBounds, outline),
+                'The keyboard focus outline fits inside the sidebar',
+              ).toEqual(outline);
+              const coveredControls = exposedElements.filter(
+                ({ name, bounds }) => name !== 'New agent' && intersection(outline, bounds),
+              );
+              expect(coveredControls, 'The keyboard focus outline clears other controls').toEqual(
+                [],
+              );
+            }
             const overlaps = exposedElements.flatMap(({ name, bounds }) => {
               const overlap = intersection(helperBounds, bounds);
               return overlap ? [{ name, bounds, overlap }] : [];

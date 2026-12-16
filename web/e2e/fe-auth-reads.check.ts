@@ -128,7 +128,7 @@ test.describe('layout and false-status regressions', () => {
       await page.goto(agentPath);
       const create = page.getByRole('button', { name: 'New agent', exact: true });
       await expect(create).toHaveAttribute('aria-busy', 'true');
-      await watchLandmarks(page, ['.sidebar__navigation', '.sidebar__new']);
+      await watchLandmarks(page, ['.sidebar__navigation', '.sidebar__agent-button']);
       await wait(250);
       release();
       await expect(create).not.toHaveAttribute('aria-busy', 'true');
@@ -372,7 +372,7 @@ test.describe('layout and false-status regressions', () => {
           await expect(page.locator('.sidebar__navigation')).toBeVisible();
           await watchLandmarks(page, [
             '.sidebar__navigation',
-            '.sidebar__new',
+            '.sidebar__agent-button',
             ...(mobile ? ['.frame__menu', 'main.console__surface'] : []),
           ]);
           await wait(500);

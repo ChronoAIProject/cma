@@ -80,7 +80,7 @@ it('never renders the unavailable fallback while the initial policy read is pend
   expect(screen.getByRole('button', { name: 'Start task' })).toBeEnabled();
 });
 
-it('keeps the task form in place and adds the fallback after Help when Home navigation settles', async () => {
+it('keeps the task form and Help in place without a duplicate fallback when Home navigation settles', async () => {
   const policy = pendingPolicy();
   const props = {
     client: policy.client,
@@ -97,13 +97,13 @@ it('keeps the task form in place and adds the fallback after Help when Home navi
   expect(screen.getByRole('textbox', { name: 'Your task' })).toBe(input);
   expect(input).toHaveValue('Keep this task');
   const help = screen.getByRole('link', { name: 'Help starting a task' });
-  const recovery = screen.getByRole('button', { name: 'New agent' });
   expect(input.compareDocumentPosition(help) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  expect(help.compareDocumentPosition(recovery) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  noFallback();
+  expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
 });
 
 it.each(['focus', 'visibilitychange', 'online'])(
-  'keeps admitted content stable during a pending %s refresh, then shows a settled refusal',
+  'keeps admitted content stable during a pending %s refresh, then disables submission for a settled refusal',
   async (event) => {
     const policy = pendingPolicy();
     draw(policy.client);
@@ -130,14 +130,13 @@ it.each(['focus', 'visibilitychange', 'online'])(
     expect(screen.getByRole('textbox', { name: 'Your task' })).toHaveValue('Keep this task');
     expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
     await policy.settle(1, false);
-    expect(screen.getByText(unavailable)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'New agent' })).toBeInTheDocument();
+    noFallback();
     expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
   },
 );
 
 it.each(['denied', 'failed', 'wrong account', 'absent reader'])(
-  'shows the fallback for a settled %s read',
+  'keeps task submission closed for a settled %s read',
   async (outcome) => {
     const policy = pendingPolicy();
     draw(
@@ -154,8 +153,7 @@ it.each(['denied', 'failed', 'wrong account', 'absent reader'])(
         outcome === 'wrong account' ? 'other' : 'owner',
       );
     }
-    expect(screen.getByText(unavailable)).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'New agent' })).toBeInTheDocument();
+    noFallback();
     expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
   },
 );
@@ -169,7 +167,7 @@ it('fails closed when a refresh fails after an admitted result', async () => {
   const request = await policy.waitForRequest(1);
   expect(policy.read).toHaveBeenCalledTimes(2);
   await act(async () => request.reject(new Error('Read failed')));
-  expect(screen.getByText(unavailable)).toBeInTheDocument();
+  noFallback();
   expect(screen.getByRole('button', { name: 'Start task' })).toBeDisabled();
 });
 
@@ -252,7 +250,7 @@ it('keeps creation and repository checking out of the visible layout while prese
         repository = resolve;
       }),
   });
-  expect(screen.getByText('Checking task creation…')).toHaveClass('sr-only');
+  expect(screen.queryByText('Checking task creation…')).not.toBeInTheDocument();
   expect(screen.getByText('Checking repository support…')).toHaveClass('sr-only');
   expect(screen.getByRole('button', { name: 'Add git repo' })).toHaveAccessibleDescription(
     'Checking repository support…',

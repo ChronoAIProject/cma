@@ -41,6 +41,7 @@ export { IconGoalOutline16 } from './IconGoalOutline16';
 export { IconLightOutline16 } from './IconLightOutline16';
 export { IconLikeFill16 } from './IconLikeFill16';
 export { IconLikeOutline16 } from './IconLikeOutline16';
+export { IconLoadingOutline16 } from './IconLoadingOutline16';
 export { IconLinkOutline16 } from './IconLinkOutline16';
 export { IconListPenOutline16 } from './IconListPenOutline16';
 export { IconNewChatOutline16 } from './IconNewChatOutline16';
