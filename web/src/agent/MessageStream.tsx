@@ -1,6 +1,15 @@
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { useRetainedOutput, type RetainedOutputAccess } from './useRetainedOutput';
-import { Fragment, useContext, useId, useMemo, useRef, useState } from 'react';
+import {
+  Fragment,
+  useCallback,
+  useContext,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import type { ReactNode, Ref } from 'react';
 import type { TaskAcceptance } from '@cma/client';
 import type { ApprovalDecision } from './controller';
@@ -8,9 +17,8 @@ import type { ConversationState } from './conversation';
 import { StreamEntry, type ReplyFooterMode } from './StreamEntry';
 import { createStreamTimeline, messageStreamKey, optimisticStreamKey } from './streamTimeline';
 import { OptimisticMessageRow } from './OptimisticMessageRow';
-import { LiveCommandRow, ToolCallDialog, ToolCallGroup } from './ToolCallRows';
-import type { ToolCall } from './model';
-import { toolOutcome } from './toolStatus';
+import { ActivityDialog } from './ActivityDialog';
+import { ActivityTrigger } from './Thinking';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { AgentViewPosition } from './viewPosition';
 import { useConversationScroll } from './useConversationScroll';
@@ -54,6 +62,7 @@ interface MessageStreamProps {
   readonly pendingInput?: boolean;
   readonly viewPosition?: AgentViewPosition;
   readonly historyLoading?: boolean;
+  /** Current owner history also supplies the active timer in the Agent header. */
   readonly showLiveCommands?: boolean;
   readonly user?: MessageUser;
   readonly unknownUserName?: string;
@@ -123,36 +132,59 @@ export function MessageStream({
         : undefined,
     [deliveryAgent, viewerId, deliveryClient, authority, sourceId],
   );
-  const [{ project: projectTimeline, keepLiveCommand }] = useState(createStreamTimeline);
+  const [{ project: projectTimeline }] = useState(createStreamTimeline);
   const retained = useRetainedOutput(retainedOutput, conversation);
-  const [selectedTool, setSelectedTool] = useState<Pick<ToolCall, 'id' | 'runId'>>();
-  const detailsTriggerId = useId();
-  const detailsReturnTarget = useRef<HTMLElement | null>(null);
-  const detailsTool = selectedTool
-    ? retained.conversation.toolCalls.find(
-        (tool) =>
-          tool.id === selectedTool.id &&
-          tool.runId === selectedTool.runId &&
-          toolOutcome(tool, activeRunId) !== 'running',
-      )
-    : undefined;
-  if (selectedTool && !detailsTool) setSelectedTool(undefined);
-  const toolDetails = useMemo(
-    () => ({
-      selectedId: detailsTool?.id,
-      triggerId: detailsTriggerId,
-      onOpen: (tool: ToolCall) => {
-        detailsReturnTarget.current = null;
-        setSelectedTool({ id: tool.id, runId: tool.runId });
-      },
-    }),
-    [detailsTool?.id, detailsTriggerId],
-  );
-  const { items, continued, tail } = projectTimeline(
+  const activityId = useId();
+  const [selectedActivity, setSelectedActivity] = useState<{
+    runId?: string;
+    incarnation?: string;
+  }>();
+  const { items, continued, tail, toolCallsByTurn } = projectTimeline(
     retained.conversation,
-    showLiveCommands && !historyOnly,
     historyOnly ? undefined : optimisticMessages,
   );
+  const activityStatus = turnStatus(
+    conversation,
+    turnAvailability,
+    stopping || stopPresentation !== undefined,
+  );
+  const liveActivityRun = activityStatus === 'covered' ? undefined : activeRunId;
+  const triggerId = (runId: string | undefined) =>
+    `${activityId}-${encodeURIComponent(runId ?? '')}`;
+  const focusedLiveActivity = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const focused = focusedLiveActivity.current;
+    if (focused !== undefined && focused !== liveActivityRun) {
+      focusedLiveActivity.current = undefined;
+      document
+        .getElementById(`${activityId}-${encodeURIComponent(focused)}`)
+        ?.focus({ preventScroll: true });
+    }
+  }, [activityId, liveActivityRun]);
+  const rememberActivityFocus = useCallback(() => {
+    focusedLiveActivity.current = liveActivityRun;
+  }, [liveActivityRun]);
+  const forgetActivityFocus = useCallback(() => {
+    focusedLiveActivity.current = undefined;
+  }, []);
+  const activityTrigger = (runId: string | undefined, live = false) => (
+    <ActivityTrigger
+      id={triggerId(runId)}
+      open={selectedActivity !== undefined && selectedActivity.runId === runId}
+      onOpen={() => setSelectedActivity({ runId, incarnation: conversation.agentIncarnation })}
+      onFocus={live ? rememberActivityFocus : undefined}
+      onBlur={live ? forgetActivityFocus : undefined}
+    />
+  );
+  const selectedTools = selectedActivity && toolCallsByTurn.get(selectedActivity.runId);
+  const selectedActivityIsLive =
+    liveActivityRun !== undefined && liveActivityRun === selectedActivity?.runId;
+  if (
+    selectedActivity &&
+    (selectedActivity.incarnation !== conversation.agentIncarnation ||
+      (!selectedTools && !selectedActivityIsLive))
+  )
+    setSelectedActivity(undefined);
   const pendingStopRun = stopping || stopPresentation !== undefined ? activeRunId : undefined;
   const interruptedReplies = new Map<string, string>();
   for (const entry of items) {
@@ -220,29 +252,12 @@ export function MessageStream({
                 message={entry.item}
                 notice={accessRows.get(entry.item.id)}
               />
-            ) : entry.kind === 'command' ? (
-              <LiveCommandRow
-                key={messageStreamKey(entry)}
-                tool={entry.item}
-                activeRunId={activeRunId}
-                onInteract={keepLiveCommand}
-              />
-            ) : entry.kind === 'tools' || entry.kind === 'tool' ? (
-              <ToolCallGroup
-                key={entry.kind === 'tools' ? entry.id : `tools:${entry.item.id}`}
-                group={
-                  entry.kind === 'tools'
-                    ? entry
-                    : {
-                        kind: 'tools',
-                        id: `tools:${entry.item.id}`,
-                        items: [entry.item],
-                        failed: entry.item.status === 'failed',
-                      }
-                }
-                activeRunId={activeRunId}
-                details={toolDetails}
-              />
+            ) : entry.kind === 'tool' ? (
+              <Fragment key={messageStreamKey(entry)}>
+                {liveActivityRun !== undefined && entry.item.runId === liveActivityRun
+                  ? null
+                  : activityTrigger(entry.item.runId)}
+              </Fragment>
             ) : entry.kind === 'recovery' &&
               isIncompleteReplyNotice(entry.item) &&
               entry.item.runId !== undefined &&
@@ -350,25 +365,25 @@ export function MessageStream({
         ) : null}
         <div ref={endRef} />
       </Transcript>
-      {detailsTool ? (
-        <ToolCallDialog
-          tool={detailsTool}
-          onClose={() => {
-            detailsReturnTarget.current = document.getElementById(detailsTriggerId);
-            setSelectedTool(undefined);
-          }}
-          getReturnFocus={() => detailsReturnTarget.current}
+      {selectedActivity && (selectedTools || selectedActivityIsLive) ? (
+        <ActivityDialog
+          tools={selectedTools ?? []}
+          conversation={retained.conversation}
+          activeRunId={activeRunId === selectedActivity.runId ? activeRunId : undefined}
+          showElapsed={!showLiveCommands || activityStatus !== 'activity'}
+          stopPresentation={selectedActivityIsLive ? stopPresentation : undefined}
+          onClose={() => setSelectedActivity(undefined)}
+          getReturnFocus={() => document.getElementById(triggerId(selectedActivity.runId))}
         />
       ) : null}
       {historyOnly ? null : (
         <ActiveThinking
           conversation={conversation}
-          status={turnStatus(
-            conversation,
-            turnAvailability,
-            stopping || stopPresentation !== undefined,
-          )}
+          status={activityStatus}
           stopPresentation={stopPresentation}
+          activityTrigger={
+            liveActivityRun === undefined ? undefined : activityTrigger(liveActivityRun, true)
+          }
         />
       )}
       {!historyOnly && turnCompleted ? (

@@ -356,17 +356,17 @@ it('keeps an open tool group mounted and focused during an access recheck', asyn
     </AgentAccessRequests>
   );
   const view = render(draw(true));
-  const toggle = screen.getByRole('button', { name: 'Ran 2 commands' });
+  const toggle = screen.getByRole('button', { name: 'View activity' });
   await userEvent.click(toggle);
-  const firstTool = screen.getByRole('article', { name: 'Tool call: Read sample index' });
+  const firstTool = screen.getByRole('article', { name: 'Command 1' });
+  const close = screen.getByRole('button', { name: 'Close' });
   await waitFor(() => expect(accessRequests.list).toHaveBeenCalledTimes(1));
 
   for (const enabled of [false, true]) {
     view.rerender(draw(enabled));
-    expect(screen.getByRole('button', { name: 'Ran 2 commands' })).toBe(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
-    expect(toggle).toHaveFocus();
-    expect(screen.getByRole('article', { name: 'Tool call: Read sample index' })).toBe(firstTool);
+    expect(close).toHaveFocus();
+    expect(screen.getByRole('article', { name: 'Command 1' })).toBe(firstTool);
   }
 });
 

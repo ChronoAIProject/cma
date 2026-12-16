@@ -157,9 +157,10 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
     transport.live('text_delta', 'Visible partial reply', beforeReply);
   });
   assertActive();
-  fireEvent.click(screen.getByRole('button', { name: /Read 1 file/ }));
-  fireEvent.click(screen.getByRole('button', { name: new RegExp(toolTitle) }));
-  const toolDetails = screen.getByRole('dialog', { name: 'Tool details' });
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+  const toolDetails = screen.getByRole('dialog', { name: 'Activity' });
+  fireEvent.click(within(toolDetails).getByRole('button', { name: /^Step 1/ }));
+  expect(within(toolDetails).getByText(toolTitle, { selector: 'pre' })).toBeVisible();
   expect(within(toolDetails).getByLabelText('Recorded output')).toHaveTextContent(toolOutput);
   fireEvent.click(within(toolDetails).getByRole('button', { name: 'Close' }));
   expect(toolDetails).not.toBeInTheDocument();
@@ -255,7 +256,9 @@ it('keeps the Agent recoverable through SSE reconnect and reload until it receiv
   expect(screen.getByRole('button', { name: 'View activity' })).toBeVisible();
   await act(async () => transport.durable(terminal!.sequence, terminal!.kind));
   await waitFor(() =>
-    expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument(),
+    expect(
+      screen.queryByRole('region', { name: 'What the agent is working through' }),
+    ).not.toBeInTheDocument(),
   );
   expect(screen.getAllByText(reply)).toHaveLength(1);
   expect(screen.queryByRole('button', { name: 'Stop response' })).not.toBeInTheDocument();

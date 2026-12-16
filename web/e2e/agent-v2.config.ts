@@ -35,6 +35,7 @@ export default defineConfig({
     'agent-v2-tool-exit-codes.check.ts',
     'agent-code-copy.check.ts',
     'agent-active-turn.check.ts',
+    'agent-v2-activity.check.ts',
     'answer-feedback-focus.check.ts',
     'agent-session-reads.check.ts',
     'answer-preview-links.check.ts',

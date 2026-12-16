@@ -1,9 +1,9 @@
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import type { ConversationState } from './model';
-import { Thinking } from './Thinking';
-import { isPendingTool } from './toolStatus';
+import { ActivityTrigger, Thinking } from './Thinking';
+import { ActivityDialog } from './ActivityDialog';
 import { Presence } from '../ui/Presence';
 import timeline from './TurnLayout.module.css';
-import { useMemo } from 'react';
 import { thinkingProgressKey, recordedTurnActivity, useTurnClock } from './ThinkingProgress';
 import { turnShowsStop, turnStatus, type TurnStatus } from './turnPresentation';
 import type { StopDisplay } from './transport/stopPresentation';
@@ -12,10 +12,12 @@ export function ActiveThinking({
   conversation,
   status = turnStatus(conversation),
   stopPresentation,
+  activityTrigger,
 }: {
   readonly conversation: ConversationState;
   readonly status?: TurnStatus;
   readonly stopPresentation?: StopDisplay;
+  readonly activityTrigger?: ReactNode;
 }) {
   const runId = conversation.activeRunId;
   const progressKey = useMemo(
@@ -26,42 +28,44 @@ export function ActiveThinking({
     [conversation, runId],
   );
   const clock = useTurnClock(progressKey);
+  const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLDivElement>(null);
   const last = conversation.latestTurnId;
   if (runId === undefined && last && conversation.turnOutcomes?.[last] === 'interrupted')
     return null;
 
   const activity =
     runId !== undefined && status !== 'covered' ? recordedTurnActivity(conversation) : undefined;
+  const stop = turnShowsStop(status, stopPresentation) ? stopPresentation : undefined;
   return (
-    <Presence>
-      {activity === undefined ? null : (
-        <div className={`active-thinking ${timeline.activity}`}>
-          <Thinking
-            key={runId}
-            status={status}
-            stopPresentation={
-              turnShowsStop(status, stopPresentation) ? stopPresentation : undefined
-            }
-            {...clock}
-            startedAt={conversation.activeRunStartedAt}
-            recordedActivity={activity}
-            text={conversation.reasoning
-              .filter((item) => item.runId === runId)
-              .map((item) => item.content)
-              .join('\n')}
-            activities={conversation.toolCalls
-              .filter((item) => item.runId === runId && isPendingTool(item))
-              .map((item) => ({
-                id: item.id,
-                kind: item.kind ?? 'Tool',
-                target: item.title,
-                status: item.status,
-                detail:
-                  item.detail === undefined ? undefined : { text: item.detail, truncated: false },
-              }))}
-          />
-        </div>
+    <>
+      <Presence>
+        {activity === undefined ? null : (
+          <div className={`active-thinking ${timeline.activity}`} ref={trigger}>
+            <Thinking
+              key={runId}
+              status={status}
+              stopPresentation={stop}
+              observationAge={clock.observationAge}
+              recordedActivity={activity}
+            >
+              {activityTrigger ?? <ActivityTrigger open={open} onOpen={() => setOpen(true)} />}
+            </Thinking>
+          </div>
+        )}
+      </Presence>
+      {open && activity && !activityTrigger && (
+        <ActivityDialog
+          tools={conversation.toolCalls.filter((tool) => tool.runId === runId)}
+          conversation={conversation}
+          activeRunId={runId}
+          now={clock.now}
+          showElapsed
+          stopPresentation={stop}
+          onClose={() => setOpen(false)}
+          getReturnFocus={() => trigger.current?.querySelector('button') ?? null}
+        />
       )}
-    </Presence>
+    </>
   );
 }

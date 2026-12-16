@@ -64,7 +64,7 @@ function delta(
 }
 
 const waiting = 'Waiting for more activity';
-const activityLabel = () => screen.getByRole('status');
+const activityLabel = () => screen.getByRole('status', { hidden: true });
 const fact = (name: string) => screen.getByText(name, { exact: true }).nextElementSibling;
 
 function settledTool(status: string, withReply = true) {
@@ -354,7 +354,8 @@ it('advances elapsed time while text arrives every 100ms and measures silence fr
   expect(state.messages.at(-1)?.content).toBe('a'.repeat(200));
   expect(state.activeRunId).toBe('1');
   expect(state.turnOutcomes?.['1']).toBeUndefined();
-  expect(view.container.querySelector('.thinking__elapsed')).toHaveTextContent('20s');
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+  expect(fact('Elapsed')).toHaveTextContent('20s');
   expect(notice()).not.toBeInTheDocument();
 
   advance(threshold - 1);
@@ -363,8 +364,8 @@ it('advances elapsed time while text arrives every 100ms and measures silence fr
   expect(notice()?.parentElement).toHaveTextContent('No new activity seen here for 5m');
   appendChunk();
   expect(notice()).not.toBeInTheDocument();
-  expect(screen.getByRole('status')).toHaveTextContent('Responding');
-  expect(view.container.querySelector('.thinking__elapsed')).toHaveTextContent('5m 20s');
+  expect(activityLabel()).toHaveTextContent('Responding');
+  expect(fact('Elapsed')).toHaveTextContent('5m 20s');
 });
 
 it('shows the phase and recorded progress without treating reconnects as activity', () => {
@@ -414,7 +415,9 @@ it('reports prolonged observed silence without changing accepted work or its too
   const before = structuredClone(state);
   render(<ActiveThinking conversation={state} />);
   advance(21_000);
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
   expect(screen.getByText('21s')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
   expect(notice()).not.toBeInTheDocument();
   advance(threshold - 21_001);
   expect(notice()).not.toBeInTheDocument();

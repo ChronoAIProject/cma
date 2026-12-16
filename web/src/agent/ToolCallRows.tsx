@@ -23,37 +23,14 @@ interface ToolDetailsControl {
   readonly onOpen: (tool: ToolCall) => void;
 }
 
-export function LiveCommandRow({
-  tool,
-  activeRunId,
-  onInteract,
-}: {
-  readonly tool: ToolCall;
-  readonly activeRunId?: string;
-  readonly onInteract: (toolId: string) => void;
-}) {
-  return (
-    <ToolCallLine
-      tool={tool}
-      activeRunId={activeRunId}
-      livePreview
-      onInteract={() => onInteract(tool.id)}
-    />
-  );
-}
-
 function ToolCallLine({
   tool,
   activeRunId,
-  livePreview = false,
   details,
-  onInteract,
 }: {
   readonly tool: ToolCall;
   readonly activeRunId?: string;
-  readonly livePreview?: boolean;
   readonly details?: ToolDetailsControl;
-  readonly onInteract?: () => void;
 }) {
   const [open, setOpen] = useState<'inline' | 'dialog'>();
   const inlineId = useId();
@@ -66,11 +43,10 @@ function ToolCallLine({
   const outcomeLabel = toolOutcomeWord(outcome, tool.status);
   const failed = outcome === 'failed';
   const running = outcome === 'running';
-  const inline = running || livePreview;
+  const inline = running;
   const inlineOpen = inline && open === 'inline';
   const triggerId = details?.selectedId === tool.id ? details.triggerId : undefined;
   const showDetails = () => {
-    onInteract?.();
     if (inline) setOpen(inlineOpen ? undefined : 'inline');
     else if (details) details.onOpen(tool);
     else setOpen('dialog');
@@ -83,12 +59,9 @@ function ToolCallLine({
 
   return (
     <article
-      className={['agent-event--tool', styles.row, livePreview && styles.liveRow]
-        .filter(Boolean)
-        .join(' ')}
+      className={'agent-event--tool ' + styles.row}
       aria-label={'Tool call: ' + title}
       data-outcome={outcome}
-      onFocus={onInteract}
     >
       {screen ? (
         <div className={'tool-call__screen ' + styles.screenLine}>
@@ -149,20 +122,11 @@ function ToolCallLine({
               title="View in Operations"
               disabled={!computer}
               icon={<IconRightUpOutline16 />}
-              onClick={(event) => {
-                onInteract?.();
-                computer?.selectTerminal(tool.id, event.currentTarget);
-              }}
+              onClick={(event) => computer?.selectTerminal(tool.id, event.currentTarget)}
             />
           ) : null}
         </div>
       )}
-      {livePreview && !screen && !inlineOpen ? (
-        <pre className={styles.liveOutput} aria-live="off" aria-label="Latest recorded output">
-          {tool.output?.text.slice(-2000) ||
-            (running ? 'Waiting for command output' : 'No recorded output')}
-        </pre>
-      ) : null}
       {inlineOpen ? (
         <div className={styles.inlineDetails} id={inlineId} aria-live="off">
           <ToolCallOutput tool={tool} />
@@ -315,5 +279,97 @@ export const ToolCallGroup = memo(function ToolCallGroup({
         </div>
       ) : null}
     </div>
+  );
+});
+
+/** Mount only summary controls until a person asks to inspect a step. */
+export const ActivityToolRows = memo(function ActivityToolRows({
+  tools,
+  activeRunId,
+  onOpenOperations,
+}: {
+  readonly tools: readonly ToolCall[];
+  readonly activeRunId?: string;
+  readonly onOpenOperations?: (id: string) => void;
+}) {
+  let commandNumber = 0;
+  return tools.map((tool, index) => (
+    <ActivityToolRow
+      key={tool.id}
+      tool={tool}
+      activeRunId={activeRunId}
+      onOpenOperations={onOpenOperations}
+      label={tool.kind === 'execute' ? `Command ${++commandNumber}` : `Step ${index + 1}`}
+    />
+  ));
+});
+
+const ActivityToolRow = memo(function ActivityToolRow({
+  tool,
+  activeRunId,
+  onOpenOperations,
+  label,
+}: {
+  readonly tool: ToolCall;
+  readonly activeRunId?: string;
+  readonly onOpenOperations?: (id: string) => void;
+  readonly label: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const detailId = useId();
+  const outcome = toolOutcome(tool, activeRunId);
+  const screen = screenOperation(tool);
+  const outcomeLabel = outcome === 'running' ? 'Running' : toolOutcomeWord(outcome, tool.status);
+  const duration = toolTimingLabel(tool);
+  return (
+    <article className={styles.activityStep} aria-label={label} data-outcome={outcome}>
+      <PressButton
+        variant="ghost"
+        placement={styles.activityStepPlacement}
+        aria-label={`${label} ${outcomeLabel}`}
+        aria-description={duration === undefined ? undefined : `Recorded tool interval ${duration}`}
+        aria-expanded={open}
+        aria-controls={open ? detailId : undefined}
+        onPress={() => setOpen(!open)}
+      >
+        <span aria-hidden="true">
+          {open ? <IconChevronDownOutline14 /> : <IconChevronRightOutline14 />}
+        </span>
+        <span className={styles.activityStepName}>{label}</span>
+        {duration && (
+          <span className={styles.duration} title="Recorded tool interval">
+            {duration}
+          </span>
+        )}
+        <span className={outcome === 'failed' ? styles.failure : styles.outcomeText}>
+          {outcomeLabel}
+        </span>
+      </PressButton>
+      {open && (
+        <div id={detailId} className={styles.activityOutput}>
+          {screen && (
+            <p>
+              {screen.description}
+              {screen.at && (
+                <>
+                  {' '}
+                  · <time dateTime={screen.at}>{screenOperationTime(screen.at)}</time>
+                </>
+              )}
+            </p>
+          )}
+          <ToolCallOutput tool={tool} />
+          {tool.kind === 'execute' && onOpenOperations && (
+            <Button
+              size="sm"
+              icon={<IconRightUpOutline16 />}
+              onClick={() => onOpenOperations(tool.id)}
+            >
+              View in Operations
+            </Button>
+          )}
+        </div>
+      )}
+    </article>
   );
 });

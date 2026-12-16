@@ -1,6 +1,5 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
-import { Thinking } from './Thinking';
 import { ActiveThinking } from './ActiveThinking';
 import { conversationFromTranscript } from './conversation';
 import { expect, it } from 'vitest';
@@ -34,7 +33,11 @@ it('renders compact hours while working and stays quiet after an interrupted tur
   vi.useFakeTimers();
   const start = '2026-11-06T00:00:00Z';
   vi.setSystemTime(Date.parse(start) + 3_900_000);
-  const view = render(<Thinking startedAt={start} now={Date.now()} observationAge={0} />);
+  const base = conversationFromTranscript({ agentId: 'agent', throughSeq: 0, turns: [] });
+  const view = render(
+    <ActiveThinking conversation={{ ...base, activeRunId: '1', activeRunStartedAt: start }} />,
+  );
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
   expect(screen.getByText('1h 5m')).toBeVisible();
   const finished = new Date(Date.parse(start) + 183_600_000).toISOString();
   view.rerender(

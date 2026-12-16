@@ -63,7 +63,7 @@ function StreamEntryView({
   readonly footerMode?: ReplyFooterMode;
   readonly interruption?: 'pending' | 'confirmed';
   readonly retained?: boolean;
-  readonly entry: Exclude<Entry, { kind: 'command' }>;
+  readonly entry: Entry;
   readonly approvalBusy: boolean;
   readonly hideApprovalCharacter?: boolean;
   readonly approvalReadOnly?: boolean;

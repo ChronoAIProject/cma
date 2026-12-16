@@ -56,7 +56,9 @@ it('gives approval its own card and still announces normal completion', () => {
   expect(screen.getByText('Running a tool')).toBeVisible();
   expect(container.querySelector('.active-thinking .agent-mascot')).toBeNull();
   rerender(draw(waiting));
-  expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('region', { name: 'What the agent is working through' }),
+  ).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: 'Waiting for your approval' })).toBeVisible();
   expect(screen.queryByText('Turn completed.')).not.toBeInTheDocument();
   rerender(draw(ended));
@@ -66,29 +68,25 @@ it('gives approval its own card and still announces normal completion', () => {
   expect(screen.getByText('Working')).toBeVisible();
 });
 
-it('keeps Thinking below new text and moves concurrent tools into separate completion-ordered cards', () => {
+it('keeps concurrent and recorded steps in the same on-demand activity dialog', () => {
   let state = live(start(), 'REASONING_MESSAGE_CONTENT', {
     messageId: 'reason',
     delta: 'Inspecting dependencies',
   });
-  state = live(state, 'TOOL_CALL_START', { toolCallId: 'slow', toolCallName: 'Run tests' });
+  state = live(state, 'TOOL_CALL_START', {
+    toolCallId: 'slow',
+    toolCallName: 'Run tests',
+    'cma:toolKind': 'execute',
+  });
   state = live(state, 'TOOL_CALL_START', { toolCallId: 'fast', toolCallName: 'Read package' });
   const { rerender } = render(draw(state));
   const toggle = screen.getByRole('button', { name: 'View activity' });
   expect(toggle).toHaveAttribute('aria-expanded', 'false');
-  expect(toggle).toHaveTextContent('View activity');
-  expect(toggle).not.toHaveTextContent('Turn input unavailable');
-  expect(toggle).not.toHaveTextContent('Inspecting dependencies');
-  expect(
-    screen.getByRole('region', { name: 'What the agent is working through' }),
-  ).toHaveTextContent('Running a tool');
-  expect(document.querySelector('.active-thinking .agent-mascot')).toBeNull();
+  expect(screen.queryByText('Inspecting dependencies')).not.toBeInTheDocument();
   fireEvent.click(toggle);
-  const dock = screen.getByRole('region', { name: 'What the agent is working through' });
-  expect(within(dock).getByText('Inspecting dependencies')).toBeInTheDocument();
-  expect(within(dock).getAllByRole('listitem')).toHaveLength(2);
-  expect(screen.queryByRole('article', { name: 'Tool call: Run tests' })).not.toBeInTheDocument();
-  expect(screen.getByTestId('history')).toContainElement(dock);
+  const dialog = screen.getByRole('dialog', { name: 'Activity' });
+  expect(within(dialog).getAllByRole('article')).toHaveLength(2);
+  expect(within(dialog).getByText('Inspecting dependencies')).toBeVisible();
 
   state = live(state, 'TEXT_MESSAGE_CONTENT', {
     messageId: 'update',
@@ -96,53 +94,22 @@ it('keeps Thinking below new text and moves concurrent tools into separate compl
     delta: 'The first check is ready.',
   });
   state = live(state, 'TOOL_CALL_END', { toolCallId: 'fast', result: 'package.json read' });
-  rerender(draw(state));
-  expect(screen.getByRole('button', { name: 'View activity' })).toBe(toggle);
-  expect(within(dock).getAllByRole('listitem')).toHaveLength(1);
-  expect(within(dock).queryByText(/Read package/)).not.toBeInTheDocument();
-  const completed = screen.getByRole('button', { name: /^Read package/ });
-  expect(completed).toHaveAttribute('aria-expanded', 'false');
-  fireEvent.click(completed);
-  expect(
-    within(screen.getByRole('article', { name: 'Tool call: Read package' })).getByRole('img', {
-      name: 'Completed',
-    }),
-  ).toBeInTheDocument();
-  expect(
-    screen.getByText('The first check is ready.').compareDocumentPosition(dock) &
-      Node.DOCUMENT_POSITION_FOLLOWING,
-  ).toBeTruthy();
-
   state = live(state, 'TOOL_CALL_END', {
     toolCallId: 'slow',
     'cma:status': 'failed',
     result: 'One assertion failed',
   });
   rerender(draw(state));
-  expect(document.querySelector('.active-thinking .agent-mascot')).toBeNull();
-  const cards = screen.getAllByRole('article', { name: /^Tool call:/ });
-  expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual([
-    'Tool call: Read package',
-    'Tool call: Run tests',
-  ]);
-  expect(within(cards[1]!).getByRole('img', { name: 'Failed' })).toBeVisible();
-  expect(screen.getByRole('button', { name: /Read package · Run tests/ })).toHaveAttribute(
-    'aria-expanded',
-    'true',
-  );
-  fireEvent.click(within(cards[1]!).getByRole('button', { name: /Run tests/ }));
-  const toolDetails = screen.getByRole('dialog', { name: 'Tool details' });
-  expect(within(toolDetails).getByText('One assertion failed', { selector: 'pre' })).toBeVisible();
-  fireEvent.click(within(toolDetails).getByRole('button', { name: 'Close' }));
-  expect(within(dock).queryByRole('list')).not.toBeInTheDocument();
-  expect(toggle).toHaveAttribute('aria-expanded', 'true');
-
-  vi.useFakeTimers();
-  rerender(draw(live(state, 'RUN_FINISHED')));
-  expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument();
-  act(() => vi.advanceTimersByTime(200));
-  expect(screen.getAllByRole('article', { name: /^Tool call:/ })).toHaveLength(2);
-  expect(screen.queryByText('Inspecting dependencies')).not.toBeInTheDocument();
+  expect(within(dialog).getAllByRole('article')).toHaveLength(2);
+  expect(within(dialog).queryByText('One assertion failed')).not.toBeInTheDocument();
+  const failed = within(dialog).getByRole('button', { name: 'Command 1 Failed' });
+  fireEvent.click(failed);
+  expect(within(dialog).getByText('One assertion failed', { selector: 'pre' })).toBeVisible();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+  expect(screen.getByText('The first check is ready.')).toBeVisible();
+  expect(screen.getByRole('button', { name: 'View activity' })).toBe(toggle);
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByText('One assertion failed')).not.toBeInTheDocument();
 });
 
 it('keeps a single live status outside the scrolling messages and their announcement region', () => {
@@ -175,19 +142,25 @@ it('restores elapsed time on navigation and replay, and resets it only for a new
   vi.setSystemTime(new Date('2026-09-14T00:02:00Z'));
   const active = start();
   const first = render(draw(active));
+  const openActivity = () => fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+  expect(screen.queryByText('2m 0s')).not.toBeInTheDocument();
+  openActivity();
   expect(screen.getByText('2m 0s')).toBeInTheDocument();
   act(() => vi.advanceTimersByTime(3_000));
   expect(screen.getByText('2m 3s')).toBeInTheDocument();
   first.unmount();
   act(() => vi.advanceTimersByTime(7_000));
   const next = render(draw(live(active, 'RUN_STARTED', { timestamp: '2026-09-14T00:02:10Z' })));
+  openActivity();
   expect(screen.getByText('2m 10s')).toBeInTheDocument();
   next.rerender(
     draw(live(active, 'RUN_STARTED', { runId: '2', timestamp: '2026-09-14T00:02:10Z' })),
   );
+  openActivity();
   expect(screen.getByText('0s')).toBeInTheDocument();
   next.rerender(draw({ ...active, activeRunStartedAt: undefined }));
-  expect(document.querySelector('.thinking__elapsed')).toBeNull();
+  openActivity();
+  expect(screen.queryByText('Elapsed')).not.toBeInTheDocument();
 });
 
 it.each(['RUN_FINISHED', 'RUN_ERROR'])(
@@ -198,15 +171,13 @@ it.each(['RUN_FINISHED', 'RUN_ERROR'])(
       toolCallName: 'Long task',
     });
     render(draw(live(pending, end)));
-    expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument();
-    const process = screen.getByRole('button', { name: 'Long task' });
+    expect(
+      screen.queryByRole('region', { name: 'What the agent is working through' }),
+    ).not.toBeInTheDocument();
+    const process = screen.getByRole('button', { name: 'View activity' });
     expect(process).toHaveAttribute('aria-expanded', 'false');
     fireEvent.click(process);
-    expect(
-      within(screen.getByRole('article', { name: 'Tool call: Long task' })).getByRole('img', {
-        name: 'Outcome not reported (last status: running)',
-      }),
-    ).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /Outcome not reported/ })).toBeVisible();
   },
 );
 
@@ -255,12 +226,10 @@ it('reconciles terminal tools without duplicates or pending regression during re
   expect(state.toolCalls).toHaveLength(1);
   expect(state.toolCalls[0]).toMatchObject({ status: 'completed', order: position });
   render(draw(state));
-  const process = screen.getByRole('button', { name: /^Read file/ });
-  expect(process).toHaveAttribute('aria-expanded', 'false');
-  fireEvent.click(process);
-  expect(screen.getAllByRole('article', { name: 'Tool call: Read file' })).toHaveLength(1);
   fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
-  expect(screen.queryByRole('listitem')).not.toBeInTheDocument();
+  const dialog = screen.getByRole('dialog', { name: 'Activity' });
+  expect(within(dialog).getAllByRole('article')).toHaveLength(1);
+  expect(within(dialog).getByRole('button', { name: 'Step 1 Completed' })).toBeVisible();
 });
 
 it('announces completion again only after the new input has a completed turn', () => {

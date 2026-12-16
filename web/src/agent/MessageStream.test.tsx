@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
 import { conversationFromTranscript, foldLiveEvent } from './conversation';
 import { MessageStream } from './MessageStream';
@@ -85,24 +85,99 @@ it('preserves the saved reading position through a programmatic preview scroll',
   expect(position).toMatchObject({ top: 700, pinned: false });
 });
 
-it('renders messages and Agent activity in their original stream order', () => {
+it('keeps messages and approvals in order with tool details behind one disclosure', () => {
   render(<MessageStream conversation={conversation()} onApproval={vi.fn()} />);
-  for (const toggle of screen.getAllByRole('button', { name: 'Read package' }))
-    fireEvent.click(toggle);
-  expect(screen.queryByRole('button', { name: 'View activity' })).not.toBeInTheDocument();
-  const ordered = ['Find the issue', 'Write package', 'The issue is fixed', 'Read package'].map(
-    (name) =>
-      name === 'Read package'
-        ? screen.getByRole('article', { name: 'Tool call: Read package' })
-        : screen.getByText(name),
+  const request = screen.getByText('Find the issue');
+  const approval = screen.getByText('Write package');
+  const reply = screen.getByText('The issue is fixed');
+  expect(request.compareDocumentPosition(approval) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(approval.compareDocumentPosition(reply) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(
+    screen.queryByRole('article', { name: 'Tool call: Read package' }),
+  ).not.toBeInTheDocument();
+  const activity = screen.getByRole('button', { name: 'View activity' });
+  expect(activity).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(activity);
+  const dialog = screen.getByRole('dialog', { name: 'Activity' });
+  fireEvent.click(within(dialog).getByRole('button', { name: /^Step 1/ }));
+  expect(within(dialog).getByText('Read package', { selector: 'pre' })).toBeVisible();
+});
+
+it('keeps one activity disclosure and its focus as many commands settle', () => {
+  const state = conversation();
+  const commands = Array.from({ length: 300 }, (_, index) => ({
+    id: `command-${index}`,
+    runId: 'run',
+    title: `Command ${index}`,
+    kind: 'execute',
+    status: index === 0 ? 'running' : 'completed',
+    order: index + 20,
+    output: { text: 'Example command output', truncated: false },
+  }));
+  const draw = (active: boolean) => (
+    <MessageStream
+      conversation={{
+        ...state,
+        activeRunId: active ? 'run' : undefined,
+        latestTurnId: 'run',
+        approvals: [],
+        toolCalls: active
+          ? commands
+          : [{ ...commands[0]!, status: 'failed' }, ...commands.slice(1)],
+      }}
+      onApproval={vi.fn()}
+      showLiveCommands
+    />
   );
-  ordered
-    .slice(1)
-    .forEach((element, index) =>
-      expect(
-        ordered[index]!.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ).toBeTruthy(),
-    );
+  const view = render(draw(true));
+  const activity = screen.getByRole('button', { name: 'View activity' });
+  expect(activity).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByLabelText('Latest recorded output')).not.toBeInTheDocument();
+  expect(screen.queryByRole('article', { name: /^Command / })).not.toBeInTheDocument();
+  expect(screen.queryByText('Example command output')).not.toBeInTheDocument();
+  activity.focus();
+  view.rerender(draw(false));
+  const recorded = screen.getByRole('button', { name: 'View activity' });
+  expect(recorded).toHaveFocus();
+  expect(recorded).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByLabelText('Latest recorded output')).not.toBeInTheDocument();
+  expect(screen.queryByRole('article', { name: /^Command / })).not.toBeInTheDocument();
+});
+
+it('keeps an inspected row open and focused through turn completion', () => {
+  const before = {
+    ...conversation(),
+    approvals: [],
+    toolCalls: [
+      { id: 'cmd', runId: 'run', title: 'example command', kind: 'execute', status: 'running' },
+    ],
+  };
+  const draw = (state: typeof before) => (
+    <MessageStream conversation={state} onApproval={vi.fn()} />
+  );
+  const view = render(draw(before));
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+  const dialog = screen.getByRole('dialog', { name: 'Activity' });
+  const step = within(dialog).getByRole('button', { name: 'Command 1 Running' });
+  expect(within(dialog).queryByText('example command')).not.toBeInTheDocument();
+  fireEvent.click(step);
+  step.focus();
+  view.rerender(
+    draw({
+      ...before,
+      activeRunId: undefined,
+      toolCalls: [{ ...before.toolCalls[0]!, status: 'failed' }],
+    }),
+  );
+  expect(screen.getByRole('dialog', { name: 'Activity' })).toBe(dialog);
+  expect(within(dialog).getByRole('button', { name: 'Command 1 Failed' })).toBe(step);
+  expect(step).toHaveFocus();
+  expect(within(dialog).getByText('example command', { selector: 'pre' })).toBeVisible();
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+  expect(screen.getByRole('button', { name: 'View activity' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  );
 });
 
 it('follows new content only while the reader stays at the end', () => {

@@ -1,0 +1,97 @@
+.key {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-inline-size: 0;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.key > .togglePlacement,
+.togglePlacement {
+  flex: none;
+  padding-inline: 0;
+  color: var(--dsw-alias-workspace-link);
+  font: inherit;
+  white-space: nowrap;
+}
+
+.phase {
+  flex: 1;
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 256px) {
+  .togglePlacement {
+    padding-inline: var(--space-1);
+  }
+}
+
+@media (pointer: coarse) {
+  .key > .togglePlacement,
+  .togglePlacement {
+    min-block-size: 44px;
+  }
+}
+
+.dialog.dialog {
+  gap: 0;
+  inline-size: min(560px, calc(100vw - 32px));
+  block-size: min(316px, calc(100dvh - 32px));
+  padding: 0;
+  overflow: hidden;
+}
+
+.dialogHeader {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  min-block-size: 60px;
+  padding-inline: 16px;
+  border-block-end: 1px solid var(--dsw-alias-border-l1);
+}
+
+.dialogHeader > h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 24px;
+}
+
+.dialog.dialog > .dialogBody {
+  flex: 1;
+  min-block-size: 0;
+  margin-block-start: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding-inline: 16px;
+  overflow-wrap: anywhere;
+  scrollbar-gutter: stable;
+}
+
+.facts {
+  display: grid;
+  grid-template-columns: minmax(0, max-content) minmax(6ch, 1fr);
+  gap: 4px 12px;
+  color: var(--dsw-alias-label-secondary);
+  font-size: 13px;
+}
+
+.facts > dd {
+  margin: 0;
+}
+
+.reasoning {
+  white-space: pre-wrap;
+}
+
+@media (width > 256px), (height > 440px) {
+  .compactElapsed {
+    display: none;
+  }
+}

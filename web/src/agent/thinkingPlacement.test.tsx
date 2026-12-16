@@ -25,10 +25,8 @@ it('keeps one status and disclosure mounted through reply growth and tool transi
   };
   const { container, rerender } = render(<ActiveThinking conversation={state} />);
   const row = container.querySelector<HTMLElement>('.active-thinking')!;
-  const clock = row.querySelector('.thinking__elapsed')!;
   const status = screen.getByRole('status');
   const toggle = screen.getByRole('button', { name: 'View activity' });
-  expect(clock.compareDocumentPosition(toggle)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(toggle.compareDocumentPosition(status)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   toggle.focus();
   Object.defineProperty(row, 'offsetTop', { value: 140 });

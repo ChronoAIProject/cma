@@ -451,7 +451,7 @@ for (const theme of ['dark', 'light']) {
         addActiveConversation(fixture);
         await page.goto('/agents/agt_contract');
         const phase = page.getByText('Running a tool', { exact: true });
-        const timer = page.locator('.thinking__elapsed');
+        const timer = page.locator('[data-tone=active] time');
         const activity = page.getByRole('button', { name: 'View activity', exact: true });
         const hint = page.getByText(
           'Stop is unavailable because this turn has no bound response.',
@@ -468,9 +468,10 @@ for (const theme of ['dark', 'light']) {
         await cdp?.send('Emulation.setTouchEmulationEnabled', { enabled: false });
         releaseLoading();
         await expect(loading).toBeHidden();
-        await expect(phase).toBeInViewport({ ratio: 1 });
-        await expect(timer).toHaveText(/\d+[ms]/);
-        await expect(timer).toBeInViewport({ ratio: 1 });
+        await expect(phase).toHaveText('Running a tool');
+        await expect(phase.locator('..')).toBeInViewport({ ratio: 1 });
+        await expect(phase.locator('..')).toHaveCSS('text-overflow', 'ellipsis');
+        await expect(timer).toBeHidden();
         await expect(activity).toBeInViewport({ ratio: 1 });
         await expect(hint).toBeInViewport({ ratio: 1 });
         await expect(
@@ -481,8 +482,11 @@ for (const theme of ['dark', 'light']) {
         await tabTo(activity);
         await expectActivityFocusRing(activity);
         await page.keyboard.press('Enter');
-        await expect(activity).toHaveAttribute('aria-expanded', 'true');
-        await page.keyboard.press('Enter');
+        const panel = page.getByRole('dialog', { name: 'Activity' });
+        await expect(panel).toBeVisible();
+        await expect(panel.getByText('Elapsed', { exact: true })).toBeVisible();
+        await expect(panel.getByText(/\d+[ms]/)).toBeVisible();
+        await page.keyboard.press('Escape');
         await expect(activity).toHaveAttribute('aria-expanded', 'false');
         await expect(activity).toBeInViewport({ ratio: 1 });
         expect(fixture.writes).toEqual([]);

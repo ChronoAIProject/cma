@@ -1,0 +1,211 @@
+import { expect, test, type Locator } from '@playwright/test';
+import { binding, LocalAgentV2 } from './agent-v2.fixture';
+
+const phases = [
+  'Running a tool',
+  'Waiting for more activity',
+  'No new activity seen here for 12m',
+  'Activity status is unconfirmed',
+  'Working',
+  'Stopping…',
+];
+
+async function phasePositions(toggle: Locator) {
+  return toggle.evaluate((button, labels) => {
+    const status = button.parentElement?.querySelector('[role=status]');
+    if (!status) throw new Error('Missing activity status');
+    const prior = status.textContent;
+    const positions = labels.map((label) => {
+      status.textContent = label;
+      const { x, y } = button.getBoundingClientRect();
+      const row = button.parentElement!;
+      return { x, y, overflow: row.scrollWidth - row.clientWidth };
+    });
+    status.textContent = prior;
+    return positions;
+  }, phases);
+}
+
+for (const [width, height] of [
+  [1440, 900],
+  [390, 844],
+  [320, 568],
+] as const) {
+  for (const theme of ['light', 'dark'] as const) {
+    test(`LOCAL quiet activity and keyboard focus at ${width}px in ${theme}`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      const fixture = new LocalAgentV2();
+      fixture.queued.enabled = true;
+      fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+      fixture.append({ type: 'message', role: 'user', content: 'Check the example.' });
+      try {
+        await page.setViewportSize({ width, height });
+        await page.emulateMedia({ reducedMotion: 'reduce', colorScheme: theme });
+        await page.addInitScript((value) => localStorage.setItem('cma:appearance', value), theme);
+        await fixture.route(page, baseURL!);
+        await page.goto('/agents/agt_contract');
+        await expect.poll(() => fixture.streams.size).toBe(1);
+        const entry = page.getByRole('button', { name: 'View activity', exact: true });
+        const composer = page.getByRole('textbox', { name: 'Message', exact: true });
+        const progress = page.getByText('The first check is ready.');
+        for (let index = 0; index < 5; index++) {
+          const id = `step-${index}`;
+          fixture.append({
+            type: 'tool_started',
+            call_id: id,
+            title: `example command ${index}`,
+            kind: 'execute',
+            status: 'running',
+          });
+          if (index < 4) {
+            fixture.append({
+              type: 'tool_updated',
+              call_id: id,
+              title: null,
+              status: index === 0 ? 'failed' : 'completed',
+              output: { text: `Example output ${index}`, truncated: false },
+            });
+          }
+          if (index === 2)
+            fixture.append({
+              type: 'message',
+              role: 'assistant',
+              content: 'The first check is ready.',
+            });
+        }
+        await expect(progress).toBeInViewport({ ratio: 1 });
+        await expect(page.getByLabel('Latest recorded output')).toHaveCount(0);
+        await expect(page.getByLabel('Recorded output')).toHaveCount(0);
+        await expect(page.getByText('example command 0', { exact: true })).toHaveCount(0);
+        await expect(page.locator('[data-tone="active"] time')).toBeVisible();
+        const [first, ...rest] = await phasePositions(entry);
+        expect(first?.overflow).toBe(0);
+        for (const position of rest) expect(position).toEqual(first);
+        const editor = await composer.boundingBox();
+        const reply = await progress.boundingBox();
+        await page.screenshot({ path: info.outputPath('conversation.png') });
+
+        await entry.press('Enter');
+        const dialog = page.getByRole('dialog', { name: 'Activity' });
+        const close = dialog.getByRole('button', { name: 'Close' });
+        const steps = dialog.getByRole('button', { name: /^Command \d/ });
+        await expect(close).toBeFocused();
+        await expect(steps).toHaveCount(5);
+        await expect(dialog.getByText('Elapsed', { exact: true })).toBeHidden();
+        await expect(dialog.locator('pre')).toHaveCount(0);
+        expect((await steps.first().boundingBox())?.height).toBe(48);
+        if (width < 500) {
+          expect((await close.boundingBox())?.height).toBe(44);
+          expect((await dialog.boundingBox())?.x).toBe(16);
+        } else {
+          expect((await dialog.boundingBox())?.width).toBe(560);
+        }
+        const panel = await dialog.boundingBox();
+        await page.screenshot({ path: info.outputPath('activity.png') });
+        await page.keyboard.press('Tab');
+        await expect(steps.first()).toBeFocused();
+        await expect(steps.first()).toContainText('Failed');
+        await page.keyboard.press('Enter');
+        await expect(dialog.getByLabel('Recorded output')).toHaveText('Example output 0');
+        expect(await dialog.boundingBox()).toEqual(panel);
+        expect(await composer.boundingBox()).toEqual(editor);
+        expect(await progress.boundingBox()).toEqual(reply);
+        await expect
+          .poll(() => dialog.evaluate((node) => node.scrollWidth - node.clientWidth))
+          .toBe(0);
+        await page.screenshot({ path: info.outputPath('detail.png') });
+        await page.keyboard.press('Tab');
+        await expect(dialog.getByRole('button', { name: 'View in Operations' })).toBeFocused();
+        for (let index = 1; index < 5; index++) {
+          await page.keyboard.press('Tab');
+          await expect(steps.nth(index)).toBeFocused();
+        }
+        await expect(steps.last()).toBeInViewport({ ratio: 1 });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+        await expect(entry).toBeFocused();
+
+        fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+        await expect(
+          page.getByRole('region', { name: 'What the agent is working through' }),
+        ).toHaveCount(0);
+        await expect(entry).toHaveCount(1);
+        await expect(entry).toBeFocused();
+        await expect(entry).toHaveAttribute('aria-expanded', 'false');
+        expect(fixture.errors).toEqual([]);
+        expect(fixture.boundary.unexpected).toEqual([]);
+        expect(fixture.writes).toEqual([]);
+      } finally {
+        await fixture.close(page);
+      }
+    });
+  }
+}
+
+test('LOCAL quiet activity mounts output on demand after 2,500 events and 300 commands', async ({
+  page,
+  baseURL,
+}, info) => {
+  const fixture = new LocalAgentV2();
+  fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+  const output = 'Recorded example output '.repeat(85);
+  try {
+    await fixture.route(page, baseURL!);
+    await page.goto('/agents/agt_contract');
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    for (let index = 0; index < 300; index++) {
+      fixture.append({
+        type: 'tool_started',
+        call_id: `command-${index}`,
+        kind: 'execute',
+        title: `example long command ${index}`,
+        status: 'running',
+      });
+    }
+    for (let index = 0; index < 2198; index++) {
+      fixture.append({
+        type: 'tool_updated',
+        call_id: `command-${index % 300}`,
+        title: null,
+        status: 'completed',
+        output: { text: output + index, truncated: false },
+      });
+    }
+    fixture.append({
+      type: 'message',
+      role: 'assistant',
+      content: 'All recorded steps are available.',
+    });
+    await expect(page.getByText('All recorded steps are available.')).toBeVisible({
+      timeout: 20_000,
+    });
+    const entry = page.getByRole('button', { name: 'View activity' });
+    const dialog = page.getByRole('dialog', { name: 'Activity' });
+    await entry.evaluate((button) => {
+      button.addEventListener('click', () => performance.mark('activity-pressed'), {
+        once: true,
+        capture: true,
+      });
+    });
+    await entry.click();
+    await expect(dialog.getByRole('button', { name: /^Command \d/ })).toHaveCount(300);
+    const openMs = await dialog.evaluate(
+      () => performance.measure('activity-open', 'activity-pressed').duration,
+    );
+    await info.attach('activity-open-ms', {
+      body: String(Math.round(openMs)),
+      contentType: 'text/plain',
+    });
+    expect(openMs).toBeLessThan(1000);
+    await expect(dialog.locator('pre')).toHaveCount(0);
+    await dialog.getByRole('button', { name: /^Command 300\b/ }).click();
+    await expect(dialog.getByLabel('Recorded output')).toHaveText(output + '2099');
+    await expect(dialog.getByLabel('Recorded output')).toHaveCount(1);
+    expect(fixture.items).toHaveLength(2500);
+    expect(fixture.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});

@@ -89,7 +89,7 @@ test('LOCAL shared Files opens and restores focus without a Desktop control', as
   expect(filesystem.writes).toEqual([]);
 });
 
-test('LOCAL compact Operations returns focus to the invoking command', async ({
+test('LOCAL compact Operations returns focus to the invoking activity', async ({
   page,
   baseURL,
 }) => {
@@ -113,22 +113,18 @@ test('LOCAL compact Operations returns focus to the invoking command', async ({
     await fixture.route(page, baseURL!);
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/agents/agt_contract');
-    await page.getByRole('button', { name: /^Ran 3 commands/ }).press('Enter');
+    const activity = page.getByRole('button', { name: 'View activity' });
+    const steps = page.getByRole('dialog', { name: 'Activity', exact: true });
     const dialog = page.getByRole('dialog', { name: 'Agent panel' });
-    for (const [title, nextTitle] of [
-      [commands[0], commands[1]],
-      [commands[1], commands[2]],
-    ] as const) {
-      const tool = page.getByRole('article', { name: `Tool call: ${title}`, exact: true });
-      const opener = tool.getByRole('button', { name: 'View in Operations', exact: true });
-      await opener.press('Enter');
+    for (const [index, title] of commands.entries()) {
+      await activity.press('Enter');
+      const step = steps.getByRole('article', { name: `Command ${index + 1}`, exact: true });
+      await step.getByRole('button', { name: /Completed$/ }).press('Enter');
+      await step.getByRole('button', { name: 'View in Operations', exact: true }).press('Enter');
       await expect(dialog.getByRole('article', { name: `Operation: ${title}` })).toBeFocused();
       await page.keyboard.press('Escape');
       await expect(dialog).toBeHidden();
-      await expect(opener).toBeFocused();
-      await page.keyboard.press('Tab');
-      const next = page.getByRole('article', { name: `Tool call: ${nextTitle}`, exact: true });
-      await expect(next.getByRole('button', { name: new RegExp(nextTitle) })).toBeFocused();
+      await expect(activity).toBeFocused();
     }
     expect(fixture.writes).toEqual([]);
   } finally {
