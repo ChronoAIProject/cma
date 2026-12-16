@@ -12,6 +12,11 @@ impl TriggerService {
         existing: Option<&TriggerTarget>,
         delegated_credential: Option<&str>,
     ) -> Result<TriggerContent, TriggerServiceError> {
+        if let Some(inline) = &draft.target.inline {
+            if inline.machine_included {
+                inline.validate().map_err(TriggerServiceError::Validation)?;
+            }
+        }
         let Some(materializer) = &self.inline_materializer else {
             return Ok(draft);
         };

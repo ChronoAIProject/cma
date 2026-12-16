@@ -119,12 +119,13 @@ impl DesktopConnection {
 
 pub fn has_desktop(agent: &super::Agent, sandbox: &super::Sandbox) -> bool {
     !agent.profile.content.isolated_agent
-        && sandbox
-            .profile
-            .content
-            .environment_variables
-            .iter()
-            .any(|variable| variable.name == "CMA_MACHINE_INCLUDED" && variable.value == "1")
+        && (sandbox.trigger_machine_image().is_some()
+            || sandbox
+                .profile
+                .content
+                .environment_variables
+                .iter()
+                .any(|variable| variable.name == "CMA_MACHINE_INCLUDED" && variable.value == "1"))
 }
 
 impl DesktopService {

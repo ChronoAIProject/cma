@@ -386,6 +386,31 @@ fn lifecycle_sandbox(image: Option<&str>, origin: Option<SandboxRuntimeImageOrig
 }
 
 #[test]
+fn trigger_machine_routes_the_qualified_release_without_mutating_the_profile() {
+    let image = format!("registry.example/omarchy@sha256:{}", "a".repeat(64));
+    let mut sandbox = lifecycle_sandbox(None, None);
+    sandbox.origin = SandboxOrigin::Trigger {
+        launch_id: "lnc_machine".into(),
+    };
+    let original = sandbox.profile.clone();
+    assert!(managed_desktop_creation_release(&sandbox).is_none());
+    sandbox.lifecycle.trigger_machine_image = Some(image.clone());
+    assert!(sandbox.validate().is_err());
+    sandbox.lifecycle.runtime_image_origin = Some(SandboxRuntimeImageOrigin::ManagedMachine);
+    sandbox.validate().unwrap();
+    let release = managed_desktop_creation_release(&sandbox).unwrap();
+    assert_eq!(release.machine.as_deref(), Some(image.as_str()));
+    assert!(release.agent.is_empty());
+    let spec = crate::sandbox::sandbox_spec(&sandbox, "test").unwrap();
+    assert_eq!(spec.runtime_image, Some(image));
+    assert_eq!(spec.environment["CMA_MACHINE_INCLUDED"], "1");
+    assert_eq!(sandbox.profile, original);
+    sandbox.origin = SandboxOrigin::Manual;
+    assert!(sandbox.validate().is_err());
+    assert!(sandbox.trigger_machine_image().is_none());
+}
+
+#[test]
 fn managed_creation_release_populates_the_lane_matching_image_origin() {
     let desktop_image = format!("registry.example/agent@sha256:{}", "a".repeat(64));
     let machine_image = format!("registry.example/omarchy@sha256:{}", "b".repeat(64));

@@ -8,7 +8,7 @@ pub(super) async fn admit(
     database: &Database,
     sandbox: &Sandbox,
     session: &mut ClientSession,
-) -> Result<(), AdmissionError> {
+) -> Result<bool, AdmissionError> {
     let profile = &sandbox.profile;
     if matches!(&sandbox.origin, SandboxOrigin::Trigger { .. })
         || !profile_pin_admission::sandbox(
@@ -21,11 +21,12 @@ pub(super) async fn admit(
         .await
         .map_err(AdmissionError::Driver)?
     {
-        profile_pin_admission::frozen::sandbox(database, sandbox, session)
-            .await
-            .map_err(AdmissionError::Driver)?
-            .require()
-            .map_err(AdmissionError::Domain)?;
+        let (decision, machine) =
+            profile_pin_admission::frozen::sandbox(database, sandbox, session)
+                .await
+                .map_err(AdmissionError::Driver)?;
+        decision.require().map_err(AdmissionError::Domain)?;
+        return Ok(machine);
     }
-    Ok(())
+    Ok(false)
 }

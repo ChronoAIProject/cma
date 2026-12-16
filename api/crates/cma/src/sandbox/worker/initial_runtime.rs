@@ -165,7 +165,10 @@ pub(super) fn bootstrap_credential(
 pub(super) fn managed_desktop_creation_release(
     sandbox: &Sandbox,
 ) -> Option<layer3_adapter::ReleasedRuntime> {
-    let image = sandbox.profile.content.runtime_image.clone()?;
+    let image = sandbox
+        .trigger_machine_image()
+        .or(sandbox.profile.content.runtime_image.as_deref())?
+        .to_owned();
     let (agent, machine) = match sandbox.lifecycle.runtime_image_origin {
         Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedDesktop) => (image, None),
         Some(layer2_core::sandbox::SandboxRuntimeImageOrigin::ManagedMachine) => {

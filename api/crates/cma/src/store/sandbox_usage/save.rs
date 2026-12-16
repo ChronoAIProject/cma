@@ -96,7 +96,9 @@ async fn apply(
         .map_err(Driver)?
         .ok_or(Domain(SandboxStoreError::NotFound))?;
     let parent = crate::store::sandboxes::read_sandbox(&current).map_err(Domain)?;
-    if parent.lifecycle.runtime_image_origin != sandbox.lifecycle.runtime_image_origin {
+    if parent.lifecycle.runtime_image_origin != sandbox.lifecycle.runtime_image_origin
+        || parent.lifecycle.trigger_machine_image != sandbox.lifecycle.trigger_machine_image
+    {
         super::super::managed_machine_origin::fence(store, &parent, sandbox, session).await?;
     }
     crate::store::native_retirement_action::preserve_custody(&current, &parent, sandbox)

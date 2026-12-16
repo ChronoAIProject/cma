@@ -87,6 +87,10 @@ pub(crate) fn sandbox_spec(
     // The saved profile remains immutable. A queued migration retains the old
     // image; only its validated successor binding can select the admitted target.
     spec.runtime_image = custom_image.map(str::to_owned);
+    if sandbox.trigger_machine_image().is_some() {
+        spec.environment
+            .insert("CMA_MACHINE_INCLUDED".into(), "1".into());
+    }
     spec.home_volume = sandbox
         .lifecycle
         .home
