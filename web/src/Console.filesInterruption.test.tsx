@@ -1,7 +1,7 @@
 import { ApiError } from '@cma/client';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { expect, it, vi } from 'vitest';
+import { beforeAll, expect, it, vi } from 'vitest';
 import { fileBase64, type AgentFilesClient } from './api/agentFiles';
 import { AuthContextProvider, useAuthenticatedSubject } from './auth/context';
 import type { AuthProvider, AuthState } from './auth/types';
@@ -10,7 +10,10 @@ import { bindAuthRuntime, createReadRuntime } from './data/readRuntime';
 import { deferred } from './data/testing/deferred.test-support';
 import { consoleDraftFixture } from './test/consoleDraft.fixture';
 import { returnToVisiblePage } from './test/foreground';
+import { prepareAgentRoute } from './test/renderAgentRoute';
 import { ToastRegion } from './ui/ToastRegion';
+
+beforeAll(prepareAgentRoute);
 
 it.each([
   { sharing: 'personal', outcome: 'renewed' },
