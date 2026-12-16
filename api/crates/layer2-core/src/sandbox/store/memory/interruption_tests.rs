@@ -23,7 +23,7 @@ async fn interruption_cause_is_committed_with_recovery_and_stale_retry_cannot_re
     let admitted_ms =
         i64::try_from(crate::seconds_from_rfc3339(&interruption.detected_at).unwrap()).unwrap()
             * 1_000;
-    assert_eq!(recovery.deadline_at_ms, admitted_ms + 120_000);
+    assert_eq!(recovery.deadline_at_ms, admitted_ms + 240_000);
     request.interruption_cause = SandboxInterruptionCause::RuntimeUnavailable;
     assert_eq!(
         store.recover_runtime_loss(request).await.unwrap(),
