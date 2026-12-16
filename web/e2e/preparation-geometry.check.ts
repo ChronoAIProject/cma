@@ -47,7 +47,7 @@ function sampleGeometry(page: Page) {
 const draftText = Array.from({ length: 30 }, (_, index) => `Follow-up line ${index + 1}`).join(
   '\n',
 );
-for (const width of [390, 1024, 1440]) {
+for (const width of [390, 768, 1024, 1440]) {
   for (const theme of ['light', 'dark'] as const) {
     for (const draft of ['', draftText]) {
       test(`LOCAL Setup layout at ${width}px in ${theme} with ${draft ? '30 draft lines' : 'an empty draft'}`, async ({

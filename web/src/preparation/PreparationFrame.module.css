@@ -88,16 +88,16 @@
 }
 
 @container agent-conversation (max-width: 40rem) {
+  .taskHeader.taskHeader {
+    min-block-size: 120px;
+  }
+
   .setupHeader {
     padding-inline-start: var(--space-4);
   }
 }
 
 @media (width < 640px) {
-  .taskHeader.taskHeader {
-    min-block-size: 120px;
-  }
-
   .setupHeader {
     gap: var(--space-1);
     padding-inline-start: 48px;
