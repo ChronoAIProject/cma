@@ -349,7 +349,7 @@
   {
     "path": "usage/metrics/MetricFilters.tsx",
     "metric": "focus",
-    "anchor": "focusTarget ( field . querySelector ( 'button' ) , { preventScroll : true } )",
+    "anchor": "focusTarget ( disclosure , { preventScroll : true } )",
     "owner": "caller",
     "reason": "The Agent filter returns focus to its picker when the report is ready."
   },
