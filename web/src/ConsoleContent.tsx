@@ -1,12 +1,6 @@
 import { AgentAccessPending } from './agent/AgentAccessPending';
 import { ComputerContext } from './agent/environment/context';
-import {
-  AgentSurface,
-  ConsoleInventory,
-  Documents,
-  OperationsRoute,
-  SharedAgent,
-} from './ConsolePages';
+import { AgentSurface, Documents, SharedAgent } from './ConsolePages';
 import { BotManagement } from './BotManagement';
 import { useCallback, useContext, useMemo, useState } from 'react';
 import { useCmaClient, useOperatorClient, usePublisherClient } from './api/context';
@@ -50,6 +44,7 @@ import './Console.css';
 import { leaveDeletedAgent, useConsoleAgentAccess } from './resources/consoleAgentAccess';
 import { useNavigationOpeningPreparation } from './agent/useOpeningPreparation';
 import { AgentSharePage } from './resources/AgentSharePage';
+import { ConsoleInventory } from './ConsoleInventory';
 import { ArtifactPublicationScope } from './resources/artifactRecovery';
 import { SandboxAccessPage } from './resources/SandboxAccessPage';
 import { WorkspaceAccessPage } from './resources/WorkspaceAccessPage';
@@ -58,6 +53,7 @@ import { useConsoleScope } from './resources/useConsoleScope';
 import type { useDeletionNoticeReconciliation } from './useDeletionNoticeReconciliation';
 import { DocsPage } from './services/DocsPage';
 import { useReportOwner } from './usage/metrics/reportOwner';
+import { OperationsRoute } from './operator/OperationsRoute';
 export function ConsoleContent({
   settlements,
   selectedRetired: observedRetired,

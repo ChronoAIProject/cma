@@ -2,7 +2,7 @@ import type { SandboxStanding } from '@cma/client';
 import { PersonalSandboxHandoff } from './shell/personalSandboxHandoff';
 import { focusTarget } from './ui/focus';
 import { Console } from './Console';
-import { GatewayPortalRoute, Operations, OperationsRoute } from './ConsolePages';
+import { Operations } from './ConsolePages';
 import { ConnectionReturnPage } from './connections/ConnectionReturnPage';
 import { useAuth } from './auth/context';
 import { useAccessGate } from './auth/useAccessGate';
@@ -13,7 +13,7 @@ import type { LegalTerms } from './auth/types';
 import { LegalConsentDialog } from './auth/LegalConsentDialog';
 import { ConsentDocuments } from './auth/ConsentDocuments';
 import { lazyRoute } from './routing/lazyRoute';
-import { RouteBoundary, RouteContentBoundary, RouteLoading } from './routing/RouteBoundary';
+import { RouteBoundary, RouteLoading } from './routing/RouteBoundary';
 import { RouteNavigation } from './routing/RouteNavigation';
 import { isBotRoute, routePath, useAppRouter } from './routing/routes';
 import type { AppRouter, AppRoute } from './routing/routes';
@@ -41,14 +41,11 @@ const CreationFlow = lazyRoute(() =>
 const PublicJourney = lazyRoute(() =>
   import('./public/PublicJourney').then((module) => ({ default: module.PublicJourney })),
 );
-const AccountDeletionPage = lazyRoute(() =>
-  import('./profile/AccountDeletionPage').then(({ AccountDeletionPage }) => ({
-    default: AccountDeletionPage,
-  })),
-);
 import { ServiceBody } from './services/ServiceBody';
+import { GatewayPortalRoute } from './services/GatewayPortalRoute';
 import { SandboxFundingContext, useSandboxStanding } from './data/sandboxStanding';
 import { useReportOwner } from './usage/metrics/reportOwner';
+import { AccountDeletionPage } from './profile/AccountDeletionPage';
 import { QueryIdentityProvider } from './data/QueryIdentityProvider';
 
 const AUTHENTICATED_HOME_ROUTE: AppRoute = { kind: 'agent_manager' };
@@ -341,29 +338,13 @@ function AppContent({
         </ServiceBody>
       ) : null}
       {visitedGateway ? (
-        <RouteContentBoundary
-          resetKey={routePath(gatewayRoute)}
+        <GatewayPortalRoute
+          ownerGeneration={portalOwner.generation}
           visible={service === 'event-gateway'}
-          fallback={
-            <ServiceBody visible={service === 'event-gateway'}>
-              <main className="service-page" data-layout="workspace">
-                <ShellLoading
-                  label={
-                    identity.status === 'checking' ? 'Signing you in' : 'Loading Event Gateway'
-                  }
-                />
-              </main>
-            </ServiceBody>
-          }
-        >
-          <GatewayPortalRoute
-            ownerGeneration={portalOwner.generation}
-            visible={service === 'event-gateway'}
-            route={gatewayRoute}
-            onNavigate={navigateService}
-            {...sidebar}
-          />
-        </RouteContentBoundary>
+          route={gatewayRoute}
+          onNavigate={navigateService}
+          {...sidebar}
+        />
       ) : null}
     </div>
   );
@@ -398,10 +379,7 @@ function AgentApp({
   const creation = useCreationClient();
   const publicClient = usePublicClient();
   useEffect(() => {
-    if (router.route.kind === 'operations' && state.status === 'checking') {
-      OperationsRoute.preload();
-      Operations.preload();
-    }
+    if (router.route.kind === 'operations' && state.status === 'checking') Operations.preload();
   }, [router.route.kind, state.status]);
   const [request, setRequest] = useState<{
     readonly owner: string;
