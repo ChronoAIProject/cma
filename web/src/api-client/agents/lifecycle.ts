@@ -75,10 +75,6 @@ const readyCreateReceipt = object({
   status: enumeration('ready'),
   agent_id: nonemptyId,
 });
-const failedCreateReceipt = object({
-  id: nonemptyId,
-  status: enumeration('failed'),
-});
 /** Durable admission receipt. Poll the operation before opening its Agent. */
 export type AgentLifecycleCreateReceipt = Output<typeof agentLifecycleCreateReceipt>;
 
@@ -187,11 +183,7 @@ export function createAgentLifecycle(
   };
   if (!options.agentManager)
     return read(config, path, agentLifecycleCreateReceipt, { ...request, expectedStatus: 202 });
-  return requestDecoded<
-    Output<
-      typeof agentManagerCreateReceipt | typeof readyCreateReceipt | typeof failedCreateReceipt
-    >
-  >(
+  return requestDecoded(
     config,
     path,
     { ...request, expectedStatus: [200, 202] },
@@ -200,16 +192,6 @@ export function createAgentLifecycle(
       return response.status === 200
         ? readyCreateReceipt(receipt)
         : agentManagerCreateReceipt(receipt);
-    },
-    (status, body) => {
-      if (
-        (status === 409 || status === 429) &&
-        typeof body === 'object' &&
-        body !== null &&
-        'status' in body &&
-        body.status === 'failed'
-      )
-        return failedCreateReceipt(body);
     },
   );
 }
