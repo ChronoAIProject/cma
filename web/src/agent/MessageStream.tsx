@@ -324,6 +324,7 @@ export function MessageStream({
                 />
                 <MessageFooter
                   id={message.id}
+                  userMessage
                   canVote={false}
                   at={message.at}
                   content={presentation.copyText}

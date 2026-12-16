@@ -159,6 +159,7 @@ function StreamEntryView({
           {delivery === undefined || footerMode === 'hidden' ? null : (
             <MessageFooter
               id={message.id}
+              userMessage={userMessage !== undefined}
               canVote={canVote}
               at={message.at}
               content={userMessage?.copyText ?? delivery.content}
