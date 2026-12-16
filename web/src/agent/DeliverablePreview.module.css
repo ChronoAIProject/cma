@@ -1,0 +1,35 @@
+.retained {
+  height: 100%;
+}
+
+.retained[hidden] {
+  display: none;
+}
+
+.preview {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-width: 0;
+  background: var(--dsw-alias-bg-layer-1);
+}
+
+.body {
+  flex: 1;
+  min-height: 0;
+  min-width: 0;
+  overflow: auto;
+  padding: var(--space-4);
+  overflow-wrap: anywhere;
+}
+
+.body > p {
+  margin-block: 0 var(--space-3);
+  color: var(--dsw-alias-label-secondary);
+  font-size: var(--text-meta);
+}
+
+.body pre {
+  overflow-x: auto;
+  overflow-wrap: normal;
+}

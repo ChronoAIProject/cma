@@ -2,7 +2,6 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { useAgentDetailRequest } from '../data/agentDetails/request';
 import { useCommand } from '../data/command';
 import { fileBase64 } from '../api/agentFiles';
-import { Button } from '../ui/Button';
 import { AsyncStatus } from '../ui/AsyncStatus';
 import { focusTarget } from '../ui/focus';
 import { Modal } from '../ui/Modal';
@@ -19,6 +18,7 @@ import {
   HtmlPreviewMessage,
   htmlPreviewEnabled,
 } from '../preview/HtmlPreview';
+import styles from './DeliverablePreview.module.css';
 
 export function DeliverablePreview({
   selected,
@@ -44,7 +44,7 @@ export function DeliverablePreview({
     readValue?.status === 'unavailable';
   const value = loadFailed ? readValue : (downloadFailure ?? readValue);
   const bytes = value?.bytes;
-  const root = useRef<HTMLElement>(null);
+  const closeButton = useRef<HTMLButtonElement>(null);
   const { item, access, answerId } = selected;
   const readDetail = useAgentDetailRequest(access.agentId);
   const downloadCommand = useCommand({
@@ -60,7 +60,7 @@ export function DeliverablePreview({
   });
   const downloading = downloadCommand.isPending;
   useEffect(() => {
-    focusTarget(root.current?.querySelector('button'), { preventScroll: true });
+    focusTarget(closeButton.current, { preventScroll: true });
   }, [selected]);
   async function download() {
     if (active.current) return;
@@ -129,8 +129,7 @@ export function DeliverablePreview({
   if (denied) return null;
   return (
     <aside
-      ref={root}
-      className="delivery-preview"
+      className={styles.preview}
       aria-label="Deliverable preview"
       aria-busy={!value && reading.state.status !== 'error'}
       onKeyDown={(event) => {
@@ -140,98 +139,83 @@ export function DeliverablePreview({
         }
       }}
     >
+      <HtmlPreviewHeader
+        name={item.reference.name}
+        sourceLabel={sourceLabel}
+        closeRef={closeButton}
+        onClose={onClose}
+        download={
+          html
+            ? undefined
+            : { run: () => void download(), disabled: downloadDisabled, busy: downloading }
+        }
+      />
       {html ? (
-        <>
-          <HtmlPreviewHeader
-            name={item.reference.name}
-            sourceLabel={sourceLabel}
-            onClose={onClose}
-          />
-          <HtmlPreview
-            name={item.reference.name}
-            sourceLabel={sourceLabel}
-            source={text}
-            editor={source}
-            fallback={
-              !value && !loadFailed ? (
-                <AsyncStatus as="p" live="polite" className="html-preview__loading">
-                  Loading preview…
-                </AsyncStatus>
-              ) : (
-                <HtmlPreviewMessage
-                  message={placeholder ?? 'This file does not contain readable HTML.'}
-                  detail={loadFailed ? 'The original file is checked when you retry.' : undefined}
-                  onRetry={loadFailed ? retry : undefined}
-                />
-              )
-            }
-            busy={downloading}
-            downloadDisabled={downloadDisabled}
-            onDownload={() => void download()}
-            onClose={onClose}
-          />
-        </>
-      ) : (
-        <>
-          <header className="delivery-preview__header">
-            <h2>{item.reference.name}</h2>
-            <Button size="sm" onClick={onClose} aria-label="Close preview">
-              Close preview
-            </Button>
-          </header>
-          <div className="delivery-preview__body">
-            <p>{sourceLabel}</p>
-            <div className="delivery-preview__actions">
-              <Button
-                size="sm"
-                aria-label={`Download ${item.reference.name}`}
-                disabled={downloading || downloadDisabled}
-                onClick={() => void download()}
-              >
-                {downloading ? 'Downloading…' : 'Download'}
-              </Button>
-            </div>
-            {content && (value?.status === 'ready' || value?.status === 'version_changed') ? (
-              <AsyncStatus as="p" live="polite">
-                {statusText[value.status]}
+        <HtmlPreview
+          name={item.reference.name}
+          sourceLabel={sourceLabel}
+          source={text}
+          editor={source}
+          fallback={
+            !value && !loadFailed ? (
+              <AsyncStatus as="p" live="polite" className="html-preview__loading">
+                Loading preview…
               </AsyncStatus>
-            ) : null}
-            {loadFailed ? (
+            ) : (
               <HtmlPreviewMessage
-                message={placeholder ?? 'Preview failed; retry.'}
-                onRetry={retry}
+                message={placeholder ?? 'This file does not contain readable HTML.'}
+                detail={loadFailed ? 'The original file is checked when you retry.' : undefined}
+                onRetry={loadFailed ? retry : undefined}
               />
-            ) : placeholder !== undefined ? (
-              <AsyncStatus as="p" live="polite">
-                {placeholder}
-              </AsyncStatus>
-            ) : content && imageMime ? (
-              <DeliverableImagePreview
-                name={item.reference.name}
-                source={`data:${imageMime};base64,${content.content_base64}`}
-              />
-            ) : format === 'markdown' && text !== undefined ? (
-              <div className="delivery-preview__document">
-                <MessageContent content={text} inertResources />
-              </div>
-            ) : content ? (
-              <section
-                className="agent-files__preview"
-                data-file-selected
-                aria-label="File preview"
-                aria-busy={false}
-              >
-                {source || (
-                  <AsyncStatus
-                    kind="empty"
-                    className="agent-files__empty"
-                    message="Preview unavailable. Download this file to view its contents."
-                  />
-                )}
-              </section>
-            ) : null}
-          </div>
-        </>
+            )
+          }
+          busy={downloading}
+          downloadDisabled={downloadDisabled}
+          onDownload={() => void download()}
+          onClose={onClose}
+        />
+      ) : (
+        <div
+          className={styles.body}
+          role="region"
+          aria-label="Preview content"
+          tabIndex={format === 'markdown' ? 0 : undefined}
+        >
+          {content && value?.status === 'version_changed' ? (
+            <AsyncStatus as="p" live="polite">
+              {statusText[value.status]}
+            </AsyncStatus>
+          ) : null}
+          {loadFailed ? (
+            <HtmlPreviewMessage message={placeholder ?? 'Preview failed; retry.'} onRetry={retry} />
+          ) : placeholder !== undefined ? (
+            <AsyncStatus as="p" live="polite">
+              {placeholder}
+            </AsyncStatus>
+          ) : content && imageMime ? (
+            <DeliverableImagePreview
+              name={item.reference.name}
+              source={`data:${imageMime};base64,${content.content_base64}`}
+            />
+          ) : format === 'markdown' && text !== undefined ? (
+            <MessageContent content={text} inertResources />
+          ) : content ? (
+            <section
+              className="agent-files__preview"
+              data-file-selected
+              aria-label="File preview"
+              aria-busy={false}
+            >
+              {source || (
+                <AsyncStatus
+                  kind="empty"
+                  className="agent-files__empty"
+                  message="Preview unavailable. Download this file to view its contents."
+                />
+              )}
+            </section>
+          ) : null}
+        </div>
       )}
     </aside>
   );

@@ -34,7 +34,13 @@ function languageOf(children: ReactNode): string | undefined {
  * exactly as fenced, and stays unavailable while the reply is still arriving, because
  * half a command pasted into a shell is worse than none.
  */
-export function CodeBlock({ children }: { readonly children?: ReactNode }) {
+export function CodeBlock({
+  children,
+  keyboardScroll = false,
+}: {
+  readonly children?: ReactNode;
+  readonly keyboardScroll?: boolean;
+}) {
   const streaming = useContext(CodeStreamingContext);
   const [copy, setCopy] = useState<'copied' | 'failed'>();
   const language = languageOf(children);
@@ -79,7 +85,9 @@ export function CodeBlock({ children }: { readonly children?: ReactNode }) {
           }}
         />
       </div>
-      <pre className="code-block__pre">{children}</pre>
+      <pre className="code-block__pre" tabIndex={keyboardScroll ? 0 : undefined}>
+        {children}
+      </pre>
       {copy ? (
         <AsyncStatus
           kind={copy === 'failed' ? 'error' : 'complete'}

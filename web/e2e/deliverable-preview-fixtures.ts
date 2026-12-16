@@ -38,19 +38,20 @@ export async function previewBoundary(
   page: Page,
   baseURL: string,
   deliveries: readonly (readonly [string, Buffer])[] = samples,
+  document?: Extract<AnswerDeliverable['reference']['resource'], { kind: 'document' }>,
 ) {
   const boundary = new LocalStartup();
   const items: AnswerDeliverable[] = deliveries.map(([name, body], index) => ({
     id: `delivery_${String(index + 1).repeat(64)}`,
     reference: {
       agent_id: 'agt_contract',
-      resource: { kind: 'live_file', path: name },
+      resource: document ?? { kind: 'live_file', path: name },
       name,
       media_type: 'application/octet-stream',
       size_bytes: body.length,
       sha256: digest(body),
     },
-    status: 'unchecked',
+    status: document ? 'ready' : 'unchecked',
   }));
   const marker = items
     .map(

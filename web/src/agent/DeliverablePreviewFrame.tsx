@@ -10,7 +10,7 @@ import {
 import { AppFrame } from '../shell/AppFrame';
 import { DeliverablePreviewContext, type DeliverableSelection } from './previewSelection';
 import { DeliverablePreview } from './DeliverablePreview';
-import './DeliverablePreview.css';
+import styles from './DeliverablePreview.module.css';
 
 type ConversationScroll = { readonly element: HTMLElement; readonly top: number };
 
@@ -130,7 +130,7 @@ export function DeliverablePreviewFrame({
         details={
           <>
             <div
-              className="delivery-preview-retained"
+              className={styles.retained}
               hidden={selected !== undefined}
               inert={selected !== undefined || undefined}
             >
