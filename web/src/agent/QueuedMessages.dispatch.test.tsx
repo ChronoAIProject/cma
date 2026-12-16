@@ -234,7 +234,7 @@ it('retains the last editor through dispatch, finishes or retries its existing u
   await retained().findByText('pending.txt · Ready');
   expect(upload.mock.calls[1]![1].idempotencyKey).toBe(upload.mock.calls[0]![1].idempotencyKey);
   await user.click(retained().getByRole('button', { name: 'Copy draft' }));
-  expect(retained().getByRole('alert')).toHaveTextContent('draft could not be copied');
+  expect(retained().getByRole('status')).toHaveTextContent('Copy failed');
   expect(retainedPreview()).toHaveTextContent('Retain pending attachment');
   await user.click(retained().getByRole('button', { name: 'Copy draft' }));
   expect(splitAttachmentMessage(copy.mock.calls[1]![0])?.files).toEqual([

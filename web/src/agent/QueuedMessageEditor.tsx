@@ -43,13 +43,16 @@ export function QueuedMessageEditor({
   const mutation = useQueuedMessageMutation(onSave);
   const saving = mutation.isPending;
   const [error, setError] = useState<string>();
-  const [copied, setCopied] = useState(false);
+  const [copyResult, setCopyResult] = useState<'copied' | 'failed'>();
+  const [composing, setComposing] = useState(false);
   const submitting = useRef(false);
-  const composing = useRef(false);
+  const compositionFrame = useRef(0);
   const label = useId();
   const exiting = usePresenceExiting();
   const localLocked = saving || exiting;
   const locked = disabled || localLocked;
+  const editorLocked = locked || unavailable;
+  const canFinishEditing = unavailable && !composing;
   const remaining = attachmentLimit - existing.length;
   const setAttachments = useCallback(
     (update: SetStateAction<readonly DraftAttachment[]>) => {
@@ -66,7 +69,7 @@ export function QueuedMessageEditor({
     !locked,
   );
   const discardUnchanged =
-    unavailable &&
+    canFinishEditing &&
     text === (original?.text ?? input) &&
     existing.length === (original?.files.length ?? 0) &&
     existing.every((file, index) => file === original?.files[index]) &&
@@ -93,12 +96,12 @@ export function QueuedMessageEditor({
   }
   async function copy() {
     if (exiting) return;
-    setError(undefined);
+    setCopyResult(undefined);
     try {
       await navigator.clipboard.writeText(draftMessage(text));
-      setCopied(true);
+      setCopyResult('copied');
     } catch {
-      setError('The draft could not be copied. It is still kept here; try again.');
+      setCopyResult('failed');
     }
   }
   async function save() {
@@ -122,19 +125,32 @@ export function QueuedMessageEditor({
   const form = useRef<HTMLFormElement>(null);
   useLayoutEffect(() => {
     form.current?.scrollIntoView?.({ block: 'nearest', inline: 'nearest' });
+    return () => cancelAnimationFrame(compositionFrame.current);
   }, []);
 
-  if (unavailable && !discardUnchanged) {
+  function finishComposition(field: HTMLTextAreaElement) {
+    cancelAnimationFrame(compositionFrame.current);
+    // The final input event can follow compositionend.
+    compositionFrame.current = requestAnimationFrame(() => {
+      setText(field.value);
+      setComposing(false);
+    });
+  }
+
+  if (canFinishEditing && !discardUnchanged) {
     return (
       <div
         className={`${styles.editor} ${styles.retainedCard}`}
+        role="region"
+        aria-label="Retained message draft"
+        tabIndex={0}
         onFocus={(event) =>
           event.currentTarget.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
         }
       >
         <div className={styles.retainedHeader}>
           <AsyncStatus as="span" live="polite">
-            Draft retained
+            {copyResult === 'failed' ? 'Copy failed' : 'Draft retained'}
           </AsyncStatus>
           <div className={styles.retainedActions}>
             <Button
@@ -180,7 +196,7 @@ export function QueuedMessageEditor({
           ) : null}
           {attachments.blocked ? <p>Unfinished uploads are not included when copying.</p> : null}
         </div>
-        {copied ? (
+        {copyResult === 'copied' ? (
           <AsyncStatus className="sr-only" kind="complete" message="Draft copied." />
         ) : null}
         {error ? (
@@ -211,7 +227,7 @@ export function QueuedMessageEditor({
       onDragOver={(event) => {
         if (Array.from(event.dataTransfer.types).includes('Files')) {
           event.preventDefault();
-          event.dataTransfer.dropEffect = locked || !uploadAttachment ? 'none' : 'copy';
+          event.dataTransfer.dropEffect = editorLocked || !uploadAttachment ? 'none' : 'copy';
         }
       }}
       onDrop={(event) => {
@@ -232,7 +248,7 @@ export function QueuedMessageEditor({
           id={label}
           value={text}
           rows={3}
-          disabled={locked}
+          disabled={locked && !(unavailable && composing)}
           onChange={(event) => setText(event.target.value)}
           onFocus={(event) =>
             event.currentTarget.parentElement?.scrollIntoView?.({
@@ -241,22 +257,17 @@ export function QueuedMessageEditor({
             })
           }
           onCompositionStart={() => {
-            composing.current = true;
+            cancelAnimationFrame(compositionFrame.current);
+            setComposing(true);
           }}
-          onCompositionEnd={() => {
-            composing.current = false;
-          }}
-          onBlur={() => {
-            composing.current = false;
+          onCompositionEnd={(event) => finishComposition(event.currentTarget)}
+          onBlur={(event) => {
+            if (composing) finishComposition(event.currentTarget);
           }}
           onKeyDown={(event) => {
-            if (
-              composing.current ||
-              event.nativeEvent.isComposing ||
-              event.nativeEvent.keyCode === 229
-            )
+            if (composing || event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229)
               return;
-            if (event.key === 'Escape' && !locked) {
+            if (event.key === 'Escape' && !editorLocked) {
               event.preventDefault();
               event.stopPropagation();
               onCancel();
@@ -279,7 +290,7 @@ export function QueuedMessageEditor({
                 size="sm"
                 icon={<IconCloseOutline16 />}
                 aria-label={`Remove ${file.name}`}
-                disabled={locked}
+                disabled={editorLocked}
                 onClick={() =>
                   setExisting((current) => current.filter((_, position) => position !== index))
                 }
@@ -291,8 +302,8 @@ export function QueuedMessageEditor({
       <ComposerAttachments
         {...attachments}
         error={attachments.error}
-        enabled={!locked && uploadAttachment !== undefined}
-        locked={locked}
+        enabled={!editorLocked && uploadAttachment !== undefined}
+        locked={editorLocked}
       />
       {error ? (
         <p className="queued-messages__error" role="alert">
@@ -300,11 +311,11 @@ export function QueuedMessageEditor({
         </p>
       ) : null}
       <div className="queued-message-editor__actions">
-        {uploadAttachment ? (
+        {uploadAttachment && !unavailable ? (
           <ComposerAttachmentPicker enabled={!locked} locked={locked} add={add} />
         ) : null}
         <div className={styles.editButtons}>
-          <Button size="sm" disabled={locked} onClick={onCancel}>
+          <Button size="sm" disabled={editorLocked} onClick={onCancel}>
             Cancel
           </Button>
           <Button
@@ -312,7 +323,7 @@ export function QueuedMessageEditor({
             variant="primary"
             type="submit"
             disabled={
-              locked ||
+              editorLocked ||
               attachments.blocked ||
               (!text.trim() && existing.length + attachments.items.length === 0)
             }
