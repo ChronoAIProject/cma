@@ -74,12 +74,16 @@ impl Fixture {
     }
 
     async fn prepare(&self) {
+        Self::prepare_database(&self.db).await;
+    }
+
+    async fn prepare_database(database: &Database) {
         for _ in 0..schema::MAX_STEPS {
-            if !schema::apply_next(&self.db).await.unwrap() {
+            if !schema::apply_next(database).await.unwrap() {
                 break;
             }
         }
-        assert_eq!(schema::pending(&self.db).await.unwrap(), 0);
+        assert_eq!(schema::pending(database).await.unwrap(), 0);
     }
 
     async fn parent(&self, owner: &str) -> Sandbox {

@@ -1,3 +1,6 @@
+#[path = "worker_usage_rehearsal.rs"]
+mod worker_usage_rehearsal;
+
 use std::{
     sync::Arc,
     time::{Duration, SystemTime},
