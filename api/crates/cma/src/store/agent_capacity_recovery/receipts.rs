@@ -30,7 +30,7 @@ pub(super) async fn read(
         .validate()
         .map_err(|_| SandboxStoreError::Conflict)?;
     let key = request.key().map_err(|_| SandboxStoreError::Conflict)?;
-    let Some(stored) = records::read(store, &key, scope).await? else {
+    let Some(stored) = records::read(store, &key, current, scope).await? else {
         return Ok(None);
     };
     if stored.work.request != *request {

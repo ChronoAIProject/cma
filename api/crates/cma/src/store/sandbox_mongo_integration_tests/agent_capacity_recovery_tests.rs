@@ -2,6 +2,7 @@
 use super::*;
 
 mod composition;
+mod conversation;
 mod discovery;
 mod fixture;
 mod observations;

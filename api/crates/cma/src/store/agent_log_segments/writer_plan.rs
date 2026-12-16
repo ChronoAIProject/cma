@@ -82,6 +82,7 @@ impl EncodedBatch {
         })
     }
 
+    #[cfg(test)]
     pub fn new(head: &Head, entries: &[AgentLogEntry]) -> Result<Self, SandboxStoreError> {
         Self::for_turn(head, entries, None)
     }

@@ -124,7 +124,9 @@ async fn canonical_migrator_and_isolated_runtime_cover_controls_and_format2_work
     scope.release().commit_transaction().await.unwrap();
     let mut scope = TransactionScope::start(&mut session).await.unwrap();
     assert_eq!(
-        records::read(&store, &key, &mut scope).await.unwrap(),
+        records::read(&store, &key, &agent, &mut scope)
+            .await
+            .unwrap(),
         Some(work)
     );
     scope.release().abort_transaction().await.unwrap();
