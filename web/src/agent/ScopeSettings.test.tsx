@@ -5,6 +5,7 @@ import { CmaClientProvider } from '../api/context';
 import { AGENT_DETAIL, agentClient } from '../test/agent';
 import { referenceClient } from '../test/references';
 import { connectionClient } from '../connections/client';
+import { deferred } from '../data/testing/deferred.test-support';
 import { accessRequests, AgentAccessError, type AgentAccessRequest } from './accessRequests';
 import { SandboxToolAccess } from '../sandbox/SandboxAccess';
 import { ToastRegion } from '../ui/ToastRegion';
@@ -63,6 +64,36 @@ it('revokes optional access with exact scope and a stale-selection guard while t
   expect(screen.queryByText(/Pause this Sandbox/)).not.toBeInTheDocument();
   expect(screen.queryByText('Tool access updated.')).not.toBeInTheDocument();
 });
+it('keeps newer grants when a submitted update returns an older receipt', async () => {
+  const reply = deferred<AgentAccessRequest[]>();
+  vi.spyOn(accessRequests, 'replace').mockResolvedValue(request);
+  vi.mocked(accessRequests.list).mockReturnValue(reply.promise);
+  const client = agentClient();
+  const profiles = referenceClient();
+  const view = (sandboxRevision: number, observedServices: readonly string[]) => (
+    <CmaClientProvider client={client} profiles={profiles}>
+      <SandboxToolAccess
+        active
+        owner="owner"
+        detail={AGENT_DETAIL}
+        sandboxRevision={sandboxRevision}
+        observedServices={observedServices}
+      />
+    </CmaClientProvider>
+  );
+  const { rerender } = render(view(1, ['storage']));
+  await userEvent.click(await screen.findByRole('button', { name: 'Remove Chrono Storage' }));
+  const save = screen.getByRole('button', { name: 'Save tools' });
+  await waitFor(() => expect(save).toBeEnabled());
+  await userEvent.click(save);
+  await waitFor(() => expect(accessRequests.list).toHaveBeenCalledOnce());
+  rerender(view(2, ['storage', 'github']));
+  await act(async () => reply.resolve([{ ...request, status: 'succeeded' }]));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Add tools' })).toBeNull());
+  expect(screen.getByRole('button', { name: 'Remove GitHub' })).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Remove Chrono Storage' })).toBeVisible();
+});
+
 it('retains exact replacement across a lost reply and remount', async () => {
   const replace = vi
     .spyOn(accessRequests, 'replace')

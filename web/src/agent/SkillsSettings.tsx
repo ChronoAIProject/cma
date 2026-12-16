@@ -168,6 +168,9 @@ function SkillsSettingsForm({
     )
       setInstallation({ kind: 'idle' });
   }
+  useLayoutEffect(() => {
+    if (intent === undefined) mutation.current = undefined;
+  }, [intent]);
   const previous = useRef({ active, busy });
   useEffect(() => {
     const changed = previous.current;

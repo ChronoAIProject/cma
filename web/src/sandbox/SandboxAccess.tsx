@@ -130,7 +130,13 @@ export function SandboxToolAccess({
   readonly sandboxRevision: number;
   readonly openToolPickerRef?: Ref<() => void>;
 }) {
-  const update = useScopeSettings({ detail, owner, active, observedServices });
+  const update = useScopeSettings({
+    detail,
+    owner,
+    active,
+    observedServices,
+    observedRevision: sandboxRevision,
+  });
   const [open, setOpen] = useState(Boolean(update.intent || update.error));
   const [connecting, setConnecting] = useState(false);
   const [showGitHub, setShowGitHub] = useState(false);
