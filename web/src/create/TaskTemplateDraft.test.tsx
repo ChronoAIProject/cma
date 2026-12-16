@@ -490,7 +490,7 @@ it('omits old empty template records on reload', () => {
       recoverable: [],
       templates: [
         emptyTemplate('research'),
-        { ...emptyTemplate('code'), fields: { language: ' \n ', behavior: '[does what]' } },
+        { ...emptyTemplate('code'), fields: { language: ' \n ', behavior: '' } },
       ],
     }),
   );

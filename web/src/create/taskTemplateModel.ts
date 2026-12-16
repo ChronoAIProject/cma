@@ -80,10 +80,7 @@ const trim = (value: string) => value.replace(/^\p{White_Space}+|\p{White_Space}
 
 export function hasTaskTemplateContent(template: TaskTemplate) {
   const fields: Readonly<Record<string, string>> = template.fields;
-  return templateDefinition(template.id).fields.some(({ key, placeholder }) => {
-    const value = trim(fields[key] ?? '');
-    return value !== '' && value !== placeholder;
-  });
+  return templateDefinition(template.id).fields.some(({ key }) => trim(fields[key] ?? '') !== '');
 }
 
 export function editableTaskTemplate(template: TaskTemplate): TaskTemplate {
