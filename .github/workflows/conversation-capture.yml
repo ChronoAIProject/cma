@@ -76,6 +76,14 @@ jobs:
       - name: Reproduce the error with the previous scheduler
         run: |
           git show HEAD^:web/src/data/readScheduler.ts > src/data/readScheduler.ts
+          python3 - <<'PYTHON'
+          from pathlib import Path
+          test = Path('src/data/readScheduler.test.ts')
+          test.write_text(test.read_text().replace(
+              'const onRecoverableError = vi.fn();',
+              'const onRecoverableError = vi.fn((error) => console.error(error.cause ?? error));',
+          ))
+          PYTHON
           if npm test -- --maxWorkers=2 src/data/readScheduler.test.ts -t 'reentrant visibility' > /tmp/regression-before.log 2>&1; then
             cat /tmp/regression-before.log
             exit 1
@@ -85,5 +93,5 @@ jobs:
       - name: Run the scheduler and composer regressions with the repair
         if: always()
         run: |
-          git restore src/data/readScheduler.ts
+          git restore src/data/readScheduler.ts src/data/readScheduler.test.ts
           npm test -- --maxWorkers=2 src/data/readScheduler src/agent/Composer.stop.test.tsx src/agent/Composer.availability.test.tsx

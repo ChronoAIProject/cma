@@ -18,6 +18,10 @@ test('starts, approves and stops a conversation, then reloads and copies', async
   const operation = 'stop-reload-task';
   const creations: unknown[] = [];
   const cancellationRequests: string[] = [];
+  let releaseStop!: () => void;
+  const pendingStop = new Promise<void>((resolve) => {
+    releaseStop = resolve;
+  });
   const progress = page.getByRole('region', { name: 'What the agent is working through' });
   const partialReply = page.getByRole('article', { name: 'Chrono Agent' }).filter({
     has: page.getByText(partial, { exact: true }),
@@ -74,6 +78,10 @@ test('starts, approves and stops a conversation, then reloads and copies', async
       }),
     );
     await fixture.route(page, baseURL);
+    await page.route('**/responses/resp_1/controls', async (route) => {
+      if (route.request().method() === 'POST') await pendingStop;
+      await route.fallback();
+    });
     await page.route('**/api/v1/telemetry/browser', (route) => {
       const request = route.request();
       if (request.method() !== 'POST') return route.fallback();
@@ -215,7 +223,6 @@ test('starts, approves and stops a conversation, then reloads and copies', async
     await test.step('Stop that answer and wait for durable cancellation', async () => {
       await stop.click();
       await expect(progress.getByRole('status')).toHaveText('Stopping…');
-      await frame('06-stopping');
       await expect(stopping).toBeDisabled();
       await expect(page.getByText('Draft only', { exact: true })).toBeVisible();
       await expect
@@ -232,6 +239,8 @@ test('starts, approves and stops a conversation, then reloads and copies', async
           }),
         )
         .toBe(true);
+      await frame('06-stopping');
+      releaseStop();
       await expect
         .poll(() => fixture.writes)
         .toEqual([
@@ -293,6 +302,7 @@ test('starts, approves and stops a conversation, then reloads and copies', async
     await page.screenshot({ path: info.outputPath('failure.png'), animations: 'disabled' });
     throw cause;
   } finally {
+    releaseStop();
     await writeFile(info.outputPath('frames.json'), JSON.stringify(frames, null, 2));
     const windowErrors = await page
       .evaluate(() => sessionStorage.getItem('conversation-capture-errors'))
