@@ -193,6 +193,39 @@ afterEach(() => {
   vi.unstubAllGlobals();
   Feed.instances = [];
 });
+it('removes the history action when a live or reset snapshot reports no reader', () => {
+  vi.stubGlobal('EventSource', Feed);
+  const fetcher = vi.fn();
+  vi.stubGlobal('fetch', fetcher);
+  render(<ChannelActivity owner="owner" channelId="channel" active />);
+  const feed = Feed.instances[0]!;
+  const browse = () => screen.queryByRole('button', { name: 'Browse retained activity' });
+  act(() => feed.snapshot({ ...snapshot(), history_available: false }));
+  expect(screen.getByText('Queued')).toBeVisible();
+  expect(browse()).not.toBeInTheDocument();
+  act(() => feed.snapshot({ ...snapshot(), history_available: true }));
+  expect(browse()).toBeVisible();
+  act(() => feed.snapshot({ ...snapshot(), history_available: false }, 'reset'));
+  expect(browse()).not.toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('keeps history opt-in on older gateways and reports an explicit disabled response', async () => {
+  vi.stubGlobal('EventSource', Feed);
+  const fetcher = vi
+    .fn()
+    .mockResolvedValue(Response.json({ code: 'activity_history_disabled' }, { status: 503 }));
+  vi.stubGlobal('fetch', fetcher);
+  render(<ChannelActivity owner="owner" channelId="channel" active />);
+  act(() => Feed.instances[0]!.snapshot(snapshot()));
+  expect(fetcher).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole('button', { name: 'Browse retained activity' }));
+  expect(
+    await screen.findByText('Retained activity history is unavailable on this gateway.'),
+  ).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+
 it('keeps known receipts and accepts another snapshot after a future consumer state', () => {
   vi.stubGlobal('EventSource', Feed);
   render(<ChannelActivity owner="owner" channelId="channel" active />);

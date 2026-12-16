@@ -36,6 +36,8 @@ mod history_http;
 mod owner_keys;
 #[path = "privacy_tests.rs"]
 mod privacy;
+#[path = "refresh_timing_tests.rs"]
+mod refresh_timing;
 
 struct AuthFixture {
     task: tokio::task::JoinHandle<()>,

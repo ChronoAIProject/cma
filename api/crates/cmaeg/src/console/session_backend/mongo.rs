@@ -13,6 +13,7 @@ use mongodb::{
 pub struct MongoSessionBackend {
     pub(super) db: Database,
     pub(super) rows: Collection<Document>,
+    pub(super) quota_writer: std::sync::Arc<tokio::sync::Mutex<()>>,
 }
 
 pub(super) fn majority() -> WriteConcern {
@@ -33,7 +34,11 @@ impl MongoSessionBackend {
                 .selection_criteria(SelectionCriteria::ReadPreference(ReadPreference::Primary))
                 .build(),
         );
-        Self { db, rows }
+        Self {
+            db,
+            rows,
+            quota_writer: Default::default(),
+        }
     }
 
     pub(super) async fn observe(

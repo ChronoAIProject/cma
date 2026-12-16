@@ -16,6 +16,9 @@ pub struct ActivityPage {
     pub retention_days: u8,
     pub limit: u16,
     pub has_more: bool,
+    /// Whether this gateway supports retained history reads. Absent on older gateways.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub history_available: Option<bool>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, ToSchema)]

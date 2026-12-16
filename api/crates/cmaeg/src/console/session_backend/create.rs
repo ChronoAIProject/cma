@@ -54,6 +54,9 @@ impl MongoSessionBackend {
             return Err(StoreError::Invalid);
         }
         let result = bounded("create", async {
+            // Every create updates the same quota row. Avoid racing our own
+            // transactions while keeping cross-replica fencing and the deadline.
+            let _writer = self.quota_writer.lock().await;
             for attempt in 0..5 {
                 let mut session = self
                     .db

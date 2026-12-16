@@ -28,7 +28,7 @@ fn unset_keys_take_their_documented_defaults_and_leave_the_console_off() {
     assert!(config.nyxid_public_url.is_none());
     assert_eq!(config.client_id, "");
     assert!(config.client_secret.is_none());
-    assert_eq!(config.login_rate_per_minute, 60);
+    assert_eq!(config.login_rate_per_minute, 200);
     assert_eq!(config.session_ttl, Duration::from_millis(28_800_000));
     assert_eq!(config.session_idle, Duration::from_millis(1_800_000));
     assert_eq!(config.sessions_max, 1_000);

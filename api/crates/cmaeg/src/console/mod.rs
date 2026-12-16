@@ -61,7 +61,6 @@ use axum::{
 };
 use cmaeg_core::seal::MasterKeyRing;
 use reqwest::Client;
-use tokio::sync::SemaphorePermit;
 
 pub use authority::{Authorized, OwnerScope};
 pub use oidc::{DiscoveryError, EndpointCell, OidcEndpoints};
@@ -81,8 +80,6 @@ use token::TokenClient;
 /// How often idle and expired sessions are swept, so their refresh tokens
 /// are revoked even when nobody returns.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(60);
-/// Concurrent authorization code exchanges at NyxID.
-const EXCHANGES: usize = 4;
 
 /// What the console is built from.
 pub struct ConsoleDeps {
@@ -128,7 +125,6 @@ struct Inner {
     creator_auth: Arc<CreatorAuthenticator>,
     tokens: TokenClient,
     limiter: LoginLimiter,
-    exchanges: tokio::sync::Semaphore,
     /// The client setting whose absence keeps the console disabled.
     missing_key: Option<&'static str>,
     endpoints: Arc<EndpointCell>,
@@ -204,7 +200,6 @@ impl Console {
                 creator_auth: deps.creator_auth,
                 tokens,
                 limiter: LoginLimiter::new(deps.config.login_rate_per_minute),
-                exchanges: tokio::sync::Semaphore::new(EXCHANGES),
                 missing_key,
                 endpoints,
                 sessions,
@@ -265,13 +260,6 @@ impl Console {
 
     pub(crate) fn limiter(&self) -> &LoginLimiter {
         &self.inner.limiter
-    }
-
-    /// One of the four code exchange permits.
-    pub(crate) async fn exchange_permit(
-        &self,
-    ) -> Result<SemaphorePermit<'_>, tokio::sync::AcquireError> {
-        self.inner.exchanges.acquire().await
     }
 
     pub fn sessions(&self) -> &Arc<SessionStore> {

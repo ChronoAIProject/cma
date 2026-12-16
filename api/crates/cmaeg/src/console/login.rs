@@ -18,6 +18,7 @@ use subtle::ConstantTimeEq;
 
 use super::{
     cookies,
+    login_limit::Step,
     pages::{self, signin},
     redirect::{self, HOME},
     subject_hash_prefix,
@@ -28,8 +29,7 @@ use crate::{auth::CreatorAuthError, telemetry::names};
 
 const VERIFIER_BYTES: usize = 64;
 const STATE_BYTES: usize = 32;
-/// How long a callback waits for one of the four exchange permits.
-const EXCHANGE_WAIT: Duration = Duration::from_secs(5);
+const EXCHANGE_WAIT: Duration = Duration::from_secs(10);
 const MAX_CODE_BYTES: usize = 2_048;
 
 pub(crate) const EXPIRED: &str = "Sign-in expired; please try again.";
@@ -52,7 +52,7 @@ pub(crate) async fn start(
             .ok()
             .and_then(|Query(query)| query.return_to.as_deref()),
     );
-    if let Some(refused) = console.limiter().refusal() {
+    if let Some(refused) = console.limiter().refusal(Step::Start) {
         return refused;
     }
     let Some(endpoints) = console.endpoints() else {
@@ -125,7 +125,7 @@ pub(crate) async fn callback(
         },
         |Query(query)| query,
     );
-    if let Some(refused) = console.limiter().refusal() {
+    if let Some(refused) = console.limiter().refusal(Step::Callback) {
         return refused;
     }
     // Before any NyxID call: a request without a cookie minted by
@@ -154,8 +154,18 @@ pub(crate) async fn callback(
     };
     let exchange_started = std::time::Instant::now();
     let tokens = {
-        let Ok(Ok(_permit)) = tokio::time::timeout(EXCHANGE_WAIT, console.exchange_permit()).await
-        else {
+        // Wait only within this browser's sealed sign-in lifetime. The queue
+        // and the upstream token request both have independent bounds.
+        let remaining = Duration::from_secs(login.exp.saturating_sub(unix_now()).max(0) as u64);
+        let permit = tokio::time::timeout(
+            remaining.min(EXCHANGE_WAIT),
+            console.limiter().exchange_permit(),
+        )
+        .await;
+        if unix_now() >= login.exp {
+            return refuse("expired", &login.return_to, EXPIRED);
+        }
+        let Ok(Some(_permit)) = permit else {
             count("unavailable");
             return clear_login(pages::unavailable());
         };
@@ -183,6 +193,15 @@ pub(crate) async fn callback(
             count("unavailable");
             return clear_login(pages::unavailable());
         }
+    };
+    // Requests with an existing cookie already hold admission in the guard.
+    // A first sign-in needs it only after leaving the token exchange queue.
+    let registration = cookies::get(&headers, cookies::SESSION)
+        .is_none()
+        .then_some(login.state.as_str());
+    let Ok(_permit) = console.sessions().request_permit(registration).await else {
+        console.sessions().revoke_unused(tokens.refresh);
+        return clear_login(pages::unavailable());
     };
     // The id_token is discarded unread: identity is NyxID's users/me, and
     // PKCE plus state already bind the code to this browser. REST's rule and

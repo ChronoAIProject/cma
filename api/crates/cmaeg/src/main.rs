@@ -188,20 +188,16 @@ fn serve() {
     cmaeg::install_panic_hook();
     // Both failures exit through `process::exit`: threads a failed prewarm
     // left parked on its barrier end with the process, before any listener binds.
-    let runtime = match cmaeg::runtime::build() {
-        Ok(runtime) => runtime,
-        Err(cmaeg::runtime::RuntimeError::Prewarm) => {
-            tracing::error!("CMAEG blocking pool prewarm failed");
-            std::process::exit(1);
+    let runtime = cmaeg::runtime::build().unwrap_or_else(|error| match error {
+        cmaeg::runtime::RuntimeError::Prewarm => {
+            fail("cmaeg startup refused: blocking pool prewarm")
         }
-        Err(error) => {
-            tracing::error!(%error, "CMAEG runtime unavailable");
-            std::process::exit(1);
+        cmaeg::runtime::RuntimeError::Build(_) => {
+            fail("cmaeg startup refused: build Tokio runtime")
         }
-    };
+    });
     if let Err(error) = runtime.block_on(cmaeg::run_configured(capture)) {
-        tracing::error!(%error, "CMAEG stopped");
-        std::process::exit(1);
+        fail(&format!("cmaeg startup refused: {error}"));
     }
 }
 
