@@ -3,6 +3,7 @@ import {
   useLayoutEffect,
   useRef,
   type ReactNode,
+  type ComponentProps,
   type Ref,
   type RefObject,
 } from 'react';
@@ -12,10 +13,66 @@ import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { Modal } from '../ui/Modal';
 import { recoverFocus } from '../ui/plate';
+import { ServicePicker } from '../profiles/pickers/ServicePicker';
 import type { AccessServiceScope } from './accessPresentation';
+import type { useScopeConnections } from './scopeConnections';
 import styles from './AccessRequestDialog.module.css';
 
 type Decision = 'approve' | 'deny';
+
+export function LegacyConnectionStatus({
+  preflight,
+  onConnect,
+}: {
+  readonly preflight: Pick<
+    ReturnType<typeof useScopeConnections>,
+    'checking' | 'needsConnection' | 'error' | 'retry'
+  >;
+  readonly onConnect: () => void;
+}) {
+  if (preflight.checking)
+    return (
+      <AsyncStatus as="p" live="polite">
+        Checking service connections…
+      </AsyncStatus>
+    );
+  if (preflight.needsConnection)
+    return (
+      <>
+        <p>Connect the selected services before approving access.</p>
+        <Button onClick={onConnect}>Connect services</Button>
+      </>
+    );
+  if (preflight.error)
+    return (
+      <>
+        <p role="alert">{preflight.error}</p>
+        <Button onClick={preflight.retry}>Retry connection check</Button>
+      </>
+    );
+  return null;
+}
+
+export function AdditionalAccessServices({
+  agentId,
+  value,
+  excluded,
+  ...picker
+}: Pick<ComponentProps<typeof ServicePicker>, 'catalog' | 'value' | 'onChange' | 'disabled'> & {
+  readonly agentId: string;
+  readonly excluded: readonly string[];
+}) {
+  return (
+    <ServicePicker
+      {...picker}
+      catalogView="requestable"
+      catalogScope={agentId}
+      excluded={excluded}
+      value={value.filter((id) => !excluded.includes(id))}
+      help="Choose additional services for this task."
+    />
+  );
+}
 
 export type AccessReview =
   | { readonly kind: 'approve'; readonly allowed: boolean }
@@ -24,19 +81,21 @@ export type AccessReview =
 
 export function AccessOutcome({ status }: { readonly status: 'succeeded' | 'denied' }) {
   return (
-    <p className={styles.outcome}>
+    <AsyncStatus as="p" live="polite" className={styles.outcome}>
       {status === 'succeeded'
         ? 'Access ready. Your Agent was notified.'
         : 'Access skipped. No new access was granted.'}
-    </p>
+    </AsyncStatus>
   );
 }
 
 export function AccessReviewEntry({
   buttonRef,
+  kind,
   onOpen,
 }: {
   readonly buttonRef: RefObject<HTMLButtonElement | null>;
+  readonly kind: 'approval' | 'connection';
   readonly onOpen: () => void;
 }) {
   const attach = useCallback(
@@ -61,12 +120,14 @@ export function AccessReviewEntry({
     <Alert
       tone="info"
       actions={
-        <Button ref={attach} size="sm" onClick={onOpen}>
-          Review access request
+        <Button ref={attach} size={kind === 'connection' ? 'responsive' : 'sm'} onClick={onOpen}>
+          {kind === 'connection' ? 'Connect services' : 'Review access request'}
         </Button>
       }
     >
-      Your Agent requested additional service access.
+      {kind === 'connection'
+        ? 'Connect services to apply the saved access.'
+        : 'Your Agent requested additional service access.'}
     </Alert>
   );
 }

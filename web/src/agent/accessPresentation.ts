@@ -20,11 +20,13 @@ export function accessServiceScope({
   confirmedGrants,
   catalog,
   reviewGithubConnection,
+  unavailableLabel = 'Service unavailable',
 }: {
   readonly proposed: readonly string[];
   readonly confirmedGrants: readonly string[];
   readonly catalog: readonly ServiceCatalogEntry[] | undefined;
   readonly reviewGithubConnection: boolean;
+  readonly unavailableLabel?: string;
 }) {
   const confirmed = new Set(confirmedGrants);
   const names = new Map(catalog?.map(({ id, name }) => [id, name.trim()]));
@@ -35,7 +37,7 @@ export function accessServiceScope({
   for (const id of new Set(proposed)) {
     const required = requiredServiceLabels.get(id);
     const name = required ?? names.get(id);
-    const label = name || 'Service unavailable';
+    const label = name || unavailableLabel;
     if (confirmed.has(id) && !(id === 'api-github' && reviewGithubConnection)) {
       unchanged.push({ id, label, state: 'Already granted' });
     } else {
@@ -48,6 +50,28 @@ export function accessServiceScope({
 }
 
 export type AccessServiceScope = ReturnType<typeof accessServiceScope>;
+
+export interface ApprovedScope {
+  readonly services: AccessServiceScope;
+  readonly connection: { readonly label: string | undefined } | undefined;
+}
+
+export function approvedServiceScope(
+  scope: Omit<
+    Parameters<typeof accessServiceScope>[0],
+    'unavailableLabel' | 'reviewGithubConnection'
+  >,
+  connection: ApprovedScope['connection'],
+): ApprovedScope {
+  return {
+    services: accessServiceScope({
+      ...scope,
+      reviewGithubConnection: connection !== undefined,
+      unavailableLabel: 'Service name unavailable',
+    }),
+    connection,
+  };
+}
 
 export function catalogDecision(
   catalog: CatalogRead,

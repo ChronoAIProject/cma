@@ -8,6 +8,13 @@ import {
   IconSettingsOutline16,
 } from './ui/icons';
 
+export function navigateFromSidebar(navigate: (route: AppRoute) => void, closeSidebar: () => void) {
+  return (route: AppRoute) => {
+    if (route.kind !== 'usage') closeSidebar();
+    navigate(route);
+  };
+}
+
 export function consoleLinks(
   route: AppRoute,
   {

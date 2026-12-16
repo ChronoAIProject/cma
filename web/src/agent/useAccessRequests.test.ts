@@ -203,3 +203,74 @@ it('withdraws requests on permanent refusal and aborts a retry when unmounted', 
   await act(async () => respond([request]));
   expect(hook.result.current.requests).toEqual([]);
 });
+
+it('keeps the server retry floor across turn changes and live events', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0);
+  const list = vi
+    .spyOn(accessRequests, 'list')
+    .mockResolvedValue([{ ...request, status: 'pending' }]);
+  list.mockRejectedValueOnce(new AgentAccessError(429, 'Limited', 10_000, 'rate_limited'));
+  const { rerender } = renderHook(
+    ({ running, revision }) =>
+      useAccessRequests(request.agent_id, 'owner', true, running, revision),
+    { initialProps: { running: false, revision: 0 } },
+  );
+  await act(() => vi.advanceTimersByTimeAsync(0));
+  rerender({ running: true, revision: 1 });
+  rerender({ running: false, revision: 2 });
+  rerender({ running: true, revision: 3 });
+  await act(() => vi.advanceTimersByTimeAsync(9999));
+  expect(list).toHaveBeenCalledTimes(1);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(list).toHaveBeenCalledTimes(2);
+});
+
+it('pauses hidden access-request reads and resumes without overlapping an unfinished read', async () => {
+  vi.useFakeTimers();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  let resolveRead: (value: AgentAccessRequest[]) => void = () => {};
+  const list = vi
+    .spyOn(accessRequests, 'list')
+    .mockImplementationOnce(
+      () =>
+        new Promise<AgentAccessRequest[]>((resolve) => {
+          resolveRead = resolve;
+        }),
+    )
+    .mockResolvedValue([]);
+  const { unmount } = renderHook(() =>
+    useAccessRequests(request.agent_id, 'owner', true, false, 0),
+  );
+  await act(() => vi.advanceTimersByTimeAsync(10000));
+  expect(list).not.toHaveBeenCalled();
+  hidden.mockReturnValue(false);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+  });
+  await act(() => vi.advanceTimersByTimeAsync(10000));
+  expect(list).toHaveBeenCalledTimes(1);
+  hidden.mockReturnValue(true);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+    resolveRead([]);
+  });
+  await act(() => vi.advanceTimersByTimeAsync(10000));
+  expect(list).toHaveBeenCalledTimes(1);
+  hidden.mockReturnValue(false);
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+  });
+  expect(list).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(59999));
+  expect(list).toHaveBeenCalledTimes(2);
+  await act(() => vi.advanceTimersByTimeAsync(1));
+  expect(list).toHaveBeenCalledTimes(3);
+  unmount();
+  await act(async () => {
+    document.dispatchEvent(new Event('visibilitychange', { bubbles: true }));
+  });
+  await act(() => vi.advanceTimersByTimeAsync(10000));
+  expect(list).toHaveBeenCalledTimes(3);
+});

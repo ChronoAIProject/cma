@@ -24,6 +24,14 @@ export function useScopeConnections(
     }),
     [agentId, signature],
   );
+  return useServiceConnections(target, owner, enabled);
+}
+
+export function useServiceConnections<Target extends ConnectionTarget | undefined>(
+  target: Target,
+  owner: string | undefined,
+  enabled: boolean,
+) {
   const authority = useResourceAuthority();
   const authorized =
     enabled &&
@@ -42,20 +50,21 @@ export function useScopeConnections(
     };
   }, [scope]);
   const { state, reload, withdrawAndReload } = useResourceQuery(connectionClient, {
-    key: ['service-connections', agentId, owner ?? null, signature],
+    key: ['service-connections', owner ?? null, JSON.stringify(target) ?? null],
     resourceClass: 'operation',
     retryWhen: (error) => error.isRetryable && error.retryAfterMs !== undefined,
-    read: authorized
-      ? async (signal) => {
-          const report = await connectionClient.check(target, undefined, signal);
-          signal.throwIfAborted();
-          if (!isConnectionReport(report))
-            throw new Error('Service connections could not be verified.');
-          if (report.owner !== owner)
-            throw new Error('Your CMA account changed. Open the Agent again.');
-          return { value: report };
-        }
-      : undefined,
+    read:
+      authorized && target
+        ? async (signal) => {
+            const report = await connectionClient.check(target, undefined, signal);
+            signal.throwIfAborted();
+            if (!isConnectionReport(report))
+              throw new Error('Service connections could not be verified.');
+            if (report.owner !== owner)
+              throw new Error('Your CMA account changed. Open the Agent again.');
+            return { value: report };
+          }
+        : undefined,
   });
   const report = authorized && state.status === 'ready' ? state.value : undefined;
   const needsConnection = report?.ready === false;

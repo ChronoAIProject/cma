@@ -33,7 +33,7 @@ import { Button } from '../ui/Button';
 import { IconPauseOutline16, IconPlayOutline16 } from '../ui/icons';
 import { MoreActions } from '../ui/MoreActions';
 import { sandboxCreateReason, sandboxHeaderMenu } from './sandboxHeaderActions';
-import { sandboxLifecycleAction, sandboxTone } from './lifecycle';
+import { canResumeSandbox, sandboxLifecycleAction, sandboxTone } from './lifecycle';
 import { environmentActivityLabel } from '../vocabulary/sandboxProgress';
 import { Badge } from '../ui/Badge';
 import { SandboxRuntimeUpdate } from './SandboxRuntimeUpdate';
@@ -139,13 +139,11 @@ export function SandboxPage({
     observedRevision > state.sandbox.revision;
   const revalidating = stored?.request !== request || accessUncertain;
   const stale = pollError || revalidating || awaitingRevision || ownerMismatch;
-  const canResume =
-    !stale &&
-    !ownerFunding?.blocked &&
-    permissions.pauseSandbox &&
-    state.status === 'ready' &&
-    state.sandbox.status === 'paused' &&
-    state.sandbox.lifecycle?.revive.allowed === true;
+  const canResume = canResumeSandbox(state.status === 'ready' ? state.sandbox : undefined, {
+    stale,
+    permitted: permissions.pauseSandbox,
+    fundingBlocked: ownerFunding?.blocked === true,
+  });
   const [resumeCheck, setResumeCheck] = useState<{
     request: typeof request;
     controller: AbortController;

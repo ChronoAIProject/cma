@@ -327,11 +327,12 @@ export function useResourceActions(
     } else if (action.kind === 'revive_sandbox') {
       if (eligibility?.aborted) return;
       setError(undefined);
-      const cancel = connections.cancel;
+      const target = { type: 'sandbox' as const, id: action.sandboxId };
+      const cancel = () => connections.cancelFor(target);
       const release = () => eligibility?.removeEventListener('abort', cancel);
       eligibility?.addEventListener('abort', cancel, { once: true });
       void connections.checkAndRun(
-        { type: 'sandbox', id: action.sandboxId },
+        target,
         viewerId,
         () => {
           release();
@@ -340,6 +341,7 @@ export function useResourceActions(
         undefined,
         release,
       );
+      return cancel;
     } else {
       void execute(action);
     }

@@ -19,6 +19,7 @@ import './Agent.css';
 import { OwnerAgentHeader } from './OwnerAgentHeader';
 import { agentHeaderActionHandler } from './headerActions';
 import { ownerAgentEnvironment } from './ownerAgentEnvironment';
+import { accessApprovalEnvironment } from './accessApprovalEnvironment';
 import { AgentStatusPanel, agentPreparation } from './AgentStatusPanel';
 import { ownerTurnAvailability, turnShowsStop, turnStatus } from './turnPresentation';
 import type { SteeringMode } from './SteeringMode';
@@ -340,7 +341,8 @@ export function ActiveAgentSurface(
             onReviewRetry={canReviewRetry ? editing.restore : undefined}
             accessRequests={{
               granted: detail.reach,
-              sandboxStatus: detail.sandbox.status,
+              sandboxId: detail.sandbox.id,
+              ...accessApprovalEnvironment(currentSandbox, props, ownerFunding?.blocked),
               running,
               eventRevision: conversation.agentCursor ?? conversation.cursor,
               enabled: !readOnly && viewerId !== undefined,

@@ -32,6 +32,11 @@ export interface AgentAccessRequest {
   readonly github_approval?: GithubApprovalContext;
 }
 
+export function approvedConnectionTarget(request: AgentAccessRequest | undefined) {
+  if (request?.status === 'connecting' || request?.status === 'applying')
+    return request.connection?.target;
+}
+
 export interface GithubConnectionApproval {
   readonly sandbox_id: string;
   readonly user_service_id: string;
