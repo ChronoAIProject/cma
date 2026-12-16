@@ -169,6 +169,12 @@ export function mergeTranscriptSnapshot(
         ...message,
         renderKey: message.renderKey ?? existing.renderKey ?? existing.id,
         commandId: message.commandId ?? existing.commandId,
+        responseId:
+          message.responseId ??
+          (message.runId === existing.runId &&
+          (message.commandId === undefined || message.commandId === existing.commandId)
+            ? existing.responseId
+            : undefined),
         status:
           current.cursor >= snapshot.cursor && existing.status === 'error'
             ? 'error'

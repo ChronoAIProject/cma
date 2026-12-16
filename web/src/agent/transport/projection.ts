@@ -46,18 +46,24 @@ export function foldV2Item(state: ConversationState, item: V2AgentEventItem): Co
           retainedOutput: item.retained_output,
           kind: normalized(item.kind),
         });
-  if (item.kind?.type === 'turn_started')
+  if (item.kind?.type === 'turn_started') {
+    const wire = item.response_binding;
+    const responseBinding =
+      wire === null
+        ? undefined
+        : {
+            responseId: wire.response_id,
+            commandId: wire.command_id,
+            turnSequence: wire.turn_sequence,
+          };
     next = {
       ...next,
-      responseBinding:
-        item.response_binding === null
-          ? undefined
-          : {
-              responseId: item.response_binding.response_id,
-              commandId: item.response_binding.command_id,
-              turnSequence: item.response_binding.turn_sequence,
-            },
+      responseBinding,
+      pendingResponseBindings: responseBinding
+        ? new Map(state.pendingResponseBindings).set(responseBinding.commandId, responseBinding)
+        : state.pendingResponseBindings,
     };
+  }
   if (item.kind?.type === 'message' && item.kind.role === 'user') {
     // The original response owns only its first input. Steering within that same
     // turn requires its own server-proven command identity, never a text match.
@@ -66,14 +72,22 @@ export function foldV2Item(state: ConversationState, item: V2AgentEventItem): Co
     );
     const commandId =
       item.message_command_id ?? (firstInput ? state.responseBinding?.commandId : undefined);
-    const responseId =
-      state.responseBinding?.commandId === commandId
-        ? state.responseBinding?.responseId
-        : undefined;
+    const binding =
+      commandId === undefined ? undefined : state.pendingResponseBindings?.get(commandId);
+    const pendingResponseBindings = binding ? new Map(state.pendingResponseBindings) : undefined;
+    if (binding) pendingResponseBindings?.delete(binding.commandId);
     next = {
       ...next,
+      pendingResponseBindings: pendingResponseBindings ?? state.pendingResponseBindings,
       messages: next.messages.map((message) =>
-        message.id === `event:${item.sequence}` ? { ...message, commandId, responseId } : message,
+        message.id !== `event:${item.sequence}`
+          ? message
+          : {
+              ...message,
+              commandId,
+              responseId: binding?.responseId,
+              runId: binding ? String(binding.turnSequence) : message.runId,
+            },
       ),
     };
   }
@@ -228,6 +242,8 @@ export function foldV2Frame(
   }
   const event = frame.data;
   const runId = String(event.turn_sequence);
+  if (state.turnOutcomes?.[runId] === 'interrupted' && event.after_sequence <= state.cursor)
+    return state;
   if (runId !== state.activeRunId || event.after_sequence > state.cursor)
     throw new Error('A live update did not match the observed Agent turn.');
   if (
@@ -271,7 +287,7 @@ export function foldV2Frame(
       type: event.kind === 'text_delta' ? 'TEXT_MESSAGE_CONTENT' : 'REASONING_MESSAGE_CONTENT',
       threadId: agent,
       runId,
-      messageId: event.message_id,
+      messageId: `live:${runId}:${event.message_id}`,
       delta: event.delta,
       timestamp: event.observed_at,
       'cma:live': true,

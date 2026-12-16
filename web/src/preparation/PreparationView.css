@@ -57,25 +57,6 @@
   gap: var(--space-3);
   min-width: 0;
 }
-.preparation-draft textarea {
-  width: 100%;
-  padding: var(--space-3);
-  border: 1px solid var(--dsw-alias-border-l4);
-  border-radius: var(--radius-lg);
-  color: var(--dsw-alias-label-primary);
-  background: var(--dsw-alias-bg-layer-1);
-  font: inherit;
-}
-.preparation-draft > p {
-  margin: 0;
-  color: var(--dsw-alias-label-secondary);
-}
-.preparation-draft__actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
 .preparation-draft__card {
   display: grid;
   justify-items: start;

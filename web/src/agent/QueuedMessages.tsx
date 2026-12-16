@@ -1,8 +1,9 @@
 import { ApiError } from '@cma/client';
 import { useQueuedMessageMutation } from '../data/queuedMessageMutation';
 import { useFocusRecovery } from '../ui/focus/useFocusRecovery';
+import { focusTarget } from '../ui/focus';
 import { AsyncStatus } from '../ui/AsyncStatus';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
 import { presentUserMessage, type UploadAttachment } from './attachments';
@@ -101,7 +102,7 @@ export function QueuedMessages({
     <Presence>
       {items.length || retained.length ? (
         <section
-          className={`queued-messages ${timeline.queuedMessages}${editingKeys.size ? ` ${styles.editingQueue}` : ''}`}
+          className={`queued-messages ${timeline.queuedMessages}${editingKeys.size ? ` ${styles.editingQueue}` : ''}${retained.length ? ` ${styles.retainedQueue}` : ''}`}
           aria-label={items.length ? 'Queued messages' : 'Retained drafts'}
         >
           <h3 className="sr-only">
@@ -155,6 +156,10 @@ function QueueRow({
   const [editSequence, setEditSequence] = useState(0);
   const [error, setError] = useState<string>();
   const active = useRef(false);
+  const available = useRef(!unavailable);
+  useLayoutEffect(() => {
+    available.current = !unavailable;
+  }, [unavailable]);
   const row = useRef<HTMLElement>(null);
   const opener = useRef<HTMLDivElement>(null);
   const { itemRef } = useFocusRecovery({
@@ -170,6 +175,18 @@ function QueueRow({
   const close = () => {
     setEditing(undefined);
     onEditingChange(false);
+  };
+  const closeUnavailable = () => {
+    const element = row.current;
+    if (element?.contains(element.ownerDocument.activeElement)) {
+      focusTarget(
+        element
+          .closest('[data-active-conversation]')
+          ?.querySelector<HTMLTextAreaElement>('.agent-composer textarea:not(:disabled)'),
+        { preventScroll: true },
+      );
+    }
+    close();
   };
   const edit = () => {
     if (!locked) {
@@ -191,7 +208,7 @@ function QueueRow({
     setError(undefined);
     try {
       await working.mutateAsync(action);
-      if (kind === 'recover') close();
+      if (kind === 'recover' && available.current) close();
     } catch {
       setError(kind === 'remove' ? queuedInputFeedback.remove.uncertain : recovery.uncertain);
     } finally {
@@ -206,29 +223,31 @@ function QueueRow({
       aria-label={`${unavailable ? 'Retained message draft' : 'Queued message'} ${String(position)}`}
     >
       <div className="queued-message__body">
-        <div className="queued-message__heading">
-          <span className="queued-message__status">
-            {unavailable ? 'Draft retained' : 'Queued'} ·
-          </span>
-        </div>
-        <div
-          className="queued-message__content"
-          ref={opener}
-          role="button"
-          tabIndex={locked ? -1 : 0}
-          aria-disabled={locked}
-          aria-label="Edit queued message content"
-          hidden={editing !== undefined}
-          onClick={edit}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter' || event.key === ' ') {
-              event.preventDefault();
-              edit();
-            }
-          }}
-        >
-          <UserMessage message={presentUserMessage(item.input)} />
-        </div>
+        {!unavailable ? (
+          <>
+            <div className="queued-message__heading">
+              <span className="queued-message__status">Queued ·</span>
+            </div>
+            <div
+              className="queued-message__content"
+              ref={opener}
+              role="button"
+              tabIndex={locked ? -1 : 0}
+              aria-disabled={locked}
+              aria-label="Edit queued message content"
+              hidden={editing !== undefined}
+              onClick={edit}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  edit();
+                }
+              }}
+            >
+              <UserMessage message={presentUserMessage(item.input)} />
+            </div>
+          </>
+        ) : null}
         <Presence>
           {editing ? (
             <div className="queued-message__editor-frame" ref={itemRef('editor')}>
@@ -238,12 +257,12 @@ function QueueRow({
                 disabled={busy || (!unavailable && item.needsRecovery === true)}
                 unavailable={unavailable}
                 uploadAttachment={uploadAttachment}
-                onCancel={close}
+                onCancel={unavailable ? closeUnavailable : close}
                 onSave={async (input) => {
                   if (unavailable) throw new Error('This message is no longer queued.');
                   try {
                     await onEdit(editing, input);
-                    close();
+                    if (available.current) close();
                   } catch (cause) {
                     if (cause instanceof ApiError && cause.code === 'queued_input_conflict')
                       throw new Error(queuedInputFeedback.edit.uncertain, { cause });
@@ -283,7 +302,7 @@ function QueueRow({
             ) : null}
           </div>
         ) : null}
-        {feedback ? (
+        {!unavailable && feedback ? (
           <p className="queued-messages__error" role="alert">
             {feedback}
           </p>

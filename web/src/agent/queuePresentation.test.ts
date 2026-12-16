@@ -3,6 +3,7 @@ import type { ConversationState } from './model';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { QueuedInputsControl } from './transport/queuedInputsStatus';
 import { queuePresentation } from './queuePresentation';
+import { createStreamTimeline } from './streamTimeline';
 
 const conversation: ConversationState = {
   messages: [],
@@ -104,6 +105,37 @@ it('suppresses the delivered identity while keeping a distinct queue row with th
   expect(queuePresentation(state, [], { ...queue([]), items: [delivered, waiting] }).items).toEqual(
     [waiting],
   );
+});
+
+it('places only the exact started input above its reply when queued inputs have identical text', () => {
+  const { project } = createStreamTimeline();
+  const same = 'Review the notes';
+  const control = {
+    ...queue(['a', 'b']),
+    items: ['a', 'b'].map((id) => ({ ...row(id), input: same })),
+  };
+  const state: ConversationState = {
+    ...active('a'),
+    messages: [
+      { id: 'reply', role: 'assistant', runId: '1', content: 'Reply', status: 'complete' },
+    ],
+  };
+  const sender = queuePresentation(
+    state,
+    ['a', 'b'].map((id) => ({
+      ...message(id, true),
+      content: same,
+    })),
+    control,
+  );
+  const otherTab = queuePresentation(state, [], control);
+  for (const visible of [sender, otherTab]) {
+    expect(visible.items.map(({ commandId }) => commandId)).toEqual(['b']);
+    expect(project(state, false, visible.messages).items).toMatchObject([
+      { kind: 'optimistic', item: { receipt: { commandId: 'a' } } },
+      { kind: 'message', item: { id: 'reply' } },
+    ]);
+  }
 });
 
 it('retains admitted input when discovery omits it without outcome evidence', () => {
@@ -319,4 +351,50 @@ it('bridges retained command text while its active user frame is delayed', () =>
   expect(result.messages).toEqual([
     expect.objectContaining({ content: row('b').input, queued: false }),
   ]);
+});
+
+it('does not sort a thousand history rows during ten live updates with a restored opener', () => {
+  const { project } = createStreamTimeline();
+  const previous = Array.from({ length: 1000 }, (_, index) => ({
+    id: `history:${index}`,
+    role: 'assistant' as const,
+    status: 'complete' as const,
+    content: 'Recorded answer',
+    order: index,
+  }));
+  const reply = {
+    id: 'reply',
+    runId: '1',
+    role: 'assistant' as const,
+    status: 'streaming' as const,
+    content: 'First fragment',
+    order: 1000,
+  };
+  const queueState = queue(['b']);
+  const started = { ...active('b'), messages: [...previous, reply] };
+  const baseline = project(started, false, queuePresentation(started, [], queueState).messages);
+  const sort = vi.spyOn(Array.prototype, 'sort');
+  let projected = baseline;
+  try {
+    for (let index = 0; index < 10; index++) {
+      const state = {
+        ...started,
+        messages: [...previous, { ...reply, content: `Piece ${index}` }],
+      };
+      const control =
+        index === 9
+          ? { ...queueState, items: [{ ...row('b'), input: 'Updated accepted text' }] }
+          : queueState;
+      projected = project(state, false, queuePresentation(state, [], control).messages);
+    }
+    expect(sort).not.toHaveBeenCalled();
+  } finally {
+    sort.mockRestore();
+  }
+  expect(projected.items[0]).toBe(baseline.items[0]);
+  expect(projected.items[1000]).toMatchObject({
+    kind: 'optimistic',
+    item: { content: 'Updated accepted text' },
+  });
+  expect(projected.items[1001]).toMatchObject({ item: { content: 'Piece 9' } });
 });

@@ -23,18 +23,22 @@ test('closed Usage retains at most its first removed Operations opener', async (
   await page.goto('/operations');
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setFocusEmulationEnabled', { enabled: true });
-  const retained: number[][] = [];
+  const retained: { firstCollection: number[]; settled: number[] }[] = [];
   const counters = [];
-  for (let visit = 0; visit < 5; visit++) {
-    if (visit > 0)
-      await page.evaluate(() => {
-        history.pushState(null, '', '/operations');
-        dispatchEvent(new PopStateEvent('popstate'));
-      });
-    await expect(page.locator('.operator .usage-metrics')).toHaveAttribute(
-      'data-usage-state',
-      'committed',
-    );
+  const operationsReport = page.locator('.operator .usage-metrics');
+  const waitForBrowserTask = () =>
+    page.evaluate(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+  const collectOpeners = async () => {
+    await waitForBrowserTask();
+    await cdp.send('HeapProfiler.collectGarbage');
+    return page.evaluate(() => {
+      const state = window as unknown as { oldOpeners: WeakRef<Element>[] };
+      return state.oldOpeners.flatMap((ref, index) => (ref.deref() ? [index] : []));
+    });
+  };
+  const collectionExpect = expect.configure({ soft: true });
+  await expect(operationsReport).toHaveAttribute('data-usage-state', 'committed');
+  for (let visit = 0; visit < 10; visit++) {
     await page.evaluate(() => {
       const heading = document.querySelector<HTMLElement>('.operator h1')!;
       heading.focus();
@@ -60,22 +64,34 @@ test('closed Usage retains at most its first removed Operations opener', async (
           requestAnimationFrame(() => requestAnimationFrame(() => resolve()));
         }),
     );
-    await cdp.send('HeapProfiler.collectGarbage');
+    const firstCollection = await collectOpeners();
+    // Commit a fresh background route before judging the disposed opener.
+    await page.evaluate(() => {
+      history.pushState(null, '', '/operations');
+      dispatchEvent(new PopStateEvent('popstate'));
+    });
+    await expect(operationsReport).toHaveAttribute('data-usage-state', 'committed');
+    let settled: number[] = [];
+    await collectionExpect
+      .poll(
+        async () => {
+          settled = await collectOpeners();
+          return settled.filter((index) => index !== 0);
+        },
+        { message: `Removed Usage openers after ${visit + 1} visits`, timeout: 1_500 },
+      )
+      .toEqual([]);
     counters.push(await cdp.send('Memory.getDOMCounters'));
-    retained.push(
-      await page.evaluate(() => {
-        const state = window as unknown as { oldOpeners: WeakRef<Element>[] };
-        return state.oldOpeners.flatMap((ref, index) => (ref.deref() ? [index] : []));
-      }),
-    );
+    retained.push({ firstCollection, settled });
   }
   await test.info().attach('route-collection', {
     body: JSON.stringify({ retained, counters }, null, 2),
     contentType: 'application/json',
   });
+  console.info('Usage opener collection', JSON.stringify(retained));
   await cdp.detach();
   // The retained overlay's FocusScope can still hold its first opener.
-  for (const surviving of retained) expect([[], [0]]).toContainEqual(surviving);
+  for (const { settled } of retained) expect([[], [0]]).toContainEqual(settled);
   expect(documents.boundary.errors).toEqual([]);
   expect(documents.boundary.unexpected).toEqual([]);
   expect(documents.boundary.writes).toEqual([]);

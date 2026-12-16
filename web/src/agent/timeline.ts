@@ -8,6 +8,7 @@ import type {
   ToolCall,
 } from './model';
 import { toolOutcome } from './toolStatus';
+import type { OptimisticMessage } from './optimisticMessages';
 
 export type Entry =
   | { kind: 'message'; item: ConversationMessage }
@@ -28,13 +29,15 @@ export interface ToolGroup {
   readonly failed: boolean;
 }
 
-export type TimelineItem = Entry | ToolGroup;
+export type OptimisticEntry = { kind: 'optimistic'; item: OptimisticMessage; runId: string };
+export type TimelineEntry = Entry | OptimisticEntry;
+export type TimelineItem = TimelineEntry | ToolGroup;
 
 /**
  * Fold each run of consecutive tool entries into one group. A lone call stays a
  * row of its own, because a disclosure around one row only adds a click.
  */
-export function groupToolCalls(entries: readonly Entry[]): TimelineItem[] {
+export function groupToolCalls(entries: readonly TimelineEntry[]): TimelineItem[] {
   const items: TimelineItem[] = [];
   let run: ToolCall[] = [];
   const flush = () => {

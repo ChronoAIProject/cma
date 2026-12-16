@@ -15,13 +15,11 @@ export interface PreparationDraftValue {
 export function PreparationDraft({
   draft,
   stopped = false,
-  framed = false,
   boxRef,
   unavailableReason,
 }: {
   readonly draft: PreparationDraftValue;
   readonly stopped?: boolean;
-  readonly framed?: boolean;
   readonly boxRef?: Ref<HTMLDivElement>;
   readonly unavailableReason?: string;
 }) {
@@ -32,11 +30,7 @@ export function PreparationDraft({
     ? 'Setup stopped. Sending is unavailable. Keep this draft here or copy it to use after resolving the setup issue.'
     : (unavailableReason ?? 'Sending opens when the cloud computer is ready.');
   return (
-    <div
-      ref={boxRef}
-      className={framed ? `preparation-draft ${styles.draft}` : 'preparation-draft'}
-      data-preparation-composer={framed ? '' : undefined}
-    >
+    <div ref={boxRef} className={styles.draft} data-preparation-composer="">
       <textarea
         className={sizing.field}
         ref={input}
@@ -52,17 +46,13 @@ export function PreparationDraft({
         }
       />
       <p id={reasonId}>{reason}</p>
-      <div
-        className={
-          framed ? `preparation-draft__actions ${styles.actions}` : 'preparation-draft__actions'
-        }
-      >
+      <div className={styles.actions}>
         <Button variant="primary" size="sm" disabled aria-describedby={reasonId}>
           Send
         </Button>
       </div>
       {draft.error ? (
-        <div className={framed ? styles.draftError : undefined}>
+        <div className={styles.draftError}>
           <Alert
             tone="error"
             actions={
