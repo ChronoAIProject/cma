@@ -17,6 +17,7 @@ import { useConversationScroll } from './useConversationScroll';
 import { messageAuthor, type MessageUser } from './MessageIdentity';
 import { useMessageArrival } from './messageArrival';
 import { ActiveThinking } from './ActiveThinking';
+import { isIncompleteReplyNotice } from './liveRecovery';
 import timeline from './TurnLayout.module.css';
 import styles from './AgentSurfaceStates.module.css';
 import { MessageFooter } from './MessageFooter';
@@ -159,6 +160,19 @@ export function MessageStream({
     showLiveCommands && !historyOnly,
     historyOnly ? undefined : optimisticMessages,
   );
+  const pendingStopRun = stopping || stopPresentation !== undefined ? activeRunId : undefined;
+  const interruptedReplies = new Map<string, string>();
+  for (const entry of items) {
+    if (entry.kind !== 'message') continue;
+    const { item } = entry;
+    if (
+      item.role === 'assistant' &&
+      !item.livePrefixUnverified &&
+      item.runId !== undefined &&
+      (item.runId === pendingStopRun || conversation.turnOutcomes?.[item.runId] === 'interrupted')
+    )
+      interruptedReplies.set(item.runId, item.id);
+  }
   const accessRequests = useContext(AccessNotifications);
   const accessRows = useMemo(
     () =>
@@ -235,7 +249,11 @@ export function MessageStream({
                 activeRunId={activeRunId}
                 details={toolDetails}
               />
-            ) : (
+            ) : entry.kind === 'recovery' &&
+              isIncompleteReplyNotice(entry.item) &&
+              entry.item.runId !== undefined &&
+              conversation.turnOutcomes?.[entry.item.runId] === 'interrupted' &&
+              interruptedReplies.has(entry.item.runId) ? null : (
               <Fragment key={messageStreamKey(entry)}>
                 <StreamEntry
                   retained={historyOnly}
@@ -252,6 +270,15 @@ export function MessageStream({
                   activeRunId={activeRunId}
                   footerMode={
                     entry.kind === 'message' ? replyFooterMode(entry.item, conversation) : undefined
+                  }
+                  interruption={
+                    entry.kind === 'message' &&
+                    entry.item.runId !== undefined &&
+                    interruptedReplies.get(entry.item.runId) === entry.item.id
+                      ? entry.item.runId === pendingStopRun
+                        ? 'pending'
+                        : 'confirmed'
+                      : undefined
                   }
                   approvalActive={
                     entry.kind === 'approval' &&

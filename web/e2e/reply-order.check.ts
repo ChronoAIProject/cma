@@ -28,6 +28,27 @@ async function capture(page: Page, name: string) {
   if (folder) await page.screenshot({ path: `${folder}/${name}.png`, animations: 'disabled' });
 }
 
+async function replyHandoffGeometry(page: Page, oldText: string) {
+  return page.evaluate(
+    ({ oldText, nextInput }) => {
+      const exactParagraph = (text: string) =>
+        [...document.querySelectorAll('[data-message-key] p')].find(
+          (paragraph) => paragraph.textContent === text,
+        );
+      const oldReply = exactParagraph(oldText);
+      const input = exactParagraph(nextInput);
+      const scroller = input?.closest('.agent-surface__conversation');
+      if (!oldReply || !input || !scroller) throw new Error('Missing a visible handoff row');
+      return {
+        oldReply: oldReply.getBoundingClientRect().top,
+        newInput: input.getBoundingClientRect().top,
+        scrollTop: scroller.scrollTop,
+      };
+    },
+    { oldText, nextInput },
+  );
+}
+
 for (const theme of ['light', 'dark'] as const) {
   test(`text arrives before the recorded input (${theme})`, async ({ page, baseURL }) => {
     const fixture = new LocalAgentV2();
@@ -130,6 +151,7 @@ for (const theme of ['light', 'dark'] as const) {
         hasText: firstAnswer,
       });
       await expect(oldReply).toHaveAttribute('data-streaming', '');
+      const pending = await replyHandoffGeometry(page, firstAnswer + lateText);
       await capture(page, `interrupt-pending-${theme}`);
       expect(
         await record(page, 'interrupt accepted → old live text', [
@@ -171,9 +193,17 @@ for (const theme of ['light', 'dark'] as const) {
         nextInput,
         nextAnswer,
       ]);
-      await expect(page.getByText('Reply incomplete', { exact: true })).toHaveCount(
-        theme === 'light' ? 1 : 0,
-      );
+      const confirmed = await replyHandoffGeometry(page, firstAnswer + lateText);
+      await test.info().attach('interruption confirmation geometry', {
+        body: JSON.stringify({ pending, confirmed }),
+        contentType: 'application/json',
+      });
+      expect.soft(confirmed).toEqual(pending);
+      const mark = page.getByRole('status').filter({ hasText: /^Reply incomplete$/ });
+      await expect(mark).toBeVisible();
+      const markY = (await mark.boundingBox())?.y;
+      expect(markY).toBeGreaterThan(confirmed.oldReply);
+      expect(markY).toBeLessThan(confirmed.newInput);
       await expect(oldReply).not.toHaveAttribute('data-streaming', '');
       expect(await rows(page)).toEqual([
         expect.stringContaining(firstInput),
@@ -196,6 +226,7 @@ for (const theme of ['light', 'dark'] as const) {
       if (theme === 'dark') {
         await page.reload();
         await expect(page.getByText(nextAnswer, { exact: true })).toBeVisible();
+        await expect(mark).toBeVisible();
         expect(
           await record(page, 'reload after confirmed interruption and reply', [
             firstInput,

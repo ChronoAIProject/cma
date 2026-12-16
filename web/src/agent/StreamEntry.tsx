@@ -31,7 +31,7 @@ import type { ExternalApprovalReviewPolicy } from './externalApproval';
 import { useModelCreditsManagementUrl } from '../auth/context';
 import { runFailureHeading, turnFailureCategory, type FailureMessage } from './failureMessage';
 import { safeHttpUrl } from './mediaSources';
-import { isIncompleteReplyNotice } from './liveRecovery';
+import { isIncompleteReplyNotice, replyIncomplete } from './liveRecovery';
 import styles from './TurnLayout.module.css';
 import footerStyles from './MessageFooter.module.css';
 import cardStyles from './RunFailureCard.module.css';
@@ -40,6 +40,7 @@ export type ReplyFooterMode = 'hidden' | 'copy' | 'final';
 
 function StreamEntryView({
   footerMode = 'copy',
+  interruption,
   retained = false,
   entry,
   approvalBusy,
@@ -60,6 +61,7 @@ function StreamEntryView({
   continued = false,
 }: {
   readonly footerMode?: ReplyFooterMode;
+  readonly interruption?: 'pending' | 'confirmed';
   readonly retained?: boolean;
   readonly entry: Exclude<Entry, { kind: 'command' }>;
   readonly approvalBusy: boolean;
@@ -103,6 +105,18 @@ function StreamEntryView({
         : { content: message.content, references: 0 };
     const author = messageAuthor(message.role, user, unknownUserName);
     const verdict = canDeliver && verdictOnAnswer ? taskAcceptanceLabel(taskAcceptance) : undefined;
+    const footer =
+      footerMode === 'hidden' ? null : (
+        <MessageFooter
+          id={message.id}
+          userMessage={userMessage !== undefined}
+          canVote={canVote}
+          at={message.at}
+          content={userMessage?.copyText ?? delivery.content}
+          committed={committed}
+          feedback={feedback}
+        />
+      );
     return (
       <article
         className={`message message--${message.role}${intermediate ? ` ${footerStyles.intermediate}` : ''}`}
@@ -152,16 +166,13 @@ function StreamEntryView({
               </Button>
             </AsyncStatus>
           ) : null}
-          {footerMode === 'hidden' ? null : (
-            <MessageFooter
-              id={message.id}
-              userMessage={userMessage !== undefined}
-              canVote={canVote}
-              at={message.at}
-              content={userMessage?.copyText ?? delivery.content}
-              committed={committed}
-              feedback={feedback}
-            />
+          {interruption ? (
+            <div className={styles.replyBoundary}>
+              {interruption === 'confirmed' ? <IncompleteReply /> : null}
+              {footer}
+            </div>
+          ) : (
+            footer
           )}
         </div>
       </article>
@@ -199,13 +210,7 @@ function StreamEntryView({
       );
     if (notice.id.startsWith('sign-in:') || notice.id === 'live-sign-in')
       return <SignInCard notice={notice} />;
-    if (isIncompleteReplyNotice(notice))
-      return (
-        <AsyncStatus as="p" live="polite" className={styles.incompleteReply}>
-          <IconWarningOutline16 aria-hidden="true" />
-          {notice.title}
-        </AsyncStatus>
-      );
+    if (isIncompleteReplyNotice(notice)) return <IncompleteReply />;
     return notice.technicalDetails === undefined ? (
       <RecoveryDetails notice={notice} action={recoveryAction} />
     ) : (
@@ -224,6 +229,15 @@ function StreamEntryView({
       active={approvalActive}
       reviewPolicy={approvalReviewPolicy}
     />
+  );
+}
+
+function IncompleteReply() {
+  return (
+    <AsyncStatus as="p" live="polite" className={styles.incompleteReply}>
+      <IconWarningOutline16 aria-hidden="true" />
+      {replyIncomplete}
+    </AsyncStatus>
   );
 }
 
