@@ -41,6 +41,7 @@ export function Composer(props: ComposerProps) {
     onRestart,
     pausedNotice,
     running,
+    queueWhileRunning,
     controlsUnavailable = false,
     responseControls,
     responseStopState,
@@ -119,6 +120,7 @@ export function Composer(props: ComposerProps) {
     hasAttachments: attachments.items.length > 0,
     attachmentsBlocked: attachments.blocked,
   });
+  const draftStatusInPlaceholder = queueWhileRunning && stopControl.inProgress;
   const messageDescription =
     [notice === undefined ? undefined : noticeId, action.draftOnly ? draftStatusId : undefined]
       .filter(Boolean)
@@ -380,7 +382,9 @@ export function Composer(props: ComposerProps) {
           />
           <div
             className={`agent-composer__controls ${styles.controls} ${
-              action.draftOnly && !action.showSubmit ? styles.draftStopControls : ''
+              action.draftOnly && !draftStatusInPlaceholder && !action.showSubmit
+                ? styles.draftStopControls
+                : ''
             }`}
             data-steering={showPicker ? '' : undefined}
           >
@@ -399,7 +403,10 @@ export function Composer(props: ComposerProps) {
             ) : null}
             <div className={`agent-composer__actions ${styles.actions}`}>
               {action.draftOnly ? (
-                <span className={styles.draftStatus} id={draftStatusId}>
+                <span
+                  className={draftStatusInPlaceholder ? 'sr-only' : styles.draftStatus}
+                  id={draftStatusId}
+                >
                   Draft only
                 </span>
               ) : null}
