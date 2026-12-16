@@ -503,23 +503,11 @@ for (const width of [1440, 390]) {
       baseURL,
     }, info) => {
       const fixture = new LocalStartup();
-      const sandbox = {
-        ...fixture.sandbox,
-        id: 'sbx_deletion_receipt',
-        name: 'Research Sandbox',
-        status: 'retiring',
-        workspaces: [],
-        workspace_count: 0,
-        agent_count: 0,
-        worktree_count: 0,
-      };
+      const sandboxId = 'sbx_deletion_receipt';
       await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await fixture.route(page, baseURL!);
-      await page.route(/\/api\/v1\/sandboxes(?:\?|$)/, (route) =>
-        route.fulfill({ json: { items: [sandbox] } }),
-      );
-      await page.route(`**/api/v1/sandboxes/${sandbox.id}`, (route) =>
+      await page.route(`**/api/v1/sandboxes/${sandboxId}`, (route) =>
         route.fulfill({
           status: 404,
           json: { code: 'sandbox_not_found', detail: 'Sandbox not found.' },
@@ -539,7 +527,7 @@ for (const width of [1440, 390]) {
             }),
           );
         },
-        { sandboxId: sandbox.id, theme },
+        { sandboxId, theme },
       );
       await page.goto('/');
       await navigation(page, true);
@@ -549,7 +537,10 @@ for (const width of [1440, 390]) {
       await summary.press('Enter');
       const rows = page.getByRole('list', { name: 'Sandbox deletion progress' });
       await expect(rows.getByRole('listitem')).toHaveCount(1);
-      const viewStatus = rows.getByRole('button', { name: 'View status for Research Sandbox' });
+      const viewStatus = rows.getByRole('button', {
+        name: 'View status for Environment',
+        exact: true,
+      });
       await viewStatus.press('Enter');
       const status = page.getByRole('dialog', { name: 'Sandbox deletion status' });
       await expect(status.getByRole('status')).toHaveText(
