@@ -63,6 +63,8 @@ export interface ReasoningBlock {
 export interface LiveStreamProgress {
   readonly received: number;
   readonly afterSequence?: number;
+  /** Monotonic browser time when a sequenced chunk was received. */
+  readonly receivedAt?: number;
   readonly observedAt?: string;
 }
 

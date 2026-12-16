@@ -108,7 +108,7 @@ export function liveMessage(state: ConversationState, event: AgentLiveEvent): Co
           }
         : undefined);
     if (message === undefined) return state;
-    const progress = liveStreamProgress(state, event, event.delta);
+    const progress = liveStreamProgress(state, event, event.delta, message.liveProgress);
     return put(progress === undefined ? state : { ...state, lastLiveProgress: progress.received }, {
       ...message,
       at: message.at ?? event.timestamp,
@@ -124,19 +124,28 @@ export function liveStreamProgress(
   state: ConversationState,
   event: AgentLiveEvent,
   delta: string,
+  current?: LiveStreamProgress,
 ): LiveStreamProgress | undefined {
   if (delta.trim() === '' || event.runId !== state.activeRunId) return undefined;
   const after = event['cma:after'];
+  const afterSequence =
+    event['cma:live'] === true &&
+    typeof after === 'number' &&
+    Number.isSafeInteger(after) &&
+    after >= 0 &&
+    after <= state.cursor
+      ? after
+      : undefined;
+  if (
+    current?.afterSequence !== undefined &&
+    (afterSequence === undefined || afterSequence < current.afterSequence)
+  )
+    return undefined;
+
   return {
     received: (state.lastLiveProgress ?? 0) + 1,
-    afterSequence:
-      event['cma:live'] === true &&
-      typeof after === 'number' &&
-      Number.isSafeInteger(after) &&
-      after >= 0 &&
-      after <= state.cursor
-        ? after
-        : undefined,
+    afterSequence,
+    receivedAt: afterSequence === undefined ? undefined : performance.now(),
     observedAt: event.timestamp,
   };
 }

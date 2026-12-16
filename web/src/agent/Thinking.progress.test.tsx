@@ -222,21 +222,64 @@ it('keeps Responding as reply chunks arrive between elapsed clock ticks', () => 
   }
 });
 
-it('expires a resumed reply at five minutes on first render and on return to the tab', () => {
+it.each([
+  ['text_delta', 'Responding', undefined],
+  ['text_delta', 'Responding', clockAt(3050)],
+  ['reasoning_summary_delta', 'Thinking', undefined],
+  ['reasoning_summary_delta', 'Thinking', clockAt(3050)],
+] as const)(
+  'uses the sequence to show fresh %s as %s with server time %s',
+  (kind, phase, observedAt) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(clockAt(3000)));
+    const settled = settledTool('completed', false);
+    const view = render(<ActiveThinking conversation={settled} />);
+    expect(activityLabel()).toHaveTextContent(waiting);
+
+    const fresh = delta(settled, 3, kind, 'Fresh output', observedAt);
+    view.rerender(<ActiveThinking conversation={fresh} />);
+    expect(activityLabel()).toHaveTextContent(phase);
+    fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+    expect(fact('Phase started')).toHaveTextContent('Unavailable');
+  },
+);
+
+it.each([
+  ['text_delta', 'Responding', 'messages'],
+  ['reasoning_summary_delta', 'Thinking', 'reasoning'],
+] as const)('keeps newer %s progress when an older chunk arrives late', (kind, phase, entries) => {
   vi.useFakeTimers();
-  const resumed = delta(settledTool('completed'), 3, 'text_delta', ' resumed', clockAt(4000));
-  vi.setSystemTime(new Date(clockAt(4000 + threshold - 1)));
-  const view = render(<ActiveThinking conversation={resumed} />);
-  expect(activityLabel()).toHaveTextContent('Responding');
-  vi.setSystemTime(new Date(clockAt(4000 + threshold)));
-  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
-  expect(activityLabel()).toHaveTextContent(waiting);
-  expect(notice()).not.toBeInTheDocument();
-  view.unmount();
-  render(<ActiveThinking conversation={resumed} />);
-  expect(activityLabel()).toHaveTextContent(waiting);
-  expect(notice()).not.toBeInTheDocument();
+  vi.setSystemTime(new Date(clockAt(5000)));
+  const fresh = delta(settledTool('completed', false), 3, kind, 'Fresh output', clockAt(4000));
+  const view = render(<ActiveThinking conversation={fresh} />);
+  expect(activityLabel()).toHaveTextContent(phase);
+
+  const late = delta(fresh, 2, kind, ' delayed chunk', clockAt(5000));
+  view.rerender(<ActiveThinking conversation={late} />);
+  expect(activityLabel()).toHaveTextContent(phase);
+  expect(late[entries].at(-1)?.liveProgress).toEqual(fresh[entries].at(-1)?.liveProgress);
+  expect(late[entries].at(-1)?.content).toBe('Fresh output delayed chunk');
 });
+
+it.each([undefined, clockAt(4050)])(
+  'expires a resumed reply five minutes after receipt, with server time %s',
+  (observedAt) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(clockAt(4000)));
+    const resumed = delta(settledTool('completed'), 3, 'text_delta', ' resumed', observedAt);
+    advance(threshold - 1);
+    const view = render(<ActiveThinking conversation={resumed} />);
+    expect(activityLabel()).toHaveTextContent('Responding');
+    advance(1);
+    fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+    expect(activityLabel()).toHaveTextContent(waiting);
+    expect(notice()).not.toBeInTheDocument();
+    view.unmount();
+    render(<ActiveThinking conversation={resumed} />);
+    expect(activityLabel()).toHaveTextContent(waiting);
+    expect(notice()).not.toBeInTheDocument();
+  },
+);
 
 it.each([undefined, 'invalid', clockAt(-1000), clockAt(3000), clockAt(5000)])(
   'waits when a legacy delta has no usable evidence after settlement (%s)',

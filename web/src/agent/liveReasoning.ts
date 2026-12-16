@@ -22,7 +22,7 @@ export function liveReasoning(state: ConversationState, event: AgentLiveEvent): 
     const block = current ?? { id, runId: event.runId, content: '', status: 'streaming' as const };
     const delta = text(event.delta) ?? text(event.content) ?? '';
     if (delta === '') return state;
-    const progress = liveStreamProgress(state, event, delta);
+    const progress = liveStreamProgress(state, event, delta, current?.liveProgress);
     return {
       ...state,
       lastLiveProgress: progress?.received ?? state.lastLiveProgress,

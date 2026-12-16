@@ -34,10 +34,14 @@ function latestGrantedApproval(state: ConversationState) {
 /** Visible work and granted approvals restart the local observation window. */
 export function thinkingProgressKey(state: ConversationState): string {
   const runId = state.activeRunId;
-  const visibleText = (items: readonly { runId?: string; content: string }[]) =>
+  const visibleText = (
+    items: readonly { runId?: string; content: string; liveProgress?: LiveStreamProgress }[],
+  ) =>
     items
       .filter((item) => item.runId === runId)
-      .map((item) => item.content.trim())
+      .map(({ content, liveProgress }) =>
+        liveProgress?.afterSequence === undefined ? content.trim() : liveProgress.received,
+      )
       .filter(Boolean);
   return JSON.stringify([
     latestGrantedApproval(state),
@@ -102,11 +106,15 @@ export function recordedTurnActivity(
         Date.parse(at) > Date.parse(settlement.at)
       );
     });
+  const followsStreamSettlements = (progress: LiveStreamProgress | undefined, at?: string) => {
+    const anchor = progress?.afterSequence;
+    return followsSettlements(anchor, anchor === undefined ? at : undefined);
+  };
   const streamTime = (item: { liveProgress?: LiveStreamProgress; progressAt?: string }) =>
     validTime(item.liveProgress === undefined ? item.progressAt : item.liveProgress.observedAt);
   const recordedStreamTime = (item: { liveProgress?: LiveStreamProgress; progressAt?: string }) => {
     const at = streamTime(item);
-    return followsSettlements(item.liveProgress?.afterSequence, at) ? at : undefined;
+    return followsStreamSettlements(item.liveProgress, at) ? at : undefined;
   };
   const lastAt = latestTime([
     ...messages.map((item) =>
@@ -144,30 +152,32 @@ export function recordedTurnActivity(
     .filter(
       ({ progress, at }) =>
         (grant === 0 || (progress?.afterSequence ?? 0) >= grant) &&
-        followsSettlements(progress?.afterSequence, at),
+        followsStreamSettlements(progress, at),
     )
     .sort((left, right) => {
-      const rightAnchor = right.progress?.afterSequence;
-      const leftAnchor = left.progress?.afterSequence;
-      if (rightAnchor !== undefined && leftAnchor !== undefined && rightAnchor !== leftAnchor)
-        return rightAnchor - leftAnchor;
+      const rightAnchor = right.progress?.afterSequence ?? -1;
+      const leftAnchor = left.progress?.afterSequence ?? -1;
+      if (rightAnchor !== leftAnchor) return rightAnchor - leftAnchor;
       if (left.progress && right.progress) return right.progress.received - left.progress.received;
       return Date.parse(right.at ?? '') - Date.parse(left.at ?? '');
     });
   const latest = streams[0];
   if (latest) {
-    if (latest.at === undefined) {
-      if (settlements.length === 0) return { phase: latest.phase, lastAt };
-    } else {
-      const expiresAt = Date.parse(latest.at) + THINKING_NO_PROGRESS_THRESHOLD_MS;
-      if (now < expiresAt) return { phase: latest.phase, since: latest.at, lastAt };
-      if (settlements.length > 0 && !recordedReply)
-        return {
-          phase: 'Waiting for more activity',
-          since: new Date(expiresAt).toISOString(),
-          lastAt,
-        };
-    }
+    const receivedAt = latest.progress?.receivedAt;
+    let remaining: number | undefined;
+    if (receivedAt !== undefined)
+      remaining = THINKING_NO_PROGRESS_THRESHOLD_MS - (performance.now() - receivedAt);
+    else if (latest.at !== undefined)
+      remaining = THINKING_NO_PROGRESS_THRESHOLD_MS - (now - Date.parse(latest.at));
+
+    if (remaining === undefined || remaining > 0)
+      return { phase: latest.phase, since: latest.at, lastAt };
+    if (settlements.length > 0 && !recordedReply)
+      return {
+        phase: 'Waiting for more activity',
+        since: new Date(now + remaining).toISOString(),
+        lastAt,
+      };
   }
   if (settlements.length === 0) {
     if (grant > 0 || hasVisibleTurnProgress(state)) return { phase: 'Working', lastAt };

@@ -161,10 +161,10 @@ for (const viewport of [
         await captureStable('05-reloaded', waiting);
 
         await page.clock.fastForward(1000);
-        fixture.live('text_delta', 'The handoff summary is ready to review.', 1, at(464));
+        fixture.live('text_delta', 'The handoff summary is ready to review.', 1, at(464.05));
         await captureStable('06-reply-resumes', 'Responding');
         await page.clock.fastForward(1000);
-        fixture.live('reasoning_summary_delta', 'Checking the last open item.', 1, at(465));
+        fixture.live('reasoning_summary_delta', 'Checking the last open item.');
         await captureStable('07-reasoning-resumes', 'Thinking');
 
         fixture.append(
