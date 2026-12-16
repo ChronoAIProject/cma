@@ -136,7 +136,7 @@ function PreparationHost(
     kind: 'status',
   });
   const opening = props.openingSetupOperation;
-  const disclosure = { open: detailsOpen, setOpen: setDetailsOpen };
+  const disclosure = props.setupDisclosure ?? { open: detailsOpen, setOpen: setDetailsOpen };
   if (opening && !props.accessUncertain) {
     const observed = matched && operation?.id === opening.id ? operation : undefined;
     return (

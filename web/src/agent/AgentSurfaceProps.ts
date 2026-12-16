@@ -8,6 +8,7 @@ import type { AgentComputerObservation } from './environment/observation';
 import type { MessageUser } from './MessageIdentity';
 import type { SuggestedReplySet } from './suggestions';
 import type { AgentViewPosition } from './viewPosition';
+import type { PreparationDisclosure } from '../preparation/usePreparationDisclosure';
 
 export interface AgentSurfaceProps {
   readonly onPersonalHome?: () => void;
@@ -18,6 +19,7 @@ export interface AgentSurfaceProps {
   readonly lifecycleClient?: CmaWebClient;
   /** Last confirmed setup from Task Home while this exact Agent is opening. */
   readonly openingSetupOperation?: AgentLifecycleOperationView;
+  readonly setupDisclosure?: PreparationDisclosure;
   readonly accessUncertain?: boolean;
   readonly recheckingDeliveries?: boolean;
   /** Current personal access was checked for this exact Agent before mounting. */

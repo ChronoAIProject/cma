@@ -70,8 +70,9 @@ test('LOCAL Shared Desktop shows Service access within two seconds while Agent d
     await expect.poll(() => heldReads).toBeGreaterThan(0);
     expect(readsBeforeNavigation).toBeGreaterThan(0);
 
-    await closedDetails.click({ timeout: phaseDeadlineMs });
-    await summary.focus();
+    await closedDetails.press('Enter', { timeout: phaseDeadlineMs });
+    await expect(summary).toBeFocused();
+    await expect(steps).toBeVisible({ timeout: phaseDeadlineMs });
     visibleDuringDetailRead = await steps.isVisible();
     await info.attach('setup visibility during Agent detail read', {
       contentType: 'application/json',
@@ -115,6 +116,7 @@ test('LOCAL Shared Desktop shows Service access within two seconds while Agent d
 
   await expect(preparation.getByRole('textbox', { name: 'Follow-up message' })).toBeVisible();
   await expect(summary).toBeFocused();
+  await expect(steps).toBeVisible();
   await expect(activeStep).toContainText('Service access');
   await expect(activeStep).toContainText('In progress');
   expect(local.creates).toHaveLength(1);

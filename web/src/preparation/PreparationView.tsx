@@ -9,6 +9,7 @@ import type { PreparationPresentation } from './preparationPresentation';
 import { PreparationMessage } from './PreparationMessage';
 import { PreparationDraft, type PreparationDraftValue } from './PreparationDraft';
 import { usePreparationClock } from './usePreparationClock';
+import type { PreparationDisclosure } from './usePreparationDisclosure';
 import './PreparationView.css';
 
 export interface PreparationMotionContext {
@@ -52,7 +53,7 @@ export function PreparationView({
   readonly message?: string;
   readonly recordedProgress?: ReactNode;
   readonly details?: ReactNode;
-  readonly disclosure?: { readonly open: boolean; readonly setOpen: (open: boolean) => void };
+  readonly disclosure?: PreparationDisclosure;
   readonly actions?: ReactNode;
   readonly notices?: ReactNode;
   readonly draft?: PreparationDraftValue;
@@ -110,6 +111,7 @@ export function PreparationView({
       {actions ? <div className="preparation__actions">{actions}</div> : null}
       {details || hasProgress || showReceipt ? (
         <details
+          ref={disclosure?.detailsRef}
           className="preparation__details"
           open={open}
           onToggle={(event) => (disclosure?.setOpen ?? setLocalOpen)(event.currentTarget.open)}
