@@ -3,7 +3,7 @@ import { AsyncStatus } from '../ui/AsyncStatus';
 import { PressButton } from '../ui/Button';
 import { THINKING_NO_PROGRESS_THRESHOLD_MS, type recordedTurnActivity } from './ThinkingProgress';
 import type { TurnStatus } from './turnPresentation';
-import { stopStatusText, type StopDisplay } from './transport/stopPresentation';
+import { stopNeedsAttention, stopStatusText, type StopDisplay } from './transport/stopPresentation';
 import styles from './Thinking.module.css';
 
 export function ActivityTrigger({
@@ -62,23 +62,28 @@ export function Thinking({
             : phase;
   const admittedStop =
     stopPresentation && 'onCheckStatus' in stopPresentation ? stopPresentation : undefined;
+  const stopMessage = stopStatusText(stopPresentation, status === 'stopping');
+  const needsAttention = stopNeedsAttention(stopPresentation);
   const checkStatus = admittedStop?.phase !== 'waiting' ? admittedStop?.onCheckStatus : undefined;
 
   return (
     <section className="thinking" aria-label="What the agent is working through">
-      <div className={`thinking__key ${styles.key}`}>
+      <div
+        className={`thinking__key ${styles.key}`}
+        data-stop-feedback={needsAttention || undefined}
+      >
         {children}
         {checkStatus ? (
           <PressButton size="sm" placement={styles.togglePlacement} onPress={checkStatus}>
             Check status
           </PressButton>
         ) : null}
-        <span aria-hidden="true">·</span>
+        {needsAttention ? null : <span aria-hidden="true">·</span>}
         <span className={styles.phase}>
           <AsyncStatus as="span" live="polite">
-            {stopStatusText(stopPresentation, status === 'stopping') ?? label}
+            {stopMessage ?? label}
           </AsyncStatus>
-          {stalled ? (
+          {stalled && stopMessage === undefined ? (
             <span aria-live="off"> for {Math.floor(observationAge / 60_000)}m</span>
           ) : null}
         </span>

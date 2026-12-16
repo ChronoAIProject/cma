@@ -305,85 +305,121 @@ test('LOCAL a follow-up Stop recovers busy on its original request and both tabs
   }
 });
 
-for (const failed of [false, true]) {
-  test(`LOCAL live gap keeps Stop feedback visible through ${failed ? 'failed delivery' : 'the deadline'}`, async ({
-    page,
-    baseURL,
-  }) => {
-    const fixture = new LocalAgentV2();
-    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
-    let release!: () => void;
-    const held = new Promise<void>((resolve) => {
-      release = resolve;
-    });
-    let submitted = false;
-    try {
-      await page.clock.install();
-      await fixture.route(page, baseURL!);
-      await page.route('**/responses/resp_1/controls', async (route) => {
-        if (route.request().method() === 'POST') {
-          submitted = true;
-          await held;
-        }
-        return route.fallback();
+for (const [width, height] of [
+  [195, 422],
+  [320, 568],
+  [390, 844],
+] as const) {
+  for (const failed of [false, true]) {
+    test(`LOCAL live gap keeps Stop feedback visible through ${failed ? 'failed delivery' : 'the deadline'} at ${width}px`, async ({
+      page,
+      baseURL,
+    }, info) => {
+      await page.setViewportSize({ width, height });
+      await page.emulateMedia({ reducedMotion: 'reduce' });
+      const fixture = new LocalAgentV2();
+      fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+      let release!: () => void;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
       });
-      if (failed) {
-        await page.route('**/api/v2/commands/cmd_control', (route) =>
-          route.fulfill({
-            json: {
-              ...commandStatus(fixture.started, true),
-              status: 'failed',
-              delivery: 'runtime_lost',
-              failure: 'runtime_lost',
-            },
-          }),
-        );
-      }
-      await page.goto(agentUrl);
-      await expect(stopButton(page)).toBeEnabled();
-      await expect.poll(() => fixture.streams.size).toBe(1);
-      fixture.gap(1);
-      await expect(
-        page
-          .locator('.agent-surface')
-          .getByText('Live reply may be incomplete. Waiting for recorded output.', { exact: true }),
-      ).toBeVisible();
-      await stopButton(page).click();
-      await expect.poll(() => submitted).toBe(true);
-      const stopping = page.getByRole('status').filter({ hasText: /^Stopping…$/ });
-      const stopPending = page.getByRole('button', { name: 'Stopping response', exact: true });
-      await expect(stopping).toHaveCount(1);
-      await expect(stopping).toBeVisible();
-      await expect(stopPending).toBeDisabled();
-      release();
-      await expect.poll(() => fixture.writes.length).toBe(1);
-      if (!failed) {
+      let submitted = false;
+      try {
+        await page.clock.install();
+        await fixture.route(page, baseURL!);
+        await page.route('**/responses/resp_1/controls', async (route) => {
+          if (route.request().method() === 'POST') {
+            submitted = true;
+            await held;
+          }
+          return route.fallback();
+        });
+        if (failed) {
+          await page.route('**/api/v2/commands/cmd_control', (route) =>
+            route.fulfill({
+              json: {
+                ...commandStatus(fixture.started, true),
+                status: 'failed',
+                delivery: 'runtime_lost',
+                failure: 'runtime_lost',
+              },
+            }),
+          );
+        }
+        await page.goto(agentUrl);
+        await expect(stopButton(page)).toBeEnabled();
+        await expect.poll(() => fixture.streams.size).toBe(1);
+        fixture.gap(1);
+        await expect(
+          page
+            .locator('.agent-surface')
+            .getByText('Live reply may be incomplete. Waiting for recorded output.', {
+              exact: true,
+            }),
+        ).toBeVisible();
+        await stopButton(page).click();
+        await expect.poll(() => submitted).toBe(true);
+        const stopping = page.getByRole('status').filter({ hasText: /^Stopping…$/ });
+        const stopPending = page.getByRole('button', { name: 'Stopping response', exact: true });
         await expect(stopping).toHaveCount(1);
         await expect(stopping).toBeVisible();
         await expect(stopPending).toBeDisabled();
-        await page.clock.fastForward(30_001);
+        await page.getByRole('button', { name: 'View activity' }).press('Enter');
+        release();
+        await expect.poll(() => fixture.writes.length).toBe(1);
+        if (!failed) {
+          await expect(stopping).toHaveCount(1);
+          await expect(stopping).toBeVisible();
+          await expect(stopPending).toBeDisabled();
+          await page.clock.fastForward(30_001);
+        }
+        const dialog = page.getByRole('dialog', { name: 'Activity' });
+        const expected = failed
+          ? 'The Stop request could not be delivered.'
+          : 'Interruption is not confirmed yet.';
+        await expect(dialog.getByRole('alert').filter({ hasText: expected })).toBeInViewport({
+          ratio: 1,
+        });
+        await page.screenshot({ path: info.outputPath('stop-in-activity.png') });
+        await page.keyboard.press('Escape');
+        await expect(dialog).toHaveCount(0);
+        const feedback = failed
+          ? page
+              .getByRole('status')
+              .filter({ hasText: /^The Stop request could not be delivered\.$/ })
+          : waitingNotice(page);
+        await expect(feedback).toHaveCount(1);
+        await expect(feedback).toBeVisible();
+        await page.screenshot({ path: info.outputPath('stop-in-conversation.png') });
+        const { clip, lines } = await feedback.evaluate((element) => {
+          const text = document.createRange();
+          text.selectNodeContents(element);
+          return {
+            clip: element.closest('.active-thinking')!.getBoundingClientRect().toJSON(),
+            lines: Array.from(text.getClientRects(), (line) => line.toJSON()),
+          };
+        });
+        for (const line of lines) {
+          expect(line.left).toBeGreaterThanOrEqual(clip.left);
+          expect(line.right).toBeLessThanOrEqual(clip.right);
+          expect(line.top).toBeGreaterThanOrEqual(clip.top);
+          expect(line.bottom).toBeLessThanOrEqual(clip.bottom);
+        }
+        await expect(stopping).toHaveCount(0);
+        await expect(checkStatus(page)).toBeEnabled();
+        const composer = page.locator('.agent-composer__box');
+        const box = (await composer.boundingBox())!;
+        for (const item of [feedback, checkStatus(page)]) {
+          await expect(item).toBeInViewport({ ratio: 1 });
+          const bounds = (await item.boundingBox())!;
+          expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y);
+        }
+        if (failed) await expect(stopButton(page)).toBeEnabled();
+        else await expect(stopPending).toBeDisabled();
+      } finally {
+        release();
+        await fixture.close(page);
       }
-      const feedback = failed
-        ? page
-            .getByRole('status')
-            .filter({ hasText: /^The Stop request could not be delivered\.$/ })
-        : waitingNotice(page);
-      await expect(feedback).toHaveCount(1);
-      await expect(feedback).toBeVisible();
-      await expect(stopping).toHaveCount(0);
-      await expect(checkStatus(page)).toBeEnabled();
-      const composer = page.locator('.agent-composer__box');
-      const box = (await composer.boundingBox())!;
-      for (const item of [feedback, checkStatus(page)]) {
-        await expect(item).toBeInViewport({ ratio: 1 });
-        const bounds = (await item.boundingBox())!;
-        expect(bounds.y + bounds.height).toBeLessThanOrEqual(box.y);
-      }
-      if (failed) await expect(stopButton(page)).toBeEnabled();
-      else await expect(stopPending).toBeDisabled();
-    } finally {
-      release();
-      await fixture.close(page);
-    }
-  });
+    });
+  }
 }

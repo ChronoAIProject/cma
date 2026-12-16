@@ -1,4 +1,5 @@
 import { useCallback, useContext, useEffect, useState } from 'react';
+import { AsyncStatus } from '../ui/AsyncStatus';
 import { Button } from '../ui/Button';
 import { IconCloseOutline16 } from '../ui/icons';
 import { Modal } from '../ui/Modal';
@@ -8,7 +9,7 @@ import { elapsedTime } from './workspaceTime';
 import { relativeMessageTime } from './relativeTime';
 import { recordedTurnActivity, WAITING_FOR_MORE_ACTIVITY } from './ThinkingProgress';
 import { ActivityToolRows } from './ToolCallRows';
-import type { StopDisplay } from './transport/stopPresentation';
+import { stopNeedsAttention, stopStatusText, type StopDisplay } from './transport/stopPresentation';
 import styles from './Thinking.module.css';
 
 export function ActivityDialog({
@@ -20,6 +21,8 @@ export function ActivityDialog({
   now: externalTime,
   showElapsed = false,
   stopPresentation,
+  stopConfirmed,
+  review,
 }: {
   readonly tools: readonly ToolCall[];
   readonly conversation: ConversationState;
@@ -29,6 +32,8 @@ export function ActivityDialog({
   readonly now?: number;
   readonly showElapsed?: boolean;
   readonly stopPresentation?: StopDisplay;
+  readonly stopConfirmed?: boolean;
+  readonly review?: { readonly message: string; readonly onReview: () => void };
 }) {
   const computer = useContext(ComputerContext);
   const [time, setTime] = useState(Date.now);
@@ -39,7 +44,8 @@ export function ActivityDialog({
     return () => window.clearInterval(clock);
   }, [updatesElapsed]);
   const now = externalTime ?? time;
-  const activity = activeRunId === undefined ? undefined : recordedTurnActivity(conversation, now);
+  const activity =
+    activeRunId === undefined || review ? undefined : recordedTurnActivity(conversation, now);
   const reasoning =
     activeRunId === undefined
       ? []
@@ -47,6 +53,9 @@ export function ActivityDialog({
   const start = activeRunId !== undefined ? Date.parse(conversation.activeRunStartedAt ?? '') : NaN;
   const stopDelivered =
     stopPresentation && 'delivered' in stopPresentation && stopPresentation.delivered;
+  const stopMessage = stopNeedsAttention(stopPresentation)
+    ? stopStatusText(stopPresentation, stopConfirmed ?? false)
+    : undefined;
   const openOperations = useCallback(
     (id: string) => {
       const opener = getReturnFocus?.();
@@ -75,7 +84,23 @@ export function ActivityDialog({
           onClick={onClose}
         />
       </div>
-      <div className={`modal__body ${styles.dialogBody}`}>
+      <div className={styles.dialogNotice}>
+        <AsyncStatus as="p" live="assertive">
+          {review?.message}
+          {stopMessage && <span>{stopMessage}</span>}
+        </AsyncStatus>
+        {review && (
+          <Button size="sm" onClick={review.onReview}>
+            Review
+          </Button>
+        )}
+      </div>
+      <div
+        className={`modal__body ${styles.dialogBody}`}
+        tabIndex={0}
+        role="region"
+        aria-label="Activity details"
+      >
         <ActivityToolRows
           tools={tools}
           activeRunId={activeRunId}
@@ -109,7 +134,8 @@ export function ActivityDialog({
             {item.content}
           </p>
         ))}
-        {reasoning.length === 0 &&
+        {!review &&
+          reasoning.length === 0 &&
           tools.length === 0 &&
           activity?.phase !== WAITING_FOR_MORE_ACTIVITY && (
             <p>No reasoning or tool details recorded yet.</p>

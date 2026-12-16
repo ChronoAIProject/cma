@@ -43,6 +43,7 @@ function StreamEntryView({
   interruption,
   retained = false,
   entry,
+  reviewId,
   approvalBusy,
   hideApprovalCharacter,
   approvalReadOnly = false,
@@ -64,6 +65,7 @@ function StreamEntryView({
   readonly interruption?: 'pending' | 'confirmed';
   readonly retained?: boolean;
   readonly entry: Entry;
+  readonly reviewId?: string;
   readonly approvalBusy: boolean;
   readonly hideApprovalCharacter?: boolean;
   readonly approvalReadOnly?: boolean;
@@ -212,9 +214,13 @@ function StreamEntryView({
       return <SignInCard notice={notice} />;
     if (isIncompleteReplyNotice(notice)) return <IncompleteReply />;
     return notice.technicalDetails === undefined ? (
-      <RecoveryDetails notice={notice} action={recoveryAction} />
+      <RecoveryDetails notice={notice} action={recoveryAction} reviewId={reviewId} />
     ) : (
-      <RunFailureCard details={notice.technicalDetails} guidance={notice.detail}>
+      <RunFailureCard
+        details={notice.technicalDetails}
+        guidance={notice.detail}
+        reviewId={reviewId}
+      >
         {recoveryAction}
       </RunFailureCard>
     );
@@ -222,6 +228,7 @@ function StreamEntryView({
   return (
     <ApprovalCard
       approval={entry.item}
+      reviewId={reviewId}
       busy={approvalBusy}
       hideCharacter={hideApprovalCharacter}
       readOnly={approvalReadOnly}
@@ -241,13 +248,23 @@ function IncompleteReply() {
   );
 }
 
-function RecoveryDetails({ notice, action }: { notice: RecoveryNotice; action?: ReactNode }) {
+function RecoveryDetails({
+  notice,
+  action,
+  reviewId,
+}: {
+  notice: RecoveryNotice;
+  action?: ReactNode;
+  reviewId?: string;
+}) {
   const url = safeHttpUrl(notice.url);
   return (
     <AsyncStatus live="polite" className="message-stream__recovery">
       <IconWarningOutline16 aria-hidden="true" />
       <div>
-        <strong>{notice.title}</strong>
+        <strong id={reviewId} tabIndex={reviewId ? -1 : undefined}>
+          {notice.title}
+        </strong>
         <p>{notice.detail}</p>
         {notice.nextStep === undefined ? null : <p>{notice.nextStep}</p>}
         {action}
@@ -265,13 +282,16 @@ function RecoveryDetails({ notice, action }: { notice: RecoveryNotice; action?: 
 function RunFailureCard({
   details,
   guidance,
+  reviewId,
   children,
 }: {
   readonly details: NonNullable<FailureMessage['technicalDetails']>;
   readonly guidance: string;
+  readonly reviewId?: string;
   readonly children?: ReactNode;
 }) {
-  const titleId = useId();
+  const generatedTitleId = useId();
+  const titleId = reviewId ?? generatedTitleId;
   const creditsUrl = useModelCreditsManagementUrl();
   const creditsLabel = 'Check credits in NyxID';
   const url =
@@ -282,7 +302,7 @@ function RunFailureCard({
         <IconWarningOutline16 />
       </span>
       <div className={cardStyles.copy}>
-        <h2 className={cardStyles.title} id={titleId}>
+        <h2 className={cardStyles.title} id={titleId} tabIndex={reviewId ? -1 : undefined}>
           {runFailureHeading(details.category)}
         </h2>
         <p className={cardStyles.guidance}>{guidance}</p>

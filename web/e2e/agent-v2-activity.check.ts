@@ -38,6 +38,7 @@ for (const [width, height] of [
     }, info) => {
       const fixture = new LocalAgentV2();
       fixture.queued.enabled = true;
+      fixture.streamKeepAliveMs = 250;
       fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
       fixture.append({ type: 'message', role: 'user', content: 'Check the example.' });
       try {
@@ -105,6 +106,8 @@ for (const [width, height] of [
         const panel = await dialog.boundingBox();
         await page.screenshot({ path: info.outputPath('activity.png') });
         await page.keyboard.press('Tab');
+        await expect(dialog.getByRole('region', { name: 'Activity details' })).toBeFocused();
+        await page.keyboard.press('Tab');
         await expect(steps.first()).toBeFocused();
         await expect(steps.first()).toContainText('Failed');
         await page.keyboard.press('Enter');
@@ -150,6 +153,7 @@ test('LOCAL quiet activity mounts output on demand after 2,500 events and 300 co
 }, info) => {
   const fixture = new LocalAgentV2();
   fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+  fixture.streamKeepAliveMs = 15_000;
   const output = 'Recorded example output '.repeat(85);
   try {
     await fixture.route(page, baseURL!);
@@ -205,6 +209,111 @@ test('LOCAL quiet activity mounts output on demand after 2,500 events and 300 co
     await expect(dialog.getByLabel('Recorded output')).toHaveCount(1);
     expect(fixture.items).toHaveLength(2500);
     expect(fixture.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
+
+for (const outcome of ['approval', 'failure'] as const) {
+  test(`LOCAL activity announces a turn ${outcome} and returns to its details`, async ({
+    page,
+    baseURL,
+  }, info) => {
+    const fixture = new LocalAgentV2();
+    fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+    fixture.streamKeepAliveMs = 250;
+    const title = outcome === 'approval' ? 'Publish the sample preview?' : 'Turn timed out';
+    try {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await fixture.route(page, baseURL!);
+      await page.goto('/agents/agt_contract');
+      await expect.poll(() => fixture.streams.size).toBe(1);
+      await page.getByRole('button', { name: 'View activity' }).press('Enter');
+      const dialog = page.getByRole('dialog', { name: 'Activity' });
+      await expect(dialog).toBeVisible();
+      fixture.append(
+        outcome === 'approval'
+          ? {
+              type: 'approval_requested',
+              approval_id: 'preview',
+              action: title,
+              detail: 'Make the sample preview available to reviewers.',
+            }
+          : {
+              type: 'turn_failed',
+              turn_sequence: 1,
+              failure: { class: 'agent_turn_timeout', detail: 'Synthetic timeout' },
+            },
+      );
+      await expect(dialog.getByRole('alert')).toHaveText(
+        outcome === 'approval' ? 'Approval needed' : 'Agent run failed',
+      );
+      await expect(dialog.getByText('Waiting for more activity', { exact: true })).toHaveCount(0);
+      await page.screenshot({ path: info.outputPath(`${outcome}-in-activity.png`) });
+      await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
+      await page.keyboard.press('Tab');
+      await expect(dialog.getByRole('button', { name: 'Review', exact: true })).toBeFocused();
+      await page.keyboard.press('Enter');
+      await expect(dialog).toHaveCount(0);
+      await expect(page.getByRole('heading', { name: title, exact: true })).toBeFocused();
+      if (outcome === 'approval')
+        await expect(page.getByRole('button', { name: 'Allow' })).toBeEnabled();
+    } finally {
+      await fixture.close(page);
+    }
+  });
+}
+
+test('LOCAL activity keyboard scrolling and return to the composer preserve transcript position', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  fixture.streamKeepAliveMs = 250;
+  fixture.append({ type: 'turn_started', turn_sequence: 1 }, binding);
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await fixture.route(page, baseURL!);
+    await page.goto('/agents/agt_contract');
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    fixture.append({
+      type: 'tool_started',
+      call_id: 'example',
+      title: 'Check the sample',
+      kind: 'execute',
+      status: 'running',
+    });
+    fixture.append({
+      type: 'message',
+      role: 'assistant',
+      content: Array.from({ length: 70 }, (_, i) => `Recorded observation ${i + 1}.`).join('\n\n'),
+    });
+    fixture.live(
+      'reasoning_summary_delta',
+      Array.from({ length: 80 }, (_, i) => `Reviewing example ${i + 1}.`).join('\n'),
+    );
+    await expect(page.getByText('Recorded observation 70.', { exact: true })).toBeVisible();
+    const transcript = page.locator('.agent-surface__conversation');
+    await expect
+      .poll(() => transcript.evaluate((element) => element.scrollTop))
+      .toBeGreaterThan(1000);
+    await page.getByRole('button', { name: 'View activity' }).press('Enter');
+    const dialog = page.getByRole('dialog', { name: 'Activity' });
+    await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
+    const body = dialog.getByRole('region', { name: 'Activity details' });
+    await expect(body.getByText(/Reviewing example 80/)).toBeVisible();
+    await page.keyboard.press('Tab');
+    await expect(body).toBeFocused();
+    await page.keyboard.press('PageDown');
+    await expect.poll(() => body.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+    fixture.append({ type: 'turn_completed', turn_sequence: 1 });
+    await expect(page.locator('.active-thinking')).toHaveCount(0);
+    const top = await transcript.evaluate((element) => element.scrollTop);
+    expect(top).toBeGreaterThan(1000);
+    await page.keyboard.press('Escape');
+    await expect(page.getByRole('textbox', { name: 'Message' })).toBeFocused();
+    expect(await transcript.evaluate((element) => element.scrollTop)).toBe(top);
   } finally {
     await fixture.close(page);
   }

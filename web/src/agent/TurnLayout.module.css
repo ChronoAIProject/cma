@@ -246,6 +246,11 @@
   }
 }
 
+.viewport > .activity:has([data-stop-feedback]) {
+  flex-shrink: 0;
+  max-block-size: none;
+}
+
 @media (min-height: 441px) and (max-width: 390px) {
   [data-system-text-size='large'] .composerDraft:not([data-compact-composer] *) {
     min-block-size: calc(

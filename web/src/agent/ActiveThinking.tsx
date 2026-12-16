@@ -62,6 +62,7 @@ export function ActiveThinking({
           now={clock.now}
           showElapsed
           stopPresentation={stop}
+          stopConfirmed={status === 'stopping'}
           onClose={() => setOpen(false)}
           getReturnFocus={() => trigger.current?.querySelector('button') ?? null}
         />

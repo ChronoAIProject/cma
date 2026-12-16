@@ -19,6 +19,7 @@ import { StreamEntry, type ReplyFooterMode } from './StreamEntry';
 import { createStreamTimeline, messageStreamKey, optimisticStreamKey } from './streamTimeline';
 import { OptimisticMessageRow } from './OptimisticMessageRow';
 import { ActivityDialog } from './ActivityDialog';
+import { activityReturnFocus, activityReview, visibleActivityTrigger } from './activityReview';
 import { ActivityTrigger } from './Thinking';
 import type { OptimisticMessage } from './optimisticMessages';
 import type { AgentViewPosition } from './viewPosition';
@@ -152,16 +153,27 @@ export function MessageStream({
   const liveActivityRun = activityStatus === 'covered' ? undefined : activeRunId;
   const triggerId = (runId: string | undefined) =>
     `${activityId}-${encodeURIComponent(runId ?? '')}`;
+  const endRef = useConversationScroll(viewPosition, historyLoading);
+  const activityFallback = useCallback(() => {
+    const end = endRef.current;
+    return (
+      end?.closest('.agent-surface')?.querySelector<HTMLElement>('#agent-message:not(:disabled)') ??
+      end?.closest<HTMLElement>('.agent-surface__conversation') ??
+      null
+    );
+  }, [endRef]);
+  const pendingReviewFocus = useRef<string | undefined>(undefined);
   const focusedLiveActivity = useRef<string | undefined>(undefined);
   useLayoutEffect(() => {
     const focused = focusedLiveActivity.current;
     if (focused !== undefined && focused !== liveActivityRun) {
       focusedLiveActivity.current = undefined;
-      recoverFocus(document.getElementById(`${activityId}-${encodeURIComponent(focused)}`), {
-        preventScroll: true,
-      });
+      const entry = visibleActivityTrigger(
+        document.getElementById(`${activityId}-${encodeURIComponent(focused)}`),
+      );
+      recoverFocus(entry ?? activityFallback(), { preventScroll: true });
     }
-  }, [activityId, liveActivityRun]);
+  }, [activityId, activityFallback, liveActivityRun]);
   const rememberActivityFocus = useCallback(() => {
     focusedLiveActivity.current = liveActivityRun;
   }, [liveActivityRun]);
@@ -172,18 +184,26 @@ export function MessageStream({
     <ActivityTrigger
       id={triggerId(runId)}
       open={selectedActivity !== undefined && selectedActivity.runId === runId}
-      onOpen={() => setSelectedActivity({ runId, incarnation: conversation.agentIncarnation })}
+      onOpen={() => {
+        pendingReviewFocus.current = undefined;
+        setSelectedActivity({ runId, incarnation: conversation.agentIncarnation });
+      }}
       onFocus={live ? rememberActivityFocus : undefined}
       onBlur={live ? forgetActivityFocus : undefined}
     />
   );
+  const review =
+    selectedActivity && !historyOnly
+      ? activityReview(conversation, selectedActivity.runId)
+      : undefined;
+  const reviewId = (key: string) => `${activityId}-review-${encodeURIComponent(key)}`;
   const selectedTools = selectedActivity && toolCallsByTurn.get(selectedActivity.runId);
   const selectedActivityIsLive =
     liveActivityRun !== undefined && liveActivityRun === selectedActivity?.runId;
   if (
     selectedActivity &&
     (selectedActivity.incarnation !== conversation.agentIncarnation ||
-      (!selectedTools && !selectedActivityIsLive))
+      (!selectedTools && !selectedActivityIsLive && !review))
   )
     setSelectedActivity(undefined);
   const pendingStopRun = stopping || stopPresentation !== undefined ? activeRunId : undefined;
@@ -230,7 +250,6 @@ export function MessageStream({
   );
   const streamRef = useMessageArrival(conversation, optimisticMessages, arrivalsEnabled);
   const author = messageAuthor('user', user, unknownUserName);
-  const endRef = useConversationScroll(viewPosition, historyLoading);
 
   return (
     <MessageResources media={mediaAccess} deliverables={deliveryAccess}>
@@ -268,6 +287,11 @@ export function MessageStream({
                 <StreamEntry
                   retained={historyOnly}
                   entry={entry}
+                  reviewId={
+                    entry.kind === 'approval' || entry.kind === 'recovery'
+                      ? reviewId(messageStreamKey(entry))
+                      : undefined
+                  }
                   approvalBusy={approvalBusy}
                   approvalReadOnly={
                     approvalReadOnly ||
@@ -366,15 +390,35 @@ export function MessageStream({
         ) : null}
         <div ref={endRef} />
       </Transcript>
-      {selectedActivity && (selectedTools || selectedActivityIsLive) ? (
+      {selectedActivity ? (
         <ActivityDialog
           tools={selectedTools ?? []}
           conversation={retained.conversation}
           activeRunId={activeRunId === selectedActivity.runId ? activeRunId : undefined}
           showElapsed={!showLiveCommands || activityStatus !== 'activity'}
-          stopPresentation={selectedActivityIsLive ? stopPresentation : undefined}
+          stopPresentation={
+            activeRunId !== undefined && activeRunId === selectedActivity.runId
+              ? stopPresentation
+              : undefined
+          }
+          stopConfirmed={activityStatus === 'stopping'}
+          review={
+            review && {
+              message: review.message,
+              onReview: () => {
+                pendingReviewFocus.current = reviewId(review.key);
+                setSelectedActivity(undefined);
+              },
+            }
+          }
           onClose={() => setSelectedActivity(undefined)}
-          getReturnFocus={() => document.getElementById(triggerId(selectedActivity.runId))}
+          getReturnFocus={() =>
+            activityReturnFocus(
+              triggerId(selectedActivity.runId),
+              pendingReviewFocus.current,
+              activityFallback,
+            )
+          }
         />
       ) : null}
       {historyOnly ? null : (
@@ -416,7 +460,9 @@ function Transcript({
   return historyOnly ? (
     messages
   ) : (
-    <div className={`agent-surface__conversation ${timeline.history}`}>{messages}</div>
+    <div className={`agent-surface__conversation ${timeline.history}`} tabIndex={-1}>
+      {messages}
+    </div>
   );
 }
 
