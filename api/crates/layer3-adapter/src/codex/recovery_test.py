@@ -728,4 +728,7 @@ class Proc(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    # Both the runtime recipe and the backend suite use this entry point.
+    from recovery_custodian_test import SlotCustodian
+
     unittest.main()
