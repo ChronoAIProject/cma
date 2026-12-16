@@ -40,10 +40,15 @@ type ReadAttempt<'a, T> = Pin<Box<dyn Future<Output = Result<T, ReadFailure>> + 
 pub(super) fn indexed_read_key(
     reading: &AgentResponseReading,
     next: Option<u64>,
-    personal: bool,
+    authorization: &AgentEventStreamAuthorization,
 ) -> Result<[u8; 32], ReadFailure> {
-    let input =
-        serde_json::to_vec(&(reading, next, personal)).map_err(|_| ReadFailure::Projection)?;
+    let input = serde_json::to_vec(&(
+        reading,
+        next,
+        authorization.is_personal_owner(),
+        authorization.includes_bound_response_tools(),
+    ))
+    .map_err(|_| ReadFailure::Projection)?;
     Ok(Sha256::digest(input).into())
 }
 

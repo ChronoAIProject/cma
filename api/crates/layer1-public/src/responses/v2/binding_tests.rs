@@ -77,7 +77,7 @@ impl OrganizationAuthority for BindingAuthority {
         panic!("binding alias must stay local")
     }
 }
-fn binding(id: &str, hash: &str) -> ProviderBinding {
+pub(super) fn binding(id: &str, hash: &str) -> ProviderBinding {
     binding_with_owner(id, hash, "human")
 }
 
@@ -109,7 +109,10 @@ fn binding_with_owner(id: &str, hash: &str, owner_kind: &str) -> ProviderBinding
     )
     .unwrap()
 }
-async fn ready(store: &InMemorySandboxStore, mut binding: ProviderBinding) -> ProviderBinding {
+pub(super) async fn ready(
+    store: &InMemorySandboxStore,
+    mut binding: ProviderBinding,
+) -> ProviderBinding {
     store.save_binding(None, binding.clone()).await.unwrap();
     binding.state = BindingState::Ready;
     binding.work = BindingWork::Idle;
