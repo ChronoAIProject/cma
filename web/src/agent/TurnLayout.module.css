@@ -246,11 +246,10 @@
   scrollbar-gutter: stable;
 }
 
-/* Reserve the longest ordinary phase and clock so their neighbours stay put. */
 .phase {
-  min-width: 7em;
+  min-inline-size: 0;
 }
 
 .elapsed {
-  min-width: 4em;
+  font-variant-numeric: tabular-nums;
 }

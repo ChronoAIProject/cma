@@ -38,7 +38,12 @@ it.each([
   ['native approval', { approvals: [native], toolCalls: [tool] }, 'question', approvalLabel],
   ['pending tool', { toolCalls: [tool] }, 'working', 'Running a tool'],
   ['streaming reasoning', {}, 'idea', 'Thinking'],
-  ['finished tool', { toolCalls: [{ ...tool, status: 'completed' }] }, 'idea', 'Thinking'],
+  [
+    'finished tool without newer reasoning',
+    { toolCalls: [{ ...tool, status: 'completed' }] },
+    'working',
+    'Waiting for more activity',
+  ],
 ] as const)('selects %s by current-turn precedence', (_stage, changes, action, label) => {
   expect(view({ reasoning: [reasoning], ...changes })).toEqual({ action, label, canAnimate: true });
 });

@@ -16,6 +16,7 @@ export interface ConversationMessage {
   readonly status: 'streaming' | 'complete' | 'error';
   readonly at?: string;
   readonly progressAt?: string;
+  readonly liveProgress?: LiveStreamProgress;
   readonly liveOnly?: boolean;
   readonly livePrefixUnverified?: boolean;
   readonly finalAnswer?: boolean;
@@ -33,6 +34,7 @@ export interface ConversationMessage {
 export interface ToolCall {
   readonly startedAt?: string;
   readonly finishedAt?: string;
+  readonly settledAt?: string;
   readonly progressAt?: string;
   readonly output?: { readonly text: string; readonly truncated: boolean };
   readonly exitCode?: number;
@@ -49,12 +51,19 @@ export interface ToolCall {
 export interface ReasoningBlock {
   readonly startedAt?: string;
   readonly progressAt?: string;
+  readonly liveProgress?: LiveStreamProgress;
   readonly order?: number;
   readonly sequence?: number;
   readonly id: string;
   readonly runId?: string;
   readonly content: string;
   readonly status: 'streaming' | 'complete';
+}
+
+export interface LiveStreamProgress {
+  readonly received: number;
+  readonly afterSequence?: number;
+  readonly observedAt?: string;
 }
 
 export interface PlanEntry {
@@ -104,6 +113,7 @@ export interface RecoveryNotice {
 }
 
 export interface ConversationState {
+  readonly lastLiveProgress?: number;
   /** An attachment started mid-turn without a continuous live reply prefix. */
   readonly livePrefixUnverifiedRun?: string;
   /** Runs whose live tail is no longer contiguous after a reconnect. */

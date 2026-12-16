@@ -1,9 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { cursor } from '../api-client/agent-events-v2/schema';
+import type { V2AgentEventItem } from '@cma/client';
 import { ActiveThinking } from './ActiveThinking';
 import { conversationFromTranscript, foldAgentEvent, foldLiveEvent } from './conversation';
 import type { ConversationState } from './model';
 import { THINKING_NO_PROGRESS_THRESHOLD_MS as threshold } from './ThinkingProgress';
+import { foldV2Frame, foldV2Item } from './transport/projection';
 
 const at = '2026-11-01T00:00:00Z';
 const start = () =>
@@ -15,6 +18,205 @@ const start = () =>
 const advance = (milliseconds: number) => act(() => vi.advanceTimersByTime(milliseconds));
 const notice = () => screen.queryByText('No new activity seen here');
 afterEach(() => vi.useRealTimers());
+
+const incarnation = 'a'.repeat(64);
+const clockAt = (offset: number) => new Date(Date.parse(at) + offset).toISOString();
+
+function record(
+  state: ConversationState,
+  sequence: number,
+  offset: number,
+  kind: V2AgentEventItem['kind'],
+) {
+  return foldV2Item(state, {
+    sequence,
+    cursor: cursor(`ag1.${incarnation}.${sequence}`),
+    appended_at: clockAt(offset),
+    response_binding: null,
+    kind,
+  });
+}
+
+function delta(
+  state: ConversationState,
+  after: number,
+  kind: 'text_delta' | 'reasoning_summary_delta',
+  content: string,
+  observedAt?: string,
+) {
+  return foldV2Frame(
+    state,
+    {
+      type: 'cma.agent.live',
+      data: {
+        agent_id: 'agent',
+        incarnation,
+        turn_sequence: 1,
+        after_sequence: after,
+        message_id: kind,
+        kind,
+        delta: content,
+        observed_at: observedAt,
+      },
+    },
+    'agent',
+  );
+}
+
+const waiting = 'Waiting for more activity';
+const activityLabel = () => screen.getByRole('status');
+const fact = (name: string) => screen.getByText(name, { exact: true }).nextElementSibling;
+
+function settledTool(status: string, withReply = true) {
+  let state = { ...start(), agentIncarnation: incarnation };
+  if (withReply)
+    state = { ...state, ...delta(state, 1, 'text_delta', 'Early reply', clockAt(1000)) };
+  return record(
+    record(state, 2, 2000, {
+      type: 'tool_started',
+      call_id: 'tool',
+      title: 'Read file',
+      kind: 'read',
+      status: 'running',
+    }),
+    3,
+    3000,
+    { type: 'tool_updated', call_id: 'tool', status, title: null },
+  );
+}
+
+it.each([
+  ['completed', true],
+  ['failed', true],
+  ['cancelled', true],
+  ['completed', false],
+] as const)('shows waiting after the last tool becomes %s, with reply=%s', (status, withReply) => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(clockAt(3000)));
+  const state = settledTool(status, withReply);
+  const before = structuredClone(state);
+  render(<ActiveThinking conversation={state} />);
+  expect(activityLabel()).toHaveTextContent(waiting);
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+  expect(fact('Current phase')).toHaveTextContent(waiting);
+  expect(fact('Last recorded progress')?.querySelector('time')).toHaveAttribute(
+    'datetime',
+    clockAt(3000),
+  );
+  expect(screen.queryByText('No reasoning or tool details recorded yet.')).not.toBeInTheDocument();
+  expect(state).toEqual(before);
+  expect(state.activeRunId).toBe('1');
+  expect(state.turnOutcomes?.['1']).toBeUndefined();
+  expect(state.messages.every((message) => !message.finalAnswer)).toBe(true);
+});
+
+it('shows waiting on reload and uses only a newer nonblank delta to change phase', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(clockAt(463_000)));
+  const settled = settledTool('completed');
+  const view = render(<ActiveThinking conversation={settled} />);
+  expect(activityLabel()).toHaveTextContent(waiting);
+  expect(notice()).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+  expect(fact('Last recorded progress')).toHaveTextContent('7 minutes ago');
+
+  const late = delta(settled, 1, 'text_delta', ' delayed', clockAt(462_000));
+  const blank = delta(late, 3, 'text_delta', ' ', clockAt(462_000));
+  view.rerender(<ActiveThinking conversation={blank} />);
+  expect(activityLabel()).toHaveTextContent(waiting);
+  expect(fact('Current phase')).toHaveTextContent(waiting);
+
+  const reply = delta(blank, 3, 'text_delta', ' resumed', clockAt(462_000));
+  view.rerender(<ActiveThinking conversation={reply} />);
+  expect(activityLabel()).toHaveTextContent('Responding');
+  expect(fact('Current phase')).toHaveTextContent('Responding');
+
+  const reasoning = delta(reply, 3, 'reasoning_summary_delta', 'New reasoning', clockAt(463_000));
+  view.rerender(<ActiveThinking conversation={reasoning} />);
+  expect(activityLabel()).toHaveTextContent('Thinking');
+  expect(fact('Current phase')).toHaveTextContent('Thinking');
+});
+
+it('keeps Responding as reply chunks arrive between elapsed clock ticks', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(clockAt(3000)));
+  let state = settledTool('completed');
+  const view = render(<ActiveThinking conversation={state} />);
+  expect(activityLabel()).toHaveTextContent(waiting);
+
+  for (const chunk of ['New', ' reply', ' continues']) {
+    advance(200);
+    state = delta(state, 3, 'text_delta', chunk, new Date().toISOString());
+    view.rerender(<ActiveThinking conversation={state} />);
+    expect(activityLabel()).toHaveTextContent('Responding');
+  }
+});
+
+it('expires a resumed reply at five minutes on first render and on return to the tab', () => {
+  vi.useFakeTimers();
+  const resumed = delta(settledTool('completed'), 3, 'text_delta', ' resumed', clockAt(4000));
+  vi.setSystemTime(new Date(clockAt(4000 + threshold - 1)));
+  const view = render(<ActiveThinking conversation={resumed} />);
+  expect(activityLabel()).toHaveTextContent('Responding');
+  vi.setSystemTime(new Date(clockAt(4000 + threshold)));
+  fireEvent(document, new Event('visibilitychange', { bubbles: true }));
+  expect(activityLabel()).toHaveTextContent(waiting);
+  expect(notice()).not.toBeInTheDocument();
+  view.unmount();
+  render(<ActiveThinking conversation={resumed} />);
+  expect(activityLabel()).toHaveTextContent(waiting);
+  expect(notice()).not.toBeInTheDocument();
+});
+
+it.each([undefined, 'invalid', clockAt(-1000), clockAt(3000), clockAt(5000)])(
+  'waits when a legacy delta has no usable evidence after settlement (%s)',
+  (timestamp) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date(clockAt(4000)));
+    const state = foldLiveEvent(
+      settledTool('completed'),
+      {
+        type: 'REASONING_MESSAGE_CONTENT',
+        threadId: 'agent',
+        runId: '1',
+        messageId: 'legacy',
+        delta: 'Legacy reasoning',
+        timestamp,
+      },
+      'agent',
+    );
+    render(<ActiveThinking conversation={state} />);
+    expect(activityLabel()).toHaveTextContent(waiting);
+    fireEvent.click(screen.getByRole('button', { name: 'View activity' }));
+    expect(fact('Last recorded progress')?.querySelector('time')).toHaveAttribute(
+      'datetime',
+      clockAt(3000),
+    );
+  },
+);
+
+it('preserves a pending tool of unknown status when a concurrent call settles', () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date(clockAt(5000)));
+  const settled = settledTool('completed');
+  const pending = record(settled, 4, 4000, {
+    type: 'tool_started',
+    call_id: 'other-tool',
+    title: 'Check handoff',
+    kind: 'read',
+    status: 'unknown',
+  });
+  const view = render(<ActiveThinking conversation={pending} />);
+  expect(activityLabel()).toHaveTextContent('Running a tool');
+  const finalSettlement = record(pending, 5, 5000, {
+    type: 'tool_updated',
+    call_id: 'other-tool',
+    title: null,
+    status: 'failed',
+  });
+  view.rerender(<ActiveThinking conversation={finalSettlement} />);
+  expect(activityLabel()).toHaveTextContent(waiting);
+});
 
 it('advances elapsed time while text arrives every 100ms and measures silence from the last chunk', () => {
   vi.useFakeTimers();
