@@ -237,8 +237,9 @@ for (const theme of ['light', 'dark'] as const) {
 for (const viewport of [
   { width: 195, height: 422 },
   { width: 390, height: 440 },
+  { width: 390, height: 844 },
 ]) {
-  test(`LOCAL queued editor keeps keyboard targets visible at ${viewport.width}×${viewport.height}`, async ({
+  test(`LOCAL queued editor keeps focus rings visible at every stop at ${viewport.width}×${viewport.height}`, async ({
     page,
     baseURL,
   }) => {
@@ -261,21 +262,38 @@ for (const viewport of [
       await card.getByRole('button', { name: 'Edit queued message content' }).press('Enter');
       const editor = card.getByRole('textbox', { name: 'Queued message', exact: true });
       const attach = card.getByRole('button', { name: 'Attach files', exact: true });
-      await expect(editor).toBeFocused();
-      await page.keyboard.press('Tab');
-      await expect(attach).toBeFocused();
+      const cancel = card.getByRole('button', { name: 'Cancel', exact: true });
+      const save = card.getByRole('button', { name: 'Save', exact: true });
+      const stops = [editor, attach, cancel, save, cancel, attach, editor];
 
-      if (viewport.width === 195) {
-        await page.keyboard.press('Tab');
-        await expect(card.getByRole('button', { name: 'Cancel', exact: true })).toBeFocused();
-        await page.keyboard.press('Tab');
-        const save = card.getByRole('button', { name: 'Save', exact: true });
-        await expect(save).toBeFocused();
-        await expect(save).toBeInViewport({ ratio: 1 });
-      } else {
-        await page.keyboard.press('Shift+Tab');
-        await expect(editor).toBeFocused();
-        await expect(editor.locator('..')).toBeInViewport({ ratio: 1 });
+      for (const [index, stop] of stops.entries()) {
+        const direction = index < 4 ? 'Tab' : 'Shift+Tab';
+        await test.step(`${index === 0 ? 'Open editor' : direction} at stop ${index + 1}`, async () => {
+          if (index > 0) await page.keyboard.press(direction);
+          await expect(stop).toBeFocused();
+          const isEditor = stop === editor;
+          const ring = isEditor ? editor.locator('..') : stop;
+          await expect
+            .poll(() =>
+              ring.evaluate(
+                (node, outset) => {
+                  const bounds = node.getBoundingClientRect();
+                  let top = 0;
+                  let bottom = innerHeight;
+                  for (let parent = node.parentElement; parent; parent = parent.parentElement) {
+                    const { overflowY } = getComputedStyle(parent);
+                    if (overflowY === 'visible') continue;
+                    const edge = parent.getBoundingClientRect().top + parent.clientTop;
+                    top = Math.max(top, edge);
+                    bottom = Math.min(bottom, edge + parent.clientHeight);
+                  }
+                  return Math.min(bounds.top - outset - top, bottom - bounds.bottom - outset);
+                },
+                isEditor ? 0 : 4,
+              ),
+            )
+            .toBeGreaterThanOrEqual(-0.5);
+        });
       }
     } finally {
       await fixture.close(page);
