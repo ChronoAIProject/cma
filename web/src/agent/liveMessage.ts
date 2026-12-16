@@ -1,5 +1,5 @@
 import type { AgentLiveEvent } from '../api/types';
-import type { ConversationMessage, ConversationState } from './model';
+import type { ConversationMessage, ConversationState, LiveStreamProgress } from './model';
 import { upsert } from './conversationValues';
 
 /** A durable message replaces the pending live block, never appends a second copy. */
@@ -107,17 +107,36 @@ export function liveMessage(state: ConversationState, event: AgentLiveEvent): Co
             renderKey: id,
           }
         : undefined);
-    return message === undefined
-      ? state
-      : put(state, {
-          ...message,
-          at: message.at ?? event.timestamp,
-          progressAt:
-            event.delta.trim() === ''
-              ? message.progressAt
-              : (event.timestamp ?? message.progressAt),
-          content: `${message.content}${event.delta}`,
-        });
+    if (message === undefined) return state;
+    const progress = liveStreamProgress(state, event, event.delta);
+    return put(progress === undefined ? state : { ...state, lastLiveProgress: progress.received }, {
+      ...message,
+      at: message.at ?? event.timestamp,
+      progressAt: progress?.observedAt ?? message.progressAt,
+      liveProgress: progress ?? message.liveProgress,
+      content: `${message.content}${event.delta}`,
+    });
   }
   return current === undefined ? state : put(state, { ...current, status: 'complete' });
+}
+
+export function liveStreamProgress(
+  state: ConversationState,
+  event: AgentLiveEvent,
+  delta: string,
+): LiveStreamProgress | undefined {
+  if (delta.trim() === '' || event.runId !== state.activeRunId) return undefined;
+  const after = event['cma:after'];
+  return {
+    received: (state.lastLiveProgress ?? 0) + 1,
+    afterSequence:
+      event['cma:live'] === true &&
+      typeof after === 'number' &&
+      Number.isSafeInteger(after) &&
+      after >= 0 &&
+      after <= state.cursor
+        ? after
+        : undefined,
+    observedAt: event.timestamp,
+  };
 }

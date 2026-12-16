@@ -170,7 +170,12 @@ export class LocalAgentV2 {
       this.frame(stream, 'cma.agent.event', { ...item, agent_id: agent, incarnation }, item.cursor);
   }
 
-  live(kind: 'text_delta' | 'reasoning_summary_delta', delta: string, turnSequence = 1) {
+  live(
+    kind: 'text_delta' | 'reasoning_summary_delta',
+    delta: string,
+    turnSequence = 1,
+    observedAt?: string,
+  ) {
     for (const stream of this.streams)
       this.frame(stream, 'cma.agent.live', {
         agent_id: agent,
@@ -180,6 +185,7 @@ export class LocalAgentV2 {
         message_id: kind === 'text_delta' ? 'live_text' : 'live_reasoning',
         kind,
         delta,
+        observed_at: observedAt,
       });
   }
 

@@ -72,7 +72,8 @@ export function Thinking({
     : undefined;
 
   const stalled = status === 'activity' && observationAge >= THINKING_NO_PROGRESS_THRESHOLD_MS;
-  const phase = recordedActivity?.phase;
+  const recordedPhase = recordedActivity?.phase;
+  const phase = recordedPhase === 'Reasoning' ? 'Thinking' : recordedPhase;
   const label =
     status === 'stopping'
       ? 'Stopping…'
@@ -80,11 +81,9 @@ export function Thinking({
         ? 'Activity status is unconfirmed'
         : stalled
           ? 'No new activity seen here'
-          : phase === 'Reasoning'
-            ? 'Thinking'
-            : phase === 'Responding' || phase === 'Running a tool'
-              ? phase
-              : 'Working';
+          : phase === undefined || phase === 'Waiting for a response'
+            ? 'Working'
+            : phase;
   const showElapsed = status === 'activity' && !stalled && seconds !== undefined;
   const admittedStop =
     stopPresentation && 'onCheckStatus' in stopPresentation ? stopPresentation : undefined;
@@ -143,7 +142,7 @@ export function Thinking({
           {recordedActivity === undefined ? null : (
             <dl className="thinking__facts">
               <dt>Current phase</dt>
-              <dd>{recordedActivity.phase}</dd>
+              <dd>{phase}</dd>
               <dt>Phase started</dt>
               <dd>
                 <ActivityTime value={recordedActivity.since} now={now} />
@@ -155,7 +154,9 @@ export function Thinking({
             </dl>
           )}
           {text === '' && activities.length === 0 ? (
-            <p className="message__delivery">No reasoning or tool details recorded yet.</p>
+            phase !== 'Waiting for more activity' && (
+              <p className="message__delivery">No reasoning or tool details recorded yet.</p>
+            )
           ) : (
             <div className="thinking__body" ref={bodyRef}>
               {text === '' ? null : <div className="thinking__reasoning">{text}</div>}

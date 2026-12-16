@@ -38,7 +38,10 @@ export function updateTool(
       next.detail !== current.detail ||
       next.output?.text !== current.output?.text ||
       next.output?.truncated !== current.output?.truncated);
-  const tool = recordedProgress ? { ...next, progressAt: reportedAt } : next;
+  const settled = current !== undefined && isPendingTool(current) && !isPendingTool(next);
+  const tool = recordedProgress
+    ? { ...next, progressAt: reportedAt, settledAt: settled ? reportedAt : next.settledAt }
+    : next;
   return {
     ...state,
     toolCalls:
