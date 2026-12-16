@@ -39,7 +39,7 @@ it('keeps one status and disclosure mounted through reply growth and tool transi
     expect(row).toHaveAttribute('data-presence', 'visible');
     expect(motion.records).toHaveLength(0);
   }
-  expect(status).toHaveTextContent('Responding');
+  expect(status).toHaveTextContent('Waiting for more activity');
 });
 
 it('releases interaction immediately and removes the collapsed exit instead of leaving a spacer', () => {

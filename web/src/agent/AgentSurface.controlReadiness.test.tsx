@@ -145,7 +145,7 @@ it.each([399, 400])('clears the Stop hint when the last tool ends at %i ms', (ms
     expect(screen.getAllByText('Checking Stop...')).toHaveLength(1);
   }
   view.rerender(view.draw({ toolPending: false }));
-  expect(within(activity()).getByRole('status')).toHaveTextContent('Thinking');
+  expect(within(activity()).getByRole('status')).toHaveTextContent('Waiting for more activity');
   expect(checkingHint()).not.toBeInTheDocument();
   advance(400);
   expect(checkingHint()).not.toBeInTheDocument();
