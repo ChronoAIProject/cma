@@ -289,11 +289,33 @@ it('starts a fresh user attempt with a fresh key after a definitive busy refusal
   );
   await openCatalog();
   await userEvent.click(await screen.findByRole('button', { name: 'Install TypeScript' }));
-  await screen.findByText('Wait until idle, then try again.');
+  expect(await screen.findByText(/When the Agent is ready, use Install/)).toBeVisible();
+  expect(screen.queryByRole('button', { name: 'Retry installation' })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole('button', { name: 'Install TypeScript' }));
   await waitFor(() => expect(install).toHaveBeenCalledTimes(2));
   expect(install.mock.calls[1]?.[1]).toEqual(install.mock.calls[0]?.[1]);
   expect(install.mock.calls[1]?.[2].idempotencyKey).not.toBe(
     install.mock.calls[0]?.[2].idempotencyKey,
   );
+});
+
+it.each([
+  [403, /permission to install/],
+  [409, /When the Agent is ready, use Install/],
+] as const)('shows a definite %s refusal in the Environment drawer', async (status, message) => {
+  const install = vi.fn().mockRejectedValue(new AgentSkillsError('Synthetic refusal', status));
+  render(
+    <CmaClientProvider
+      client={agentClient({ readAgentSkills: async () => empty, installAgentSkill: install })}
+      profiles={profiles()}
+    >
+      <SkillsSettings agentId="agent-one" catalogDrawerFor="Task one" active busy={false} />
+    </CmaClientProvider>,
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'Add skill to Task one' }));
+  const drawer = within(screen.getByRole('dialog', { name: 'Add skill to Task one' }));
+  await userEvent.click(await drawer.findByRole('button', { name: 'Install TypeScript' }));
+  expect(await drawer.findByRole('alert')).toHaveTextContent(message);
+  expect(drawer.queryByRole('button', { name: 'Retry installation' })).not.toBeInTheDocument();
+  expect(screen.queryByText('Synthetic refusal')).not.toBeInTheDocument();
 });

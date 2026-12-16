@@ -33,6 +33,29 @@ const skillStatus = {
   failed: 'Installation failed',
 };
 const readFailure = 'Skill installation status could not be loaded.';
+type InstallIntent = { readonly id: string; readonly version: string; readonly key: string };
+type Installation =
+  | { readonly kind: 'idle' }
+  | { readonly kind: 'sending'; readonly intent: InstallIntent }
+  | { readonly kind: 'uncertain'; readonly intent: InstallIntent; readonly message: string }
+  | { readonly kind: 'refused'; readonly message: string };
+
+function installRefusal(status: number) {
+  switch (status) {
+    case 401:
+      return 'Sign in again to install skills.';
+    case 403:
+      return 'You do not have permission to install skills on this Agent.';
+    case 409:
+      return 'The installation request was declined. When the Agent is ready, use Install to start a new request.';
+    case 400:
+    case 404:
+    case 422:
+      return 'The installation request was declined. Check the selected skill and version.';
+    default:
+      return undefined;
+  }
+}
 export type SkillSummary = AgentSkillsView | 'unavailable';
 export type ObserveSkillSummary = (agentId: string, summary?: SkillSummary) => void;
 
@@ -106,11 +129,8 @@ function SkillsSettingsForm({
     },
   });
   const sending = installCommand.isPending;
-  const [installation, setInstallation] = useState<{
-    intent?: { id: string; version: string; key: string };
-    error?: string;
-  }>({});
-  const { intent, error: installError } = installation;
+  const [installation, setInstallation] = useState<Installation>({ kind: 'idle' });
+  const intent = 'intent' in installation ? installation.intent : undefined;
   const mutation = useRef<object | undefined>(undefined);
   useEffect(
     () => () => {
@@ -141,11 +161,12 @@ function SkillsSettingsForm({
     setInstallation((current) =>
       observed.items.some(
         (item) =>
-          item.id === current.intent?.id &&
+          'intent' in current &&
+          item.id === current.intent.id &&
           item.version === current.intent.version &&
           item.status !== 'failed',
       )
-        ? {}
+        ? { kind: 'idle' }
         : current,
     );
   }, [observed]);
@@ -169,7 +190,7 @@ function SkillsSettingsForm({
     const retained = intent ?? { id, version, key: crypto.randomUUID() };
     const operation = {};
     mutation.current = operation;
-    setInstallation({ intent: retained });
+    setInstallation({ kind: 'sending', intent: retained });
     try {
       const result = await installCommand.run(
         { id: retained.id, version: retained.version },
@@ -177,25 +198,27 @@ function SkillsSettingsForm({
       );
       if (mutation.current !== operation) return;
       setSaved(result);
-      setInstallation({});
+      setInstallation({ kind: 'idle' });
       refresh('mutation');
     } catch (cause) {
       if (
         mutation.current === operation &&
         !(cause instanceof DOMException && cause.name === 'AbortError')
       ) {
-        setInstallation((current) => ({
-          intent:
-            cause instanceof AgentSkillsError &&
-            [400, 401, 403, 404, 409, 422].includes(cause.status)
-              ? undefined
-              : current.intent,
-          error: current.intent
-            ? cause instanceof Error && !environment
-              ? cause.message
-              : 'Installation could not be confirmed. Retry the same request.'
-            : undefined,
-        }));
+        const refusal =
+          cause instanceof AgentSkillsError ? installRefusal(cause.status) : undefined;
+        setInstallation(
+          refusal
+            ? { kind: 'refused', message: refusal }
+            : {
+                kind: 'uncertain',
+                intent: retained,
+                message:
+                  cause instanceof Error && !environment
+                    ? cause.message
+                    : 'Installation could not be confirmed. Retry the same request.',
+              },
+        );
       }
     } finally {
       if (mutation.current === operation) mutation.current = undefined;
@@ -328,6 +351,20 @@ function SkillsSettingsForm({
       ) : null}
     </div>
   );
+  const installFeedback = (
+    <>
+      {'message' in installation && <p role="alert">{installation.message}</p>}
+      {installation.kind === 'uncertain' && !sending ? (
+        <Button
+          size="sm"
+          disabled={writeBlocked}
+          onClick={() => void install(installation.intent.id, installation.intent.version)}
+        >
+          Retry installation
+        </Button>
+      ) : null}
+    </>
+  );
   const content = (
     <>
       {saved?.items.length ? (
@@ -407,16 +444,7 @@ function SkillsSettingsForm({
           Refresh skill status
         </Button>
       )}
-      {installError && <p role="alert">{installError}</p>}
-      {intent && !sending ? (
-        <Button
-          size="sm"
-          disabled={writeBlocked}
-          onClick={() => void install(intent.id, intent.version)}
-        >
-          Retry installation
-        </Button>
-      ) : null}
+      {(!environment || !drawerOpen) && installFeedback}
       {catalogDrawerFor === undefined ? (
         <details className={styles.skillDisclosure} open={catalogOpen || undefined}>
           <summary ref={catalogSummary}>
@@ -434,6 +462,7 @@ function SkillsSettingsForm({
           title={`Add skill to ${catalogDrawerFor}`}
           placement="modal--drawer"
         >
+          {installFeedback}
           {catalogContent}
         </Modal>
       )}
