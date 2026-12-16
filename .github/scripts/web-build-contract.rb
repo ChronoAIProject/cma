@@ -17,12 +17,22 @@ def validate(ci, publish, dockerfile)
   image_job = ci.fetch("jobs").fetch("images")
   strategy = image_job.fetch("strategy")
   matrix = strategy.fetch("matrix")
-  raise "required image architecture missing" unless matrix["architecture"] == ["amd64"] &&
+  raise "required image architecture missing" unless matrix.keys.sort == %w[architecture component include] &&
+    matrix["component"] == '${{ fromJSON(inputs.components) }}' && matrix["architecture"] == ["amd64"] &&
     matrix["include"] == %q(${{ fromJSON(contains(fromJSON(inputs.components), 'web') && '[{"component":"web","architecture":"arm64"}]' || '[]') }})
   raise "Web images must use native runners" unless image_job["runs-on"] ==
     %q(${{ matrix.architecture == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }})
   raise "both image legs must report" unless strategy["fail-fast"] == false &&
     !image_job.key?("if") && !image_job.key?("continue-on-error")
+  result = ci.fetch("jobs").fetch("web-image-result")
+  raise "Web image result must require both build executions" unless result["needs"] == ["images"] &&
+    result["if"] == %q(!cancelled() && contains(fromJSON(inputs.components), 'web')) &&
+    !result.key?("continue-on-error") && result.fetch("steps").last["run"] == <<~BASH
+      gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=all&per_page=100" > "$RUNNER_TEMP/web-image-jobs.json"
+      python3 -B .github/scripts/ci_tracks/web_image_result.py "$RUNNER_TEMP/web-image-jobs.json"
+    BASH
+  raise "Web image evidence cannot be optional" if result.fetch("steps").last.key?("if") ||
+    result.fetch("steps").last.key?("continue-on-error")
   images = image_job.fetch("steps")
   candidate = images.find { |step| step["id"] == "build-identity" }
   raise "candidate identity missing" unless candidate && candidate["run"] == 'echo "version=git-${GITHUB_SHA:0:12}" >> "$GITHUB_OUTPUT"'
@@ -62,7 +72,7 @@ web_workflows = %w[ci-web ci-web-journeys ci-web-preview ci-web-browser].to_h do
 end
 ci = {
   "web_workflows" => web_workflows,
-  "jobs" => { "images" => YAML.load_file(File.join(root, ".github/workflows/ci-images.yml")).fetch("jobs").fetch("images") }
+  "jobs" => WorkflowYAML.load_file(File.join(root, ".github/workflows/ci-images.yml")).fetch("jobs"),
 }
 publish = YAML.load_file(File.join(root, ".github/workflows/publish.yml"))
 dockerfile = File.read(File.join(root, "web/Dockerfile"))
@@ -85,9 +95,14 @@ mutations = [
   ->(c, _p, _d) { build_step.call(c)["with"]["load"] = true },
   ->(c, _p, _d) { build_step.call(c)["with"]["outputs"] = "type=registry" },
   ->(c, _p, _d) { c["jobs"]["images"]["strategy"]["matrix"].delete("include") },
+  ->(c, _p, _d) {
+    c["jobs"]["images"]["strategy"]["matrix"]["exclude"] = [{"component" => "web", "architecture" => "amd64"}]
+  },
   ->(c, _p, _d) { c["jobs"]["images"]["runs-on"] = "ubuntu-24.04" },
   ->(c, _p, _d) { c["jobs"]["images"]["continue-on-error"] = true },
   ->(c, _p, _d) { build_step.call(c)["with"]["platforms"] = "linux/amd64" },
+  ->(c, _p, _d) { c["jobs"]["web-image-result"]["needs"] = [] },
+  ->(c, _p, _d) { c["jobs"]["web-image-result"]["steps"].last["continue-on-error"] = true },
   ->(_c, p, _d) { p["jobs"]["images"]["steps"] << { "uses" => "docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8" } },
   ->(_c, _p, d) { d.gsub!("CHRONO_BUILD_SHA=$CHRONO_BUILD_SHA", "MISSING_SHA=yes") },
   ->(_c, _p, d) { d.gsub!("CHRONO_BUILD_ARTIFACT=promotable", "CHRONO_BUILD_ARTIFACT=local") },

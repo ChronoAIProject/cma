@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from gate import evaluate
 from test_gates import needs as gate_needs
+import web_image_result
 import web_qualification
 import web_result
 from web_job_evidence import successful_attempts
@@ -301,6 +302,35 @@ class WebResultTests(unittest.TestCase):
         self.assertEqual(self.run_result(jobs=stage1_jobs)[0], 0)
         with self.assertRaisesRegex(ValueError, "html-chromium.*did not succeed"):
             successful_attempts([{"jobs": stage1_jobs}], RUN_ID, 1, {**web_result.REQUIRED_STEPS, **promoted})
+
+
+class WebImageResultTests(unittest.TestCase):
+    def run_result(self, jobs):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "jobs.json"
+            path.write_text(json.dumps([{"jobs": jobs}]), encoding="utf-8")
+            output = StringIO()
+            with (patch.dict(os.environ, {"GITHUB_RUN_ID": str(RUN_ID), "GITHUB_RUN_ATTEMPT": "1"}),
+                  patch("sys.argv", ["web_image_result.py", str(path)]), redirect_stdout(output)):
+                status = web_image_result.main()
+        return status, output.getvalue()
+
+    def test_requires_a_successful_build_for_each_architecture(self):
+        names = ("Image (web)", "Image (web, ARM64)")
+        jobs = [execution(name, ("Build image for target platform",)) for name in names]
+        self.assertEqual(self.run_result(jobs)[0], 0)
+        for index, name in enumerate(names):
+            with self.subTest(architecture=name):
+                other = jobs[1 - index]
+                status, output = self.run_result([other])
+                self.assertEqual(status, 1)
+                self.assertIn(f"Missing Web execution: {name}", output)
+                skipped_build = {**jobs[index], "steps": [
+                    {"name": "Build image for target platform", "conclusion": "skipped"},
+                ]}
+                status, output = self.run_result([other, skipped_build])
+                self.assertEqual(status, 1)
+                self.assertIn(f"Required work did not succeed in {name}", output)
 
 
 class OuterWebGateTests(unittest.TestCase):
