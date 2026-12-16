@@ -11,6 +11,8 @@ mod authority;
 mod enablement;
 #[path = "console/hygiene.rs"]
 mod hygiene;
+#[path = "console/login_admission.rs"]
+mod login_admission;
 #[path = "console/memory.rs"]
 mod memory;
 #[path = "console/memory_routing.rs"]
