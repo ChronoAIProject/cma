@@ -30,6 +30,7 @@ import { AccessConversation } from './AgentAccessRequests';
 export function Composer(props: ComposerProps) {
   const accessProgress = useContext(AccessConversation)?.progress;
   const {
+    rechecking = false,
     editorRef,
     suggestionScope,
     draft,
@@ -91,6 +92,7 @@ export function Composer(props: ComposerProps) {
     stopping,
     state: responseStopState,
     onStop: () => {
+      if (rechecking) return;
       focusInput('stop');
       return onStop();
     },
@@ -104,7 +106,11 @@ export function Composer(props: ComposerProps) {
     submitting,
   );
   const notice = accessProgress ?? inputAvailability.notice ?? pausedNotice;
-  const attachments = useComposerAttachments(draft, uploadAttachment, capability.attachmentEnabled);
+  const attachments = useComposerAttachments(
+    draft,
+    uploadAttachment,
+    !rechecking && capability.attachmentEnabled,
+  );
   // Hide the draft during handoff and retain it if sending fails.
   const visibleContent = handoff === undefined ? content : '';
   useComposerResize(inputRef, visibleContent);
@@ -127,11 +133,11 @@ export function Composer(props: ComposerProps) {
       .join(' ') || undefined;
   const { steering, usable } = capability;
   const showPicker = steering && onSteeringModeChange !== undefined;
-  useConversationFocus(inputRef, capability.canFocus);
+  useConversationFocus(inputRef, capability.canFocus && !rechecking);
   const commands = useComposerCommands(
     visibleContent,
     availableCommands,
-    capability.canEditCommands,
+    capability.canEditCommands && !rechecking,
     inputRef,
     (value) => {
       editorRef?.current?.discardUndo();
@@ -187,7 +193,13 @@ export function Composer(props: ComposerProps) {
       quickMessage === undefined
         ? action.dispatch
         : ({ kind: capability.canQuickSend ? 'direct' : 'blocked' } as const);
-    if (message === '' || composing.current || sending.current || dispatch.kind === 'blocked')
+    if (
+      rechecking ||
+      message === '' ||
+      composing.current ||
+      sending.current ||
+      dispatch.kind === 'blocked'
+    )
       return;
     const refusal = commandRefusal(message, availableCommands, visibleAttachments.length > 0);
     setCommandError(refusal);
@@ -253,19 +265,21 @@ export function Composer(props: ComposerProps) {
         const files = transferredFiles(event.clipboardData);
         if (files.length === 0) return;
         event.preventDefault();
-        if (!capability.attachmentsLocked) attachments.add(files);
+        if (!rechecking && !capability.attachmentsLocked) attachments.add(files);
       }}
       onDragOver={(event) => {
         if (!Array.from(event.dataTransfer.types).includes('Files')) return;
         event.preventDefault();
         event.dataTransfer.dropEffect =
-          capability.attachmentEnabled && !capability.attachmentsLocked ? 'copy' : 'none';
+          !rechecking && capability.attachmentEnabled && !capability.attachmentsLocked
+            ? 'copy'
+            : 'none';
       }}
       onDrop={(event) => {
         const files = transferredFiles(event.dataTransfer);
         if (files.length === 0) return;
         event.preventDefault();
-        if (!capability.attachmentsLocked) attachments.add(files);
+        if (!rechecking && !capability.attachmentsLocked) attachments.add(files);
       }}
     >
       <ComposerSuggestionEditor
@@ -274,7 +288,7 @@ export function Composer(props: ComposerProps) {
         inputRef={inputRef}
         content={content}
         hasAttachments={attachments.items.length > 0}
-        restoreDisabled={capability.restoreDisabled}
+        restoreDisabled={rechecking || capability.restoreDisabled}
         onChange={(text) => {
           firstTextSend?.cancel();
           editVersion.current += 1;
@@ -283,10 +297,18 @@ export function Composer(props: ComposerProps) {
           setContent(text);
         }}
       />
-      <QuickMessages messages={quickMessages} disabled={!capability.canQuickSend} onSend={submit} />
+      <QuickMessages
+        messages={quickMessages}
+        disabled={rechecking || !capability.canQuickSend}
+        onSend={submit}
+      />
       {commands.panel}
       {status === 'stopped' && onRestart ? (
-        <Button size="sm" disabled={busy || requestPending} onClick={() => void onRestart()}>
+        <Button
+          size="sm"
+          disabled={rechecking || busy || requestPending}
+          onClick={() => void onRestart()}
+        >
           Restart Agent
         </Button>
       ) : null}
@@ -327,6 +349,7 @@ export function Composer(props: ComposerProps) {
             rows={2}
             value={visibleContent}
             disabled={!usable}
+            readOnly={rechecking}
             aria-describedby={messageDescription}
             aria-autocomplete="list"
             aria-haspopup="listbox"
@@ -361,6 +384,7 @@ export function Composer(props: ComposerProps) {
               commands.onFocus();
             }}
             onKeyDown={(event) => {
+              if (rechecking) return;
               // Safari can end composition before the confirming Enter and reports keyCode 229.
               if (
                 composing.current ||
@@ -393,13 +417,17 @@ export function Composer(props: ComposerProps) {
                 <ComposerAttachmentPicker
                   add={attachments.add}
                   enabled={capability.attachmentEnabled && uploadAttachment !== undefined}
-                  locked={capability.attachmentsLocked}
+                  locked={rechecking || capability.attachmentsLocked}
                 />
               </span>
             )}
             {settings?.(statusSlot)}
             {showPicker ? (
-              <SteeringModePicker value={steering} onChange={onSteeringModeChange} />
+              <SteeringModePicker
+                value={steering}
+                onChange={onSteeringModeChange}
+                disabled={rechecking}
+              />
             ) : null}
             <div className={`agent-composer__actions ${styles.actions}`}>
               {action.draftOnly ? (
@@ -418,15 +446,23 @@ export function Composer(props: ComposerProps) {
                   icon={<IconSendOutline16 />}
                   aria-label={action.sendLabel}
                   title={action.sendLabel}
-                  disabled={action.dispatch.kind === 'blocked'}
+                  disabled={rechecking || action.dispatch.kind === 'blocked'}
                   aria-describedby={messageDescription}
                 />
               ) : (
                 <ResponseStop
                   statusSlot={statusSlot}
-                  control={stopControl}
+                  control={
+                    rechecking
+                      ? { ...stopControl, enabled: false, onCheckStatus: undefined }
+                      : stopControl
+                  }
                   shortcut={
-                    stopControl.enabled && inputFocused && !inputComposing && !commands.open
+                    !rechecking &&
+                    stopControl.enabled &&
+                    inputFocused &&
+                    !inputComposing &&
+                    !commands.open
                   }
                 />
               )}

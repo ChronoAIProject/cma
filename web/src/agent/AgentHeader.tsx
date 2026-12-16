@@ -46,6 +46,7 @@ export function AgentHeader({
   taskAcceptance,
   headingRef,
   accessUncertain = false,
+  rechecking = false,
   menu = [],
   onMenuSelect,
   onActionsOpenChange,
@@ -76,6 +77,7 @@ export function AgentHeader({
   readonly headingRef?: Ref<HTMLHeadingElement>;
   readonly viewerId?: string;
   readonly accessUncertain?: boolean;
+  readonly rechecking?: boolean;
   readonly menu?: readonly MenuEntry[];
   readonly onMenuSelect?: (id: string) => void;
   readonly onActionsOpenChange?: (open: boolean) => void;
@@ -113,7 +115,7 @@ export function AgentHeader({
   const sandbox =
     parentSandbox && !accessUncertain ? sandboxStatusPresentation(parentSandbox) : undefined;
   const sandboxTone = sandbox?.tone === 'active' ? 'neutral' : (sandbox?.tone ?? 'neutral');
-  const SandboxPill = environmentHref ? 'a' : 'span';
+  const SandboxPill = environmentHref && !rechecking ? 'a' : 'span';
   const startedAt = tone === 'active' ? Date.parse(activeRunStartedAt ?? '') : NaN;
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -221,21 +223,22 @@ export function AgentHeader({
         </span>
         {sandbox || (environmentHref && !accessUncertain) ? (
           <SandboxPill
-            href={environmentHref}
+            href={rechecking ? undefined : environmentHref}
             onClick={
-              onOpenEnvironment &&
-              ((event: React.MouseEvent) => {
-                if (
-                  event.button !== 0 ||
-                  event.metaKey ||
-                  event.ctrlKey ||
-                  event.shiftKey ||
-                  event.altKey
-                )
-                  return;
-                event.preventDefault();
-                onOpenEnvironment();
-              })
+              !rechecking && onOpenEnvironment
+                ? (event: React.MouseEvent) => {
+                    if (
+                      event.button !== 0 ||
+                      event.metaKey ||
+                      event.ctrlKey ||
+                      event.shiftKey ||
+                      event.altKey
+                    )
+                      return;
+                    event.preventDefault();
+                    onOpenEnvironment();
+                  }
+                : undefined
             }
             className={`agent-toolbar__pill ${styles.sandboxStatus}`}
             data-sandbox-status={sandbox?.status ?? 'unknown'}
@@ -254,6 +257,7 @@ export function AgentHeader({
             icon={<IconFolderOpenOutline16 />}
             aria-label="Show Agent files"
             title="Files"
+            disabled={rechecking}
             onClick={(event) => onOpenFiles(event.currentTarget)}
           >
             <span className="agent-toolbar__tool-label">Files</span>
@@ -266,6 +270,7 @@ export function AgentHeader({
             aria-label={filesOpen ? 'Hide Agent computer' : 'Show Agent computer'}
             title={filesOpen ? 'Hide Agent computer' : 'Show Agent computer'}
             aria-expanded={filesOpen}
+            disabled={rechecking}
             aria-controls="agent-files-panel"
             onClick={(event) => onFilesOpenChange(!filesOpen, event.currentTarget)}
           >
@@ -278,6 +283,7 @@ export function AgentHeader({
             icon={<IconCodeBracketsOutline16 />}
             aria-label="Terminal output"
             title="Terminal"
+            disabled={rechecking}
             onClick={(event) => onOpenTerminal(event.currentTarget)}
           >
             <span className="agent-toolbar__tool-label">Terminal</span>
@@ -289,11 +295,12 @@ export function AgentHeader({
             icon={<IconShareOutline16 />}
             aria-label="Share"
             title="Share"
+            disabled={rechecking}
             onClick={onShare}
           />
         ) : null}
         <Menu
-          open={open}
+          open={open && !rechecking}
           align="end"
           placement="agent-toolbar__menu"
           label="More Agent actions"
@@ -304,14 +311,16 @@ export function AgentHeader({
               icon={<IconEllipsisOutline16 />}
               aria-label="More Agent actions"
               title="More"
+              disabled={rechecking}
               aria-haspopup="menu"
-              aria-expanded={open}
+              aria-expanded={open && !rechecking}
               onClick={() => setOpen(!open)}
             />
           }
           onClose={() => setOpen(false)}
           onSelect={(id) => {
             setOpen(false);
+            if (rechecking) return;
             if (id === 'deletion-status') onViewDeletionStatus?.();
             else if (id === 'view_environment') onReviewEnvironment?.();
             else if (id === 'environment-progress') onOpenProgress?.();

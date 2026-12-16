@@ -20,7 +20,13 @@ function turnSummary(
   return `${input} input · ${output} output · ${split}`;
 }
 
-export function ComposerUsage({ usage }: { readonly usage?: AgentUsage }) {
+export function ComposerUsage({
+  usage,
+  disabled = false,
+}: {
+  readonly usage?: AgentUsage;
+  readonly disabled?: boolean;
+}) {
   const description = useId();
   const [open, setOpen] = useState<'closed' | 'preview' | 'pinned'>('closed');
   const closeTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
@@ -93,7 +99,7 @@ export function ComposerUsage({ usage }: { readonly usage?: AgentUsage }) {
 
   return (
     <Popover
-      open={open !== 'closed'}
+      open={!disabled && open !== 'closed'}
       label="Composer usage"
       placement={`composer-usage ${styles.ringPlacement} ${composerStyles.usagePlacement}`}
       cardClassName={styles.card}
@@ -111,6 +117,7 @@ export function ComposerUsage({ usage }: { readonly usage?: AgentUsage }) {
           </span>
           <PressButton
             {...trigger}
+            isDisabled={disabled}
             placement={styles.ring}
             aria-label={`Context usage: ${percent ?? 'not reported'}`}
             aria-describedby={description}
