@@ -40,7 +40,7 @@ function AuthorizedAgentChoices(props: AgentPickerProps) {
   return authorized || settled ? (
     <AgentChoices {...props} />
   ) : (
-    <p>Choose a Sandbox and apply filters to select an Agent.</p>
+    <p>Choose a Sandbox to select an Agent.</p>
   );
 }
 

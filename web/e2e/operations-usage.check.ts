@@ -3,6 +3,7 @@ import { LocalStartup } from './agent-startup-fixtures';
 import { LocalUsageMetrics, renderedTextLines } from './usage-metrics.fixture';
 import {
   LocalUsageFilterOptions,
+  clickUsagePopoverTrigger,
   filterOwners,
   openUsageOwnerChoices,
 } from './usage-filter-options.fixture';
@@ -21,6 +22,7 @@ test('LOCAL measured charts stay visible during the regular settings check', asy
   await metrics.session(page, ['use_own_sandboxes', 'read_all_sandboxes']);
   await metrics.route(page);
   await page.goto('/operations?tab=usage&range=7d');
+  await page.getByRole('tab', { name: 'Resource usage' }).click();
   const charts = page.getByRole('region', { name: 'Measured resource charts' });
   await expect(charts).toBeVisible();
   const held: Route[] = [];
@@ -57,7 +59,9 @@ for (const theme of ['light', 'dark', 'system']) {
     );
     await expect(page.getByRole('tab', { name: 'Usage', exact: true })).toHaveCount(0);
     await expect(page.getByRole('button', { name: 'Research Sandbox', exact: true })).toBeVisible();
-    await expect(page.getByText(/25,001 Sandboxes · 18,000 running/)).toBeVisible();
+    await expect(page.getByText(/25,001 Sandboxes · .*SGT/)).toBeVisible();
+    await expect(page.getByRole('table', { name: 'Sandbox inventory' })).toBeVisible();
+    await page.getByRole('tab', { name: 'Resource usage' }).click();
     if (measured) await expect(page.locator('.recharts-line-curve').first()).toBeVisible();
     else {
       await expect(page.getByRole('region', { name: 'Allocated capacity now' })).toContainText(
@@ -89,7 +93,10 @@ for (const theme of ['light', 'dark', 'system']) {
       await expect(page.getByRole('table', { name: 'CPU chart data' })).toBeVisible();
       await expect(page.getByRole('cell', { name: /no measurement/ })).toBeVisible();
     }
-    const sortedColumn = 'CPU (core-hours)';
+    await page.getByRole('tab', { name: 'Sandboxes', exact: true }).click();
+    expect(metrics.creates).toHaveLength(1);
+    expect(metrics.reads.filter((url) => url.pathname.endsWith('/sandboxes'))).toHaveLength(1);
+    const sortedColumn = 'Sandbox';
     await page.getByRole('button', { name: `Sort by ${sortedColumn} ascending` }).click();
     await expect(page.getByRole('columnheader', { name: sortedColumn })).toHaveAttribute(
       'aria-sort',
@@ -110,7 +117,6 @@ for (const theme of ['light', 'dark', 'system']) {
       .getByRole('menuitemradio', { name: /Alex Chen/ })
       .first()
       .click();
-    await page.getByRole('button', { name: 'Apply usage filters' }).click();
     await expect
       .poll(() => metrics.creates.at(-1)?.input.filters?.owner)
       .toBe(filterOwners[0]!.value);
@@ -133,9 +139,9 @@ for (const theme of ['light', 'dark', 'system']) {
       fullPage: true,
       animations: 'disabled',
     });
+    await page.getByRole('button', { name: 'More filters' }).click();
     await page.getByRole('button', { name: 'Usage Sandbox status' }).click();
     await page.getByRole('option', { name: 'Deleted', exact: true }).click();
-    await page.getByRole('button', { name: 'Apply usage filters' }).click();
     await expect(page.getByText('No Sandboxes match this selection.')).toBeVisible();
     metrics.failure = 503;
     await page.getByRole('button', { name: 'Refresh usage', exact: true }).click();
@@ -172,21 +178,29 @@ test.describe('Operations custom Usage range', () => {
         await expect(
           dashboard.getByRole('button', { name: 'Research Sandbox', exact: true }),
         ).toBeVisible();
-        const identifier = dashboard.getByRole('group', { name: /^Sandbox ID: / });
+        await clickUsagePopoverTrigger(
+          dashboard.getByRole('button', { name: 'Details for Research Sandbox' }),
+        );
+        const detailsCard = page.getByRole('dialog', {
+          name: 'Sandbox details for Research Sandbox',
+        });
+        const identifier = detailsCard.getByRole('group', { name: /^Sandbox ID: / });
         await expect(identifier).toBeVisible();
         expect(await renderedTextLines(identifier.locator('code'))).toBe(1);
         await identifier.focus();
         await page.keyboard.press('Tab');
         await expect(
-          dashboard.getByRole('button', { name: 'Copy Sandbox ID for Research Sandbox' }),
+          detailsCard.getByRole('button', { name: 'Copy Sandbox ID for Research Sandbox' }),
         ).toBeFocused();
         await expect(page.locator('html')).toHaveCSS('color-scheme', theme);
         await page.screenshot({ path: info.outputPath('operations-identifier-focus.png') });
+        await page.keyboard.press('Escape');
+        await expect(detailsCard).toHaveCount(0);
 
         const form = page.getByRole('form', { name: 'Usage filters' });
         const from = form.getByLabel('Usage range from');
         const to = form.getByLabel('Usage range to');
-        const apply = form.getByRole('button', { name: 'Apply usage filters' });
+        await expect(form.getByRole('button', { name: /Apply.*filters/i })).toHaveCount(0);
         const originalFrom = '2026-11-29T10:00';
         const originalTo = '2026-11-29T11:00';
         const range = form.getByRole('button', { name: 'Usage time range' });
@@ -224,7 +238,6 @@ test.describe('Operations custom Usage range', () => {
         await expect(from).toHaveValue(originalFrom);
         await expect(to).toHaveValue(originalTo);
         expect(metrics.creates).toHaveLength(1);
-        await apply.click();
         await expect.poll(() => metrics.creates).toHaveLength(2);
         expect(metrics.creates.at(-1)).toMatchObject({
           admin: true,
@@ -255,7 +268,6 @@ test.describe('Operations custom Usage range', () => {
           await expect(to).toHaveValue(previousTo);
           await to.fill(invalidTo);
           await expect(from).toHaveValue(invalidFrom);
-          await apply.click();
           await expect(form.getByRole('alert')).toContainText('From must be earlier than To.');
           await expect(from).toHaveValue(invalidFrom);
           await expect(to).toHaveValue(invalidTo);

@@ -111,7 +111,8 @@ test('hides effective configuration from operators without settings capability',
     if (new URL(request.url()).pathname.endsWith('/admin/effective-config')) snapshotRequests++;
   });
   await page.goto('/operations?tab=effective_config');
-  await expect(page.getByRole('tab', { name: 'Activity', selected: true })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Operator activity' })).toBeVisible();
+  await expect(page.getByRole('tablist', { name: 'Operations views' })).toHaveCount(0);
   await expect(page.getByRole('tab', { name: 'Platform settings' })).toHaveCount(0);
   await expect(page.getByText('No records to show in the retained history.')).toBeVisible();
   expect(snapshotRequests).toBe(0);
@@ -141,8 +142,9 @@ test('section links expose the current page, preserve history and separate deplo
   );
   await page.goto('/operations?tab=settings#setting-visitor_launches');
   const strip = page.getByRole('tablist', { name: 'Operations views' });
-  for (const side of ['top', 'right', 'bottom', 'left'])
-    await expect(strip).toHaveCSS(`border-${side}-width`, '1px');
+  for (const side of ['top', 'right', 'left'])
+    await expect(strip).toHaveCSS(`border-${side}-width`, '0px');
+  await expect(strip).toHaveCSS('border-bottom-width', '1px');
   await expect(strip.getByRole('tab', { selected: true })).toHaveCSS('border-bottom-width', '2px');
   const nav = page.getByRole('navigation', { name: 'Platform settings sections' });
   await expect(nav).toMatchAriaSnapshot(`

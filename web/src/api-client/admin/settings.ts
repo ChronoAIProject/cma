@@ -30,7 +30,7 @@ const ownerDayTimezones = (value: unknown): readonly string[] => {
   return names;
 };
 
-const u16 = (value: unknown) => {
+export const u16 = (value: unknown) => {
   const number = integer(value);
   if (number > 65_535) throw new ProtocolError('sandbox limit must be between 0 and 65535');
   return number;

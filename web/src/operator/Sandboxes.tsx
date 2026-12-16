@@ -1,5 +1,8 @@
 import { useOperatorReadActions } from '../data/operator';
-import { useRef, useState } from 'react';
+import type { Capability } from '../auth/types';
+import { OwnerPanel } from './OwnerPanel';
+import { SandboxOverview } from './SandboxOverview';
+import { useCallback, useRef, useState } from 'react';
 import type { UsageMetricRow } from '@cma/client';
 import { Button } from '../ui/Button';
 import { Presence } from '../ui/Presence';
@@ -16,13 +19,21 @@ import type { OperatorClient } from './client';
 export function Sandboxes({
   client,
   canControl,
+  capabilities = [],
   principal,
 }: {
   readonly client: OperatorClient;
   readonly canControl: boolean;
+  readonly capabilities?: readonly Capability[];
   readonly principal?: UsageReportOwner;
 }) {
   const reads = useOperatorReadActions(client);
+  const overview = useCallback(
+    (props: Omit<Parameters<typeof SandboxOverview>[0], 'client'>) => (
+      <SandboxOverview {...props} client={client} />
+    ),
+    [client],
+  );
   const measured = useMeasuredUsage(client.readMeasuredUsage);
   const [selection, onSelection] = useUsageSelection(true);
   const [revision, setRevision] = useState(0);
@@ -72,7 +83,11 @@ export function Sandboxes({
         measured={measured}
         selection={selection}
         onSelection={onSelection}
-        actions={(row, disabled, identity) => {
+        overview={overview}
+        ownerPanel={(owner) => (
+          <OwnerPanel key={owner} owner={owner} client={client} capabilities={capabilities} />
+        )}
+        actions={(row, disabled, identity, close) => {
           const label = identity ?? sandboxRowIdentity(row);
           return (
             <>
@@ -82,29 +97,39 @@ export function Sandboxes({
                 aria-label={`Runtime details for ${label}`}
                 aria-disabled={disabled || undefined}
                 tabIndex={disabled ? -1 : undefined}
-                onClick={disabled ? undefined : () => setDetail(row.sandbox_id)}
+                onClick={
+                  disabled
+                    ? undefined
+                    : () => {
+                        close?.();
+                        setDetail(row.sandbox_id);
+                      }
+                }
               >
                 Runtime details
               </Button>
-              <Button
-                size="sm"
-                variant="danger"
-                aria-label={`Retire ${label}`}
-                title={
-                  !canControl ? 'Cross-owner control is required to retire a Sandbox.' : undefined
-                }
-                disabled={
-                  disabled || !canControl || row.status === 'retired' || row.status === 'retiring'
-                }
-                onClick={() => {
-                  setFailure(undefined);
-                  setUncertain(false);
-                  setTarget(row);
-                }}
-              >
-                Retire
-              </Button>
-              {!canControl && (
+              {(canControl || !close) && (
+                <Button
+                  size="sm"
+                  variant="danger"
+                  aria-label={`Retire ${label}`}
+                  title={
+                    !canControl ? 'Cross-owner control is required to retire a Sandbox.' : undefined
+                  }
+                  disabled={
+                    disabled || !canControl || row.status === 'retired' || row.status === 'retiring'
+                  }
+                  onClick={() => {
+                    close?.();
+                    setFailure(undefined);
+                    setUncertain(false);
+                    setTarget(row);
+                  }}
+                >
+                  Retire
+                </Button>
+              )}
+              {!canControl && !close && (
                 <span
                   className="operator-notice"
                   title="Cross-owner control is required to retire a Sandbox."

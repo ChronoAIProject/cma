@@ -17,7 +17,8 @@ describe('Effective configuration', () => {
     const client = operatorClient();
     window.history.replaceState(null, '', '/operations?tab=effective_config');
     render(<Operations client={client} capabilities={['read_activity_log']} />);
-    await screen.findByRole('tab', { name: 'Activity', selected: true });
+    await screen.findByRole('region', { name: 'Operator activity' });
+    expect(screen.queryByRole('tablist')).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Platform Settings' })).not.toBeInTheDocument();
     expect(client.admin.readEffectiveConfig).not.toHaveBeenCalled();
   });
@@ -56,7 +57,7 @@ describe('Effective configuration', () => {
     },
   );
 
-  it('moves focus to the selected Operations tab when access to the view disappears', async () => {
+  it('moves focus to the Operations heading when only audit access remains', async () => {
     const client = operatorClient();
     client.admin.readEffectiveConfig.mockResolvedValue(
       parseEffectiveConfig(configSnapshot('agent-manager'), 'agent-manager'),
@@ -68,7 +69,8 @@ describe('Effective configuration', () => {
     await screen.findByText('EXAMPLE_LIMIT');
     screen.getByRole('button', { name: 'Refresh snapshot' }).focus();
     rerender(<Operations client={client} capabilities={['read_activity_log']} />);
-    expect(screen.getByRole('tab', { name: 'Activity', selected: true })).toHaveFocus();
+    expect(screen.getByRole('heading', { name: 'Operations', level: 1 })).toHaveFocus();
+    expect(screen.getByRole('region', { name: 'Operator activity' })).toBeVisible();
     expect(screen.queryByText('EXAMPLE_LIMIT')).not.toBeInTheDocument();
   });
 

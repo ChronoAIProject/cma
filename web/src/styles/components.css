@@ -85,11 +85,7 @@
   flex-shrink: 0;
   overflow-x: auto;
   --tab-inset: max(24px, calc((100% - 1184px) / 2));
-  align-self: flex-start;
-  max-width: calc(100% - 2 * var(--tab-inset));
   margin-inline: var(--tab-inset);
-  padding: 4px;
-  border: 1px solid var(--dsw-alias-border-l2);
 }
 
 .documents-page__tabs,

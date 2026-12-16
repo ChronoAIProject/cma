@@ -240,8 +240,8 @@ for (const width of [390, 1600]) {
       await closeHistory.focus();
       const body = dialog.locator('.modal__body');
       const inventory = dialog.getByRole('region', { name: 'Usage inventory' });
-      const chart = inventory.getByRole('region', { name: 'Allocation comparison chart' });
-      const chartNode = await chart.elementHandle();
+      const table = inventory.getByRole('table', { name: 'Sandbox inventory' });
+      const tableNode = await table.elementHandle();
       const originalRow = inventory.getByRole('button', {
         name: 'Example environment',
         exact: true,
@@ -255,8 +255,8 @@ for (const width of [390, 1600]) {
       try {
         await page.clock.fastForward(60_001);
         await expect.poll(() => requestedPage).toBe(true);
-        await expect(chart).toBeAttached();
-        expect(await chartNode?.evaluate((node) => node.isConnected)).toBe(true);
+        await expect(table).toBeAttached();
+        expect(await tableNode?.evaluate((node) => node.isConnected)).toBe(true);
         await expect(originalRow).toBeDisabled();
         await expect(inventory.getByRole('table')).toHaveAttribute('aria-busy', 'true');
         await expect(inventory.getByRole('button', { name: 'Next usage page' })).toBeDisabled();
@@ -324,17 +324,23 @@ for (const action of ['Sandbox row', 'Next page', 'Runtime details', 'Close deta
     });
     await page.goto(admin ? '/operations?tab=sandboxes' : '/usage');
     const inventory = page.getByRole('region', { name: 'Usage inventory' });
-    const control = inventory.getByRole('button', {
+    const trigger = inventory.getByRole('button', {
       name:
         action === 'Next page'
           ? 'Next usage page'
           : admin
-            ? 'Runtime details for Example environment'
+            ? 'Details for Example environment'
             : 'Example environment',
       exact: true,
     });
+    if (admin) await trigger.press('Enter');
+    const control = admin
+      ? page
+          .getByRole('dialog', { name: 'Sandbox details for Example environment', exact: true })
+          .getByRole('button', { name: 'Runtime details for Example environment', exact: true })
+      : trigger;
     const usageDetail = page.getByRole('region', { name: 'Sandbox usage details' });
-    const runtimeDetail = page.getByRole('dialog', { name: 'Sandbox details' });
+    const runtimeDetail = page.getByRole('dialog', { name: 'Sandbox details', exact: true });
     await expect(control).toBeEnabled();
     await control.focus();
     await expect(control).toBeFocused();
@@ -345,6 +351,7 @@ for (const action of ['Sandbox row', 'Next page', 'Runtime details', 'Close deta
     try {
       await page.clock.fastForward(60_001);
       await expect.poll(() => replacementRequested).toBe(true);
+      if (admin) await expect(trigger).toBeEnabled();
       await expect(control).toBeDisabled();
       if (action === 'Close details') {
         const close = usageDetail.getByRole('button', { name: 'Close usage details' });
@@ -357,6 +364,10 @@ for (const action of ['Sandbox row', 'Next page', 'Runtime details', 'Close deta
       await control.dispatchEvent('click');
       await expect(usageDetail).toHaveCount(0);
       await expect(runtimeDetail).toHaveCount(0);
+      if (admin) {
+        await expect(trigger).toHaveAttribute('aria-expanded', 'true');
+        expect(boundary.unexpected).toEqual([]);
+      }
       await expect(inventory.getByText(/50 per page · page 1$/)).toBeVisible();
       expect(metrics.reads.some((url) => url.searchParams.has('cursor'))).toBe(false);
       expect(boundary.writes).toEqual([]);
