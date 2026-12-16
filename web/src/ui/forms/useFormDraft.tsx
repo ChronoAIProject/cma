@@ -25,7 +25,7 @@ interface DraftOptions<Fields extends FieldValues> {
   readonly store: DraftStore;
   /** Include only fields that can be written to browser storage. */
   readonly select: (values: Fields) => object;
-  readonly leaves?: (target: NavigationTarget) => boolean;
+  readonly leaves?: (target: NavigationTarget, from: URL) => boolean;
   readonly debounceMs?: number;
 }
 
@@ -65,7 +65,7 @@ export function useFormDraft<Fields extends FieldValues, Output extends FieldVal
 
   const selectDraft = useEffectEvent((values: Fields) => JSON.stringify(select(values)));
   const leavesForm = useEffectEvent((target: NavigationTarget, from: URL) => {
-    if (leaves) return leaves(target);
+    if (leaves) return leaves(target, from);
     const next = new URL(target.url, from);
     return (
       next.origin !== from.origin || next.pathname !== from.pathname || next.search !== from.search

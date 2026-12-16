@@ -135,6 +135,11 @@ it('pauses prompts while a kept-alive Trigger draft is hidden and resumes them o
     expect(prompt).toBeVisible();
     expect(prompt).toHaveValue('Synthetic draft');
     expect(unloadAllowed()).toBe(false);
+    // During popstate the browser has already moved to the destination.
+    window.history.replaceState(null, '', gateway.url);
+    expect(needsNavigationConfirmation(gateway)).toBe(true);
+    window.history.replaceState(null, '', '/triggers/manage');
+
     await act(() => requestNavigation(gateway, leave));
     expect(dialog()).toBeVisible();
     await actor.keyboard('{Escape}');

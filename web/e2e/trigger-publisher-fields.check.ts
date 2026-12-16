@@ -391,6 +391,31 @@ for (const width of [1440, 390]) {
       await expect(dialog).toBeHidden();
       await expect(page).toHaveURL(/\/triggers\/manage$/);
       await expect(systemPrompt).toHaveValue('Synthetic draft');
+      await systemPrompt.fill('Edited after returning');
+      await page.evaluate(() => window.history.back());
+      await expect(dialog).toBeVisible();
+      await expect(page).toHaveURL(/\/triggers\/manage$/);
+      await button('Stay').click();
+      await expect(dialog).toBeHidden();
+      await expect(systemPrompt).toHaveValue('Edited after returning');
+
+      const closeWarning = page.waitForEvent('dialog');
+      await page.close({ runBeforeUnload: true });
+      const warning = await closeWarning;
+      expect(warning.type()).toBe('beforeunload');
+      await warning.dismiss();
+      await expect(systemPrompt).toHaveValue('Edited after returning');
+
+      await page.evaluate(() => window.history.back());
+      await expect(dialog).toBeVisible();
+      await button('Leave without saving').click();
+      await expect(page).toHaveURL(/\/event-gateway$/);
+      await expect(page.getByRole('heading', { name: 'Connect events to action' })).toBeVisible();
+      await expect.poll(reloadWarns).toBe(false);
+      const closed = page.waitForEvent('close');
+      await page.close({ runBeforeUnload: true });
+      await closed;
+
       expect(harness.commands).toEqual([]);
       expect(boundary.writes).toEqual([]);
       expect(boundary.errors).toEqual([]);
