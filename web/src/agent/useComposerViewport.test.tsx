@@ -36,13 +36,16 @@ it('constrains the focused conversation to the visible area until the keyboard c
   expect(height()).toBe('');
   act(() => field.focus());
   expect(height()).toBe('372px');
+  expect(surface).toHaveAttribute('data-compact-composer');
   viewport.offsetTop = 20;
   viewport.dispatchEvent(new Event('scroll'));
   expect(height()).toBe('392px');
   act(() => field.blur());
   expect(height()).toBe('392px');
+  expect(surface).toHaveAttribute('data-compact-composer');
   resize(844);
   expect(height()).toBe('');
+  expect(surface).not.toHaveAttribute('data-compact-composer');
   resize(420);
   expect(height()).toBe('');
 

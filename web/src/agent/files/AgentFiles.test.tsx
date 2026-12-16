@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
 import { FileExplorer } from './FileExplorer';
+import { FileSaveProvider } from '../../data/agentFiles/save';
 import {
   AgentFileError,
   fileBase64,
@@ -50,15 +51,17 @@ function fixture(
   const onClose = vi.fn();
   const onAccessChanged = vi.fn();
   const explorer = (active: boolean, publish?: typeof beginDownload) => (
-    <FileExplorer
-      client={client}
-      agentId="agent-one"
-      readOnly={readOnly}
-      active={active}
-      onClose={onClose}
-      onAccessChanged={onAccessChanged}
-      beginDownload={publish}
-    />
+    <FileSaveProvider client={client}>
+      <FileExplorer
+        client={client}
+        agentId="agent-one"
+        readOnly={readOnly}
+        active={active}
+        onClose={onClose}
+        onAccessChanged={onAccessChanged}
+        beginDownload={publish}
+      />
+    </FileSaveProvider>
   );
   const view = render(explorer(true, beginDownload));
   return { client, onClose, onAccessChanged, view, explorer, user, ...fileRegions() };

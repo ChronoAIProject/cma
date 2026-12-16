@@ -78,7 +78,20 @@ export function queuePresentation(
       )
     );
   };
-  const rows = queue?.items ?? [];
+  const rows = [...(queue?.items ?? [])];
+  for (const outcome of queue?.outcomes ?? []) {
+    if (outcome.kind !== 'waiting' || outcome.terminal || !outcome.revisionPending) continue;
+    const edit = queue?.confirmedEdits?.get(outcome.commandId);
+    if (edit?.responseId !== outcome.responseId) continue;
+    if (rows.some((row) => row.commandId === outcome.commandId)) continue;
+    rows.push({
+      commandId: edit.commandId,
+      responseId: edit.responseId,
+      revision: edit.revision,
+      input: edit.text,
+      busy: true,
+    });
+  }
   const recovering = new Set(
     rows.filter((item) => item.needsRecovery).map((item) => item.commandId),
   );
@@ -136,11 +149,16 @@ export function queuePresentation(
       const id = command(message);
       return id === undefined || (!represented.has(id) && !delivered.has(id));
     })
-    .map((message) =>
-      command(message) !== undefined && command(message) === active
-        ? { ...message, queued: false }
-        : message,
-    );
+    .map((message) => {
+      const receipt = message.receipt;
+      if (!receipt || !('commandId' in receipt)) return message;
+      const edit = queue?.confirmedEdits?.get(receipt.commandId);
+      const content = edit?.responseId === receipt.responseId ? edit.text : message.content;
+      const queued = receipt.commandId === active ? false : message.queued;
+      return content === message.content && queued === message.queued
+        ? message
+        : { ...message, content, queued };
+    });
   // A restored queue entry can start before its durable user-message frame arrives.
   const starting = [...rows, ...(queue?.outcomes ?? [])].find(
     (item) =>

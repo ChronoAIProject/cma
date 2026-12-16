@@ -9,7 +9,9 @@ import { agentWorkingDirectory } from './files/filePath';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AgentDetail } from '../api/types';
 import { useCmaClient } from '../api/context';
+import { useFileSaveAvailability } from '../data/agentFiles/save';
 import { useAgentAccess } from '../resources/agentAccess';
+import { filePanelSaveAccess } from './files/filePanelSaveAccess';
 import { FileExplorer } from './files/FileExplorer';
 import { Tab, TabList, TabPanel, Tabs } from '../ui/Tabs';
 import { Button } from '../ui/Button';
@@ -43,6 +45,7 @@ export type AgentPanel = 'files' | 'activity' | 'browser' | undefined;
 export function AgentSidePanel({
   agentId,
   shared,
+  sharedAccess,
   detail,
   panel: requested,
   onClose,
@@ -66,6 +69,7 @@ export function AgentSidePanel({
   readonly resourceAvailability?: SandboxResourceAvailability;
   readonly agentId: string;
   readonly shared: boolean;
+  readonly sharedAccess?: ReturnType<typeof useAgentAccess>;
   readonly detail?: AgentDetail;
   readonly panel: AgentPanel;
   readonly onClose: () => void;
@@ -100,8 +104,24 @@ export function AgentSidePanel({
     visitedScope.agentId === agentId &&
     visitedScope.subject === subject;
   const lifecycleHeld = resourceAvailability !== undefined && resourceAvailability.state !== 'live';
-  const runtimeVersion =
+  const [fileEnvironment, setFileEnvironment] = useState<{
+    client: typeof client;
+    agentId: string;
+    subject?: string;
+    runtimeVersion?: string;
+    runtime?: { incarnation: string; revision: number };
+    listingAllowed?: boolean;
+  }>();
+  const sameFileAgent =
+    fileEnvironment?.client === client &&
+    fileEnvironment.agentId === agentId &&
+    fileEnvironment.subject === subject;
+  const liveRuntimeVersion =
     resourceAvailability?.state === 'live' ? resourceAvailability.runtimeVersion : undefined;
+  const runtimeVersion =
+    resourceAvailability?.state === 'checking' && sameFileAgent
+      ? fileEnvironment.runtimeVersion
+      : liveRuntimeVersion;
   const environment = useAgentEnvironment(
     client.files,
     agentId,
@@ -166,36 +186,24 @@ export function AgentSidePanel({
   const controlsReady = controlReady ?? historyLoaded;
   const running =
     operations?.activeRunId !== undefined || (!controlsReady && detail?.status === 'working');
-  // Shared file access is independently renewed and never inferred from a visible toolbar.
-  const access = useAgentAccess(
+  const ownAccess = useAgentAccess(
     client.resourceViews,
-    shared && (visited || computerOpen || observation) ? agentId : undefined,
+    shared && !sharedAccess && (visited || computerOpen || observation) ? agentId : undefined,
     subject,
   );
+  const access = sharedAccess ?? ownAccess;
   const authorized = access.state.status === 'ready' ? access.state.value.access : undefined;
-  const reloadAccess = access.reload;
+  const reloadAccess = sharedAccess ? undefined : ownAccess.reload;
   const accessChanged = useCallback(
     (downloadMessage?: string) => {
-      reloadAccess();
+      reloadAccess?.();
       onAccessChanged(downloadMessage);
     },
     [reloadAccess, onAccessChanged],
   );
-  const [fileEnvironment, setFileEnvironment] = useState<{
-    client: typeof client;
-    agentId: string;
-    subject?: string;
-    runtimeVersion?: string;
-    runtime?: { incarnation: string; revision: number };
-    listingAllowed?: boolean;
-  }>();
-  const sameFileEnvironment =
-    fileEnvironment?.client === client &&
-    fileEnvironment.agentId === agentId &&
-    fileEnvironment.subject === subject &&
-    fileEnvironment.runtimeVersion === runtimeVersion;
+  const sameFileEnvironment = sameFileAgent && fileEnvironment.runtimeVersion === runtimeVersion;
   const listingAllowed = sameFileEnvironment ? fileEnvironment.listingAllowed : undefined;
-  const previousRuntime = sameFileEnvironment ? fileEnvironment.runtime : undefined;
+  const previousRuntime = sameFileAgent ? fileEnvironment.runtime : undefined;
   const incarnation = features?.runtime_incarnation;
   const runtime =
     incarnation && incarnation !== previousRuntime?.incarnation
@@ -237,9 +245,26 @@ export function AgentSidePanel({
       (environment.state.status === 'ready' && features?.files.state !== 'forbidden'));
   if (filesOpen && mayRead && !visited)
     setVisitedScope({ client, agentId, subject, generation: (visitedScope?.generation ?? 0) + 1 });
-  const mayWrite =
-    (!shared || authorized?.capabilities.includes('operate_agent') === true) &&
-    (features?.files.writable ?? (!client.files?.environment || environmentReady));
+  const { mayWrite, saveAccessWithdrawn, saveAvailability } = filePanelSaveAccess({
+    access,
+    environment,
+    reportsEnvironment: !!client.files?.environment,
+    lifecycleHeld,
+    sandboxChecking: resourceAvailability?.state === 'checking',
+    shared,
+  });
+  useFileSaveAvailability(
+    {
+      client: client.files,
+      agentId,
+      viewerId: subject,
+      shared,
+      runtimeVersion,
+      incarnation: runtime?.incarnation,
+      policyRevision: features?.policy_revision,
+    },
+    saveAvailability,
+  );
   const fileAvailability = lifecycleNotice ?? (
     <FileAvailability
       shared={shared}
@@ -344,6 +369,12 @@ export function AgentSidePanel({
               panel
               embedded
               active={mayRead}
+              filesVisible={filesOpen}
+              retainSaveEditor={!saveAccessWithdrawn}
+              shared={shared}
+              runtimeVersion={runtimeVersion}
+              incarnation={runtime?.incarnation}
+              policyRevision={features?.policy_revision}
               preserveListing={preserveListing}
               client={client.files}
               agentId={agentId}
@@ -424,11 +455,7 @@ export function AgentSidePanel({
               active={panel === 'browser'}
               environment={environment}
               lifecycleHeld={lifecycleHeld}
-              runtimeVersion={
-                resourceAvailability?.state === 'live'
-                  ? resourceAvailability.runtimeVersion
-                  : undefined
-              }
+              runtimeVersion={liveRuntimeVersion}
               subject={subject}
               lastScreen={lastScreen}
               connectionRevision={connectionRevision}

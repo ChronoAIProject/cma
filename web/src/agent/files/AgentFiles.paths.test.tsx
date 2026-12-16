@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import userEvent from '@testing-library/user-event';
 import { afterEach, expect, it, vi } from 'vitest';
 import { FileExplorer } from './FileExplorer';
+import { FileSaveProvider } from '../../data/agentFiles/save';
 import { FileNavigationMemory } from './useFileNavigation';
 import { homeFilePath } from '../fileChanges';
 import {
@@ -58,14 +59,14 @@ function filesFixture() {
     list: vi.fn(async (_id, root) => (root === directory && exists ? [entry] : [])),
     read: vi.fn(async (_id, file) => ({
       path: file,
-      size_bytes: content.length,
+      size_bytes: atob(content).length,
       sha256: 'a'.repeat(64),
       content_base64: content,
     })),
     write: vi.fn(async (_id, input) => {
       exists = true;
       content = input.content_base64;
-      return { path: input.path, sha256: 'a'.repeat(64), size_bytes: content.length };
+      return { path: input.path, sha256: 'a'.repeat(64), size_bytes: atob(content).length };
     }),
     download: vi.fn(),
     remove: vi.fn(),
@@ -78,13 +79,15 @@ it('uses the same nested path for creation, listing, preview, save and copy', as
   const clipboard = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
   const files = filesFixture();
   render(
-    <FileExplorer
-      client={files}
-      agentId="agent-one"
-      initialDirectory={directory}
-      readOnly={false}
-      onClose={vi.fn()}
-    />,
+    <FileSaveProvider client={files}>
+      <FileExplorer
+        client={files}
+        agentId="agent-one"
+        initialDirectory={directory}
+        readOnly={false}
+        onClose={vi.fn()}
+      />
+    </FileSaveProvider>,
   );
   expect(screen.getByLabelText('Sandbox root')).toHaveTextContent('/home/');
   for (const label of ['Working directory', 'Tree root', 'Current directory'])

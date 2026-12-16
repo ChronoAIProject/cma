@@ -24,6 +24,26 @@ export function status(
 export function entry(id: number) {
   return { response: status(id), command_revision: 7, text: `Message ${id}`, editable: true };
 }
+export function editReceipt(id: number, revision: number, text: string) {
+  return json({
+    object: 'cma.response.queued_input',
+    edit: {
+      ...commandStatus(null),
+      status: 'completed',
+      turn_sequence: null,
+      observed_cursor: null,
+      delivery: null,
+    },
+    response: status(id),
+    target: {
+      response_id: `resp_${id}`,
+      source_command_id: `cmd_${id}`,
+      expected_command_revision: revision - 1,
+    },
+    command_revision: revision,
+    text,
+  });
+}
 export function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((done) => {
@@ -49,6 +69,9 @@ export const unavailable = (code: number, retry?: string) =>
 export function reconciliationHarness(storage: Storage = sessionStorage) {
   let rows: ReturnType<typeof entry>[] = [];
   const currentUser = vi.fn(async () => 'alice');
+  const edit = vi.fn(async (): Promise<Response> => {
+    throw new Error('Unexpected edit');
+  });
   const command = vi.fn(async (id: number): Promise<Response> => json(status(id)));
   const list = vi.fn(async (after: number): Promise<Response> => {
     const remaining = rows.filter((row) => row.response.receipt.agent_order > after);
@@ -64,6 +87,7 @@ export function reconciliationHarness(storage: Storage = sessionStorage) {
     const url = new URL(String(input), 'https://example.test');
     if (url.pathname.endsWith('/queued-inputs'))
       return list(Number(url.searchParams.get('after') ?? 0));
+    if (url.pathname.endsWith('/queued-input')) return edit();
     const match = /\/commands\/cmd_(\d+)$/.exec(url.pathname);
     if (match) return command(Number(match[1]));
     throw new Error('Unexpected request');
@@ -78,11 +102,54 @@ export function reconciliationHarness(storage: Storage = sessionStorage) {
     session,
     journal,
     command,
+    edit,
     list,
     fetch,
     currentUser,
+    setEntries: (entries: ReturnType<typeof entry>[]) => {
+      rows = entries;
+    },
     setRows: (ids: number[]) => {
       rows = ids.map(entry);
+    },
+  };
+}
+
+export function expiryAfterEdit(admission: 'send' | 'interrupt') {
+  const h = reconciliationHarness();
+  const admit = (id: number, text: string) => {
+    const receipt = { commandId: `cmd_${id}`, responseId: `resp_${id}` };
+    if (admission === 'interrupt') {
+      const intent = h.journal.interruption.retain({
+        key: `interrupt_${id}`,
+        responseId: 'resp_active',
+        receipt: null,
+        body: { text, turn_sequence: 1, expected_agent_revision: 10 },
+      });
+      h.journal.interruption.accepted(intent.key, { ...receipt, controlId: `cmd_cancel_${id}` });
+    } else {
+      const input = h.journal.retain(text);
+      h.journal.accepted(input.key, receipt);
+    }
+    h.session.recordAcceptedInput(receipt, text);
+  };
+  h.setRows([1]);
+  h.edit.mockImplementation(async () => {
+    h.setRows([]);
+    h.command.mockImplementation(async (id) =>
+      json(status(id, id === 1 ? 'expired' : 'completed')),
+    );
+    return editReceipt(1, 8, 'Saved edit');
+  });
+  return {
+    ...h,
+    admit,
+    reload: () => {
+      const journal = agentTransportJournal(sessionStorage, 'alice', 'agt_1');
+      return new AgentV2Session(createClient({ fetch: h.fetch }), journal, 'alice', {
+        storage: sessionStorage,
+        currentUser: h.currentUser,
+      });
     },
   };
 }

@@ -113,6 +113,31 @@ it('retains admitted input when discovery omits it without outcome evidence', ()
   ).toEqual([message('b', true)]);
 });
 
+it('shows the confirmed edit in the matching optimistic message after a stale queue read', () => {
+  const next = message('b', true);
+  const outcomes = [
+    { ...row('b'), input: 'Saved edit', kind: 'waiting' as const, terminal: false },
+  ];
+  const confirmedEdits = new Map([
+    ['b', { commandId: 'b', responseId: 'resp_b', revision: 8, text: 'Saved edit' }],
+  ]);
+  const control = { ...queue(['c']), outcomes, confirmedEdits };
+  const result = queuePresentation(active('b'), [next], control);
+  expect(result).toEqual({
+    items: control.items,
+    outcomes: [],
+    messages: [{ ...next, content: 'Saved edit', queued: false }],
+  });
+
+  const otherResponse = {
+    ...next,
+    receipt: { commandId: 'b', responseId: 'resp_other' },
+  };
+  expect(queuePresentation(active('b'), [otherResponse], control).messages).toEqual([
+    { ...otherResponse, queued: false },
+  ]);
+});
+
 it.each([false, undefined])(
   'keeps an acknowledged interrupt in the transcript during handoff (queued=%s)',
   (queued) => {
