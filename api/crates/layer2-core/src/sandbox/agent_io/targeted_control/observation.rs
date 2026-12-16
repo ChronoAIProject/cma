@@ -58,16 +58,35 @@ impl AgentCommandService {
         agent_id: &AgentId,
         response_id: &AgentResponseId,
     ) -> Result<ResponseControlObservation, CommandAdmissionError> {
+        self.observe_response_controls_with_opening(
+            context,
+            credential,
+            agent_id,
+            response_id,
+            None,
+        )
+        .await
+    }
+
+    pub async fn observe_response_controls_with_opening(
+        &self,
+        context: &CallerContext,
+        credential: Option<&str>,
+        agent_id: &AgentId,
+        response_id: &AgentResponseId,
+        opening: Option<&crate::account_deletion::OpeningAccountStanding>,
+    ) -> Result<ResponseControlObservation, CommandAdmissionError> {
         let resource = ResourceTarget::Agent {
             agent_id: agent_id.clone(),
         };
         let capability = ResourceCapability::ViewHistory;
-        let authorized = bounded(self.access.authorize(
+        let authorized = bounded(self.access.authorize_for_purpose_with_opening_standing(
             context,
             credential,
             &resource,
             capability,
             AccessPurpose::Read,
+            opening,
         ))
         .await??;
         let result = self

@@ -52,7 +52,7 @@ impl AgentCommandExecution for AttachmentUnavailable {
 }
 
 #[tokio::test]
-async fn retry_attachment_uses_bounded_nonzero_delay_for_controls_and_fast_ui_recheck() {
+async fn retry_attachment_uses_bounded_controls_and_wakeable_ui_fallback() {
     let (store, mut agent, parent) = fixture(AgentStatus::Working).await;
     let expected_revision = agent.revision;
     agent.conversation.active_turn = Some(1);
@@ -89,6 +89,20 @@ async fn retry_attachment_uses_bounded_nonzero_delay_for_controls_and_fast_ui_re
         .unwrap()
         .unwrap();
     assert!(released.work.lease.is_none());
+    let discovery = worker
+        .discover_scheduled(&PageRequest::new(10, None).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(discovery.page.items.len(), 1);
+    assert_eq!(
+        discovery.page.items[0].id,
+        control.receipt.envelope.command_id
+    );
+    assert_eq!(
+        discovery.page.items[0].turn_wait_agent.as_ref(),
+        Some(&agent.id),
+        "a queued Interrupt must wake when its own receiver is published"
+    );
 
     let (store, ready_agent, parent) = fixture(AgentStatus::Ready).await;
     let ui_message = admit(
@@ -113,7 +127,7 @@ async fn retry_attachment_uses_bounded_nonzero_delay_for_controls_and_fast_ui_re
         .run_scheduled(&ui_message.receipt.envelope.command_id)
         .await
         .unwrap();
-    assert_eq!(delay, Duration::from_secs(1));
+    assert_eq!(delay, Duration::from_secs(5));
 
     let discovery = worker
         .discover_scheduled(&PageRequest::new(10, None).unwrap())

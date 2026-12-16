@@ -30,6 +30,7 @@ pub struct CommandEvidence {
     prewrite_marker: Option<(u64, String)>,
     deferred_expected: Option<String>,
     deferred: Option<(u64, String)>,
+    missed_interrupt: Option<Box<AgentLogEntry>>,
     sealed: bool,
 }
 
@@ -75,6 +76,7 @@ impl CommandEvidence {
                 )
             }),
             deferred: None,
+            missed_interrupt: None,
             prewrite_marker: None,
             dispatch,
             trigger_first: command.receipt.envelope.is_first_message(),
@@ -153,6 +155,12 @@ impl CommandEvidence {
                 if *operation != self.kind {
                     return Err(CommandLedgerError::Corrupt);
                 }
+                // An ambiguous result can arrive after the terminal without
+                // confirming or ruling out a write. A late confirmation
+                // cannot prove an ordered miss.
+                if *state != AgentOperationDelivery::RecoveryRequired {
+                    self.missed_interrupt = None;
+                }
                 self.delivery(*state, &entry.appended_at)?;
                 if *state == AgentOperationDelivery::PreWriteFailed {
                     self.prewrite_marker = Some((entry.seq, entry.appended_at.clone()));
@@ -162,6 +170,20 @@ impl CommandEvidence {
                 if self.message && *turn_sequence == self.dispatch.turn_sequence =>
             {
                 self.finish(AgentResponseStatus::Completed, None)?;
+            }
+            AgentLogKind::TurnCompleted { turn_sequence }
+            | AgentLogKind::TurnFailed { turn_sequence, .. }
+                if self.kind == crate::sandbox::AgentOperationKind::Interrupt
+                    && *turn_sequence == self.dispatch.turn_sequence
+                    && self.turn == Some(*turn_sequence)
+                    && matches!(
+                        self.delivery,
+                        AgentOperationDelivery::WriteConfirmed
+                            | AgentOperationDelivery::DispatchFenced
+                            | AgentOperationDelivery::RecoveryRequired
+                    ) =>
+            {
+                self.missed_interrupt = Some(Box::new(entry.clone()));
             }
             AgentLogKind::TurnInterrupted { turn_sequence }
                 if self.message && *turn_sequence == self.dispatch.turn_sequence =>
@@ -353,6 +375,58 @@ impl CommandEvidence {
     ) -> Result<bool, CommandLedgerError> {
         self.apply_with_continuation_retry(command, lane, agent, false)
     }
+    /// A normal end after this exact write can close a scoped Stop as failed.
+    /// Never infer it from a write that arrived after the turn had ended.
+    pub fn verified_missed_interrupt(
+        &self,
+        command: &AdmittedAgentCommand,
+        agent: &Agent,
+    ) -> Option<&AgentLogEntry> {
+        let end = self.missed_interrupt.as_deref()?;
+        (matches!(end.kind, AgentLogKind::TurnCompleted { .. })
+            && self.delivery == AgentOperationDelivery::WriteConfirmed
+            && agent.conversation.active_turn != Some(self.dispatch.turn_sequence)
+            && self.verified_status(command, agent) == Ok(AgentResponseStatus::Completed))
+        .then_some(end)
+    }
+
+    /// The ordered writer rechecks the active turn before invoking a Stop.
+    /// Once that turn ends, an expired dispatch cannot authorize a new write.
+    /// A previously started write remains uncertain even after retirement.
+    pub fn verified_ended_interrupt(
+        &self,
+        command: &AdmittedAgentCommand,
+        agent: &Agent,
+        now: &str,
+    ) -> Option<&AgentLogEntry> {
+        let end = self.missed_interrupt.as_deref()?;
+        let operation = agent.conversation.operation.as_ref()?;
+        let lease = command.work.lease.as_ref()?;
+        (operation.blocks_dispatch()
+            && operation.intent.kind() == crate::sandbox::AgentOperationKind::Interrupt
+            && operation.state == self.delivery
+            && operation.sequence == self.dispatch.operation_sequence
+            && operation.dispatch_fenced_at == self.dispatch.fenced_at
+            && operation.runtime_generation == self.dispatch.runtime_generation
+            && operation.turn_sequence == self.dispatch.turn_sequence
+            && self.dispatch.delivery == AgentOperationDelivery::DispatchFenced
+            && command.target_turn == Some(operation.turn_sequence)
+            && command.status == AgentResponseStatus::InProgress
+            && command.work.failure.is_none()
+            && command.work.observation.as_ref().is_none_or(|observation| {
+                observation.delivery == AgentOperationDelivery::DispatchFenced
+                    || observation.delivery == self.delivery
+            })
+            && lease.claim == self.dispatch.claim
+            && seconds_from_rfc3339(now)? >= seconds_from_rfc3339(&lease.expires_at)?
+            && agent.status == crate::sandbox::AgentStatus::Ready
+            && agent.conversation.active_turn.is_none()
+            && agent.conversation.runtime_generation == Some(operation.runtime_generation)
+            && self.turn == Some(operation.turn_sequence)
+            && self.verified_status(command, agent) == Ok(AgentResponseStatus::InProgress))
+        .then_some(end)
+    }
+
     /// A targeted Stop retains its claim until the output publisher settles its cutoff.
     /// Transport success alone cannot advance the receipt or release the lane.
     pub fn apply_pending_interrupt(

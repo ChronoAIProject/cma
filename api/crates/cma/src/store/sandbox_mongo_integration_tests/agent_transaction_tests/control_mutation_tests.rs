@@ -154,6 +154,10 @@ async fn agent_control_delete_schedules_once_and_hides_foreign_owners() {
 #[tokio::test]
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn agent_control_receipts_and_lineage_fences_survive_worker_progression() {
+    use super::capacity_tests::mongo::{settle_delete, settle_stop, ScopedControl};
+    use cma_am_mongo_primitives::guarded::TransitionOutcome;
+    use std::time::SystemTime;
+
     let (client, name) = database("agent_control_receipts").await;
     let store = MongoSandboxStore::open(&client, &name).await.unwrap();
     let (parent, worktree, claimed) = claimed_agent_work_fixture(&store, "receipts").await;
@@ -165,7 +169,7 @@ async fn agent_control_receipts_and_lineage_fences_survive_worker_progression() 
     let request = AgentStopRequest {
         target: AgentControlTarget::from(&claimed),
         reason: AgentStopReason::Owner,
-        requested_at: NOW.into(),
+        requested_at: layer2_core::now_rfc3339(),
     };
     let scheduled = store
         .schedule_agent_stop(request)
@@ -238,45 +242,22 @@ async fn agent_control_receipts_and_lineage_fences_survive_worker_progression() 
         marker
     );
 
-    let claimed_stop = claim_control_fixture(&store, &scheduled, "stop-worker", MINUTE).await;
-    let stop_lease = claimed_stop.operation_lease().unwrap();
-    assert_eq!(stop_lease.op_kind, MajorOpKind::StopAgent);
-    let stop_fence = stop_lease.op_fence;
-    let mut stopped = claimed_stop.clone();
-    stopped.work.settle(MINUTE.into());
-    stopped
-        .transition(
-            AgentStatus::Stopped,
-            MINUTE.into(),
-            Some(AgentStopReason::Owner),
-        )
-        .unwrap();
-    stopped.conversation.last_seq += 1;
-    let mut failed_worktree = worktree;
-    let expected_worktree_revision = failed_worktree.revision;
-    failed_worktree.transition(WorktreeStatus::Failed).unwrap();
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed_stop.revision,
-            holder: "stop-worker".into(),
-            fence: stop_fence,
-            agent: stopped.clone(),
-            worktree: Some(VersionedWorktree {
-                expected_revision: expected_worktree_revision,
-                worktree: failed_worktree.clone(),
-            }),
-            appended_at: MINUTE.into(),
-            sandbox_event: Some(SandboxEventKind::AgentStatusChanged {
-                agent_id: stopped.id.clone(),
-                from: AgentStatus::Stopping,
-                to: AgentStatus::Stopped,
-            }),
-            agent_logs: vec![AgentLogKind::Stopped {
-                reason: AgentStopReason::Owner.as_str().into(),
-            }],
-        })
-        .await
-        .unwrap();
+    let control = ScopedControl::new(&scheduled);
+    let stop = control.claim(&store, SystemTime::now()).await;
+    assert_eq!(stop.4.op_kind, MajorOpKind::StopAgent);
+    settle_stop(&store, &control, &stop).await;
+    let stopped = store.get_agent(&scheduled.id).await.unwrap().unwrap();
+    assert_eq!(stopped.status, AgentStatus::Stopped);
+    assert_eq!(stopped.stop_reason, Some(AgentStopReason::Owner));
+    assert_eq!(
+        store
+            .get_worktree(&scheduled.worktree_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorktreeStatus::Failed
+    );
     let after_stop = store
         .agents
         .find_one(doc! { "_id": stopped.id.as_str() })
@@ -288,7 +269,7 @@ async fn agent_control_receipts_and_lineage_fences_survive_worker_progression() 
     let deleting = store
         .schedule_agent_delete(AgentDeleteRequest {
             target: AgentControlTarget::from(&stopped),
-            requested_at: TWO_MINUTES.into(),
+            requested_at: layer2_core::now_rfc3339(),
         })
         .await
         .unwrap()
@@ -308,35 +289,24 @@ async fn agent_control_receipts_and_lineage_fences_survive_worker_progression() 
         .unwrap()
         .clone();
 
-    let claimed_delete =
-        claim_control_fixture(&store, &deleting, "delete-worker", TWO_MINUTES).await;
-    let delete_lease = claimed_delete.operation_lease().unwrap();
-    assert_eq!(delete_lease.op_kind, MajorOpKind::DeleteAgent);
-    let delete_fence = delete_lease.op_fence;
-    assert!(delete_fence > stop_fence);
-    failed_worktree.status = WorktreeStatus::Removed;
-    replace_worktree_fixture(&store, &failed_worktree).await;
-    let mut deleted = claimed_delete.clone();
-    deleted.work.settle(TWO_MINUTES.into());
-    deleted
-        .transition(AgentStatus::Deleted, TWO_MINUTES.into(), None)
-        .unwrap();
-    deleted.conversation.last_seq += 1;
-    store
-        .commit_agent_work(AgentWorkMutation {
-            expected_agent_revision: claimed_delete.revision,
-            holder: "delete-worker".into(),
-            fence: delete_fence,
-            agent: deleted.clone(),
-            worktree: None,
-            appended_at: TWO_MINUTES.into(),
-            sandbox_event: Some(SandboxEventKind::AgentDeleted {
-                agent_id: deleted.id.clone(),
-            }),
-            agent_logs: vec![AgentLogKind::Deleted],
-        })
-        .await
-        .unwrap();
+    let deletion = control.claim(&store, SystemTime::now()).await;
+    assert_eq!(deletion.4.op_kind, MajorOpKind::DeleteAgent);
+    assert!(deletion.4.op_fence > stop.4.op_fence);
+    assert_eq!(
+        settle_delete(&store, &control, &deletion).await.unwrap(),
+        TransitionOutcome::Applied
+    );
+    let deleted = store.get_agent(&deleting.id).await.unwrap().unwrap();
+    assert_eq!(deleted.status, AgentStatus::Deleted);
+    assert_eq!(
+        store
+            .get_worktree(&deleted.worktree_id)
+            .await
+            .unwrap()
+            .unwrap()
+            .status,
+        WorktreeStatus::Removed
+    );
     let after_deleted = store
         .agents
         .find_one(doc! { "_id": deleted.id.as_str() })

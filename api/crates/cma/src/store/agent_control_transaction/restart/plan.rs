@@ -111,17 +111,18 @@ impl MongoSandboxStore {
                         store.fence_agent_effect_transaction(&agent.id, tx).await?;
                         let revision = signed(agent.revision, "Restart Agent revision")
                             .map_err(SandboxStoreError::Corrupt)?;
-                        let lease_record =
-                            record_bson(lease).map_err(SandboxStoreError::Corrupt)?;
                         let cutoff = doc! {"$subtract": ["$op_lease.deadline_at_ms", RESTART_AGENT_ROLLBACK_HEADROOM_MS]};
-                        let custody = doc! {
+                        let mut custody = doc! {
                             "_id": agent.id.as_str(), "revision": revision, "status": "restarting",
-                            "owner": agent.owner.as_str(), "op_lease": &lease_record,
-                            "$expr": {"$and": [
-                                {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
-                                {"$gt": [cutoff, {"$toLong": "$$NOW"}]},
-                            ]},
+                            "owner": agent.owner.as_str(),
+                            "op_lease.lease_until_ms": {"$type": ["long", "int"]},
                         };
+                        let lease_min = insert_renewed_lease_filter(&mut custody, lease)?;
+                        custody.insert("$expr", doc! {"$and": [
+                            lease_min,
+                            {"$gt": ["$op_lease.lease_until_ms", {"$toLong": "$$NOW"}]},
+                            {"$gt": [cutoff, {"$toLong": "$$NOW"}]},
+                        ]});
                         let Some(row) = store
                             .agents
                             .find_one(custody.clone())

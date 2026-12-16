@@ -55,6 +55,25 @@ fn queued_message_transitions_preserve_the_retry_safe_boundary() {
 }
 
 #[tokio::test]
+async fn connection_check_and_message_fence_use_one_parent_read() {
+    let store = Arc::new(RejectingConversationStore::default());
+    seed_active_parent(&store.inner).await;
+    let ready = test_agent(AgentStatus::Ready, None);
+    store.create_agent(ready.clone()).await.unwrap();
+    let (sender, inputs) = recording_sender(Ok(()));
+    let registry = TestRuntimeRegistry::new(full_capabilities(), sender);
+    let service = AgentOperationService::new(store.clone(), registry);
+
+    let result = service
+        .send_message(&owner(), &ready.id, "One request".into())
+        .await
+        .unwrap();
+    assert!(matches!(result, AgentMessageOutcome::Dispatched(_)));
+    assert_eq!(inputs.lock().unwrap().len(), 1);
+    assert_eq!(store.parent_reads.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn send_message_fences_before_input_and_moves_ready_to_working() {
     let store = Arc::new(InMemorySandboxStore::default());
     let ready = test_agent(AgentStatus::Ready, None);

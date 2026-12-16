@@ -1,6 +1,6 @@
 use crate::store::agent_access_requests::grant::read_sandbox_for_access_grant;
 use crate::store::sandboxes::read_sandbox;
-use layer2_core::sandbox::agent_io::{CommandLedgerError, CommandReservation};
+use layer2_core::sandbox::agent_io::{AgentCommand, CommandLedgerError, CommandReservation};
 use layer2_core::sandbox::Sandbox;
 use mongodb::bson::{Bson, Document};
 
@@ -92,6 +92,7 @@ pub(super) fn prepare_parent_fence(
     ctx: ParentFenceContext<'_>,
 ) -> Result<Option<Document>, ApplyError> {
     let need_write = ctx.pending_startup
+        || !matches!(request.envelope.command, AgentCommand::Message { .. })
         || ctx.sandbox_fence.is_some()
         || ctx.parent.status != layer2_core::sandbox::SandboxStatus::Active
         || ctx.parent.in_flight_operation().is_some()

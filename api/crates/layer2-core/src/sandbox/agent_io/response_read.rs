@@ -83,6 +83,47 @@ pub enum ObservedResponseReadError {
 }
 
 impl AgentCommandService {
+    fn receipt_reading(
+        authorization: &AgentEventStreamAuthorization,
+        receipt: &CommandReceiptView,
+        record: &AdmittedAgentCommand,
+    ) -> Result<AgentResponseReading, CommandAdmissionError> {
+        let response = receipt
+            .response_id
+            .as_ref()
+            .ok_or(CommandLedgerError::Corrupt)?;
+        let reading = Self::reading(authorization, response, record)?;
+        if reading.command.receipt != *receipt {
+            return Err(CommandLedgerError::Corrupt.into());
+        }
+        Ok(reading)
+    }
+
+    // The caller must fence the result, including errors, before returning it.
+    async fn read_receipt(
+        &self,
+        authorization: &AgentEventStreamAuthorization,
+        receipt: &CommandReceiptView,
+        replay_preflight: bool,
+    ) -> Result<(AgentResponseReading, bool), CommandAdmissionError> {
+        let (authorized, _, _) = authorization.resource();
+        let capability = ResourceCapability::ViewHistory;
+        self.with_authority_bound(authorized, capability, async {
+            let (record, review_required) = self
+                .store
+                .get_command_for_read(&receipt.command_id)
+                .await?
+                .ok_or(CommandLedgerError::NotFound)?;
+            let reading = Self::receipt_reading(authorization, receipt, &record)?;
+            Ok::<_, CommandAdmissionError>((
+                reading,
+                review_required
+                    || (replay_preflight && !self.store.response_source_matches(&record).await?),
+            ))
+        })
+        .await?
+    }
+
     /// Read the exact command binding and review disposition under current authority.
     pub async fn response_read_disposition(
         &self,
@@ -96,27 +137,7 @@ impl AgentCommandService {
             agent_id: agent_id.clone(),
         };
         let result = self
-            .with_authority_bound(authorized, capability, async {
-                let (record, review_required) = self
-                    .store
-                    .get_command_for_read(&receipt.command_id)
-                    .await?
-                    .ok_or(CommandLedgerError::NotFound)?;
-                let response_id = receipt
-                    .response_id
-                    .as_ref()
-                    .ok_or(CommandLedgerError::Corrupt)?;
-                let reading = Self::reading(authorization, response_id, &record)?;
-                if reading.command.receipt != *receipt {
-                    return Err(CommandLedgerError::Corrupt.into());
-                }
-                Ok::<_, CommandAdmissionError>((
-                    review_required
-                        || (replay_preflight
-                            && !self.store.response_source_matches(&record).await?),
-                    reading.output_binding,
-                ))
-            })
+            .read_receipt(authorization, receipt, replay_preflight)
             .await;
         self.with_authority_bound(
             authorized,
@@ -125,7 +146,40 @@ impl AgentCommandService {
                 .validate_read_result(authorized, &target, capability),
         )
         .await??;
-        result?
+        let (reading, review) = result?;
+        Ok((review, reading.output_binding))
+    }
+
+    /// One current history snapshot fences the receipt and provides its log head.
+    pub async fn response_for_receipt_stream(
+        &self,
+        reads: &crate::sandbox::AgentReadService,
+        authorization: &AgentEventStreamAuthorization,
+        receipt: &CommandReceiptView,
+        replay_preflight: bool,
+    ) -> Result<(AgentResponseReading, AgentEventStreamHeader, bool), ObservedResponseReadError>
+    {
+        if authorization.is_personal_owner()
+            && authorization.observing.is_none()
+            && !replay_preflight
+        {
+            if let Some(read) = self
+                .store
+                .receipt_snapshot(&authorization.id, &receipt.command_id)
+            {
+                let (header, command) =
+                    reads.personal_receipt_snapshot(authorization, read).await?;
+                let command = command.map_err(CommandAdmissionError::from)?;
+                let reading = Self::receipt_reading(authorization, receipt, &command.record)?;
+                return Ok((reading, header, command.review_required));
+            }
+        }
+        let result = self
+            .read_receipt(authorization, receipt, replay_preflight)
+            .await;
+        let header = reads.current_event_stream_header(authorization).await?;
+        let (reading, review) = result?;
+        Ok((reading, header, review))
     }
 
     /// Observe under an existing nonrenewing history authorization. No request

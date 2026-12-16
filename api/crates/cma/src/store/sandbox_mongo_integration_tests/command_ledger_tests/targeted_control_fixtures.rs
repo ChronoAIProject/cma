@@ -77,7 +77,7 @@ pub(super) async fn compose_active(
             turn_sequence: source.work.dispatch.as_ref().unwrap().turn_sequence,
         },
         observed_agent_revision: agent.revision,
-        allow_cancel_output_advance: false,
+        revision_policy: Default::default(),
         agent_created_at: agent.created_at.clone(),
         retry_deadline: None,
     };

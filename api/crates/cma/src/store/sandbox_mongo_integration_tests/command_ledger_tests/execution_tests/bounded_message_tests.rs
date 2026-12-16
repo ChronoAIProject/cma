@@ -197,7 +197,7 @@ async fn real_message_admission_dispatch_and_settlement_are_bounded() {
 #[ignore = "requires CHRONO_TEST_MONGODB_URI pointing at a replica set"]
 async fn repeated_real_messages_keep_trust_after_revision_writes_and_restart() {
     use layer3_adapter::{
-        ContentBlock, ContentChunk, ConversationUpdate, PromptResponse, SessionUpdate,
+        ContentBlock, ContentChunk, ConversationUpdate, MessageId, PromptResponse, SessionUpdate,
         TurnStopReason,
     };
     let (client, name) = database("bounded_repeated_messages").await;
@@ -250,23 +250,44 @@ async fn repeated_real_messages_keep_trust_after_revision_writes_and_restart() {
         .await;
         let recorder = DurableAgentUpdateRecorder::new(store.clone());
         let mut assembly = AgentMessageAssembly::default();
-        for update in [
-            ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(ContentChunk::new(
-                ContentBlock::from("answer"),
-            ))),
-            ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
-        ] {
+        let chunks = if attempt == 1 { 20 } else { 1 };
+        for index in 0..chunks {
             recorder
                 .record_update(
                     &agent.id,
                     1,
                     &mut assembly,
-                    &update,
+                    &ConversationUpdate::Said(SessionUpdate::AgentMessageChunk(
+                        ContentChunk::new(ContentBlock::from("answer"))
+                            .message_id(MessageId::new(format!("response-{index}"))),
+                    )),
                     layer2_core::now_rfc3339(),
                 )
                 .await
                 .unwrap();
         }
+        if chunks > 1 {
+            let id = &admitted.receipt.envelope.command_id;
+            isolated(async {
+                let command = store.reconcile_command(id).await.unwrap();
+                assert_eq!(command.status, AgentResponseStatus::InProgress);
+                let cursor = command.work.observation.as_ref().unwrap().event_cursor;
+                let fence = command.work.dispatch.as_ref().unwrap().operation_sequence;
+                assert!(cursor - fence > 16);
+                assert_eq!(snapshot(ScanCaller::CommandReconciliation, true)[0], 0);
+            })
+            .await;
+        }
+        recorder
+            .record_update(
+                &agent.id,
+                1,
+                &mut assembly,
+                &ConversationUpdate::TurnEnded(PromptResponse::new(TurnStopReason::EndTurn)),
+                layer2_core::now_rfc3339(),
+            )
+            .await
+            .unwrap();
         assert_eq!(
             store
                 .reconcile_command(&admitted.receipt.envelope.command_id)

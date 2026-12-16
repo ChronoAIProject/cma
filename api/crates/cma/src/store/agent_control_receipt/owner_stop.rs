@@ -204,10 +204,12 @@ impl MongoSandboxStore {
         sandbox: &Sandbox,
     ) -> Result<Option<(OwnerStopAcknowledgement, Option<AgentRuntimeLineage>)>, SandboxStoreError>
     {
-        let row = self.read_stop_snapshot(agent).await?;
+        let mut row = self.read_stop_snapshot(agent).await?;
         let Some(acknowledgement) = read_stop_evidence(&row, agent)? else {
             return Ok(None);
         };
+        self.restore_rollback_closure(&mut row, agent, sandbox, &acknowledgement.stop, None)
+            .await?;
         let runtime = super::super::agent_stop_runtime::qualify_restart_runtime(
             &row,
             agent,
@@ -236,7 +238,7 @@ impl MongoSandboxStore {
     }
 }
 
-fn read_stop_evidence(
+pub(in crate::store) fn read_stop_evidence(
     row: &Document,
     agent: &Agent,
 ) -> Result<Option<OwnerStopAcknowledgement>, SandboxStoreError> {

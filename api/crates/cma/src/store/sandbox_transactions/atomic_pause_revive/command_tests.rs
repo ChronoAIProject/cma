@@ -789,7 +789,75 @@ async fn verify_provider_permit_readback(
     assert_eq!(read(store, ctx, action).await.unwrap(), None);
     let mut rollback = ctx.clone();
     rollback.lease.phase = OpExecPhase::FencingRollback;
-    assert_eq!(read(store, &rollback, action).await.unwrap(), Some(permit));
+    assert_eq!(
+        read(store, &rollback, action).await.unwrap(),
+        Some(permit.clone())
+    );
+    if action == RuntimeTransitionAction::Resume {
+        let sandbox = &store.get_sandbox(&sandbox.id).await.unwrap().unwrap();
+        let suspend = RuntimeTransitionPermit {
+            operation_id: rollback
+                .keys()
+                .supervisor_operation_key("revive.rollback_suspend")
+                .to_string(),
+            action: RuntimeTransitionAction::Suspend,
+            generation: rollback.runtime_generation,
+            resource_version: "before-status-change".into(),
+            ..permit.clone()
+        };
+        assert_eq!(
+            store
+                .retained_revive_rollback_permit(&rollback, sandbox, Some(&suspend))
+                .await
+                .unwrap(),
+            Confirmed::Applied(Some(suspend.clone()))
+        );
+        let observed = RuntimeTransitionPermit {
+            resource_version: "after-status-change".into(),
+            ..suspend.clone()
+        };
+        let foreign = RuntimeTransitionPermit {
+            controller_uid: "replacement-controller".into(),
+            ..observed.clone()
+        };
+        assert_eq!(
+            store
+                .retained_revive_rollback_permit(&rollback, sandbox, Some(&foreign))
+                .await,
+            Err(SandboxStoreError::Conflict)
+        );
+        let mut stale = rollback.clone();
+        stale.lease.op_fence += 1;
+        assert!(matches!(
+            store
+                .retained_revive_rollback_permit(&stale, sandbox, Some(&observed))
+                .await
+                .unwrap(),
+            Confirmed::StaleFence | Confirmed::Superseded
+        ));
+        assert_eq!(
+            store
+                .retained_revive_rollback_permit(&rollback, sandbox, None)
+                .await
+                .unwrap(),
+            Confirmed::Replayed(Some(suspend))
+        );
+        assert_eq!(
+            store
+                .retained_revive_rollback_permit(&rollback, sandbox, Some(&observed))
+                .await
+                .unwrap(),
+            Confirmed::Applied(Some(observed.clone()))
+        );
+        assert_eq!(
+            store
+                .retained_revive_rollback_permit(&rollback, sandbox, Some(&observed))
+                .await
+                .unwrap(),
+            Confirmed::Replayed(Some(observed))
+        );
+        assert_eq!(read(store, &rollback, action).await.unwrap(), Some(permit));
+    }
     store
         .sandboxes
         .update_one(filter, doc! {"$set": {"op_lease.lease_until_ms": 0_i64}})

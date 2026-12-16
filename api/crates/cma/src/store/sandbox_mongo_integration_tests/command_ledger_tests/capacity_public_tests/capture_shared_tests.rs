@@ -3,19 +3,17 @@ use crate::store::{
     agent_observation::MongoAgentObservation, agent_ownership::MongoAgentOwnership,
 };
 use layer2_core::{
-    agent_ownership::{Member, OwnershipCoordinator, PROTOCOL_VERSION},
-    sandbox::agent_observation::{
-        observation_scope, AgentObservationAuthority, AgentObservationService,
-    },
+    agent_ownership::{Member, OwnershipCoordinator, HEARTBEAT_INTERVAL_MS, PROTOCOL_VERSION},
+    sandbox::agent_observation::{observation_scope, AgentObservationService},
 };
 
 pub(super) async fn observe(
     reads: Arc<AgentReadService>,
     store: &Arc<MongoSandboxStore>,
-    agent: &Agent,
+    serving: &mut tokio::task::JoinSet<()>,
     client: &Client,
     database: &str,
-) -> (Arc<AgentReadService>, Arc<AgentObservationAuthority>) {
+) -> (Arc<AgentReadService>, Arc<MongoAgentObservation>) {
     let native = Arc::new(MongoAgentOwnership::open(client, database).await.unwrap());
     let coordinator = OwnershipCoordinator::register(
         native,
@@ -31,27 +29,37 @@ pub(super) async fn observe(
     )
     .await
     .unwrap();
+    let heartbeating = coordinator.clone();
+    serving.spawn(async move {
+        loop {
+            tokio::time::sleep(Duration::from_millis(HEARTBEAT_INTERVAL_MS)).await;
+            heartbeating.maintain().await.unwrap();
+        }
+    });
     let observation = MongoAgentObservation::open(
         Arc::new((**store).clone().with_access_snapshot_session(true)),
         coordinator,
     )
     .await
     .unwrap();
-    let custody = observation
-        .destination(&agent.id, &agent.created_at)
-        .await
-        .unwrap()
-        .authority;
-    let service = AgentObservationService::new(reads.clone(), observation);
-    (reads.with_observation(service), custody)
+    let service = AgentObservationService::new(reads.clone(), observation.clone());
+    (reads.with_observation(service), observation)
 }
 
 pub(super) async fn route<T>(
-    custody: Option<&Arc<AgentObservationAuthority>>,
+    observer: Option<&Arc<MongoAgentObservation>>,
+    agent: &Agent,
     response: impl std::future::Future<Output = T>,
 ) -> T {
-    match custody {
-        Some(custody) => observation_scope(custody.clone(), response).await,
+    match observer {
+        Some(observer) => {
+            // Each HTTP request is routed with its own current read authority.
+            let destination = observer
+                .destination(&agent.id, &agent.created_at)
+                .await
+                .unwrap();
+            observation_scope(destination.authority, response).await
+        }
         None => response.await,
     }
 }

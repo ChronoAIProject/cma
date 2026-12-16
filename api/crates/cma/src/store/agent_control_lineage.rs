@@ -229,6 +229,17 @@ pub(super) async fn load_control_snapshot(
     let agent = read_agent(&document)
         .map_err(store_error)
         .map_err(LineageError::Domain)?;
+    control_snapshot_from_row(store, target, session, snapshot_read, document, agent).await
+}
+
+pub(super) async fn control_snapshot_from_row(
+    store: &MongoSandboxStore,
+    target: &AgentControlTarget,
+    session: &mut mongodb::ClientSession,
+    snapshot_read: bool,
+    document: Document,
+    agent: Agent,
+) -> Result<ControlSnapshot, LineageError> {
     validate_target(&agent, target)?;
     let receipts = read_control_receipts(&document, &agent).map_err(|error| match error {
         AgentControlStoreError::Corrupt(detail) => LineageError::ReceiptCorrupt(detail),
