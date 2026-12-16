@@ -17,16 +17,25 @@ export function settleLiveRecovery(state: ConversationState): ConversationState 
     if (runId === undefined || !liveOnly || !ended(runId)) continue;
     partialRuns.set(runId, Math.max(partialRuns.get(runId) ?? 0, order ?? 0));
   }
-  const recovery: RecoveryNotice[] = state.recovery.filter((notice) => {
-    if (isIncompleteReplyNotice(notice)) return partialRuns.has(notice.runId ?? '');
-    return (
-      notice.clearsOn === undefined ||
-      !(
-        ended(notice.runId) ||
-        (notice.runId === undefined && state.activeRunId === undefined && ended(state.latestTurnId))
-      )
+  const recovery: RecoveryNotice[] = state.recovery
+    .filter((notice) => {
+      if (notice.discardedReply) return true;
+      if (isIncompleteReplyNotice(notice)) return partialRuns.has(notice.runId ?? '');
+      return (
+        notice.clearsOn === undefined ||
+        !(
+          ended(notice.runId) ||
+          (notice.runId === undefined &&
+            state.activeRunId === undefined &&
+            ended(state.latestTurnId))
+        )
+      );
+    })
+    .map((notice) =>
+      notice.discardedReply && notice.clearsOn !== undefined && ended(notice.runId)
+        ? { ...notice, clearsOn: undefined, title: 'Reply incomplete' }
+        : notice,
     );
-  });
   for (const [runId, replyOrder] of partialRuns) {
     const id = `partial-output:${runId}`;
     if (recovery.some((notice) => notice.id === id)) continue;

@@ -254,6 +254,83 @@ it('keeps visible streaming text monotonic and ignores every post-gap fragment',
   expect(current.messages[0]?.content).not.toBe('');
 });
 
+it.each(['replay', 'snapshot'])(
+  'warns when a reconnect discards reply text, then clears on the recorded reply by %s',
+  (observation) => {
+    const started = foldV2Item(
+      state(),
+      durable(1, { type: 'turn_started', turn_sequence: 1 }).data,
+    );
+    const prefix = foldV2Frame(started, live('Visible beginning'), agent);
+    let current = foldV2Frame(prefix, gap('reconnected'), agent);
+    const draw = () => <MessageStream conversation={current} onApproval={vi.fn()} />;
+    const view = render(draw());
+    const slot = view.container.querySelector('.message-stream__live-recovery-slot');
+    expect(slot).toBeEmptyDOMElement();
+    current = foldV2Frame(current, live(''), agent);
+    view.rerender(draw());
+    expect(slot).toBeEmptyDOMElement();
+
+    for (const chunk of ['first dropped chunk', 'second dropped chunk']) {
+      current = foldV2Frame(current, live(chunk), agent);
+      view.rerender(draw());
+      expect(within(slot as HTMLElement).getAllByText(waiting)).toHaveLength(1);
+      expect(view.getByText('Visible beginning')).toBeVisible();
+      expect(view.queryByText(chunk)).toBeNull();
+    }
+
+    const reply = durable(2, { type: 'message', role: 'assistant', content: 'The recorded reply' });
+    current =
+      observation === 'replay'
+        ? foldV2Item(current, reply.data)
+        : mergeTranscriptSnapshot(current, foldV2Item(started, reply.data));
+    view.rerender(draw());
+    expect(view.getByText('The recorded reply')).toBeVisible();
+    expect(slot).toBeEmptyDOMElement();
+    expect(view.queryByText('Reply incomplete')).toBeNull();
+  },
+);
+
+it.each(['replay', 'snapshot'])(
+  'keeps a terminal notice for a discarded reply without a visible prefix on %s',
+  (observation) => {
+    const started = foldV2Item(
+      state(),
+      durable(1, { type: 'turn_started', turn_sequence: 1 }).data,
+    );
+    const prompt = 'Review the checklist.';
+    const withPrompt = foldV2Item(
+      started,
+      durable(2, { type: 'message', role: 'user', content: prompt }).data,
+    );
+    const thought = live('Checking the file', 'thought');
+    const reasoning = foldV2Frame(
+      withPrompt,
+      { ...thought, data: { ...thought.data, kind: 'reasoning_summary_delta', after_sequence: 2 } },
+      agent,
+    );
+    const suffix = live('Discarded reply text');
+    const interrupted = foldV2Frame(
+      foldV2Frame(reasoning, gap('reconnected'), agent),
+      { ...suffix, data: { ...suffix.data, after_sequence: 2 } },
+      agent,
+    );
+    const terminal = durable(3, { type: 'turn_cancelled', turn_sequence: 1 }).data;
+    const ended =
+      observation === 'replay'
+        ? foldV2Item(interrupted, terminal)
+        : mergeTranscriptSnapshot(interrupted, foldV2Item(withPrompt, terminal));
+    const view = render(<MessageStream conversation={ended} onApproval={vi.fn()} />);
+    expect(view.queryByRole('article', { name: 'Chrono Agent' })).toBeNull();
+    expect(view.queryByText(waiting)).toBeNull();
+    const notice = view.getByText('Reply incomplete');
+    expect(notice).toBeVisible();
+    expect(view.getByText(prompt).compareDocumentPosition(notice)).toBe(
+      Node.DOCUMENT_POSITION_FOLLOWING,
+    );
+  },
+);
+
 it.each(['lagged', 'reconnected'] as const)(
   'settles a %s reply on durable replacement while the turn is active',
   (reason) => {
@@ -281,8 +358,7 @@ it.each(['lagged', 'reconnected'] as const)(
     expect(view.getByRole('article', { name: 'Chrono Agent' })).toBe(row);
     expect(row.querySelector('.agent-content')?.textContent).toBe('partial');
     const slot = view.container.querySelector('.message-stream__live-recovery-slot');
-    if (reason === 'lagged') expect(slot).toHaveTextContent(waiting);
-    else expect(slot).toBeEmptyDOMElement();
+    expect(slot).toHaveTextContent(waiting);
     current = foldV2Item(
       current,
       durable(3, { type: 'message', role: 'assistant', content: 'Authoritative recorded answer' })

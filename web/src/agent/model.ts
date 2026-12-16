@@ -110,6 +110,8 @@ export interface RecoveryNotice {
   readonly technicalDetails?: FailureMessage['technicalDetails'];
   readonly url?: string;
   readonly code?: string;
+  /** Nonempty live reply text was dropped after the cursor lost continuity. */
+  readonly discardedReply?: true;
   /** Live recovery clears only after the corresponding observation is restored. */
   readonly clearsOn?: 'live-update' | 'recorded-turn';
 }
