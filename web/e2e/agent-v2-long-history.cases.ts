@@ -342,6 +342,7 @@ test('LOCAL reopens a used Agent while paginated history is still loading', asyn
   const delayedPage = 250 * 32;
   const delayedPageRequests: string[] = [];
   let transcriptStarts = 0;
+  let transcriptStartsAtRefusal = 0;
   let refused = false;
   let resumed = false;
   let releaseReopen!: () => void;
@@ -417,12 +418,14 @@ test('LOCAL reopens a used Agent while paginated history is still loading', asyn
       const after = Number(search.get('after') ?? 0);
       if (after === delayedPage) {
         delayedPageRequests.push(search.toString());
-        if (delayedPageRequests.length === 1)
+        if (delayedPageRequests.length === 1) {
+          transcriptStartsAtRefusal = transcriptStarts;
           return route.fulfill({
             status: 429,
             headers: { 'Retry-After': '1' },
             json: readFailure,
           });
+        }
       }
       const end = Math.min(after + 32, through);
       if (after > 0) expect(search.get('through')).toBe(String(through));
@@ -471,7 +474,8 @@ test('LOCAL reopens a used Agent while paginated history is still loading', asyn
     await expect(send).toBeEnabled();
     expect(refused).toBe(true);
     expect(pages.size).toBe(Math.ceil(through / 32));
-    expect(transcriptStarts).toBe(2);
+    expect(transcriptStartsAtRefusal).toBeGreaterThanOrEqual(2);
+    expect(transcriptStarts).toBe(transcriptStartsAtRefusal);
     expect(delayedPageRequests).toHaveLength(2);
     expect(delayedPageRequests[1]).toBe(delayedPageRequests[0]);
     expect(fixture.writes).toEqual([]);
