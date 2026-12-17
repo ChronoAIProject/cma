@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cursor, LocalAgentV2 } from './agent-v2.fixture';
+import { binding, cursor, LocalAgentV2 } from './agent-v2.fixture';
 
 const agentId = 'agt_contract';
 const original = 'Review the sample release notes.';
@@ -95,6 +95,112 @@ for (const history of [
     }
   });
 }
+
+test('LOCAL: Send resumes a paused Sandbox after the first task fails', async ({
+  page,
+  baseURL,
+}) => {
+  const fixture = new LocalAgentV2();
+  readyAfterFailure(fixture, 1);
+  const ready = fixture.boundary.agent;
+  const active = { ...fixture.boundary.sandbox, status: 'active' as const };
+  const paused = {
+    ...active,
+    status: 'paused' as const,
+    lifecycle: { pause: { allowed: false, reason: 'not_active' }, revive: { allowed: true } },
+  };
+  fixture.boundary.agent = {
+    ...ready,
+    status: 'paused',
+    sandbox: { ...ready.sandbox, status: 'paused' },
+  };
+  fixture.boundary.sandbox = paused;
+  fixture.append({ type: 'turn_started', turn_sequence: 1 });
+  fixture.append({ type: 'message', role: 'user', content: original });
+  fixture.append({ type: 'turn_failed', turn_sequence: 1, failure });
+  fixture.streamKeepAliveMs = 15_000;
+
+  const reads: string[] = [];
+  const resumeRequests: unknown[] = [];
+  let queuedInput: unknown;
+  try {
+    await fixture.route(page, baseURL!);
+    await page.route(`**/api/v1/sandboxes/${paused.id}`, (route) => {
+      const current = fixture.boundary.sandbox;
+      reads.push(current.status);
+      return route.fulfill({ json: current });
+    });
+    await page.route(`**/api/v2/agents/${agentId}/responses`, (route) => {
+      const { input } = route.request().postDataJSON();
+      expect(fixture.boundary.sandbox.status).toBe('paused');
+      resumeRequests.push(input);
+      queuedInput = input;
+      fixture.boundary.sandbox = {
+        ...paused,
+        status: 'reviving',
+        revision: paused.revision + 1,
+        lifecycle: {
+          pause: { allowed: false, reason: 'not_active' },
+          revive: { allowed: false },
+          operation: { op_id: 'fixture-resume', op_kind: 'revive_sandbox', phase: 'executing' },
+        },
+      };
+      fixture.boundary.agent = {
+        ...fixture.boundary.agent,
+        sandbox: { ...ready.sandbox, status: 'reviving' },
+      };
+      return route.fallback();
+    });
+
+    await page.goto(`/agents/${agentId}`);
+    await expect(page.getByRole('article', { name: 'Service request timed out' })).toBeVisible();
+    await expect.poll(() => fixture.streams.size).toBe(1);
+    await composer(page).fill(draft);
+    await expect(send(page)).toBeEnabled();
+    expect(reads).toContain('paused');
+    expect(resumeRequests).toEqual([]);
+    expect(fixture.writes).toEqual([]);
+
+    await send(page).click();
+    await expect.poll(() => reads).toContain('reviving');
+    expect(resumeRequests).toEqual([draft]);
+    expect(queuedInput).toBe(draft);
+    await expect(page.getByText(draft, { exact: true })).toHaveCount(1);
+
+    fixture.boundary.sandbox = { ...active, revision: paused.revision + 2 };
+    fixture.boundary.agent = ready;
+    const turn = fixture.items.length + 1;
+    fixture.append(
+      { type: 'status_changed', from: 'paused', to: 'ready' },
+      null,
+      new Date().toISOString(),
+    );
+    const nextTurn = turn + 1;
+    fixture.append(
+      { type: 'turn_started', turn_sequence: nextTurn },
+      { ...binding, turn_sequence: nextTurn },
+    );
+    fixture.append({ type: 'message', role: 'user', content: queuedInput });
+    fixture.append({ type: 'turn_completed', turn_sequence: nextTurn });
+    await expect.poll(() => reads).toContain('active');
+    await expect(composer(page)).toHaveValue('');
+    await expect(page.getByText(draft, { exact: true })).toHaveCount(1);
+    await expect(page.getByText(original, { exact: true })).toHaveCount(1);
+    expect(resumeRequests).toEqual([draft]);
+    expect(
+      fixture.items.flatMap(({ kind }) =>
+        kind.type === 'message' && kind.role === 'user' ? [kind.content] : [],
+      ),
+    ).toEqual([original, draft]);
+    expect(fixture.writes.map(({ body }) => body.input)).toEqual([draft]);
+    expect(fixture.boundary.writes).toEqual([]);
+    expect(fixture.boundary.unexpected).toEqual([]);
+    expect(fixture.boundary.errors).toEqual([]);
+    expect(fixture.errors).toEqual([]);
+  } finally {
+    await fixture.close(page);
+  }
+});
 
 test('LOCAL: a ready Agent opens while a long failed first turn is still loading', async ({
   page,
